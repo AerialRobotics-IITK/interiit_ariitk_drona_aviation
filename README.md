@@ -35,7 +35,7 @@ Install Ubuntu 20.04 or greater version
   - Clone the pluto package
 
 
-        git clone https://github.com/DronaAviation/pluto-ros-package
+        git clone https://github.com/DronaAviation/pluto-ros2-package
           
 - Build the package
 
