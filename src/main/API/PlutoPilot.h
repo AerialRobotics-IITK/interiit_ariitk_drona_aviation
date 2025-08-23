@@ -29,6 +29,8 @@
 #include "API/Motor.h"
 #include "API/BMS.h"
 #include "API/FC-Data.h"
+#include "API/RC-Interface.h"
+#include "API/FC-Control.h"
 
 void plutoRxConfig ( void );
 
