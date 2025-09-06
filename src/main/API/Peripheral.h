@@ -11,7 +11,7 @@
  #  Created Date: Thu, 8th May 2025                                            #
  #  Brief:                                                                     #
  #  - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -  #
- #  Last Modified: Sat, 6th Sep 2025                                           #
+ #  Last Modified: Sun, 7th Sep 2025                                           #
  #  Modified By: AJ                                                            #
  #  - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -  #
  #  HISTORY:                                                                   #
@@ -33,22 +33,6 @@ extern "C" {
 
 extern bool gpioReset;
 extern bool changeAdress;
-
-
-
-
-
-class I2C_P {
- public:
-  bool read ( uint8_t device_add, uint8_t reg, uint8_t &value );
-
-  int16_t read ( uint8_t device_add, uint8_t reg, uint32_t length, uint8_t *buffer );
-
-  bool write ( uint8_t device_add, uint8_t reg, uint8_t data );
-
-  bool write ( uint8_t device_add, uint8_t reg, uint32_t length, uint8_t *data );
-};
-
 
 
 /*
@@ -89,8 +73,6 @@ class SPI_P {
 };
 
 
-
-extern I2C_P I2C;
 
 extern SPI_P SPI;
 
