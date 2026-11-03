@@ -1,3 +1,0 @@
-[console_scripts]
-plutonode = plutodrone.PlutoNode:main
-

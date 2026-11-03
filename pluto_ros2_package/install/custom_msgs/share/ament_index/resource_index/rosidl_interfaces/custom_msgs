@@ -1,8 +1,0 @@
-msg/PlutoMsg.idl
-msg/PlutoMsg.msg
-msg/PlutoMsgAP.idl
-msg/PlutoMsgAP.msg
-srv/PlutoPilot.idl
-srv/PlutoPilot.srv
-srv/PlutoPilot_Request.msg
-srv/PlutoPilot_Response.msg
