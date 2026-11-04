@@ -1,0 +1,159 @@
+###############################################################################
+# MagisV2 workspace commands: hardware firmware, SITL, Gazebo sims, ROS 2 dev.
+#
+# Lives in magis_bringup; ~/magis_ws/Makefile is a symlink to it.
+#
+#   make sim 4        Gazebo + 4 drones (SITL + magisros), in Docker
+#   make dev          ROS 2 Foxy shell (workspace built and sourced), in Docker
+#   make fw           hardware firmware .hex          make flash   flash it
+#   make help         everything else
+###############################################################################
+
+WS      := $(abspath $(dir $(firstword $(MAKEFILE_LIST))))
+FW      ?= $(realpath $(WS)/src/MagisV2)
+BOARD   ?= PRIMUS_X2_v1
+IMAGE   ?= magis-sim:foxy
+CONTEXT ?= default
+GUI     ?= true
+GPU     ?= auto
+RUN_DIR ?= $(HOME)/.magis/sitl
+ROS_DOMAIN_ID ?= 0
+SERIAL_DEVICE ?= $(firstword $(wildcard /dev/ttyUSB*) /dev/ttyUSB0)
+
+# Container builds go to their own dirs (Ubuntu 20.04 glibc != host glibc).
+FW_FOXY_BUILD := $(FW)/Build/foxy
+SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
+
+# colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
+COLCON_PATHS := src/magis_gazebo src/magisros src/magis_bringup src/pluto_ros2_package
+
+# "make sim 4" / "make sim-lite 3": treat a trailing number as the drone count.
+ifneq ($(filter sim sim-lite swarm-test,$(firstword $(MAKECMDGOALS))),)
+  N := $(word 2,$(MAKECMDGOALS))
+  ifneq ($(N),)
+    $(eval $(N):;@:)
+  endif
+endif
+N := $(if $(N),$(N),1)
+
+ifeq ($(GPU),auto)
+  GPU := $(if $(shell docker --context $(CONTEXT) info 2>/dev/null | grep -i 'runtimes:.*nvidia'),1,0)
+endif
+
+# -t only when attached to a terminal (scripts/CI run without one)
+TTY := $(shell test -t 0 && echo -t)
+
+DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
+	--network host --ipc host \
+	$(if $(filter 1,$(GPU)),--gpus all,) \
+	-e DISPLAY=$(DISPLAY) -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
+	--device /dev/dri \
+	$(if $(filter 1,$(GPU)),-e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia,) \
+	--user $$(id -u):$$(id -g) -e HOME=/home/magis \
+	-e ROS_DOMAIN_ID=$(ROS_DOMAIN_ID) \
+	-e MAGIS_WS=$(WS) -e MAGIS_FW=$(FW) -e MAGIS_SITL_BIN=$(SITL_FOXY_BIN) \
+	-v $(WS):$(WS) -v $(FW):$(FW) -v $(RUN_DIR):/home/magis/.magis/sitl \
+	-w $(WS)
+
+.PHONY: run swarm-test help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build sim dev shell stop clean clean-ws ws-check
+
+help:
+	@echo "MagisV2 workspace ($(WS))"
+	@echo ""
+	@echo "Hardware (host, ARM toolchain)"
+	@echo "  make fw [BOARD=$(BOARD)]     build firmware .hex"
+	@echo "  make flash                   flash over serial ($(SERIAL_DEVICE))"
+	@echo "  make st-flash                flash with ST-Link"
+	@echo ""
+	@echo "SITL on the host (no Docker)"
+	@echo "  make sitl                    build Build/SITL/magis_sitl"
+	@echo "  make sitl-test               closed-loop flight test (built-in physics)"
+	@echo "  make sim-lite [N]            N drones, built-in physics, no Gazebo (MSP 5761, 5771, ...)"
+	@echo ""
+	@echo "Gazebo + ROS 2 Foxy (Docker image $(IMAGE))"
+	@echo "  make docker                  build the image"
+	@echo "  make build                   colcon build + container SITL build"
+	@echo "  make sim [N] [GUI=false]     Gazebo + N drones: SITL + magisros in /drone1../droneN"
+	@echo "  make dev                     shell with the workspace sourced (run in other terminals)"
+	@echo "  make swarm-test [N]          take off / hover / land all N drones of a running sim"
+	@echo "  make run CMD=\"...\"           one command in a workspace container"
+	@echo "  make stop                    stop all magis containers"
+	@echo "  make clean-ws                remove colcon build/install/log"
+	@echo ""
+	@echo "Examples:  make sim 4      then in another terminal:  make dev"
+	@echo "           ros2 topic echo /drone1/magisros/state"
+	@echo "           ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL '{altitude: 1.0}'"
+
+# ---- hardware --------------------------------------------------------------
+fw:
+	$(MAKE) -C $(FW) TARGET=$(BOARD)
+
+flash:
+	$(MAKE) -C $(FW) TARGET=$(BOARD) flash SERIAL_DEVICE=$(SERIAL_DEVICE)
+
+st-flash:
+	$(MAKE) -C $(FW) TARGET=$(BOARD) st-flash
+
+fw-clean:
+	$(MAKE) -C $(FW) TARGET=$(BOARD) clean
+
+# ---- host SITL ---------------------------------------------------------------
+sitl:
+	$(MAKE) -C $(FW) TARGET=SITL -j$$(nproc)
+
+sitl-test: sitl
+	python3 -I $(FW)/tools/sitl_flight_test.py
+
+sim-lite: sitl
+	python3 -I $(FW)/tools/sim_magis.py --no-build -n $(N) --run-dir $(RUN_DIR)-lite
+
+# ---- Docker / ROS 2 -------------------------------------------------------------
+ws-check:
+	@test -n "$(FW)" || (echo "firmware not found: link it with  ln -s ~/MagisV2 $(WS)/src/MagisV2"; exit 1)
+	@docker --context $(CONTEXT) image inspect $(IMAGE) >/dev/null 2>&1 || (echo "image $(IMAGE) missing: run  make docker"; exit 1)
+	@mkdir -p $(RUN_DIR)
+	@xhost +local: >/dev/null 2>&1 || true
+
+docker:
+	docker --context $(CONTEXT) build -t $(IMAGE) \
+		--build-arg USER_UID=$$(id -u) --build-arg USER_GID=$$(id -g) $(WS)/src/magis_bringup/docker
+
+build: ws-check
+	$(DOCKER_RUN) $(IMAGE) bash -c '\
+		make -s -C $(FW) TARGET=SITL BUILD_DIR=$(FW_FOXY_BUILD) -j$$(nproc) && \
+		colcon build --symlink-install --base-paths $(COLCON_PATHS) --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo'
+
+sim: ws-check
+	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
+	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch magis_bringup sim.launch.py count:=$(N) gui:=$(GUI)'
+
+dev: ws-check
+	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev $(IMAGE) bash -c '\
+		test -f install/setup.bash || echo "workspace not built yet: run  make build  (or colcon build here)"; \
+		exec bash --rcfile <(echo "source /opt/ros/foxy/setup.bash; source /usr/share/gazebo/setup.sh; \
+		  test -f install/setup.bash && source install/setup.bash; \
+		  alias cb=\"colcon build --symlink-install --base-paths $(COLCON_PATHS) && source install/setup.bash\"; \
+		  PS1=\"(magis-foxy) \\w\\$$ \"; echo \"ROS 2 Foxy dev shell. cb = colcon build + source.\"")'
+
+shell: dev
+
+# run one command in a workspace container, e.g.  make run CMD="ros2 topic list"
+run: ws-check
+	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && $(CMD)'
+
+# against a running  make sim N:  take off all N drones, hover, land
+swarm-test: ws-check
+	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
+		ros2 run magis_bringup swarm_takeoff.py --count $(N) $(ARGS)'
+
+stop:
+	-@docker --context $(CONTEXT) ps -q --filter name=magis- | xargs -r docker --context $(CONTEXT) stop
+
+clean-ws:
+	rm -rf $(WS)/build $(WS)/install $(WS)/log
+
+clean: clean-ws
+	$(MAKE) -C $(FW) TARGET=SITL clean
+	rm -rf $(FW_FOXY_BUILD)
