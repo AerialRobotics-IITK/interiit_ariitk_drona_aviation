@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<!--
+  Empty world for MagisV2 SITL. 1 kHz physics: one step per SITL lockstep frame.
+-->
+<sdf version="1.6">
+  <world name="magis_empty">
+    <physics name="1ms" type="ode">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>1000</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.80665</gravity>
+
+    <include><uri>model://sun</uri></include>
+    <include><uri>model://ground_plane</uri></include>
+
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.75 0.8 0.85 1</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <gui fullscreen="0">
+      <camera name="user_camera">
+        <pose>-1.6 -1.6 1.4 0 0.45 0.785</pose>
+      </camera>
+    </gui>
+  </world>
+</sdf>
