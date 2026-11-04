@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.5)
+project(magis_bringup)
+find_package(ament_cmake REQUIRED)
+install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/swarm_takeoff.py DESTINATION lib/${PROJECT_NAME})
+ament_package()
