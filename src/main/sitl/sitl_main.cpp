@@ -129,19 +129,25 @@ int main ( int argc, char **argv ) {
   uint32_t nextStatus     = millis ( );
   uint32_t lastWaitNotice = 0;
   bool linked             = false;
+  int missedSteps         = 0;    // consecutive 100 ms timeouts
   while ( ! stopRequested ) {
     if ( simJson ) {
       /* Lockstep: one physics step per iteration; no step, no firmware time. */
       if ( ! sitlJsonStep ( 100 ) ) {
         sitlSerialPoll ( );
+        /* Short stalls are normal (e.g. Gazebo pauses while spawning models). */
+        if ( ++missedSteps == 10 && linked ) {
+          fprintf ( stderr, "[SITL] physics backend stopped stepping (no reply for 1 s)\n" );
+          linked = false;
+        }
         uint32_t now = ( uint32_t ) time ( NULL );
-        if ( now != lastWaitNotice && now % 5 == 0 ) {
+        if ( ! linked && now != lastWaitNotice && now % 5 == 0 ) {
           fprintf ( stderr, "[SITL] waiting for physics backend on udp://%s:%d ...\n", simHost, simPort );
           lastWaitNotice = now;
         }
-        linked = false;
         continue;
       }
+      missedSteps = 0;
       if ( ! linked ) {
         fprintf ( stderr, "[SITL] physics backend connected\n" );
         linked = true;

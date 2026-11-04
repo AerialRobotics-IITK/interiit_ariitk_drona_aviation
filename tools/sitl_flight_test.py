@@ -49,19 +49,28 @@ def main():
     ap.add_argument("--climb-throttle", type=int, default=1750)
     ap.add_argument("--climb-time", type=float, default=4.0)
     ap.add_argument("--hold-time", type=float, default=10.0)
+    ap.add_argument("-I", "--instance", type=int, default=0, help="SITL instance (ports 5761+10N, 9002+10N)")
+    ap.add_argument("--thrust-max", type=float, default=None, help="pass to json_physics.py")
     ap.add_argument("--keep", action="store_true", help="keep temp files")
     args = ap.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="magis_flight_")
     truth_csv = os.path.join(tmp, "truth.csv")
-    phys = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "json_physics.py"), "--log", truth_csv],
+    phys_cmd = [sys.executable, "-I", os.path.join(HERE, "json_physics.py"), "--log", truth_csv,
+                "-I", str(args.instance)]
+    if args.thrust_max:
+        phys_cmd += ["--thrust-max", str(args.thrust_max)]
+    phys = subprocess.Popen(phys_cmd,
                             stderr=open(os.path.join(tmp, "physics.log"), "w"))
-    time.sleep(0.3)
-    sitl = subprocess.Popen([SITL, "--sim", "json", "--eeprom", os.path.join(tmp, "eeprom.bin"), "--status", "1"],
+    time.sleep(0.5)
+    if phys.poll() is not None:
+        print("FAIL: json_physics.py exited:\n" + open(os.path.join(tmp, "physics.log")).read())
+        return 1
+    sitl = subprocess.Popen([SITL, "-I", str(args.instance), "--sim", "json", "--eeprom", os.path.join(tmp, "eeprom.bin"), "--status", "1"],
                             stderr=open(os.path.join(tmp, "sitl.log"), "w"))
     failures = []
     try:
-        msp = MspClient()
+        msp = MspClient(port=5761 + 10 * args.instance)
         hold_rc(msp, 3.0, 1000, AUX_DISARMED)          # RX link up, calibration finishes
         hold_rc(msp, 1.5, 1000, AUX_ARMED)             # arm, throttle low
         hold_rc(msp, args.climb_time, args.climb_throttle, AUX_ARMED)   # climb

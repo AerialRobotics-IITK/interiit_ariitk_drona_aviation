@@ -248,24 +248,42 @@ Findings about the firmware (not SITL issues):
 - **Alt hold is velocity-mode:** stick offset from 1500 commands `(rc − 1500)/4` cm/s.
 - **Near the ground (< ~0.3 m)** alt hold sinks back to the ground; at 1+ m it holds.
 
-### Phase 3 — magis_gazebo
-- Docker/distrobox Foxy + Gazebo 11 environment.
-- `MagisPlugin` (JSON server, lockstep), `MotorModel`, `magis_x2` (~60 g, measure),
-  rotors in mixer order (0=RR, 1=FR, 2=RL, 3=FL).
-- **Exit:** same hover test as Phase 2, in Gazebo.
+### Phase 3 — magis_gazebo ✅
+- Docker image `magis-sim:foxy` (ROS 2 Foxy + Gazebo 11.11, gcc 9.4, Python 3.8),
+  native engine, host networking, host UID, NVIDIA rendering.
+- `MagisPlugin` (JSON server, lockstep, rotor forces at motor positions, IMU from
+  rigid-body state), `magis_x2` xacro model, `magis_empty.world` (1 kHz).
+- SITL for the container is built to `Build/foxy/` (`BUILD_DIR` override; container glibc differs).
 
-### Phase 4 — magisros
-- Upstream into `pluto_ros2_package` lineage: `fcu_url`, relative topic names,
-  one connection per process, robustness fixes (`readSock` returning `-1` crashes
-  `struct.pack`; busy read thread; `exit(0)` on connect failure).
-- Plugins as in the table above; `pluto_compat` keeps existing teleop working.
-- **Exit:** the same `magisros` launch flies the real Pluto and the simulated one.
+### Phase 4 — magisros ✅ (simulation verified; real-drone run pending)
+- MAVROS-like node: `fcu_url`, plugins `sys_status`, `imu`, `altitude`, `battery`,
+  `rc_io`, `command`, `setpoint_velocity`, `pluto_compat` (existing `PlutoMsg` teleop).
+- Guided takeoff (arm, velocity-mode climb, hold) and firmware LAND.
+- Still to do in `pluto_ros2_package` itself: `readSock` returning `-1` crashes
+  `struct.pack`; the read thread spins; `exit(0)` on connect failure (magisros replaces plutonode).
 
-### Phase 5 — magis_bringup + swarm
-- `swarm.yaml` → N `sim_magis.py -I i`, N spawned models (per-instance plugin ports),
-  N `magisros` nodes in `/droneN`.
-- `magis_swarm`: formation/trajectory controller on `setpoint_velocity`.
-- Headless `hover_test.py` and multi-drone smoke test.
+### Phase 5 — magis_bringup + swarm ✅
+- `make sim N` (workspace Makefile): Gazebo + N × (SITL + magisros) in `/drone1..N`,
+  grid spawn, per-instance ports and eeprom. `make dev`, `make swarm-test N`.
+- Results (RTX 3050 laptop, headless):
+
+| Drones | Real-time factor | `swarm_takeoff.py` (1 m, 15 s hover, land) |
+|---|---|---|
+| 4 | 1.00 | 4/4 PASS, within ±0.16 m, all disarmed |
+| 10 | 0.98 | 10/10 PASS, within ±0.15 m, all disarmed |
+
+Lockstep overlaps the drones: each plugin replies at the end of a physics step,
+so all SITL processes compute in parallel before the next step's waits.
+
+Findings about the firmware (real-drone relevant):
+- **Hover must be near mid-throttle.** Alt hold starts from `initialThrottleHold = 1500`
+  and resets its velocity integrator (`errorVelocityI = 0`) whenever the stick is
+  centred. A vehicle hovering at ~1600 sank after every stick release; at ~1500 it
+  holds ±5 cm. `magis_x2` therefore uses `thrust_max = 0.59` N per rotor.
+- **LAND disarms, but a held ARM switch can re-arm.** After the firmware's LAND
+  disarms, AUX4 still at ARM with throttle not low can re-arm through the
+  "chuck to arm" path (`rc_controls.cpp`). magisros releases ARM when the FCU disarms on its own.
+- Pending: `magis_swarm` formation controller on `setpoint_velocity`.
 
 ### Later
 - ToF lasers (`rng_1..rng_6`), optical flow, `PlutoPilot.cpp` Developer Mode
@@ -277,4 +295,4 @@ Findings about the firmware (not SITL issues):
 - Brushed motor nonlinearity and battery sag: the thrust curve needs real data.
 - Foxy is end-of-life (no security or bug fixes, Ubuntu 20.04 only); keep the
   ROS nodes free of Foxy-specific APIs so a later move to a supported distro is cheap.
-- Lockstep scaling with swarm size (one round trip per drone per physics step).
+- Lockstep scaling with swarm size: measured RTF 0.98 at 10 drones; beyond ~10, host CPU.
