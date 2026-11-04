@@ -49,7 +49,7 @@ OPTIONS	?= 	'__FORKNAME__="$(FORKNAME)"' \
 
 # Configure default flash sizes for the targets
 ifeq ($(FLASH_SIZE),)
-	ifeq ($(TARGET),$(filter $(TARGET),PRIMUSX2 PRIMUS_V5 PRIMUS_X2_v1))
+	ifeq ($(TARGET),$(filter $(TARGET),PRIMUSX2 PRIMUS_V5 PRIMUS_X2_v1 SITL))
 		FLASH_SIZE = 256
 		RAM_SIZE 	= 40
 	else
@@ -57,7 +57,10 @@ ifeq ($(FLASH_SIZE),)
 	endif
 endif
 
-VALID_TARGETS	=	PRIMUSX2 PRIMUS_V5 PRIMUS_X2_v1
+VALID_TARGETS	=	PRIMUSX2 PRIMUS_V5 PRIMUS_X2_v1 SITL
+
+# SITL (software-in-the-loop) is a host build that emulates this board.
+SITL_BOARD	?=	PRIMUS_X2_v1
 
 ###############################################################################
 # Directorie
@@ -150,12 +153,44 @@ TARGET_FLAGS = -D$(TARGET)
 
 endif
 
+# SITL: host build. Uses the real StdPeriph/CMSIS headers and library; the
+# peripheral address ranges are backed by plain memory at runtime
+# (src/main/drivers/sitl/sitl_system.cpp), so register writes are harmless.
+ifeq ($(TARGET),SITL)
+
+STDPERIPH_DIR = $(ROOT)/lib/main/STM32F30x_StdPeriph_Driver
+
+# Flash is replaced by a file-backed implementation (sitl_flash.cpp);
+# pwr uses ARM-only wfi/wfe instructions.
+STDPERIPH_SRC = $(filter-out stm32f30x_crc.c stm32f30x_can.c stm32f30x_flash.c stm32f30x_pwr.c, \
+                  $(notdir $(wildcard $(STDPERIPH_DIR)/src/*.c)))
+DEVICE_STDPERIPH_SRC = $(STDPERIPH_SRC)
+CMSIS_SRC =
+
+INCLUDE_DIRS := $(INCLUDE_DIRS) \
+								$(ROOT) \
+           			$(STDPERIPH_DIR)/inc \
+           			$(CMSIS_DIR)/CM1/CoreSupport \
+           			$(CMSIS_DIR)/CM1/DeviceSupport/ST/STM32F30x \
+           			$(ROOT)/src/main/vcp
+
+ARCH_FLAGS = -fsingle-precision-constant -pthread
+DEVICE_FLAGS = -DSTM32F303xC -DSTM32F303
+TARGET_FLAGS = -D$(SITL_BOARD) -DSITL
+
+endif
+
 ifneq ($(FLASH_SIZE),)
 DEVICE_FLAGS := $(DEVICE_FLAGS) -DFLASH_SIZE=$(FLASH_SIZE)
 endif
 
+ifeq ($(TARGET),SITL)
+TARGET_DIR = $(ROOT)/src/main/target/$(SITL_BOARD)
+TARGET_SRC =
+else
 TARGET_DIR = $(ROOT)/src/main/target/$(TARGET)
 TARGET_SRC = $(notdir $(wildcard $(TARGET_DIR)/*.c))
+endif
 
 
 
@@ -358,6 +393,39 @@ PRIMUS_V5_SRC = 	startup_stm32f30x_md_gcc.S \
 		  					$(PRIMUSX2_DRIVERS) \
 		  					$(PRIMUSX2_SENSORS) \
 
+# Drivers that block on, or talk to, real hardware. Replaced in SITL by
+# src/main/drivers/sitl/*.
+SITL_EXCLUDED_SRC = drivers/system.c \
+		  					drivers/system_stm32f30x.c \
+		  					drivers/accgyro_mpu.cpp \
+		  					drivers/accgyro_icm20948.cpp \
+		  					drivers/compass_ak09916.cpp \
+		  					drivers/barometer_icp10111.cpp \
+		  					drivers/ina219.cpp \
+		  					drivers/bus_i2c_stm32f30x.c \
+		  					drivers/bus_spi.c \
+		  					drivers/flash_m25p16.cpp \
+		  					drivers/serial_uart.c \
+		  					drivers/serial_uart_stm32f30x.c \
+
+SITL_DRIVERS = drivers/sitl/sitl_system.cpp \
+		  					drivers/sitl/sitl_sensors.cpp \
+		  					drivers/sitl/sitl_buses.cpp \
+		  					drivers/sitl/sitl_serial.cpp \
+		  					drivers/sitl/sitl_flash.cpp \
+		  					drivers/sitl/sitl_motors.cpp \
+		  					sitl/sitl_main.cpp \
+		  					sitl/sitl_config.cpp \
+
+SITL_SRC = $(filter-out $(SITL_EXCLUDED_SRC), \
+		  					$(COMMON_SRC) \
+		  					$(DRONA_SRC) \
+		  					$(RANGING_SRC) \
+		  					$(RANGING_SRC2) \
+		  					$(PRIMUSX2_DRIVERS) \
+		  					$(PRIMUSX2_SENSORS)) \
+		  					$(SITL_DRIVERS)
+
 ifeq ($(BUILD_TYPE),BIN)
 $(TARGET)_SRC:=$($(TARGET)_SRC)\
 			PlutoPilot.cpp \
@@ -370,15 +438,26 @@ VPATH	:=	$(VPATH) \
 
 ###############################################################################
 # Compiler and Tools
+ifeq ($(TARGET),SITL)
+CC = g++
+C = gcc
+AR = ar
+OBJCOPY = objcopy
+SIZE = size
+else
 CC = arm-none-eabi-g++
 C = arm-none-eabi-gcc
 AR = arm-none-eabi-ar
 OBJCOPY = arm-none-eabi-objcopy
 SIZE = arm-none-eabi-size
+endif
 
 
 ifeq ($(DEBUG),GDB)
 OPTIMIZE	=	-O0
+LTO_FLAGS	=	$(OPTIMIZE)
+else ifeq ($(TARGET),SITL)
+OPTIMIZE	=	-O1
 LTO_FLAGS	=	$(OPTIMIZE)
 else
 OPTIMIZE	=	-Os
@@ -438,6 +517,23 @@ LDFLAGS	= -lm \
 		   		-Wl,-L$(LINKER_DIR) \
 		   		-T$(LD_SCRIPT)
 
+ifeq ($(TARGET),SITL)
+# Host warnings are not useful for the vendor/legacy code; keep the ARM build strict.
+CFLAGS  := $(filter-out -Wconversion -Wsign-conversion -Wunsafe-loop-optimizations -Wdouble-promotion -Wshadow -Wundef,$(CFLAGS))
+CCFLAGS := $(filter-out -Wconversion -Wsign-conversion -Wunsafe-loop-optimizations -Wdouble-promotion -Wshadow -Wundef,$(CCFLAGS))
+# Firmware is single-instance C-style code that relies on wrap-around / type-punning.
+CFLAGS  += -fno-strict-aliasing -fwrapv
+CCFLAGS += -fno-strict-aliasing -fwrapv
+# Firmware casts peripheral pointers to uint32_t. Peripheral addresses are
+# below 4 GB in SITL, so this is exact; downgrade the C++ error to a warning.
+CCFLAGS += -fpermissive
+# Capture motor commands without modifying pwm_output.cpp.
+LDFLAGS = $(ARCH_FLAGS) $(LTO_FLAGS) $(DEBUG_FLAGS) -lm \
+		   		-Wl,--wrap=pwmWriteMotor \
+		   		-Wl,--wrap=ADC_GetFlagStatus,--wrap=ADC_GetCalibrationStatus \
+		   		-Wl,-gc-sections,-Map,$(TARGET_MAP)
+endif
+
 ###############################################################################
 # No user-serviceable parts below
 ###############################################################################
@@ -450,7 +546,9 @@ CPPCHECK = 	cppcheck $(CSOURCES) --enable=all --platform=unix64 \
 
 ## all         : default task; compile C code, build firmware
 
-ifeq ($(BUILD_TYPE),BIN)
+ifeq ($(TARGET),SITL)
+all: sitl
+else ifeq ($(BUILD_TYPE),BIN)
 all: binary
 else 
 all: libcreate
@@ -464,7 +562,11 @@ endif
 
 TARGET_BIN	 = $(BUILD_DIR)/$(TARGET)/$(FORKNAME)_$(TARGET).bin
 TARGET_HEX	 = $(BUILD_DIR)/$(TARGET)/$(PROJECT)_$(TARGET)_$(FW_Version).hex
+ifeq ($(TARGET),SITL)
+TARGET_ELF	 = $(BUILD_DIR)/$(TARGET)/magis_sitl
+else
 TARGET_ELF	 = $(BUILD_DIR)/$(TARGET)/$(FORKNAME)_$(TARGET).elf
+endif
 TARGET_MAP	 = $(BUILD_DIR)/$(TARGET)/$(FORKNAME)_$(TARGET).map
 TARGET_OBJS	 = $(addsuffix .o,$(addprefix $(BUILD_DIR)/$(TARGET)/bin/,$(basename $($(TARGET)_SRC))))
 TARGET_DEPS	 = $(addsuffix .d,$(addprefix $(BUILD_DIR)/$(TARGET)/bin/,$(basename $($(TARGET)_SRC))))
@@ -589,6 +691,10 @@ memory: $(TARGET_ELF)
 
 
 binary: $(TARGET_HEX) memory
+
+## sitl        : build the host SITL executable (make TARGET=SITL)
+sitl: $(TARGET_ELF)
+	@echo "SITL binary: $(TARGET_ELF)"
 
 unbrick_$(TARGET): $(TARGET_HEX)
 	stty -F $(SERIAL_DEVICE) raw speed 115200 -crtscts cs8 -parenb -cstopb -ixon

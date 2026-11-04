@@ -26,6 +26,11 @@
  extern "C" {
 #endif 
 
+#ifdef SITL
+// SITL is single-threaded with no interrupts: atomic blocks run once, unguarded.
+#define ATOMIC_BLOCK(prio)    for ( uint8_t __ToDo = 1; __ToDo; __ToDo = 0 )
+#define ATOMIC_BLOCK_NB(prio) for ( uint8_t __ToDo = 1; __ToDo; __ToDo = 0 )
+#else
 
 __attribute__( ( always_inline ) ) static inline void __set_BASEPRI_nb(uint32_t basePri)
 {
@@ -81,6 +86,8 @@ static inline uint8_t __basepriSetRetVal(uint8_t prio)
 //    but that can change in future versions
 #define ATOMIC_BLOCK_NB(prio) for ( uint8_t __basepri_save __attribute__((__cleanup__(__basepriRestore))) = __get_BASEPRI(), \
                                     __ToDo = __basepriSetRetVal(prio); __ToDo ; __ToDo = 0 ) \
+
+#endif // SITL
 
 // ATOMIC_BARRIER
 // Create memory barrier
