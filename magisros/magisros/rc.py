@@ -1,0 +1,8 @@
+"""RC channel values for MagisV2 in Rx_ESP mode (API-Src/RxConfig.cpp)."""
+NEUTRAL = 1500
+THROTTLE_LOW = 1000
+
+AUX1_NEUTRAL = 1800                       # 900-1300 MAG, 1300-1700 HEADFREE: 1800 = neither
+AUX2_DEV_ON, AUX2_DEV_OFF = 1500, 1000    # developer mode window 1450-1550
+AUX3_ALTHOLD, AUX3_MANUAL = 1500, 1000    # BARO 1300-2100
+AUX4_ARMED, AUX4_DISARMED = 1500, 1000    # ARM 1300-2100 (also ANGLE 900-2100)
