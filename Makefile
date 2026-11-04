@@ -416,6 +416,7 @@ SITL_DRIVERS = drivers/sitl/sitl_system.cpp \
 		  					drivers/sitl/sitl_motors.cpp \
 		  					sitl/sitl_main.cpp \
 		  					sitl/sitl_config.cpp \
+		  					sitl/sitl_json.cpp \
 
 SITL_SRC = $(filter-out $(SITL_EXCLUDED_SRC), \
 		  					$(COMMON_SRC) \
