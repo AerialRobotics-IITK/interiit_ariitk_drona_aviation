@@ -35,7 +35,7 @@ SERVO_SIZE = struct.calcsize(SERVO_FMT)
 MASS = 0.060                      # kg
 INERTIA = (3.0e-5, 3.0e-5, 6.0e-5)  # kg m^2, body FLU
 ARM = 0.045                       # m, |x| = |y| of each motor from the centre
-THRUST_MAX = 0.40                 # N per motor at full command
+THRUST_MAX = 0.59                 # N per motor at full command (hover at ~1500 us, see SITL-Plan)
 TORQUE_PER_THRUST = 0.01          # m, yaw reaction torque / thrust
 MOTOR_TAU = 0.03                  # s, spin-up time constant
 LIN_DRAG = 0.05                   # N per m/s
@@ -222,9 +222,11 @@ def main():
     ap.add_argument("--speed", type=float, default=1.0, help="real-time factor; 0 = as fast as possible")
     ap.add_argument("--hold", help="test stand: fixed attitude roll,pitch,yaw in degrees (NED/FRD Euler)")
     ap.add_argument("--log", help="CSV file for ground truth at 50 Hz")
+    ap.add_argument("--thrust-max", type=float, default=THRUST_MAX, help="N per motor at full command")
     ap.add_argument("--duration", type=float, default=0.0, help="stop after this many sim seconds (0 = run forever)")
     args = ap.parse_args()
 
+    globals()["THRUST_MAX"] = args.thrust_max
     port = args.port or 9002 + 10 * args.instance
     hold = None
     if args.hold:

@@ -67,7 +67,7 @@ SITL_BOARD	?=	PRIMUS_X2_v1
 
 ROOT	:=	$(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 SRC_DIR	=	$(ROOT)/src/main
-BUILD_DIR	=	$(ROOT)/Build
+BUILD_DIR	?=	$(ROOT)/Build
 CMSIS_DIR	=	$(ROOT)/lib/main/CMSIS
 INCLUDE_DIRS	=	$(SRC_DIR)
 LINKER_DIR	=	$(ROOT)/src/main/target
