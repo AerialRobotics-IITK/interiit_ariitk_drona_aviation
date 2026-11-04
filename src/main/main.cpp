@@ -693,6 +693,7 @@ void processLoopback ( void ) {
   #define processLoopback( )
 #endif
 
+#ifndef SITL    // SITL provides its own main() in sitl/sitl_main.cpp
 int main ( void ) {
 
   init ( );
@@ -711,6 +712,7 @@ int main ( void ) {
     processLoopback ( );
   }
 }
+#endif    // SITL
 
 void HardFault_Handler ( void ) {
   // fall out of the sky
