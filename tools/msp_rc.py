@@ -16,8 +16,8 @@ AUX mapping for Rx_ESP (the default receiver mode, see API-Src/RxConfig.cpp):
 (The AUX1=ARM table in README.md applies to PPM/ELRS, not Rx_ESP.)
 
 Examples:
-  sim/tools/msp_rc.py --arm --duration 5
-  sim/tools/msp_rc.py --arm --throttle 1500 --duration 10
+  tools/msp_rc.py --arm --duration 5
+  tools/msp_rc.py --arm --throttle 1500 --duration 10
 """
 import argparse
 import socket

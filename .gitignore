@@ -6,3 +6,6 @@ libs/
 .vscode
 plutoide.ini
 #!.gitignore
+# Python
+__pycache__/
+*.pyc
