@@ -19,6 +19,7 @@ GUI     ?= true
 WORLD   ?= mocap_arena
 FCU     ?= tcp://192.168.4.1:23
 MOCAP   ?= true
+PLUGINS ?=
 GPU     ?= auto
 RUN_DIR ?= $(HOME)/.magis/sitl
 ROS_DOMAIN_ID ?= 0
@@ -147,7 +148,7 @@ sim: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_bringup sim.launch.py count:=$(N) gui:=$(GUI)'
+		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) $(if $(PLUGINS),plugins:=$(PLUGINS))'
 
 dev: ws-check
 	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev $(IMAGE) bash -c '\
@@ -183,7 +184,7 @@ real: ws-check
 	$(DOCKER_RUN) --name magis-real --group-add dialout \
 		$(foreach d,$(wildcard /dev/ttyUSB* /dev/ttyACM*),--device $(d)) $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(ARGS)'
+		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
 stop:
 	-@docker --context $(CONTEXT) ps -q --filter name=magis- | xargs -r docker --context $(CONTEXT) stop
