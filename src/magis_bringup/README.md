@@ -197,6 +197,13 @@ written against the interface in section 4 runs unchanged on real drones.
 
 ## 10. How it fits together
 
+In-depth docs:
+- **[docs/DESIGN.md](docs/DESIGN.md)**: components, processes and ports, data flow (commands,
+  sensors, odometry), lockstep timing, SITL / plugin / magisros internals, how to extend.
+- **[../magis_gazebo/docs/PHYSICS.md](../magis_gazebo/docs/PHYSICS.md)**: the plugin's physics:
+  rotor thrust and yaw torque, motor lag, drag, frames, accelerometer and sensor maths,
+  parameters, fitting to a real drone.
+
 | Repo | Like (ArduPilot) | Role |
 |---|---|---|
 | `MagisV2` (`TARGET=SITL`) | ArduPilot SITL | the flight firmware, built for your PC as well as the drone |
