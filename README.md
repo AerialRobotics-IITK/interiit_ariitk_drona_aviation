@@ -6,7 +6,7 @@ Simulate **1 to 10 Pluto drones** in Gazebo, running the real MagisV2 flight fir
 so the same code, and the Pluto keyboard teleop, fly real drones.
 
 ```bash
-git clone git@github.com:AerialRobotics-IITK/magis_ws.git ~/magis_ws
+git clone git@github.com:AerialRobotics-IITK/interiit_ariitk_drona_aviation.git ~/magis_ws
 cd ~/magis_ws
 make docker && make build     # once (needs only Docker)
 make dev                      # ROS 2 Foxy + Gazebo 11 shell with the workspace sourced
