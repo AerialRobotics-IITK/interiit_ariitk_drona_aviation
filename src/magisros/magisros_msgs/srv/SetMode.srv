@@ -1,0 +1,5 @@
+# ALTHOLD (default, Pluto-style), ANGLE (manual throttle), ACRO, DEV (developer mode on).
+string mode
+---
+bool success
+string message
