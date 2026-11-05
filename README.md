@@ -40,7 +40,61 @@ without `--recursive`, run `git submodule update --init`).
 
 All commands below are run from `~/magis_ws`. `make help` lists them all.
 
-## 3. Fly in simulation
+## 3. Repository structure
+
+```
+magis_ws/                          the repo = a colcon workspace
+├── Makefile -> src/magis_bringup/Makefile     every command: make sim, make dev, make real, ...
+├── README.md                      short overview
+└── src/
+    ├── magis_bringup/             launch, Docker, Makefile, tests, examples   ← start here
+    │   ├── README.md              this guide
+    │   ├── docs/DESIGN.md         system design and data flow
+    │   ├── launch/
+    │   │   ├── sim.launch.py      Gazebo + N × (SITL + magisros) + magis_mocap
+    │   │   └── real.launch.py     N × magisros on real drones + magis_mocap
+    │   ├── scripts/
+    │   │   ├── example_square.py  example controller: fly a square
+    │   │   ├── swarm_takeoff.py   test: take off, hover, land   (make swarm-test)
+    │   │   └── odom_check.py      test: odometry and frames     (make odom-check)
+    │   ├── config/airframe_x2.yaml    mass, thrust used by sim.launch.py
+    │   ├── docker/                Dockerfile (ROS 2 Foxy + Gazebo 11), entrypoint
+    │   └── Makefile
+    ├── magis_gazebo/              Gazebo side
+    │   ├── src/MagisPlugin.cc     the plugin: motors → forces, state → SITL
+    │   ├── include/magis_gazebo/MagisPlugin.hh
+    │   ├── models/magis_x2/       Pluto 1.2 model (model.sdf.xacro, meshes/)
+    │   ├── worlds/                mocap_arena, magis_empty, model_preview
+    │   ├── scripts/preview_model.sh   make preview
+    │   └── docs/PHYSICS.md        the physics and sensor maths
+    ├── magisros/
+    │   ├── magisros/              ROS 2 ⇄ MSP bridge (Python package)
+    │   │   ├── magisros/node.py, fcu.py, msp.py, rc.py, mocap.py
+    │   │   ├── magisros/plugins/  sys_status, imu, altitude, battery, rc_io, command,
+    │   │   │                      setpoint_velocity, pluto_compat
+    │   │   └── launch/magisros.launch.py   one drone
+    │   └── magisros_msgs/         State, RCIn, OverrideRCIn, Altitude; CommandBool, CommandTOL, SetMode
+    ├── MagisV2/                   the flight firmware (branch feature/sitl)
+    │   ├── src/main/              firmware source (same code for the drone and SITL)
+    │   │   ├── sitl/              SITL main loop, JSON physics link, config seeding
+    │   │   └── drivers/sitl/      emulated MCU memory, clock, sensors, serial, flash, motors
+    │   ├── tools/                 sim_magis.py, json_physics.py, msp_rc.py, sitl_flight_test.py
+    │   ├── docs/development/SITL-Plan.md   SITL design notes and findings
+    │   └── Makefile               make TARGET=PRIMUS_X2_v1 (drone) / TARGET=SITL (PC)
+    └── pluto_ros2_package/        existing Pluto teleop (git submodule)
+```
+
+Created when you run things (not in git):
+
+| Path | What |
+|---|---|
+| `build/`, `install/`, `log/` | colcon build output (`make build`; `make clean-ws` removes them) |
+| `src/MagisV2/Build/foxy/SITL/magis_sitl` | the SITL firmware built for the container |
+| `src/MagisV2/Build/PRIMUS_X2_v1/*.hex` | firmware for the real drone (`make fw`) |
+| `~/.magis/sitl/I<n>/` | per-drone saved settings (`eeprom.bin`) and the rendered model |
+| `~/.magis/sitl/swarm.yaml` | spawn positions and ports of the running simulation |
+
+## 4. Fly in simulation
 
 **Terminal 1: start the simulation**
 
@@ -51,6 +105,40 @@ make sim 10 GUI=false      # 10 drones, no window (faster)
 
 Each drone runs its own copy of the firmware. They spawn on a grid around the
 centre of an 8 × 8 m "mocap arena" (red axis = +X, green = +Y, 1 m grid).
+
+### With or without the Gazebo window
+
+| | With the window (GUI) | Without (headless) |
+|---|---|---|
+| Command | `make sim 4` (same as `GUI=true`) | `make sim 4 GUI=false` |
+| You get | the 3D view: watch, follow and inspect drones | no window, same simulation and ROS topics |
+| Needs | a desktop session (X11); a GPU helps a lot | nothing extra, works over SSH too |
+| Use it for | watching flights, demos, debugging behaviour | tests, many drones, CI, remote machines |
+
+The physics, firmware and ROS topics are identical either way. The window only *shows*
+the world (`gzclient`); the simulation itself is `gzserver`.
+
+**With the window.** In the Gazebo window:
+- drag with the left mouse button to rotate, right to pan, and scroll to zoom;
+- double-click a drone to zoom to it;
+- right-click a drone → **Follow** to keep it in view;
+- the bottom bar shows sim time and the **real-time factor** (1.00 = running at real speed).
+
+Front props are red, rear props blue, and the red axis on the floor is +X (world). Closing
+the window does **not** stop the simulation; Ctrl-C in the terminal (or `make stop`) does.
+
+**Headless.** Watch and check the drones through ROS instead:
+```bash
+ros2 topic echo /drone1/odom            # in make dev: position and velocity
+make swarm-test 4                                             # PASS/FAIL report
+```
+You can open the window on a running headless simulation from another terminal:
+```bash
+make run CMD="gzclient"
+```
+
+**No NVIDIA GPU, or a black or very slow window**: `make sim 4 GPU=0` uses software or
+integrated graphics. For more than about 6 drones on a slow machine, use `GUI=false`.
 
 **Terminal 2: a ROS 2 shell**
 
@@ -83,7 +171,7 @@ commented: copy it to start your own controller.
 
 **Stop**: Ctrl-C in terminal 1, or `make stop` (stops every magis container).
 
-## 4. The ROS interface (the same for sim and real drones)
+## 5. The ROS interface (the same for sim and real drones)
 
 Drone *K* (1..N) lives in the namespace `/droneK`.
 
@@ -116,7 +204,7 @@ Drone *K* (1..N) lives in the namespace `/droneK`.
 
 `~/.magis/sitl/swarm.yaml` lists every simulated drone's spawn position and ports.
 
-## 5. Fly real drones
+## 6. Fly real drones
 
 Real Plutos speak MSP over WiFi (TCP port 23) or USB. `magisros` is the same node in
 sim and on hardware, and `magis_mocap` turns your motion-capture data into the same
@@ -142,7 +230,7 @@ Then run your node, or `example_square.py`, exactly as in simulation.
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
 land (`cmd/land`) or disarm (`cmd/arming` false) ready.
 
-## 6. Tests
+## 7. Tests
 
 With a simulation running (`make sim N` in another terminal):
 
@@ -157,9 +245,26 @@ make sitl-test             # firmware-only flight test, no Docker or Gazebo
 
 Measured on an RTX 3050 laptop, headless, a fresh simulation per count:
 
-<!-- SWEEP_TABLE -->
+| Drones | Real-time factor | `odom-check --fly` | `swarm-test` (1 m hover) |
+|---|---|---|---|
+| 1 | 1.00 | PASS (0 failed checks) | PASS, within ±0.12 m |
+| 2 | 1.00 | PASS | PASS, ±0.14 m |
+| 3 | 1.00 | PASS | PASS, ±0.16 m |
+| 4 | 1.00 | PASS | PASS, ±0.14 m |
+| 5 | 1.00 | PASS | PASS, ±0.16 m |
+| 6 | 1.00 | PASS | PASS, ±0.14 m |
+| 7 | 0.99 | PASS | PASS, ±0.14 m |
+| 8 | 0.99 | PASS * | PASS, ±0.15 m * |
+| 9 | 0.99 | see issue #1 | see issue #1 |
+| 10 | 0.99 | PASS * | PASS, ±0.15 m * |
 
-## 7. All commands
+\* from the run before the staggered-spawn fix (issue #1). At N = 9 that run lost one drone
+at spawn time; the fix has not been re-tested at 8–10 drones yet.
+
+**With the window (GUI)**, 4 drones, `example_square.py`: real-time factor 1.00, 56–63 FPS,
+all 4 drones flew the square and landed.
+
+## 8. All commands
 
 | Command | Does |
 |---|---|
@@ -175,13 +280,13 @@ Measured on an RTX 3050 laptop, headless, a fresh simulation per count:
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10).
 
-## 8. Your own ROS packages
+## 9. Your own ROS packages
 
 Put them in `~/magis_ws/src/`, then build them in a `make dev` shell with `cb`, or add
 their folder to `COLCON_PATHS` in the Makefile so `make build` includes them. Code
-written against the interface in section 4 runs unchanged on real drones.
+written against the interface in section 5 runs unchanged on real drones.
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -195,7 +300,7 @@ written against the interface in section 4 runs unchanged on real drones.
 | A drone won't arm | `ros2 topic echo /droneK/magisros/state`; delete `~/.magis/sitl/I<K-1>/` to reset its saved settings |
 | Velocity commands only move up/down | no `/droneK/odom` (on real drones: check the mocap topic) |
 
-## 10. How it fits together
+## 11. How it fits together
 
 In-depth docs:
 - **[docs/DESIGN.md](docs/DESIGN.md)**: components, processes and ports, data flow (commands,
