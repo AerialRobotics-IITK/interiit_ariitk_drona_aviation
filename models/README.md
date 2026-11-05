@@ -29,6 +29,7 @@ model, only a hardware profile:
 ```bash
 cp src/magis_gazebo/models/magis_x2/hardware.yaml src/my_pluto.yaml   # keep it inside ~/magis_ws
 # edit mass, inertia, thrust_max, linear_drag, accel_bias, ...
+make sim 4 HW=src/my_pluto.yaml          # or, from your own swarm manager:
 ros2 run magis_gazebo render_model.py --instance 0 --namespace drone1 --hardware src/my_pluto.yaml -o drone1.sdf
 ```
 
@@ -114,8 +115,8 @@ make build                          # installs the new folder (models are instal
 make preview MODEL=my_quad          # looks right? axes: red +X (front), green +Y, blue +Z
 ```
 
-Then fly one drone of it: the section 4 recipe of the `magis_bringup` README with
-`render_model.py ... --model my_quad --no-drift`.
+Then fly it: `make sim 1 MODEL=my_quad DRIFT=0`. Your own swarm manager uses
+`render_model.py ... --model my_quad` (`magis_bringup` README, section 4).
 
 Then, in `make dev`:
 
