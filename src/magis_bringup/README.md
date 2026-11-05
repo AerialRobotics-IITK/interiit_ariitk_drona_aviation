@@ -4,7 +4,8 @@ Simulate Pluto drones in Gazebo running the **real MagisV2 flight firmware** (so
 the loop), and fly them from **ROS 2** with roll, pitch, yaw and throttle (`drone_command`).
 Real Plutos expose **the same ROS topics** as the simulated ones, so your code keeps working
 on hardware. This repo gives you the building blocks for each drone (model, firmware, ROS
-bridge, odometry). Your own swarm manager starts as many as it needs (section 4).
+bridge, odometry): `make sim N` starts 1 to 10 of them, or your own swarm manager starts
+them itself (section 4).
 
 ```
  your ROS 2 node ──► /droneK/magisros/...  ──► magisros ──MSP──► MagisV2 firmware
@@ -45,12 +46,13 @@ All commands below are run from `~/magis_ws`. `make help` lists them all.
 
 ```
 magis_ws/                          the repo = a colcon workspace
-├── Makefile -> src/magis_bringup/Makefile     make docker, make build, make dev, make fw, ...
+├── Makefile -> src/magis_bringup/Makefile     make sim, make dev, make docker, make build, make fw, ...
 ├── README.md                      short overview
 └── src/
-    ├── magis_bringup/             Docker image, Makefile, docs   ← start here
+    ├── magis_bringup/             make sim, Docker image, Makefile, docs   ← start here
     │   ├── README.md              this guide
     │   ├── docs/DESIGN.md         system design and data flow
+    │   ├── launch/sim.launch.py   make sim: Gazebo + N × (SITL + magisros) + magis_mocap
     │   ├── docker/                Dockerfile (ROS 2 Foxy + Gazebo 11), entrypoint
     │   └── Makefile
     ├── magis_gazebo/              Gazebo side
@@ -87,10 +89,28 @@ Created when you run things (not in git):
 | `build/`, `install/`, `log/` | colcon build output (`make build`; `make clean-ws` removes them) |
 | `src/MagisV2/Build/foxy/SITL/magis_sitl` | the SITL firmware built for the container |
 | `src/MagisV2/Build/PRIMUS_X2_v1/*.hex` | firmware for the real drone (`make fw`) |
-| `~/.magis/sitl/` | mounted into the containers: a good place for per-drone SITL settings (`eeprom.bin`) and rendered models |
+| `~/.magis/sitl/I<n>/` | per-drone SITL settings (`eeprom.bin`) and rendered model (`make sim`) |
+| `~/.magis/sitl/swarm.yaml` | `make sim`: each drone's spawn position, ports, airframe and drift values |
 
-## 4. Run a simulation (the pieces your swarm manager starts)
+## 4. Run a simulation
 
+### `make sim`
+
+```bash
+make sim 4                 # Gazebo window + 4 drones   (any number 1..10, default 1)
+make sim 10 GUI=false      # 10 drones, no window
+make sim 4 DRIFT=0         # ideal drones that hover exactly in place (default: they drift, see below)
+make sim 4 HW=src/my_pluto.yaml   MODEL=my_quad   WORLD=magis_empty
+```
+
+Each drone runs its own copy of the firmware. They spawn on a grid around the centre of the
+8 × 8 m "mocap arena" (red axis = +X, green = +Y, 1 m grid), drone *K* in `/droneK`.
+`~/.magis/sitl/swarm.yaml` lists every drone's spawn position, ports and drift values.
+Stop with Ctrl-C or `make stop`. Then, in another terminal, `make dev` and fly (sections 5–6).
+
+### The pieces (for your own swarm manager)
+
+`make sim` starts these processes; your own swarm manager can start them itself instead.
 A simulated drone is four processes plus one shared Gazebo. Drone *K* uses instance
 `i = K − 1`, and every port follows from `i`:
 
@@ -108,7 +128,8 @@ Worlds are in `$(ros2 pkg prefix magis_gazebo)/share/magis_gazebo/worlds/`: `moc
 (8 × 8 m, origin at the centre, red = +X, green = +Y, 1 m grid) and `magis_empty.world`.
 `$MAGIS_SITL_BIN` is set in every container (the SITL that `make build` built).
 
-A complete example for N drones, tested with 2 (`make dev`, then save as a script and run it):
+The same thing without `make sim`, for N drones, tested with 2 (`make dev`, then save as a
+script and run it):
 
 ```bash
 source install/setup.bash
@@ -151,9 +172,10 @@ Rules for a swarm manager:
 
 ### With or without the Gazebo window
 
+`make sim 4` opens the window; `make sim 4 GUI=false` runs headless (faster, works over SSH).
 The physics, firmware and ROS topics are identical either way. The window only *shows* the
-world (`gzclient`); the simulation itself is `gzserver`. You can start the window at any
-time: `ros2 launch gazebo_ros gzclient.launch.py` (or `make run CMD="gzclient"`).
+world (`gzclient`); the simulation itself is `gzserver`. You can open the window on a running
+headless simulation at any time: `make run CMD="gzclient"`.
 
 In the window:
 - drag with the left mouse button to rotate, right to pan, and scroll to zoom;
@@ -172,7 +194,8 @@ mismatch, and wind with gusts, so each wanders in its own direction while holdin
 Your controller has to correct this, closing the loop on `/droneK/odom` (Gazebo truth in
 sim, mocap on the real drone). magisros never feeds `/droneK/odom` into the firmware.
 
-`render_model.py` decides each drone's errors:
+With `make sim`: `DRIFT=0` (ideal drones), `HW=my_pluto.yaml` (your profile), `MODEL=my_quad`.
+For your own swarm manager, `render_model.py` decides each drone's errors:
 
 ```bash
 ros2 run magis_gazebo render_model.py --instance 0 --namespace drone1 -o drone1.sdf              # drift on (default profile)
@@ -480,6 +503,7 @@ the issue tracker, issue #1).
 
 | Command | Does |
 |---|---|
+| `make sim [N] [GUI=false] [WORLD=...] [DRIFT=0] [HW=...] [MODEL=...]` | Gazebo + N = 1..10 drones |
 | `make dev` | ROS 2 shell (open as many as you like); `cb` rebuilds your workspace |
 | `make run CMD="..."` | run one command in the container |
 | `make stop` | stop all magis containers |
@@ -488,7 +512,9 @@ the issue tracker, issue #1).
 | `make fw [BOARD=PRIMUS_X2_v1]`, `make flash`, `make st-flash` | build and flash the real firmware |
 | `make sitl`, `make sitl-test`, `make sim-lite [N]` | firmware simulation on the host, no Docker |
 
-Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `MODEL` (for `make preview`).
+Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD` (mocap_arena),
+`DRIFT=0|1` (1), `HW` (hardware profile YAML), `MODEL` (magis_x2), `PLUGINS` (magisros plugins),
+`MAX_DRONES` (10).
 
 ## 11. Your own ROS packages
 
@@ -501,12 +527,13 @@ written against the interface in section 7 runs unchanged on real drones.
 | Problem | Fix |
 |---|---|
 | `image magis-sim:foxy missing` | `make docker` |
+| `drone count must be 1..10` | use a number from 1 to 10: `make sim 4` |
 | `ros2 topic pub ...` fails with `ValueError: Empty module name` | the message type is empty: a shell variable like `$P` isn't set in this terminal. Write the type out: `custom_msgs/msg/PlutoMsg` |
 | No Gazebo window / `cannot open display` | run from the desktop session; `xhost +local:` |
-| Slow or black window, GL errors | `GPU=0 make dev`, or install `nvidia-container-toolkit` |
+| Slow or black window, GL errors | `GPU=0 make sim 4` (or `GPU=0 make dev`), or install `nvidia-container-toolkit` |
 | `port ... already in use` | an old SITL or Gazebo is still running: `make stop` |
 | `spawn_entity.py`: "Service /spawn_entity unavailable" | Gazebo isn't up yet, or is busy spawning others: wait for `gzserver`, spawn one at a time or pass `-timeout 120` |
-| Drones behave strangely, or move without commands | another ROS 2 system on the same network and domain is publishing to `/droneK/...`. Isolate yours: `ROS_DOMAIN_ID=21 make dev` in every terminal |
+| Drones behave strangely, or move without commands | another ROS 2 system on the same network and domain is publishing to `/droneK/...`. Isolate yours: `ROS_DOMAIN_ID=21 make sim 4` and `ROS_DOMAIN_ID=21 make dev` |
 | `ros2 topic list` in `make dev` shows no drones | same `ROS_DOMAIN_ID` in every terminal? sim fully started? |
 | A drone won't arm | `ros2 topic echo /droneK/magisros/state`; delete `~/.magis/sitl/I<K-1>/` to reset its saved settings |
 
@@ -524,14 +551,14 @@ In-depth docs:
 | `MagisV2` (`TARGET=SITL`) | ArduPilot SITL | the flight firmware, built for your PC as well as the drone |
 | `magis_gazebo` | `ardupilot_gazebo` | Gazebo plugin (motors, sensors, lockstep), Pluto model, worlds |
 | `magisros` | MAVROS | ROS 2 ⇄ MSP bridge (`magisros`) and the odometry bridge (`magis_mocap`) |
-| `magis_bringup` (this repo) | | Docker image, Makefile, user guide, design docs |
+| `magis_bringup` (this repo) | `ardupilot_gz` | `make sim` (launch), Docker image, Makefile, user guide, design docs |
 | `pluto_ros2_package` | | existing Pluto teleop, works through magisros |
 
 Per drone *K* (instance *K−1*): firmware MSP on `tcp://127.0.0.1:5761+10(K−1)`, physics on
 UDP `9002+10(K−1)`, saved settings in `~/.magis/sitl/I<K−1>/`.
 
 Notes:
-- The containers use host networking and run as your user. ROS discovery works between all `make dev` shells and the host.
+- The containers use host networking and run as your user. ROS discovery works between `make sim`, all `make dev` shells and the host.
 - The simulated drone hovers at mid-stick (about 1500 µs) on purpose. MagisV2's altitude hold
   assumes it, so a real Pluto that hovers well above mid-stick (heavy payload, weak battery) will sag
   after each stick release.
