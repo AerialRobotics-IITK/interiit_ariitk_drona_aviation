@@ -1,0 +1,3 @@
+[submodule "src/pluto_ros2_package"]
+	path = src/pluto_ros2_package
+	url = ../pluto_ros2_package.git
