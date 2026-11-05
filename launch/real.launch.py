@@ -21,8 +21,8 @@ from launch_ros.actions import Node
 def _drones(context):
     from launch.substitutions import LaunchConfiguration as LC
     urls = [u.strip() for u in LC("fcu_urls").perform(context).split(",") if u.strip()]
-    if not urls:
-        raise RuntimeError("fcu_urls is empty")
+    if not 1 <= len(urls) <= 10:
+        raise RuntimeError("fcu_urls must list 1..10 drones (got %d)" % len(urls))
     actions = []
     for k, url in enumerate(urls, start=1):
         name = "drone%d" % k
