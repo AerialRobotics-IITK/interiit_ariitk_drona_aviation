@@ -30,7 +30,7 @@ Check Docker: `docker run --rm hello-world`.
 ## 2. Set up (once)
 
 ```bash
-git clone git@github.com:AerialRobotics-IITK/magis_ws.git ~/magis_ws     # or rubikscube05/magis_ws
+git clone git@github.com:AerialRobotics-IITK/interiit_ariitk_drona_aviation.git ~/magis_ws     # or rubikscube05/magis_ws
 cd ~/magis_ws
 make docker      # build the image magis-sim:foxy (10-15 min the first time)
 make build       # build the ROS packages and the SITL firmware inside the image
