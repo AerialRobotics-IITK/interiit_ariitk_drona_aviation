@@ -22,6 +22,7 @@ MOCAP   ?= true
 PLUGINS ?=
 DRIFT   ?= 1
 HW      ?=
+MODEL   ?= magis_x2
 GPU     ?= auto
 RUN_DIR ?= $(HOME)/.magis/sitl
 ROS_DOMAIN_ID ?= 0
@@ -98,7 +99,7 @@ help:
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
 	@echo "  make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 [MOCAP=false]"
 	@echo "                               magisros per drone + magis_mocap from /vrpn_mocap/droneK/pose"
-	@echo "  make preview                 render the magis_x2 model to $(RUN_DIR)/preview/ (iso, top, side) (visual test)"
+	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side) (visual test)"
 	@echo "  make run CMD=\"...\"           one command in a workspace container"
 	@echo "  make stop                    stop all magis containers"
 	@echo "  make clean-ws                remove colcon build/install/log"
@@ -150,7 +151,7 @@ sim: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS))'
+		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS))'
 
 dev: ws-check
 	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev $(IMAGE) bash -c '\
@@ -165,7 +166,7 @@ shell: dev
 # render the drone model from three cameras (worlds/model_preview.world), headless
 preview: ws-check
 	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
-		ros2 run magis_gazebo preview_model.sh /home/magis/.magis/sitl/preview'
+		ros2 run magis_gazebo preview_model.sh /home/magis/.magis/sitl/preview $(MODEL)'
 
 # run one command in a workspace container, e.g.  make run CMD="ros2 topic list"
 run: ws-check
