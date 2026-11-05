@@ -30,12 +30,12 @@ flowchart LR
     MRN["magisros<br/>/droneN"]
     MC["magis_mocap"]
   end
-  subgraph sim["Simulation (make sim N)"]
+  subgraph sim["Simulation (started by your swarm manager)"]
     S1["magis_sitl -I 0<br/>(MagisV2 firmware)"]
     SN["magis_sitl -I N-1"]
     GZ["gzserver<br/>MagisPlugin × N<br/>p3d × N"]
   end
-  subgraph hw["Real drones (make real)"]
+  subgraph hw["Real drones"]
     P1["Pluto 1<br/>MagisV2 on STM32F3"]
     MOC["Mocap system<br/>(vrpn_mocap)"]
   end
@@ -59,29 +59,30 @@ flowchart LR
 | **magisros** | `magisros/magisros` | ROS 2 ⇄ MSP bridge, one node per drone (MAVROS-like plugins) |
 | **magis_mocap** | `magisros/magisros/mocap.py` | world-frame odometry for all drones, from Gazebo or mocap |
 | **magisros_msgs** | `magisros/magisros_msgs` | State, RCIn, OverrideRCIn, Altitude; CommandBool, CommandTOL, SetMode |
-| **bringup** | `magis_bringup` | `sim.launch.py`, `real.launch.py`, Dockerfile, Makefile, tests, example |
+| **render_model.py** | `magis_gazebo/scripts` | one drone's SDF from a model + hardware profile (drift values drawn here) |
+| **bringup** | `magis_bringup` | Dockerfile, Makefile, user guide, these docs |
 | **tools** | `MagisV2/tools` | `sim_magis.py`, `json_physics.py` (built-in physics), MSP test clients |
 
 ## 3. Processes and ports
 
-`make sim N` starts one container (`magis-sim`) with:
+A simulation of N drones is these processes (README section 4 has the commands). Your
+swarm manager starts them; they can all run in one `make dev` container:
 
 | Process | Count | Listens / connects |
 |---|---|---|
-| `gzserver` (+ `gzclient` if `GUI=true`) | 1 | one MagisPlugin socket per drone: UDP `127.0.0.1:9002 + 10·i` |
+| `gzserver` (+ `gzclient` for the window) | 1 | one MagisPlugin socket per drone: UDP `127.0.0.1:9002 + 10·i` |
 | `magis_sitl -I i --sim json` | N | MSP server on TCP `5761 + 10·i`; UDP client to `9002 + 10·i` |
 | `magisros_node` (namespace `/drone<i+1>`) | N | TCP client to `127.0.0.1:5761 + 10·i` |
 | `magis_mocap` | 1 | subscribes `/droneK/gz/odom`, publishes `/droneK/odom`, `/droneK/pose`, TF |
-| `spawn_entity.py` | N, short-lived | spawns `drone<i+1>` from `~/.magis/sitl/I<i>/drone<i+1>.sdf` |
+| `render_model.py` + `spawn_entity.py` | N, short-lived | render `drone<i+1>`'s SDF (hardware profile applied) and spawn it; spawn one at a time (Gazebo pauses for each) |
 
-Instance `i` = drone `i+1`. Its state lives in `~/.magis/sitl/I<i>/` (`eeprom.bin`, the
-rendered SDF). `~/.magis/sitl/swarm.yaml` lists names, spawn positions and ports.
+Instance `i` = drone `i+1`; keep one SITL `eeprom.bin` per drone (e.g. `~/.magis/sitl/I<i>/`).
 
-All containers use host networking, so ROS 2 discovery works between `make sim`,
-`make dev`, `make real` and the host. `ROS_DOMAIN_ID` separates sessions.
+All containers use host networking, so ROS 2 discovery works between `make dev` shells
+and the host. `ROS_DOMAIN_ID` separates sessions.
 
-`make real FCU=url1,...` starts `magisros_node` for each URL (`/drone1`, `/drone2`, ...)
-and `magis_mocap source:=pose`. No SITL, no Gazebo.
+Real drones: one `magisros_node` per Pluto (its `fcu_url`), plus `magis_mocap source:=pose`.
+No SITL, no Gazebo.
 
 ## 4. Data flow
 
@@ -346,9 +347,10 @@ MagisRosNode
 make docker   → magis-sim:foxy   (osrf/ros:foxy-desktop + gazebo_ros_pkgs, xacro, colcon;
                                   user "magis" with your UID)
 make build    → in a container: SITL into MagisV2/Build/foxy, colcon build --symlink-install
-make sim N    → container "magis-sim":  ros2 launch magis_bringup sim.launch.py count:=N
-make dev      → container "magis-dev-<pid>": interactive shell, workspace sourced
-make real     → container "magis-real": real.launch.py, serial devices passed through
+make dev      → container "magis-dev-<pid>": interactive shell, workspace sourced, USB serial
+                devices passed through (start Gazebo, SITLs, magisros, your nodes here)
+make run      → one command in a container
+make preview  → renders a model headless (model_preview.world)
 ```
 
 Every container gets:
@@ -359,21 +361,13 @@ Every container gets:
 - `~/.magis/sitl` mounted.
 
 Container builds use their own output directories, because Ubuntu 20.04's glibc differs
-from the host's. `sim.launch.py`:
-
-1. Renders the xacro once per drone.
-2. Spawns the drones on a grid centred on the world origin (`ceil(√N)` columns).
-3. Starts the SITLs and the magisros nodes after a 3 s delay (so `gzserver` is up),
-   plus `magis_mocap`.
-4. Writes `swarm.yaml`.
+from the host's.
 
 ## 10. Tests
 
 | Test | Checks |
 |---|---|
 | `make sitl-test` | firmware + `json_physics.py`: arm, climb, alt hold, attitude truth |
-| `make swarm-test N` | all drones take off to 1 m, hold (deviation ≤ 0.3 m), land and disarm |
-| `make odom-check N ARGS=--fly` | `/droneK/odom` frames, rate ≥ 50 Hz, TF, spawn positions; one drone pitches forward on sticks (rc/override 1530, 1 s) and must move 0.3–0.9 m along +X (world) while the others must hold within 0.2 m |
 | `make preview` | renders the model from three cameras to check the meshes and frames |
 
 What the flight tests found is a good guide to what can go wrong in a SITL. None of these

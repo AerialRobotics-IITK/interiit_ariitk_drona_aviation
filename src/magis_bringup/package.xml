@@ -3,18 +3,14 @@
 <package format="3">
   <name>magis_bringup</name>
   <version>0.1.0</version>
-  <description>Launch files and workspace tooling: Gazebo Classic + MagisV2 SITL + magisros, single drone or swarm.</description>
+  <description>Workspace tooling for MagisV2 / Pluto: Docker image (ROS 2 Foxy + Gazebo 11), Makefile, user guide and design docs.</description>
   <maintainer email="vbhav.iitk@gmail.com">rubikscube05</maintainer>
   <license>GPL-3.0-or-later</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
-  <exec_depend>gazebo_ros</exec_depend>
-  <exec_depend>xacro</exec_depend>
   <exec_depend>magis_gazebo</exec_depend>
   <exec_depend>magisros</exec_depend>
   <exec_depend>magisros_msgs</exec_depend>
-  <exec_depend>nav_msgs</exec_depend>
-  <exec_depend>rclpy</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
