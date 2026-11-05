@@ -124,7 +124,9 @@ the world (`gzclient`); the simulation itself is `gzserver`.
 - right-click a drone → **Follow** to keep it in view;
 - the bottom bar shows sim time and the **real-time factor** (1.00 = running at real speed).
 
-Front props are red, rear props blue, and the red axis on the floor is +X (world). Closing
+Front props are red, rear props blue, and the red axis on the floor is +X (world).
+The props spin with the motor commands: still when disarmed, slow at idle, faster with
+throttle (the spin is slowed down for the screen). Closing
 the window does **not** stop the simulation; Ctrl-C in the terminal (or `make stop`) does.
 
 **Headless.** Watch and check the drones through ROS instead:
