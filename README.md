@@ -8,9 +8,23 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
   thrust/drag at the motor positions, and after the step replies with the
   vehicle state (body FRD, world NED). IMU comes from the rigid-body state
   (deterministic, no sensor-thread timing).
-- `models/magis_x2/model.sdf.xacro`: Pluto X class quad, rotors in MagisV2 mixer
-  order. Render per drone: `xacro model.sdf.xacro instance:=0 namespace:=drone1`.
-- `worlds/magis_empty.world`: 1 kHz physics.
+- `models/magis_x2/model.sdf.xacro`: Pluto 1.2 (60 g, 130 mm wheelbase -> motors at
+  ±46 mm, 160 mm over the guards). One rigid body for physics; meshes (body, shell,
+  motors, props, guards) from `pluto_swarm_sim/pluto_gazebo/models/pluto_x` for the look.
+  Front props red, rear blue. Rotors in MagisV2 mixer order.
+  Render per drone: `xacro model.sdf.xacro instance:=0 namespace:=drone1`.
+  Ground truth: `libgazebo_ros_p3d` on `/<ns>/gz/odom` (100 Hz), re-published by
+  `magis_mocap` as the mocap-style `/<ns>/odom`.
+- `worlds/mocap_arena.world` (default for `make sim`): 8 x 8 m mocap arena, origin at the
+  centre, red/green/blue axes = +X/+Y/+Z, 1 m grid, camera posts, 1 kHz physics.
+- `worlds/magis_empty.world`: ground plane only.
+- `worlds/model_preview.world` + `scripts/preview_model.sh` (`make preview`): renders the
+  model headless from three cameras (iso, top, side) next to axes and a 160 mm square.
+
+Rotor yaw `direction` is the sign of the rotor's reaction torque on the body (+1 = +z,
+prop spins CW) and equals minus the mixer yaw column, because MagisV2 applies
+`-yaw_motor_direction * axisPID[YAW] * yaw` (`yaw_motor_direction = 1`). Thrust is
+applied along the body z axis with `AddLinkForce` (link frame).
 
 ```xml
 <plugin name="magis_plugin" filename="libMagisPlugin.so">
@@ -18,7 +32,7 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
   <fdm_port_in>9002</fdm_port_in>            <!-- 9002 + 10 * instance -->
   <lock_step>1</lock_step>
   <thrust_max>0.59</thrust_max>              <!-- N per rotor; hover ~1500 us -->
-  <control channel="0"><position>-0.045 -0.045 0</position><direction>-1</direction></control>
+  <control channel="0"><position>-0.046 -0.046 0</position><direction>1</direction></control>
   ...
 </plugin>
 ```

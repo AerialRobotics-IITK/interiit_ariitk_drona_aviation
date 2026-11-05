@@ -23,6 +23,7 @@ link_directories(${GAZEBO_LIBRARY_DIRS})
 
 install(TARGETS MagisPlugin LIBRARY DESTINATION lib)
 install(DIRECTORY models worlds DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/preview_model.sh DESTINATION lib/${PROJECT_NAME})
 
 if(ament_cmake_FOUND)
   ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
