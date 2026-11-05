@@ -33,7 +33,9 @@ the data flow and software design around the plugin.
 
 The vehicle is **one rigid body**. Rotors are not separate links: their effect is a set
 of forces and one torque applied to `base_link` each step. The meshes (body, shell,
-motors, props, guards) are visual only.
+motors, props, guards) are visual only. The props spin on screen through a separate
+visual plugin (`MagisPropVisual`) that reads each rotor's command `c_i`. That rotation is
+drawn only and has no effect on the physics: no prop inertia or gyroscopic torque.
 
 ## 2. Coordinate frames
 

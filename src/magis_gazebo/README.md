@@ -17,6 +17,10 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
   Render per drone: `xacro model.sdf.xacro instance:=0 namespace:=drone1`.
   Ground truth: `libgazebo_ros_p3d` on `/<ns>/gz/odom` (100 Hz), re-published by
   `magis_mocap` as the mocap-style `/<ns>/odom`.
+- `MagisPropVisual` (`libMagisPropVisual.so`): visual plugin inside each prop `<visual>` that
+  spins the prop mesh from MagisPlugin's rotor commands (`~/<model>/rotor_<ch>`, 30 Hz).
+  Visual only: the physics is unchanged. Speed is scaled down (`max_speed`, default 80 rad/s
+  at full command) so the props don't strobe at screen frame rates.
 - `worlds/mocap_arena.world` (default for `make sim`): 8 x 8 m mocap arena, origin at the
   centre, red/green/blue axes = +X/+Y/+Z, 1 m grid, camera posts, 1 kHz physics.
 - `worlds/magis_empty.world`: ground plane only.
