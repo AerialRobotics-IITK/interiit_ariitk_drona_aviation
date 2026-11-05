@@ -39,6 +39,14 @@ ifneq ($(filter sim sim-lite swarm-test odom-check,$(firstword $(MAKECMDGOALS)))
   endif
 endif
 N := $(if $(N),$(N),1)
+MAX_DRONES ?= 10
+
+# drone count: an integer 1..MAX_DRONES
+ifneq ($(filter sim sim-lite swarm-test odom-check,$(firstword $(MAKECMDGOALS))),)
+  ifneq ($(shell echo '$(N)' | grep -Eqx '[0-9]+' && [ $(N) -ge 1 ] && [ $(N) -le $(MAX_DRONES) ] && echo ok),ok)
+    $(error drone count must be 1..$(MAX_DRONES), got '$(N)'  (e.g.  make $(firstword $(MAKECMDGOALS)) 4))
+  endif
+endif
 
 ifeq ($(GPU),auto)
   GPU := $(if $(shell docker --context $(CONTEXT) info 2>/dev/null | grep -i 'runtimes:.*nvidia'),1,0)
@@ -77,7 +85,7 @@ help:
 	@echo "Gazebo + ROS 2 Foxy (Docker image $(IMAGE))"
 	@echo "  make docker                  build the image"
 	@echo "  make build                   colcon build + container SITL build"
-	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)]"
+	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)]   N = 1..$(MAX_DRONES) drones (default 1)"
 	@echo "                               Gazebo + N drones: SITL + magisros in /drone1../droneN"
 	@echo "                               world-frame odom per drone: /droneK/odom, /droneK/pose, TF"
 	@echo "  make dev                     shell with the workspace sourced (run in other terminals)"

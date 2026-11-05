@@ -41,10 +41,10 @@ def _drones(context):
 
     if not os.path.isfile(sitl_bin):
         raise RuntimeError("magis_sitl not found at '%s' (run: make build)" % sitl_bin)
-    if count < 1:
-        raise RuntimeError("count must be >= 1")
-    if count > 10:
-        print("[magis_bringup] warning: %d drones; tested up to 10 (lockstep: one UDP round trip per drone per step)" % count)
+    max_count = int(LaunchConfiguration("max_count").perform(context))
+    if not 1 <= count <= max_count:
+        raise RuntimeError("count must be 1..%d (got %d); tested range is 1-10, raise max_count to go beyond"
+                           % (max_count, count))
 
     actions = []
     manifest = {"world_frame": "world", "count": count, "spacing": spacing, "drones": []}
@@ -111,7 +111,8 @@ def generate_launch_description():
 
     gui = LaunchConfiguration("gui")
     return LaunchDescription([
-        DeclareLaunchArgument("count", default_value="1", description="number of drones"),
+        DeclareLaunchArgument("count", default_value="1", description="number of drones, 1..max_count"),
+        DeclareLaunchArgument("max_count", default_value="10", description="upper limit for count (tested: 10)"),
         DeclareLaunchArgument("spacing", default_value="1.0", description="metres between drones on the grid"),
         DeclareLaunchArgument("gui", default_value="true"),
         DeclareLaunchArgument("world", default_value="mocap_arena",
