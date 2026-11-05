@@ -9,9 +9,9 @@ so the same code, and the Pluto keyboard teleop, fly real drones.
 git clone git@github.com:AerialRobotics-IITK/magis_ws.git ~/magis_ws
 cd ~/magis_ws
 make docker && make build     # once (needs only Docker)
-make sim 4                    # terminal 1: Gazebo + 4 drones
-make dev                      # terminal 2: ROS 2 shell
-ros2 launch plutoserver drone_comb.launch.py   # Pluto keyboard teleop flies drone1
+make dev                      # ROS 2 Foxy + Gazebo 11 shell with the workspace sourced
+# start Gazebo, then per drone: render_model.py, spawn, magis_sitl, magisros
+# (your swarm manager; commands in src/magis_bringup/README.md section 4)
 ```
 
 **Full guide: [src/magis_bringup/README.md](src/magis_bringup/README.md)**: setup, the ROS
@@ -20,7 +20,7 @@ interface, real drones with mocap, tests, troubleshooting.
 | Folder | What |
 |---|---|
 | [`src/MagisV2`](src/MagisV2) | MagisV2 flight firmware (branch `feature/sitl`): builds for the Pluto and as SITL for your PC |
-| [`src/magis_gazebo`](src/magis_gazebo) | Gazebo plugin, Pluto 1.2 model, worlds |
+| [`src/magis_gazebo`](src/magis_gazebo) | Gazebo plugin, Pluto 1.2 model + hardware profile, worlds, `render_model.py` |
 | [`src/magisros`](src/magisros) | ROS 2 ⇄ MSP bridge (pluto_ros2_package `plutonode` compatible), mocap odometry bridge |
-| [`src/magis_bringup`](src/magis_bringup) | launch files, Docker image, Makefile, tests, examples |
+| [`src/magis_bringup`](src/magis_bringup) | Docker image, Makefile, user guide, design docs |
 | [`src/pluto_ros2_package`](src/pluto_ros2_package) | Pluto teleop and messages (`custom_msgs`, `plutodrone`, `plutoserver`), from DronaAviation/pluto_ros2_package |
