@@ -20,7 +20,9 @@ import xacro
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction, TimerAction
+from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, LogInfo, OpaqueFunction,
+                            RegisterEventHandler, TimerAction)
+from launch.event_handlers import OnProcessExit
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -59,9 +61,18 @@ def _drones(context):
         with open(sdf_path, "w") as f:
             f.write(sdf)
 
-        actions.append(Node(package="gazebo_ros", executable="spawn_entity.py", name="spawn_" + name, output="log",
-                            arguments=["-entity", name, "-file", sdf_path,
-                                       "-x", str(x), "-y", str(y), "-z", "0.02"]))
+        # Gazebo spawns one model at a time (and pauses physics for each): stagger the
+        # spawners and give them a long timeout, or the last ones of a big swarm can give up
+        # waiting for /spawn_entity.
+        spawner = Node(package="gazebo_ros", executable="spawn_entity.py", name="spawn_" + name, output="log",
+                       arguments=["-entity", name, "-file", sdf_path, "-timeout", "120",
+                                  "-x", str(x), "-y", str(y), "-z", "0.02"])
+        actions.append(TimerAction(period=0.5 * i, actions=[spawner]))
+        actions.append(RegisterEventHandler(OnProcessExit(
+            target_action=spawner,
+            on_exit=lambda event, ctx, n=name: [LogInfo(msg="[magis_bringup] ERROR: spawning %s failed (exit %s); "
+                                                            "this drone is missing" % (n, event.returncode))]
+            if event.returncode else [])))
         actions.append(ExecuteProcess(
             cmd=[sitl_bin, "-I", str(i), "--sim", "json", "--status", "0",
                  "--eeprom", os.path.join(inst_dir, "eeprom.bin")],
