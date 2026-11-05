@@ -54,7 +54,6 @@ magis_ws/                          the repo = a colcon workspace
     │   │   ├── sim.launch.py      Gazebo + N × (SITL + magisros) + magis_mocap
     │   │   └── real.launch.py     N × magisros on real drones + magis_mocap
     │   ├── scripts/
-    │   │   ├── example_square.py  example controller: fly a square
     │   │   ├── swarm_takeoff.py   test: take off, hover, land   (make swarm-test)
     │   │   └── odom_check.py      test: odometry and frames     (make odom-check)
     │   ├── config/airframe_x2.yaml    mass, thrust used by sim.launch.py
@@ -71,7 +70,7 @@ magis_ws/                          the repo = a colcon workspace
     │   ├── magisros/              ROS 2 ⇄ MSP bridge (Python package)
     │   │   ├── magisros/node.py, fcu.py, msp.py, rc.py, mocap.py
     │   │   ├── magisros/plugins/  sys_status, imu, altitude, battery, rc_io, command,
-    │   │   │                      setpoint_velocity, pluto_compat
+    │   │   │                      pluto_compat (drone_command, plutonode style)
     │   │   └── launch/magisros.launch.py   one drone
     │   └── magisros_msgs/         State, RCIn, OverrideRCIn, Altitude; CommandBool, CommandTOL, SetMode
     ├── MagisV2/                   the flight firmware (branch feature/sitl)
@@ -156,196 +155,165 @@ ros2 topic echo /drone1/magisros/state            # connected / armed / mode / b
 ros2 topic echo /drone1/odom                      # position in the world frame
 
 ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL "{altitude: 1.0}"
-ros2 topic pub -r 20 /drone1/magisros/setpoint_velocity/cmd_vel_unstamped geometry_msgs/msg/Twist "{linear: {x: 0.3}}"
-#   (Ctrl-C stops it: the drone holds its height and levels off, coasting to a stop;
-#    publish "{linear: {x: 0.0}}" to brake actively)
 ros2 service call /drone1/magisros/cmd/land magisros_msgs/srv/CommandTOL "{}"
+
+ros2 launch plutoserver drone_comb.launch.py      # Pluto keyboard teleop for drone1 (section 5)
 ```
 
-**Run the example**: all drones fly a 1 m square, then land.
-
-```bash
-ros2 run magis_bringup example_square.py --count 4
-```
-
-Its source, [`scripts/example_square.py`](scripts/example_square.py), is short and
-commented: copy it to start your own controller.
+Section 5 shows how to fly with roll, pitch, yaw and throttle; section 6 how to build your
+own controller on top.
 
 **Stop**: Ctrl-C in terminal 1, or `make stop` (stops every magis container).
 
-## 5. Command a drone from the terminal
+## 5. Fly with roll, pitch, yaw, throttle (`drone_command`)
 
-Run these in a `make dev` shell while `make sim N` runs (or `make real`). Replace
-`drone1` with the drone you want. Every command below was tested against the simulation.
+MagisV2 is flown with **sticks**: roll, pitch, yaw and throttle, plus four AUX switches for
+arming and modes. magisros takes them the same way as `pluto_ros2_package`'s `plutonode`, as
+`custom_msgs/PlutoMsg` on `drone_command`. Your existing Pluto teleop and code work unchanged,
+in simulation and on real drones.
 
-### Status
+### The message
+
+```
+custom_msgs/msg/PlutoMsg
+  rc_roll, rc_pitch, rc_yaw, rc_throttle    µs, 1000..2000, 1500 = centre
+  rc_aux1, rc_aux2, rc_aux3, rc_aux4        mode / arm switches (table below)
+  command_type                              0 none, 1 take off, 2 land
+  pluto_index                               which drone, on the global /drone_command (drone1 = 0)
+  trim_roll, trim_pitch, is_auto_pilot_on   as in pluto_ros2_package
+```
+
+| Channel | Value | Effect |
+|---|---|---|
+| `rc_aux4` | **1500** / 1000 | **armed** / disarmed |
+| `rc_aux3` | **1500** / 1000 | **altitude hold** (throttle = climb rate) / manual throttle |
+| `rc_aux2` | 1000 / 1500 | developer mode off / on (runs the PlutoPilot user code) |
+| `rc_aux1` | **1800** / 1500 / 1000 | normal (sticks relative to the nose) / **headfree** (relative to the heading at arming) / MAG |
+
+The Pluto keyboard teleop sends `aux1 1500` (headfree) and `aux2 1500` (developer mode). For
+your own code, `aux1 1800, aux2 1000, aux3 1500` is the plain setup.
+
+### Where to send it
+
+| Topic | Reaches |
+|---|---|
+| `/droneK/drone_command` | drone K |
+| `/drone_command` with `pluto_index: K−1` | drone K (plutonode's global topic: index 0 = drone1) |
+| `/droneK/drone_ap_command`, `/drone_ap_command` | autopilot offsets (`custom_msgs/PlutoMsgAP`), as in plutonode |
+
+Like plutonode, **the last command is held** until the next one: send a message whenever
+something changes, or keep streaming at 20–50 Hz from your controller. Publish from a node
+that stays running. The first messages of a brand-new publisher (e.g. a one-off
+`ros2 topic pub`) can be lost before ROS discovery finishes.
+
+### Take off, move, land
 
 ```bash
-ros2 topic echo /drone1/magisros/state       # connected, armed, ok_to_arm, mode, ... (Ctrl-C to stop)
-ros2 topic echo /drone1/odom                 # position and velocity in the world frame
-ros2 topic echo /drone1/magisros/altitude    # the flight controller's own altitude estimate
+P=custom_msgs/msg/PlutoMsg
+A="rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500"
+
+# take off: send while DISARMED with aux4 1500. The firmware arms itself and climbs to ~1.2 m.
+ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500, command_type: 1}"
+
+# move: change sticks (Ctrl-C the previous pub first; the last values are held)
+ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1560, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500}"   # pitch forward
+ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1560, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500}"   # roll right
+ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1600, rc_throttle: 1500, $A, rc_aux4: 1500}"   # yaw right
+ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1600, $A, rc_aux4: 1500}"   # climb
+ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500}"   # centre: hold
+
+# land: the firmware descends, touches down and disarms
+ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500, command_type: 2}"
 ```
 
-Wait for `connected: true` and `ok_to_arm: true` before arming.
+Notes:
+- `command_type: 1` only works from **disarmed**. If the drone is already armed, the firmware
+  ignores it.
+- When the firmware disarms by itself (after LAND, failsafe, crash), magisros drops the held
+  `rc_aux4` to 1000 so the drone can't re-arm. Send `aux4 1500` again to fly.
+- The same works with magisros services instead of messages:
+  `ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL "{altitude: 1.0}"`,
+  `cmd/land`, `cmd/arming`, `set_mode` (ALTHOLD, ANGLE: disarmed only, DEV_ON/DEV_OFF).
+- Raw sticks without the AUX channels: `/droneK/magisros/rc/override` (`magisros_msgs/OverrideRCIn`,
+  `channels: [roll, pitch, throttle, yaw]`, `0` = default). This expires after 0.5 s; a newer
+  `rc/override` takes the sticks from a held `drone_command` and keeps its AUX switches.
 
-### Arm, take off, land, disarm
+### The pluto_ros2_package workflow (keyboard teleop)
+
+Exactly as in the pluto_ros2_package README, with magisros in place of `plutonode`:
 
 ```bash
-# take off: arms the drone, climbs to 1.0 m above the ground, then holds altitude
-ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL "{altitude: 1.0}"
-
-# land: descends, touches down and disarms by itself
-ros2 service call /drone1/magisros/cmd/land magisros_msgs/srv/CommandTOL "{}"
-
-# arm / disarm only (motors idle; takeoff above already arms)
-ros2 service call /drone1/magisros/cmd/arming magisros_msgs/srv/CommandBool "{value: true}"
-ros2 service call /drone1/magisros/cmd/arming magisros_msgs/srv/CommandBool "{value: false}"
+# simulation                                    # real Pluto (laptop on the Pluto's WiFi)
+make sim 1                                      make real          # = ros2 run magisros plutonode
+# then, in make dev terminals:
+ros2 run plutoserver plutoserver                # telemetry printout (/pluto_service, drone1)
+ros2 launch plutoserver drone_comb.launch.py    # keyboard teleop: flies drone1 (pluto_index 0)
 ```
 
-Disarming stops the motors immediately: in the air the drone falls. Use `cmd/land` to come down.
+Keys:
 
-### Move: velocity commands (recommended)
+| Key | Action | Key | Action |
+|---|---|---|---|
+| Space | arm / disarm | q | take off |
+| e | land | w / s | up / down |
+| ↑ / ↓ | forward / back | ← / → | left / right |
+| a / d | yaw left / right | r | centre all sticks |
 
-Publish continuously (`-r 20` = 20 times a second). When you press Ctrl-C the drone keeps its
-height and coasts to a stop; publish `"{}"` (all zeros) to brake. Units: m/s and rad/s.
+Movement keys are held until another key (press `r` to stop). The teleop reads your keyboard
+through the desktop (X11), so keys typed in any window reach it while it runs. Outside Docker,
+`ros2 run magisros plutonode` is the drop-in for `ros2 run plutodrone plutonode`
+(connects to `tcp://192.168.4.1:23`; `--ros-args -p fcu_url:=...` to change).
+
+### Status and telemetry
 
 ```bash
-T=/drone1/magisros/setpoint_velocity/cmd_vel_unstamped
-M=geometry_msgs/msg/Twist
-
-ros2 topic pub -r 20 $T $M "{linear: {x: 0.3}}"     # +X (world): towards the red arena axis
-ros2 topic pub -r 20 $T $M "{linear: {x: -0.3}}"    # -X
-ros2 topic pub -r 20 $T $M "{linear: {y: 0.3}}"     # +Y (world, left of +X): green axis
-ros2 topic pub -r 20 $T $M "{linear: {y: -0.3}}"    # -Y
-ros2 topic pub -r 20 $T $M "{linear: {z: 0.3}}"     # climb 0.3 m/s
-ros2 topic pub -r 20 $T $M "{linear: {z: -0.3}}"    # descend
-ros2 topic pub -r 20 $T $M "{angular: {z: 0.5}}"    # yaw left (counter-clockwise seen from above)
-ros2 topic pub -r 20 $T $M "{angular: {z: -0.5}}"   # yaw right (clockwise)
-ros2 topic pub -r 20 $T $M "{linear: {x: 0.3, y: 0.2}, angular: {z: 0.3}}"   # combined
-ros2 topic pub -r 20 $T $M "{}"                     # stop / brake
+ros2 topic echo /drone1/magisros/state       # connected, armed, ok_to_arm, mode
+ros2 topic echo /drone1/odom                 # position, velocity, attitude (world frame)
+ros2 topic echo /drone1/magisros/altitude    # the flight controller's altitude estimate
+ros2 topic echo /drone1/magisros/imu/data    # the flight controller's attitude and rates
 ```
 
-Relative to the drone's nose instead of the world (body frame `base_link`: x forward, y left):
+## 6. Write your own controller
 
-```bash
-ros2 topic pub -r 20 /drone1/magisros/setpoint_velocity/cmd_vel geometry_msgs/msg/TwistStamped \
-  "{header: {frame_id: base_link}, twist: {linear: {x: 0.3}}}"      # fly forward, wherever the nose points
-```
-
-Measured in simulation: 0.3 m/s for 4 s moves about 1.0 m; 0.5 rad/s for 4 s turns about 112°.
-Horizontal velocity needs `/drone1/odom` (Gazebo in sim, mocap on real drones). Without it,
-only climb/descend and yaw work.
-
-### Move: raw sticks (roll, pitch, yaw, throttle)
-
-This is what a radio transmitter does. Channels are `[roll, pitch, throttle, yaw]` in
-microseconds: 1500 = centre, range 1000–2000, and `0` = leave that channel at its default.
-Publish continuously; after 0.5 s without messages the sticks centre again.
-
-```bash
-R=/drone1/magisros/rc/override
-O=magisros_msgs/msg/OverrideRCIn
-
-ros2 topic pub -r 20 $R $O "{channels: [1500, 1560, 0, 1500]}"   # pitch forward  (nose down)
-ros2 topic pub -r 20 $R $O "{channels: [1500, 1440, 0, 1500]}"   # pitch back
-ros2 topic pub -r 20 $R $O "{channels: [1560, 1500, 0, 1500]}"   # roll right
-ros2 topic pub -r 20 $R $O "{channels: [1440, 1500, 0, 1500]}"   # roll left
-ros2 topic pub -r 20 $R $O "{channels: [1500, 1500, 0, 1600]}"   # yaw right (clockwise)
-ros2 topic pub -r 20 $R $O "{channels: [1500, 1500, 0, 1400]}"   # yaw left
-ros2 topic pub -r 20 $R $O "{channels: [0, 0, 1600, 0]}"         # climb (alt-hold mode)
-ros2 topic pub -r 20 $R $O "{channels: [0, 0, 1400, 0]}"         # descend
-```
-
-Roll, pitch and yaw are **relative to the drone's nose**, like a transmitter. Roll and pitch
-command a tilt angle: about 14 µs per degree, so 1560 is about 4°. Yaw commands a turn rate.
-In ALTHOLD (the default mode) the throttle stick is a climb rate:
-`(throttle − 1500) / 4` cm/s, so 1600 climbs at 25 cm/s and 1500 holds altitude.
-
-### Flight modes
-
-```bash
-ros2 service call /drone1/magisros/set_mode magisros_msgs/srv/SetMode "{mode: ALTHOLD}"   # default: altitude hold
-ros2 service call /drone1/magisros/set_mode magisros_msgs/srv/SetMode "{mode: ANGLE}"     # manual throttle, disarmed only
-ros2 service call /drone1/magisros/set_mode magisros_msgs/srv/SetMode "{mode: DEV_ON}"    # developer mode on (DEV_OFF: off)
-```
-
-In ANGLE mode the throttle comes only from `rc/override`. magisros refuses to switch to it
-while armed, because cutting to manual throttle in flight drops the drone.
-
-### Old Pluto teleop messages
-
-`pluto_ros2_package` teleop (`/drone1/drone_command`, `custom_msgs/PlutoMsg`) still works. It
-sends all 8 channels, with `rc_aux4: 1500` = armed, `rc_aux3: 1500` = alt hold, and
-`command_type: 1` take off / `2` land. It has to be streamed continuously, as the teleop
-does. If the stream stops for 0.5 s, magisros keeps its arm and mode switches and centres the
-sticks, so the drone holds altitude instead of disarming. For typing commands by hand, use
-the services and topics above.
-
-## 6. Write your own controller (roll, pitch, yaw, throttle)
-
-MagisV2 only takes **sticks**: roll, pitch, yaw and throttle, plus switches for arming and
-modes. It has no position or velocity input. A position, velocity or trajectory controller
-therefore runs in ROS: it reads where the drone is, decides on sticks, and publishes them.
+The firmware has no position or velocity input. Your controller closes those loops in ROS:
+it reads `/droneK/odom` and sends sticks on `/droneK/drone_command`.
 
 ```
- your setpoint ─► [ your controller ] ── /droneK/magisros/rc/override ──► magisros ──MSP──► MagisV2
-                        ▲                 [roll, pitch, throttle, yaw] µs          (angle + alt-hold loops)
+ your setpoint ─► [ your controller ] ── /droneK/drone_command (roll, pitch, yaw, throttle, aux) ──► magisros ──MSP──► MagisV2
+                        ▲                                                                      (angle + alt-hold loops)
                         └──────── /droneK/odom (position, velocity, attitude) ◄── Gazebo / mocap
 ```
 
-### What each stick does (alt-hold mode, the default)
+### What each stick does (altitude hold, `aux1 1800`)
 
 Measured in the simulation (true values from Gazebo) with the real firmware:
 
 | Stick (µs from 1500) | Firmware does | Measured |
 |---|---|---|
-| **roll** | tilt angle, + = right side down | ±20 → 1.3°, ±60 → 4.2°, ±100 → 7.2°, ±150 → 12.4°, ±200 → 17.6°, ≥ ±300 → 22° (limit) |
+| **roll** | tilt angle, + = right side down (flies right) | ±20 → 1.3°, ±60 → 4.2°, ±100 → 7.2°, ±150 → 12.4°, ±200 → 17.6°, ≥ ±300 → 22° (limit) |
 | **pitch** | tilt angle, + = nose down (flies forward) | same as roll |
 | **yaw** | turn rate, + = **clockwise** seen from above | linear: ±100 → 0.27 rad/s, ±200 → 0.53, ±400 → 1.07 rad/s |
-| **throttle** | climb rate (alt hold), + = up; 1500 = hold altitude | ±40 µs deadband; ±100 → 0.22 m/s, ±200 → 0.45 m/s |
+| **throttle** | climb rate, + = up; 1500 = hold altitude | ±40 µs deadband; ±100 → 0.22 m/s, ±200 → 0.45 m/s |
 
-Rules of thumb for a controller:
+Rules of thumb:
 - **tilt** ≈ 14 µs per degree (linear up to about 12°);
 - **yaw rate** ≈ 375 µs per rad/s;
-- **climb** ≈ 430 µs per m/s, beyond the ±40 µs deadband.
+- **climb** ≈ 430 µs per m/s, beyond the deadband.
 
-Roll and pitch are **relative to the drone's nose**. ENU yaw rate is counter-clockwise
-positive, so `yaw_stick = 1500 − 375 · ω_z`.
+With `aux1 1800` roll and pitch are relative to the **nose**. With `aux1 1500` (headfree)
+they're relative to the heading at arming. ENU yaw rate is counter-clockwise positive, so
+`yaw = 1500 − 375 · ω_z`. Check the map on your real Pluto before trusting the gains (issue #4).
 
-The map comes from the simulation. Check it on your real Pluto before trusting the gains
-(issue #4); `make sim 1` plus a short script like
-`magis_bringup/scripts/example_stick_controller.py` is a good starting point.
+### Feedback
 
-### Topics to use
+| Topic | Use |
+|---|---|
+| `/droneK/odom` (`nav_msgs/Odometry`) | position, velocity (world ENU), attitude: what a position/velocity loop needs |
+| `/droneK/magisros/imu/data` | the flight controller's own attitude estimate and rates |
+| `/droneK/magisros/altitude` | the flight controller's altitude estimate |
+| `/droneK/magisros/state` | `armed`, `connected` |
 
-| | Topic | Notes |
-|---|---|---|
-| **output** | `/droneK/magisros/rc/override` (`magisros_msgs/OverrideRCIn`) | `channels: [roll, pitch, throttle, yaw]`, µs, 1000–2000. Publish at **20–50 Hz**: after 0.5 s without a message the sticks centre (hold altitude, level). `0` in a channel = leave it at its default. |
-| feedback | `/droneK/odom` (`nav_msgs/Odometry`) | position, velocity (world ENU) and attitude: everything a position/velocity loop needs |
-| feedback | `/droneK/magisros/imu/data` (`sensor_msgs/Imu`) | the flight controller's own attitude estimate and rates |
-| feedback | `/droneK/magisros/altitude` | the flight controller's altitude estimate (barometer + accelerometer) |
-| status | `/droneK/magisros/state` | `armed`, `connected`: stop sending when not armed |
-| arm, take off, land | `/droneK/magisros/cmd/takeoff`, `cmd/land`, `cmd/arming` | use these rather than sticks for arming and landing |
-
-### How a controller fits in
-
-1. **Take off with magisros** (`cmd/takeoff`), then start sending sticks. The takeoff climb
-   is itself a stick source, and while both send, the newest wins every cycle and they fight.
-2. **Stream sticks** while you're in control. Stop sending, and the drone holds its
-   altitude and levels off, but drifts with any speed it still has.
-3. **Land with `cmd/land`.** The firmware's LAND works even while your sticks are still
-   arriving. Stop or reset your controller when `state.armed` turns false.
-
-magisros picks the **newest** stick source among `rc/override`, its own
-`setpoint_velocity` (only active while something publishes to its `cmd_vel`) and the
-takeoff climb. To run with no built-in velocity controller at all:
-
-```bash
-make sim 4 PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat     # sim
-make real FCU=... PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat  # real drones
-```
-
-### The usual cascade
+### A typical cascade
 
 ```
 position error ──P──► velocity setpoint ──PI──► acceleration (world) ──rotate by yaw──► (forward, left)
@@ -354,54 +322,42 @@ yaw error ──P──► turn rate ──► yaw = 1500 − 375·ω
 height error ──P──► climb rate ──► throttle = 1500 ± max(50, 430·|v_z|)   (1500 when |v_z| is tiny)
 ```
 
-Clamp tilt to about 12° so you stay in the linear part of the map. Keep yaw rate at or
-below 1 rad/s.
+Clamp tilt to about 12° to stay in the linear part. Send at 20–50 Hz from a timer.
 
-### Ready-made example
-
-`example_stick_controller.py` implements exactly this. It accepts a **position setpoint**
-or a **velocity command** and outputs only sticks:
-
-```bash
-# terminal 1
-make sim 1 PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat
-# terminal 2 (make dev)
-ros2 run magis_bringup example_stick_controller.py --drone drone1 &
-ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL "{altitude: 1.0}"
-
-# go to x 1.0, y 0.5, z 1.3 m facing +Y (yaw 90°: orientation z = sin(45°), w = cos(45°))
-ros2 topic pub -t 3 -r 2 /drone1/ctrl/setpoint geometry_msgs/msg/PoseStamped \
-  "{header: {frame_id: world}, pose: {position: {x: 1.0, y: 0.5, z: 1.3}, orientation: {z: 0.7071, w: 0.7071}}}"
-
-# fly a velocity (world frame); when it stops, the controller holds the drone where it is
-ros2 topic pub -r 20 /drone1/ctrl/cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.3}}"
-
-ros2 service call /drone1/magisros/cmd/land magisros_msgs/srv/CommandTOL "{}"
-```
-
-Tested in simulation with magisros's own velocity controller switched off:
-- the setpoint was reached in about 5 s, within 2 cm and 0.1° (6 cm overshoot);
-- the velocity command moved the drone 0.6 m and then held it;
-- the drone returned home to (0.00, 0.00, 1.00);
-- landing worked with the controller still running.
-
-The core of it, to start your own:
+### Skeleton
 
 ```python
-from magisros_msgs.msg import OverrideRCIn
+import math
+import rclpy
+from custom_msgs.msg import PlutoMsg
 from nav_msgs.msg import Odometry
 
-rc = node.create_publisher(OverrideRCIn, "/drone1/magisros/rc/override", 10)
+rclpy.init()
+node = rclpy.create_node("my_controller")
+cmd = node.create_publisher(PlutoMsg, "/drone1/drone_command", 10)
+odom = {}
+node.create_subscription(Odometry, "/drone1/odom", lambda m: odom.update(msg=m), 10)
 
-def send(roll_deg, pitch_deg, yaw_rate, climb):      # degrees, degrees, rad/s (CCW +), m/s
-    thr = 1500 if abs(climb) < 0.03 else 1500 + math.copysign(max(50, 430 * abs(climb)), climb)
-    msg = OverrideRCIn()
-    msg.channels = [int(1500 + 14 * roll_deg), int(1500 + 14 * pitch_deg), int(thr), int(1500 - 375 * yaw_rate)]
-    rc.publish(msg)                                   # call at 20-50 Hz from a timer
+def sticks(roll_deg=0.0, pitch_deg=0.0, yaw_rate=0.0, climb=0.0, command_type=0):
+    m = PlutoMsg()
+    m.rc_roll = int(1500 + 14 * roll_deg)
+    m.rc_pitch = int(1500 + 14 * pitch_deg)
+    m.rc_yaw = int(1500 - 375 * yaw_rate)                      # rad/s, counter-clockwise +
+    m.rc_throttle = 1500 if abs(climb) < 0.03 else int(1500 + math.copysign(max(50, 430 * abs(climb)), climb))
+    m.rc_aux1, m.rc_aux2, m.rc_aux3, m.rc_aux4 = 1800, 1000, 1500, 1500
+    m.command_type = command_type
+    return m
+
+def step():                                    # your control law here, 50 Hz
+    if "msg" in odom:
+        cmd.publish(sticks(pitch_deg=2.0))     # e.g. lean forward 2 degrees
+
+node.create_timer(0.02, step)
+cmd.publish(sticks(command_type=1))            # take off (from disarmed)
+rclpy.spin(node)
 ```
 
-For a swarm, run one controller per drone (`--drone drone2`, ...). Each one reads its own
-`/droneK/odom` and writes its own `/droneK/magisros/rc/override`.
+One controller per drone: drone K reads `/droneK/odom` and writes `/droneK/drone_command`.
 
 ## 7. The ROS interface (the same for sim and real drones)
 
@@ -416,23 +372,21 @@ Drone *K* (1..N) lives in the namespace `/droneK`.
 | Take off / land | `/droneK/magisros/cmd/takeoff`, `cmd/land` | `magisros_msgs/srv/CommandTOL` |
 | Arm / disarm | `/droneK/magisros/cmd/arming` | `magisros_msgs/srv/CommandBool` |
 | Flight mode | `/droneK/magisros/set_mode` | `magisros_msgs/srv/SetMode` |
-| **Velocity command** | `/droneK/magisros/setpoint_velocity/cmd_vel_unstamped` | `geometry_msgs/Twist` |
-| Velocity command with frame | `/droneK/magisros/setpoint_velocity/cmd_vel` | `geometry_msgs/TwistStamped` |
+| **Sticks + switches** | `/droneK/drone_command`, or `/drone_command` with `pluto_index` K−1 | `custom_msgs/PlutoMsg` |
+| Pluto autopilot offsets | `/droneK/drone_ap_command`, `/drone_ap_command` | `custom_msgs/PlutoMsgAP` |
+| Pluto telemetry (drone1) | calls `/pluto_service` | `custom_msgs/srv/PlutoPilot` |
 | IMU, magnetometer | `/droneK/magisros/imu/data`, `imu/mag` | `sensor_msgs/Imu`, `MagneticField` |
 | Altitude, battery | `/droneK/magisros/altitude`, `battery` | |
 | Raw sticks | `/droneK/magisros/rc/override` (in), `rc/in` (out) | |
-| Old Pluto teleop messages | `/droneK/drone_command` | `custom_msgs/PlutoMsg` |
 
 **Frames and units**:
 - `world` is ENU: x and y on the floor, z up, in metres. Its origin is the centre of the arena
   in sim, and your mocap origin on real drones.
 - `base_link` is FLU: x forward, y left, z up.
 - `/droneK/odom` velocities are in the **world** frame.
-- Velocity commands are in m/s. They're in the world frame, or the body frame if
-  `TwistStamped` has `frame_id: base_link`. `linear.z` = climb rate, `angular.z` = yaw rate (rad/s).
-- Send velocity commands at 10 Hz or faster. If nothing arrives for 0.5 s, the sticks go
-  neutral: the drone holds its height and levels off but **coasts** (no position hold).
-  To stop at a point, keep sending velocity toward it, as `example_square.py` does.
+- Sticks are in µs (1000..2000, 1500 = centre). Roll and pitch are relative to the nose
+  (`aux1 1800`) or to the heading at arming (headfree, `aux1 1500`).
+- A `drone_command` is held until the next one. `rc/override` expires after 0.5 s.
 
 `~/.magis/sitl/swarm.yaml` lists every simulated drone's spawn position and ports.
 
@@ -455,9 +409,10 @@ make real FCU=serial:///dev/ttyUSB0:115200 MOCAP=false      # USB cable, no moca
   `/vrpn_mocap/droneK/pose` (the default for `vrpn_mocap`; other topics:
   `ARGS="mocap_topic:=/your/{name}/pose"`). Define each rigid body with x forward, y left,
   z up, its origin at the drone's centre, and a z-up mocap world.
-- Without mocap, everything works except horizontal velocity commands (they need `/droneK/odom`).
+- Without mocap, everything works except what needs `/droneK/odom` (your position or velocity loops).
 
-Then run your node, or `example_square.py`, exactly as in simulation.
+Then run your node or the Pluto teleop exactly as in simulation. For one Pluto without
+Docker, `ros2 run magisros plutonode` is the drop-in for pluto_ros2_package's `plutonode`.
 
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
 land (`cmd/land`) or disarm (`cmd/arming` false) ready.
@@ -470,7 +425,7 @@ With a simulation running (`make sim N` in another terminal):
 make swarm-test 4          # all drones take off to 1 m, hover, land; prints SWARM PASS/FAIL
 make odom-check 4 ARGS=--fly
                            # checks /droneK/odom (frames, rate, TF, spawn positions), then flies
-                           # one drone 0.9 m along +X while the others must hold; ODOM PASS/FAIL
+                           # one drone pitches forward (sticks) and moves ~0.6 m along +X while the others hold; PASS/FAIL
 make preview               # render the drone model to ~/.magis/sitl/preview/{iso,top,side}.jpg
 make sitl-test             # firmware-only flight test, no Docker or Gazebo
 ```
@@ -492,8 +447,8 @@ Measured on an RTX 3050 laptop, headless, a fresh simulation per count:
 
 All rows use the staggered drone spawning (issue #1, fixed): every drone spawned in every run.
 
-**With the window (GUI)**, 4 drones, `example_square.py`: real-time factor 1.00, 56–63 FPS,
-all 4 drones flew the square and landed.
+**With the window (GUI)**, 4 drones: real-time factor 1.00, 56–63 FPS while all 4 flew
+and landed.
 
 ## 10. All commands
 

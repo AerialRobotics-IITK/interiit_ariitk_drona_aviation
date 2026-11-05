@@ -10,8 +10,10 @@ Static, per /droneK:
   /droneK/pose arrives, TF world -> droneK/base_link matches the odom pose
   position matches the spawn position in <run_dir>/swarm.yaml (sim; skipped if absent)
   all drones at distinct positions (no two odom streams for the same body)
---fly: all take off to 1 m; drone --mover flies +X (world) at 0.3 m/s for 3 s;
-  its odom must move +X by about 0.9 m, the others must stay put; then all land.
+--fly: all take off to 1 m; drone --mover pitches forward (rc/override pitch 1530 for
+  1 s; drones spawn facing +X), then coasts: ~0.6 m, less than the 1 m grid spacing so it
+  cannot reach a neighbour; its odom must move along +X (world) by >= 0.3 m with little
+  sideways motion, the others must stay put; then all land.
 """
 import argparse
 import math
@@ -22,8 +24,8 @@ import time
 
 import rclpy
 import yaml
-from geometry_msgs.msg import PoseStamped, Twist
-from magisros_msgs.msg import State
+from geometry_msgs.msg import PoseStamped
+from magisros_msgs.msg import OverrideRCIn, State
 from magisros_msgs.srv import CommandTOL
 from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
@@ -45,7 +47,7 @@ class Drone:
         node.create_subscription(State, "/%s/magisros/state" % name, lambda m: setattr(self, "state", m), 10)
         self.takeoff = node.create_client(CommandTOL, "/%s/magisros/cmd/takeoff" % name)
         self.land = node.create_client(CommandTOL, "/%s/magisros/cmd/land" % name)
-        self.cmd_vel = node.create_publisher(Twist, "/%s/magisros/setpoint_velocity/cmd_vel_unstamped" % name, 10)
+        self.rc = node.create_publisher(OverrideRCIn, "/%s/magisros/rc/override" % name, 10)
 
     def _on_odom(self, msg):
         self.odom = msg
@@ -162,20 +164,19 @@ def main():
         time.sleep(6.0)
         before = {k: d.xyz() for k, d in drones.items()}
         mover = drones[args.mover]
-        t_end = time.monotonic() + 3.0
-        while time.monotonic() < t_end:
-            tw = Twist()
-            tw.linear.x = 0.3
-            mover.cmd_vel.publish(tw)
+        t_end = time.monotonic() + 1.0
+        while time.monotonic() < t_end:          # sticks only: pitch forward (nose down) ~2 deg
+            m = OverrideRCIn()
+            m.channels = [1500, 1530, 0, 1500]
+            mover.rc.publish(m)
             time.sleep(0.05)
-        mover.cmd_vel.publish(Twist())
-        time.sleep(3.0)         # stop and settle
+        time.sleep(3.0)         # sticks centre after 0.5 s: the drone levels and coasts to a stop
         after = {k: d.xyz() for k, d in drones.items()}
         for k in drones:
             dx, dy = after[k][0] - before[k][0], after[k][1] - before[k][1]
             if k == args.mover:
-                c.check(0.5 < dx < 1.6 and abs(dy) < 0.3,
-                        "%s: commanded +X 0.9 m (world), odom moved dx %.2f dy %.2f" % (k, dx, dy))
+                c.check(0.3 < dx < 0.9 and abs(dy) < 0.3 * dx,
+                        "%s: pitched forward (facing +X), odom moved dx %.2f dy %.2f" % (k, dx, dy))
             else:
                 c.check(math.hypot(dx, dy) < 0.2, "%s: held position while %s moved (%.2f m)" % (
                     k, args.mover, math.hypot(dx, dy)))

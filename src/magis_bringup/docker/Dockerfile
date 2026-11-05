@@ -16,6 +16,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         mesa-utils \
     && rm -rf /var/lib/apt/lists/*
 
+# keyboard teleop of pluto_ros2_package (plutoserver keyCommand) uses pynput (X11 backend)
+RUN pip3 install --no-cache-dir pynput
+
 # Non-root user matching the host user, so files in the mounted workspace keep
 # the right owner.
 ARG USERNAME=magis
