@@ -38,7 +38,7 @@ One node serves every drone and publishes, per drone `<name>`:
 
 | `source` | Input (default `input_topic`) | Use |
 |---|---|---|
-| `gazebo` | `nav_msgs/Odometry` `/{name}/gz/odom` | sim (`sim.launch.py` starts it) |
+| `gazebo` | `nav_msgs/Odometry` `/{name}/gz/odom` | sim (Gazebo ground truth) |
 | `pose` | `geometry_msgs/PoseStamped` `/vrpn_mocap/{name}/pose` | OptiTrack / Vicon (vrpn_mocap, mocap4r2, ...); velocity by differencing + low-pass (`velocity_lpf_hz`) |
 | `odom` | `nav_msgs/Odometry` `/{name}/odom_in` | any other estimator (UWB, VIO), re-framed |
 
@@ -68,7 +68,7 @@ centre, and a z-up (ENU) mocap world. Use `/<name>/odom` as your controllers' fe
   failsafe, crash), magisros releases the ARM channel, including in a held
   `drone_command`, so the firmware cannot re-arm.
 
-Choose plugins with the `plugin_allowlist` parameter. From `magis_bringup` that's
-`make sim N PLUGINS=a,b,...` / `make real PLUGINS=...` (launch argument `plugins:=`).
+Choose plugins with the `plugin_allowlist` parameter
+(`--ros-args -p plugin_allowlist:="[sys_status, imu, ...]"`).
 
 Python 3.8 (Foxy); no Foxy-specific APIs.
