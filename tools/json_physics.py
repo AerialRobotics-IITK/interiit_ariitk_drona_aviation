@@ -11,7 +11,8 @@ are rough Pluto X numbers. The Gazebo plugin replaces it for real simulation.
 
 Motor layout follows the firmware quad-X mixer (flight/mixer.cpp):
   index 0 REAR_R, 1 FRONT_R, 2 REAR_L, 3 FRONT_L
-  yaw column (-1, +1, +1, -1): +1 motors produce +z (CCW from above) reaction torque
+  reaction torque direction (+1 = +z, CCW from above) = -(mixer yaw column), because
+  the mixer applies -yaw_motor_direction * axisPID[YAW] * yaw (yaw_motor_direction = 1)
 
 Examples:
   tools/json_physics.py                       # instance 0, udp 9002, real time
@@ -43,10 +44,10 @@ ANG_DRAG = 2.0e-5                 # N m per rad/s
 
 # FLU positions and yaw directions, mixer order
 MOTORS = [
-    ((-ARM, -ARM), -1),  # 0 REAR_R
-    ((+ARM, -ARM), +1),  # 1 FRONT_R
-    ((-ARM, +ARM), +1),  # 2 REAR_L
-    ((+ARM, +ARM), -1),  # 3 FRONT_L
+    ((-ARM, -ARM), +1),  # 0 REAR_R   prop CW
+    ((+ARM, -ARM), -1),  # 1 FRONT_R  prop CCW
+    ((-ARM, +ARM), -1),  # 2 REAR_L   prop CCW
+    ((+ARM, +ARM), +1),  # 3 FRONT_L  prop CW
 ]
 
 
