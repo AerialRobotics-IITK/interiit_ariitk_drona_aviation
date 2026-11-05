@@ -92,8 +92,15 @@ class MagisRosNode(Node):
     def compute_rc(self):
         now = time.monotonic()
         with self.state_lock:
-            if self._full and now - self._full[0] < self.rc_timeout:
-                return list(self._full[1])
+            if self._full:
+                if now - self._full[0] < self.rc_timeout:
+                    return list(self._full[1])
+                # The full override (pluto_compat drone_command) went quiet: keep its AUX
+                # switches (arm, alt hold, modes) and fall back to centred sticks, so an armed
+                # drone holds altitude instead of disarming (and dropping) on a stalled stream.
+                self.aux = [int(v) for v in self._full[1][4:8]]
+                self._full = None
+                self.get_logger().warn("drone_command stream stopped: keeping its arm/mode switches, sticks centred (holding)")
             fresh = [(t, s) for t, s in self._sticks.values() if now - t < self.rc_timeout]
             roll, pitch, throttle, yaw = max(fresh)[1] if fresh else [NEUTRAL, NEUTRAL, None, NEUTRAL]
             armed_cmd = self.aux[3] >= 1300

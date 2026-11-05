@@ -50,6 +50,10 @@ centre, and a z-up (ENU) mocap world. `setpoint_velocity` reads `/<name>/odom`.
   (`rc/override`, `setpoint_velocity`, takeoff climb); `pluto_compat` can take all 8 channels.
 - Takeoff: arm with throttle low, then a guided climb (the firmware's alt hold is
   velocity mode, `(rc-1500)/4` cm/s), then centre the stick to hold.
+- Modes: `set_mode` ALTHOLD, ANGLE (manual throttle from `rc/override`; refused while armed),
+  DEV_ON / DEV_OFF.
+- `pluto_compat`: if the `drone_command` stream stops for 0.5 s, its arm and mode switches are
+  kept and the sticks centre (hold altitude); the drone does not disarm.
 - Land: the firmware's LAND command. When the FCU disarms on its own (land,
   failsafe, crash) magisros releases its ARM channel so the firmware cannot re-arm.
 - `setpoint_velocity` closes the horizontal loop with odometry (`odom_topic`, default
