@@ -128,6 +128,13 @@ class CommandPlugin(Plugin):
         if mode == "ALTHOLD":
             self.node.set_aux(2, AUX3_ALTHOLD)
         elif mode == "ANGLE":
+            # In ANGLE the throttle comes only from rc/override (low without one). Switching in
+            # flight cuts the motors to idle: the drone falls, and re-entering ALTHOLD after
+            # the impact surged it up several metres in SITL. Only allow it on the ground.
+            if self.node.armed:
+                res.success = False
+                res.message = "ANGLE (manual throttle) can only be set while disarmed: land first"
+                return res
             self.node.set_aux(2, AUX3_MANUAL)     # throttle then comes from rc/override
         elif mode == "DEV_ON":
             self.node.set_aux(1, AUX2_DEV_ON)
