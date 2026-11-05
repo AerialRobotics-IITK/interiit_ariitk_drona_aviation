@@ -1,0 +1,48 @@
+# Hardware profile for the magis_x2 (Pluto 1.2) simulation model.
+#
+# Copy this file to describe a specific drone (or batch of drones) and start the sim with it:
+#   make sim 4 HW=/path/to/my_pluto.yaml          (launch argument hardware:=...)
+#
+# Every error can be either a MEASURED value for your hardware or `null` = random within
+# the matching *_max range (a different, repeatable value per drone, seeded by its UDP port).
+# Frames: body FLU (x forward, y left, z up), world ENU. Units: SI.
+# `make sim DRIFT=0` switches the whole drift section off (ideal drone, no wind).
+
+airframe:
+  mass: 0.060                  # kg, with battery
+  inertia: [4.5e-5, 4.5e-5, 9.0e-5]   # kg m^2: ixx, iyy, izz
+  thrust_max: 0.59             # N per motor at full command (hover ~1500 us at mass * g / 4 per motor)
+  torque_per_thrust: 0.01      # m, yaw reaction torque / thrust
+  motor_time_constant: 0.03    # s, motor spin-up lag
+  linear_drag: 0.05            # N per m/s (sets speed vs tilt: v = m g tan(tilt) / linear_drag)
+
+drift:
+  enabled: true
+  seed: null                   # null = per drone (UDP port); integer = same random draw for every drone
+
+  imu:
+    accel_bias: null           # [x, y, z] m/s^2 measured; or null = random within accel_bias_max
+    accel_bias_max: 0.05       # m/s^2 per axis (z uses 30 %). 0.05 m/s^2 ~ 0.3 deg level error
+    gyro_bias: null            # [x, y, z] rad/s measured; or null = random within gyro_bias_max
+    gyro_bias_max: 0.005       # rad/s per axis (mostly removed by the firmware's gyro calibration at boot)
+    accel_noise: 0.3           # m/s^2 sigma per 1 kHz sample
+    gyro_noise: 0.01           # rad/s sigma per 1 kHz sample
+
+  motors:
+    thrust_scale: null         # [ch0 REAR_R, ch1 FRONT_R, ch2 REAR_L, ch3 FRONT_L] measured; or null = random
+    thrust_mismatch: 0.03      # +- fraction per motor when random
+
+  wind:
+    mean: null                 # [x, y] m/s world steady wind; or null = random direction, speed up to mean_max
+    mean_max: 0.05             # m/s
+    gust: 0.05                 # m/s sigma of gusts (Ornstein-Uhlenbeck)
+    gust_tau: 4.0              # s, gust correlation time
+
+# Optional per-drone overrides (same keys as above; only what differs). Example:
+drones: {}
+#  drone2:
+#    drift:
+#      imu: {accel_bias: [0.04, -0.02, 0.0]}
+#      motors: {thrust_scale: [1.00, 0.97, 1.02, 1.00]}
+#  drone3:
+#    airframe: {mass: 0.065}

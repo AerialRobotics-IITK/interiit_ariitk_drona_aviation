@@ -12,6 +12,7 @@
 #include <netinet/in.h>
 
 #include <cstdint>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,7 @@ class MagisPlugin : public ModelPlugin {
     ignition::math::Vector3d position;    // body FLU, m
     double direction;                     // +1: reaction torque +z (CCW from above)
     double command = 0.0;                 // normalized 0..1 after spin-up lag
+    double thrustScale = 1.0;             // motor/prop mismatch (drift model)
   };
 
   void OnUpdateBegin ( );
@@ -43,6 +45,8 @@ class MagisPlugin : public ModelPlugin {
   void ApplyRotorForces ( double dt );
   void SendState ( );
   void PublishRotors ( );
+  void LoadDrift ( const sdf::ElementPtr &sdf );
+  void StepWind ( double dt );
 
   physics::ModelPtr model_;
   physics::WorldPtr world_;
@@ -74,6 +78,18 @@ class MagisPlugin : public ModelPlugin {
   transport::NodePtr node_;
   std::vector< transport::PublisherPtr > rotorPubs_;
   double lastRotorPub_ = -1.0;
+
+  // Drift model: the imperfections that make a real Pluto drift in alt hold (no position
+  // hold). Per drone random values from <drift_seed>; <drift>0</drift> turns it all off.
+  bool drift_ = true;
+  std::mt19937 rng_;
+  std::normal_distribution< double > gauss_ { 0.0, 1.0 };
+  ignition::math::Vector3d accelBias_;           // m/s², body FLU
+  ignition::math::Vector3d gyroBias_;            // rad/s, body FLU
+  double accelNoise_ = 0.0, gyroNoise_ = 0.0;    // white noise sigma per sample
+  ignition::math::Vector3d windMean_;            // m/s, world ENU, horizontal
+  ignition::math::Vector3d windGust_;            // m/s, Ornstein-Uhlenbeck state
+  double gustSigma_ = 0.0, gustTau_ = 4.0;
 
   // state for the accelerometer (velocity differencing)
   ignition::math::Vector3d prevVel_;

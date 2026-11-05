@@ -13,14 +13,17 @@
   REAR_R and FRONT_L props spin CW, FRONT_R and REAR_L CCW (Cleanflight quad X).
 
   Pluto 1.2: ~60 g with battery, 160 x 160 mm, 130 mm wheelbase, STM32F3 + ICM-20948,
-  ICP-10111, INA219. Thrust / inertia are first estimates: measure the real drone and
-  update them (see magis_bringup/config/airframe_x2.yaml).
+  ICP-10111, INA219. Airframe and drift values come from hardware.yaml (next to this
+  file): measure your drone and put the numbers there.
 -->
 <sdf version="1.6" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="instance" default="0"/>
   <xacro:arg name="namespace" default="drone1"/>
   <xacro:arg name="mass" default="0.060"/>
   <xacro:arg name="thrust_max" default="0.59"/>
+  <!-- drift model: sensor bias/noise, motor mismatch, wind (what makes a real Pluto drift
+       in alt hold). 0 = ideal drone that hovers in place. -->
+  <xacro:arg name="drift" default="1"/>
 
   <xacro:property name="instance" value="$(arg instance)"/>
   <!-- Pluto 1.2: 130 mm wheelbase (motor to motor, diagonal) -> 46 mm per axis; 160 x 160 mm over the guards -->
@@ -114,6 +117,18 @@
       <torque_per_thrust>0.01</torque_per_thrust>
       <motor_time_constant>0.03</motor_time_constant>
       <linear_drag>0.05</linear_drag>
+      <!-- drift model defaults; sim.launch.py writes the values of hardware.yaml (next to this
+           file, or HW=...) over these. Measured values: <accel_bias>, <gyro_bias>, <wind_mean>
+           (x y z), and <thrust_scale> inside each <control>. -->
+      <drift>$(arg drift)</drift>
+      <accel_bias_max>0.05</accel_bias_max>     <!-- m/s² per axis: tilt error ~0.3°, the main drift -->
+      <gyro_bias_max>0.005</gyro_bias_max>      <!-- rad/s (mostly removed by the gyro calibration at boot) -->
+      <accel_noise>0.3</accel_noise>            <!-- m/s² sigma -->
+      <gyro_noise>0.01</gyro_noise>             <!-- rad/s sigma -->
+      <thrust_mismatch>0.03</thrust_mismatch>   <!-- ± fraction per motor -->
+      <wind_mean_max>0.05</wind_mean_max>       <!-- m/s, steady wind (random direction) -->
+      <wind_gust>0.05</wind_gust>               <!-- m/s sigma of gusts -->
+      <wind_gust_tau>4.0</wind_gust_tau>        <!-- s, gust correlation time -->
       <control channel="0"><position>${-arm} ${-arm} 0</position><direction>1</direction></control>
       <control channel="1"><position>${arm} ${-arm} 0</position><direction>-1</direction></control>
       <control channel="2"><position>${-arm} ${arm} 0</position><direction>-1</direction></control>
