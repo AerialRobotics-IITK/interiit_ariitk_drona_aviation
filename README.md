@@ -256,12 +256,11 @@ Measured on an RTX 3050 laptop, headless, a fresh simulation per count:
 | 5 | 1.00 | PASS | PASS, ±0.16 m |
 | 6 | 1.00 | PASS | PASS, ±0.14 m |
 | 7 | 0.99 | PASS | PASS, ±0.14 m |
-| 8 | 0.99 | PASS * | PASS, ±0.15 m * |
-| 9 | 0.99 | see issue #1 | see issue #1 |
-| 10 | 0.99 | PASS * | PASS, ±0.15 m * |
+| 8 | 1.00 | PASS | PASS, ±0.15 m |
+| 9 | 0.99 | PASS | PASS, ±0.16 m |
+| 10 | 1.00 | PASS | PASS, ±0.18 m |
 
-\* from the run before the staggered-spawn fix (issue #1). At N = 9 that run lost one drone
-at spawn time; the fix has not been re-tested at 8–10 drones yet.
+All rows use the staggered drone spawning (issue #1, fixed): every drone spawned in every run.
 
 **With the window (GUI)**, 4 drones, `example_square.py`: real-time factor 1.00, 56–63 FPS,
 all 4 drones flew the square and landed.
