@@ -18,6 +18,7 @@
 #include <gazebo/common/common.hh>
 #include <gazebo/gazebo.hh>
 #include <gazebo/physics/physics.hh>
+#include <gazebo/transport/transport.hh>
 #include <ignition/math/Vector3.hh>
 
 namespace gazebo {
@@ -41,6 +42,7 @@ class MagisPlugin : public ModelPlugin {
   bool ReceiveServo ( int timeout_ms );
   void ApplyRotorForces ( double dt );
   void SendState ( );
+  void PublishRotors ( );
 
   physics::ModelPtr model_;
   physics::WorldPtr world_;
@@ -67,6 +69,11 @@ class MagisPlugin : public ModelPlugin {
   double torquePerThrust_ = 0.01;    // m
   double motorTau_        = 0.03;    // s
   double linearDrag_      = 0.05;    // N per m/s
+
+  // rotor commands for MagisPropVisual (~/<model>/rotor_<ch>, ~30 Hz sim time)
+  transport::NodePtr node_;
+  std::vector< transport::PublisherPtr > rotorPubs_;
+  double lastRotorPub_ = -1.0;
 
   // state for the accelerometer (velocity differencing)
   ignition::math::Vector3d prevVel_;
