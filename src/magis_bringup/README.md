@@ -208,22 +208,34 @@ that stays running. The first messages of a brand-new publisher (e.g. a one-off
 
 ### Take off, move, land
 
+Each command is complete: copy any single line into a `make dev` terminal. They keep
+publishing (`-r 10`); press Ctrl-C before sending the next one. The drone keeps the last
+values it received.
+
 ```bash
-P=custom_msgs/msg/PlutoMsg
-A="rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500"
+# take off: send while DISARMED (rc_aux4 1500). The firmware arms itself and climbs to ~1.2 m.
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500, command_type: 1}"
 
-# take off: send while DISARMED with aux4 1500. The firmware arms itself and climbs to ~1.2 m.
-ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500, command_type: 1}"
-
-# move: change sticks (Ctrl-C the previous pub first; the last values are held)
-ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1560, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500}"   # pitch forward
-ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1560, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500}"   # roll right
-ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1600, rc_throttle: 1500, $A, rc_aux4: 1500}"   # yaw right
-ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1600, $A, rc_aux4: 1500}"   # climb
-ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500}"   # centre: hold
+# move (the drone keeps the last values; send "centre" to stop leaning)
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1560, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # pitch forward
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1440, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # pitch back
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1560, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # roll right
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1440, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # roll left
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1600, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # yaw right (clockwise)
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1400, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # yaw left
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1600, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # climb
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1400, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # descend
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # centre: hold
 
 # land: the firmware descends, touches down and disarms
-ros2 topic pub -r 10 /drone1/drone_command $P "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, $A, rc_aux4: 1500, command_type: 2}"
+ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500, command_type: 2}"
+```
+
+Other drones: change `/drone1/` to `/drone2/` ... `/drone10/`. Or use the global topic with
+`pluto_index` (0 = drone1, 1 = drone2, ...):
+
+```bash
+ros2 topic pub -r 10 /drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500, pluto_index: 1, command_type: 1}"   # drone2 take off
 ```
 
 Notes:
@@ -479,6 +491,7 @@ written against the interface in section 7 runs unchanged on real drones.
 |---|---|
 | `image magis-sim:foxy missing` | `make docker` |
 | `drone count must be 1..10` | use a number from 1 to 10: `make sim 4` |
+| `ros2 topic pub ...` fails with `ValueError: Empty module name` | the message type is empty: a shell variable like `$P` isn't set in this terminal. Write the type out: `custom_msgs/msg/PlutoMsg` |
 | No Gazebo window / `cannot open display` | run from the desktop session; `xhost +local:` |
 | Slow or black window, GL errors | `GPU=0 make sim 4`, or install `nvidia-container-toolkit` |
 | `port ... already in use` | an old sim is still running: `make stop` |
