@@ -62,4 +62,8 @@ centre, and a z-up (ENU) mocap world. `setpoint_velocity` reads `/<name>/odom`.
   in SITL (verify on the real drone). Measured in Gazebo: 0.3 m/s command -> 0.25 m/s
   within ~2 s, brakes on release.
 
+Choose plugins with the `plugin_allowlist` parameter. From `magis_bringup` that's
+`make sim N PLUGINS=a,b,...` / `make real PLUGINS=...` (launch argument `plugins:=`). For
+example, drop `setpoint_velocity` when your own controller sends `rc/override`.
+
 Python 3.8 (Foxy); no Foxy-specific APIs.
