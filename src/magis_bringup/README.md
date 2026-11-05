@@ -28,15 +28,14 @@ Check Docker: `docker run --rm hello-world`.
 ## 2. Set up (once)
 
 ```bash
-git clone --recursive git@github.com:rubikscube05/magis_ws.git ~/magis_ws
+git clone git@github.com:AerialRobotics-IITK/magis_ws.git ~/magis_ws     # or rubikscube05/magis_ws
 cd ~/magis_ws
 make docker      # build the image magis-sim:foxy (10-15 min the first time)
 make build       # build the ROS packages and the SITL firmware inside the image
 ```
 
 The repo is the whole workspace: `src/MagisV2` (firmware, SITL), `src/magis_gazebo`,
-`src/magisros`, `src/magis_bringup` and `src/pluto_ros2_package` (a submodule; if you cloned
-without `--recursive`, run `git submodule update --init`).
+`src/magisros`, `src/magis_bringup` and `src/pluto_ros2_package`, all in this one repo.
 
 All commands below are run from `~/magis_ws`. `make help` lists them all.
 
@@ -81,7 +80,7 @@ magis_ws/                          the repo = a colcon workspace
     │   ├── tools/                 sim_magis.py, json_physics.py, msp_rc.py, sitl_flight_test.py
     │   ├── docs/development/SITL-Plan.md   SITL design notes and findings
     │   └── Makefile               make TARGET=PRIMUS_X2_v1 (drone) / TARGET=SITL (PC)
-    └── pluto_ros2_package/        existing Pluto teleop (git submodule)
+    └── pluto_ros2_package/        Pluto teleop and messages (custom_msgs, plutodrone, plutoserver)
 ```
 
 Created when you run things (not in git):
