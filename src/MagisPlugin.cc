@@ -138,7 +138,10 @@ void MagisPlugin::ApplyRotorForces ( double dt ) {
     const double u     = pwm >= 1000 ? std::min ( std::max ( ( pwm - 1000 ) / 1000.0, 0.0 ), 1.0 ) : 0.0;
     r.command += ( u - r.command ) * std::min ( dt / motorTau_, 1.0 );
     const double thrust = thrustMax_ * r.command * r.command;
-    link_->AddForceAtRelativePosition ( ignition::math::Vector3d ( 0, 0, thrust ), r.position );
+    // Thrust along the body z axis. AddLinkForce takes force and offset in the link
+    // frame (AddForceAtRelativePosition takes a WORLD-frame force: thrust would stay
+    // vertical when the body tilts and the vehicle could never translate).
+    link_->AddLinkForce ( ignition::math::Vector3d ( 0, 0, thrust ), r.position );
     yawTorque += r.direction * torquePerThrust_ * thrust;
   }
   link_->AddRelativeTorque ( ignition::math::Vector3d ( 0, 0, yawTorque ) );
