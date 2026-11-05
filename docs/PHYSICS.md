@@ -308,8 +308,9 @@ firmware runs one `loop()` per physics step and sees exactly the simulated time.
 | `linear_drag` | 0.05 N·s/m | `k_d` |
 | `<control channel="i">` | | `<position>` x y z (body FLU, m), `<direction>` ±1 (yaw reaction sign) |
 
-`magis_bringup/config/airframe_x2.yaml` holds `mass` and `thrust_max` for the launch
-file. The rest is in `models/magis_x2/model.sdf.xacro`.
+The values to edit live in **`models/magis_x2/hardware.yaml`** (the hardware profile):
+airframe (mass, inertia, thrust, drag, motor lag) and the drift model (§12). `sim.launch.py`
+writes them into each drone's SDF; `make sim N HW=my_pluto.yaml` uses another profile.
 
 ## 10. Fitting the model to a real drone
 
@@ -328,10 +329,55 @@ file. The rest is in `models/magis_x2/model.sdf.xacro`.
   drones, or propeller inflow effects at speed. Drag is one linear term.
 - **Motors and battery**: no voltage sag. Thrust doesn't drop as the battery drains, and
   the battery reads a constant 3.9 V.
-- **Sensors**: no noise, bias, temperature drift or vibration. The magnetometer has no
-  interference from motor currents.
-- **Wind**: none.
+- **Sensors**: the drift model (§12) adds accelerometer and gyro bias and noise. There's no
+  temperature drift or vibration, and the magnetometer has no interference from motor currents.
+- **Wind**: the drift model's steady wind and gusts only (no turbulence from other drones).
 - **Rotor geometry**: motors in one plane (z = 0) at the centre-of-mass height.
 
 These are the usual next steps to add, in the plugin (forces) or the SITL (sensor
 noise), when the simulation needs to be harder than reality rather than ideal.
+
+## 12. Drift model (why a hands-off drone wanders)
+
+A real Pluto in altitude hold has no position hold: it drifts. The drift model reproduces the
+causes, so a position controller (yours, closing the loop on mocap) has something real to
+correct. It's on by default (`make sim N`); `DRIFT=0` gives the ideal drone.
+
+| Error | Where it acts | Effect |
+|---|---|---|
+| accelerometer bias `b_a` (body, m/s²) | added to the JSON `accel_body` | the firmware's level reference is off by about `b_a / g` rad, so the drone hovers tilted and slides steadily. This is the main drift; 0.05 m/s² ≈ 0.3° ≈ 0.03 m/s |
+| accelerometer noise σ_a | white noise per 1 kHz sample | filtered by the firmware; small attitude jitter |
+| gyro bias `b_g`, noise σ_g | added to the JSON `gyro` | the firmware's gyro calibration at boot removes most of the bias; heading creep |
+| thrust mismatch `s_i` | `T_i = s_i · T_max · c_i²` | the attitude loop's integrator compensates; transient tilt after throttle changes |
+| wind: mean `w̄` + gusts `g` | drag on the velocity relative to the air: `F = −k_d (v − w̄ − g)` | with no position hold the drone is carried at about the wind speed |
+
+Gusts are an Ornstein–Uhlenbeck process per horizontal axis:
+
+```
+g ← g − g · dt / τ + σ_g · √(2 dt / τ) · N(0, 1)       (stationary std σ_g, correlation time τ)
+```
+
+Each value is either **measured** (set it in `hardware.yaml`) or **random** within its range.
+Random values are drawn once per drone by `sim.launch.py`, from a generator seeded by the
+drone's UDP port, so they differ between drones and repeat between runs. Every drone's SDF
+gets explicit values. The launch prints them (`droneK drift: accel bias [...]`) and records
+them in `~/.magis/sitl/swarm.yaml`; copy them into a profile to keep them. The plugin's own
+random draw (from `*_max`) is only used when an SDF has no explicit value, e.g. a model
+rendered by hand.
+
+| `hardware.yaml` | Plugin element | Default |
+|---|---|---|
+| `drift.imu.accel_bias` / `accel_bias_max` | `<accel_bias>x y z</accel_bias>` / `<accel_bias_max>` | random, ±0.05 m/s² (z: ±30 %) |
+| `drift.imu.gyro_bias` / `gyro_bias_max` | `<gyro_bias>` / `<gyro_bias_max>` | random, ±0.005 rad/s |
+| `drift.imu.accel_noise`, `gyro_noise` | `<accel_noise>`, `<gyro_noise>` | 0.3 m/s², 0.01 rad/s |
+| `drift.motors.thrust_scale` / `thrust_mismatch` | `<thrust_scale>` in each `<control>` / `<thrust_mismatch>` | random, ±3 % |
+| `drift.wind.mean` / `mean_max` | `<wind_mean>x y 0</wind_mean>` / `<wind_mean_max>` | random direction, up to 0.05 m/s |
+| `drift.wind.gust`, `gust_tau` | `<wind_gust>`, `<wind_gust_tau>` | 0.05 m/s, 4 s |
+| `drift.seed` | `<drift_seed>` | the UDP port |
+
+Measuring your drone:
+- **Accelerometer bias:** log `MSP_RAW_IMU` on a level surface. The firmware reports acc
+  in 1/512 g units, and the bias is `reading × 9.81 / 512` m/s² per axis after removing
+  1 g on z.
+- **Thrust scale:** test-stand each motor at one command.
+- **Wind:** your room's airflow, or 0.
