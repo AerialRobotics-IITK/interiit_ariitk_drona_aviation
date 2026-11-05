@@ -1,0 +1,112 @@
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from magis_control.core import (CENTRE, G, Cascade, Params, Setpoint, State, wrap_pi,  # noqa: E402
+                                yaw_from_quat)
+
+
+def test_wrap_and_quat():
+    assert abs(wrap_pi(3 * math.pi) - math.pi) < 1e-9 or abs(wrap_pi(3 * math.pi) + math.pi) < 1e-9
+    h = math.pi / 4
+    assert abs(yaw_from_quat(0, 0, math.sin(h / 2), math.cos(h / 2)) - h) < 1e-9
+
+
+def test_signs_yaw_zero():
+    c = Cascade()
+    roll, pitch = c.accel_to_attitude((1.0, 0.0), 0.0)     # accelerate forward (+x)
+    assert pitch > 0 and abs(roll) < 1e-9                  # nose down
+    roll, pitch = c.accel_to_attitude((0.0, 1.0), 0.0)     # accelerate left (+y)
+    assert roll < 0 and abs(pitch) < 1e-9                  # left side down
+
+
+def test_yaw_rotation():
+    c = Cascade()
+    # facing +y (yaw 90 deg): world +y is forward
+    roll, pitch = c.accel_to_attitude((0.0, 1.0), math.pi / 2)
+    assert pitch > 0 and abs(roll) < 1e-6
+
+
+def test_tilt_clamp_and_sticks():
+    c = Cascade(Params(max_tilt_deg=10.0))
+    roll, pitch = c.accel_to_attitude((50.0, 0.0), 0.0)
+    assert abs(pitch - 10.0) < 1e-9
+    st = State((0, 0, 1), (0, 0, 0), 0.0)
+    out = Cascade().update(st, Setpoint(mode="velocity", vel=(1, 0, 0)), 0.02)
+    assert 1000 <= out.pitch <= 2000 and out.pitch > CENTRE and out.roll == CENTRE
+    assert out.throttle == CENTRE and out.yaw == CENTRE
+
+
+def test_throttle_and_yaw_sticks():
+    c = Cascade()
+    assert c.climb_to_throttle(0.0) == CENTRE
+    assert c.climb_to_throttle(0.2) == CENTRE + 86
+    assert c.climb_to_throttle(0.05) == CENTRE + 50           # deadband floor
+    assert c.climb_to_throttle(-0.2) == CENTRE - 86
+    assert c.yaw_rate_to_stick(0.5) < CENTRE                  # ccw positive -> stick below centre
+    for v in (-9, 9):
+        assert 1000 <= c.climb_to_throttle(v) <= 2000
+
+
+def test_yaw_position_mode_shortest_way():
+    c = Cascade()
+    st = State((0, 0, 1), (0, 0, 0), math.radians(170))
+    out = c.update(st, Setpoint(mode="position", pos=(0, 0, 1), yaw=math.radians(-170)), 0.02)
+    assert out.yaw < CENTRE                                   # +20 deg ccw
+
+
+def simulate(c, sp_fn, seconds=20.0, dt=0.02, wind=(0.0, 0.0), yaw=0.3, tau=0.15, start=(0.0, 0.0)):
+    """Point mass: tilt angle follows the command with a first-order lag, a = g tan(tilt)."""
+    x, y, vx, vy = start[0], start[1], 0.0, 0.0
+    roll_a = pitch_a = 0.0
+    log = []
+    for k in range(int(seconds / dt)):
+        out = c.update(State((x, y, 1.0), (vx, vy, 0.0), yaw), sp_fn(k * dt), dt)
+        roll_a += dt / tau * (out.roll_deg - roll_a)
+        pitch_a += dt / tau * (out.pitch_deg - pitch_a)
+        a_fwd = G * math.tan(math.radians(pitch_a))
+        a_left = -G * math.tan(math.radians(roll_a))
+        ax = math.cos(yaw) * a_fwd - math.sin(yaw) * a_left + wind[0]
+        ay = math.sin(yaw) * a_fwd + math.cos(yaw) * a_left + wind[1]
+        vx += ax * dt
+        vy += ay * dt
+        x += vx * dt
+        y += vy * dt
+        log.append((x, y, vx, vy))
+    return log
+
+
+def test_position_step_converges():
+    log = simulate(Cascade(), lambda t: Setpoint(mode="position", pos=(2.0, -1.0, 1.0)))
+    x, y, vx, vy = log[-1]
+    assert abs(x - 2.0) < 0.03 and abs(y + 1.0) < 0.03 and math.hypot(vx, vy) < 0.02
+    assert max(math.hypot(v[2], v[3]) for v in log) < 1.15   # velocity cap respected (+ overshoot)
+
+
+def test_wind_rejected_by_integrator():
+    log = simulate(Cascade(), lambda t: Setpoint(mode="position", pos=(0.0, 0.0, 1.0)),
+                   seconds=40.0, wind=(0.4, -0.3))
+    assert math.hypot(log[-1][0], log[-1][1]) < 0.03
+
+
+def test_velocity_tracking():
+    log = simulate(Cascade(), lambda t: Setpoint(mode="velocity", vel=(0.5, 0.0, 0.0)), seconds=15.0)
+    # world vx tracks 0.5 even though the drone is yawed 0.3 rad
+    assert abs(log[-1][2] - 0.5) < 0.02 and abs(log[-1][3]) < 0.02
+
+
+def test_no_windup_when_saturated():
+    c = Cascade()
+    st = State((0, 0, 1), (0, 0, 0), 0.0)
+    for _ in range(2000):                                     # stuck: huge error, no motion
+        c.update(st, Setpoint(mode="position", pos=(100.0, 0.0, 1.0)), 0.02)
+    assert abs(c._i[0]) <= c.p.vel_i_max + 1e-9
+
+
+def test_accel_slew_limited():
+    c = Cascade()
+    st = State((0, 0, 1), (0, 0, 0), 0.0)
+    out = c.update(st, Setpoint(mode="velocity", vel=(1, 0, 0)), 0.02)
+    assert math.hypot(*out.accel_sp) <= c.p.max_accel_slew * 0.02 + 1e-9

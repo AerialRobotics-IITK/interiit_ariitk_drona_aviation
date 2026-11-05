@@ -1,0 +1,31 @@
+# Defaults for magis_control (also the built-in defaults of the node).
+# Tuned only on paper and in a point-mass test: tune on the simulator first.
+controller:
+  ros__parameters:
+    rate: 50.0                 # Hz, control loop
+    velocity_frame: world      # frame of cmd_vel linear: world (ENU) | body (FLU, yaw-rotated)
+    setpoint_timeout: 0.5      # s without a setpoint: velocity mode brakes and holds position
+    odom_timeout: 0.3          # s without odom: release rpty (firmware levels and holds altitude)
+
+    # position P (outer loop)
+    pos_kp_xy: 1.0             # 1/s
+    pos_kp_z: 1.0
+    max_vel_xy: 1.0            # m/s, cap of the velocity setpoint (both modes)
+    max_vel_z: 0.4             # m/s
+    # velocity PID (inner loop) -> acceleration
+    vel_kp_xy: 2.0
+    vel_ki_xy: 0.5
+    vel_kd_xy: 0.0
+    vel_d_lpf_hz: 5.0
+    vel_i_max: 1.0             # m/s^2, integrator clamp (absorbs wind / bias)
+    max_accel_xy: 2.0          # m/s^2, also limited by max_tilt_deg
+    max_accel_slew: 10.0       # m/s^3, jerk limit on the horizontal accel setpoint
+    # accel + yaw -> attitude -> sticks
+    max_tilt_deg: 12.0         # stay in the linear part of the firmware's stick->angle map
+    stick_per_deg: 14.0        # us per degree of tilt
+    yaw_kp: 1.5                # 1/s, yaw error -> turn rate (position mode)
+    max_yaw_rate: 1.0          # rad/s
+    stick_per_rad_s: 375.0     # us per rad/s of turn rate
+    stick_per_mps_z: 430.0     # us per m/s of climb
+    throttle_deadband: 50.0    # us, firmware ignores +-40 around 1500
+    z_hold_deadband: 0.03      # m/s, below this the throttle stick is centred (altitude hold)
