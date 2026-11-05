@@ -1,13 +1,17 @@
-"""Compatibility with pluto_ros2_package (plutonode) topics.
+"""pluto_ros2_package (plutonode) interface: fly with roll / pitch / yaw / throttle + AUX.
 
-  drone_command     custom_msgs/PlutoMsg     all 8 RC channels, command_type, trims
-  drone_ap_command  custom_msgs/PlutoMsgAP   autopilot stick offsets (when is_auto_pilot_on
-                                              and AUX4 == 1500, like plutonode)
+  drone_command     custom_msgs/PlutoMsg     all 8 RC channels, command_type (1 take off, 2 land), trims
+  drone_ap_command  custom_msgs/PlutoMsgAP   autopilot stick offsets (when is_auto_pilot_on and
+                                              rc_aux4 == 1500, like plutonode)
   pluto_service     custom_msgs/PlutoPilot   telemetry client (plutoserver prints it)
 
-Topic names are relative, so they live under the drone's namespace
-(/drone1/drone_command); with no namespace they match plutonode's /drone_command.
+Each drone listens on two names:
+  /droneK/drone_command            (its own namespace)
+  /drone_command  with pluto_index == this drone's index   (plutonode's global topic; drone1 = 0)
+Like plutonode, the last command is held until the next one (parameter pluto_latch).
+Telemetry goes to /pluto_service for pluto_index 0 (plutoserver's name), else ~/pluto_service.
 """
+import re
 import struct
 
 from .. import msp
@@ -28,9 +32,30 @@ class PlutoCompatPlugin(Plugin):
         self.trim = [0, 0]
         self.telemetry = {}
         g = self.cb_group
+        node.declare_parameter("pluto_index", -1)       # -1: from the namespace (droneK -> K-1, none -> 0)
+        node.declare_parameter("pluto_global", True)    # also listen to /drone_command (pluto_index filter)
+        idx = int(node.get_parameter("pluto_index").value)
+        if idx < 0:
+            m = re.search(r"(\d+)$", node.get_namespace().strip("/"))
+            idx = int(m.group(1)) - 1 if m else 0
+        self.index = idx
+        ns = node.get_namespace().strip("/")
+        # own topics (relative: /droneK/drone_command, or /drone_command with no namespace)
         node.create_subscription(PlutoMsg, "drone_command", self._on_cmd, 10, callback_group=g)
         node.create_subscription(PlutoMsgAP, "drone_ap_command", self._on_ap, 10, callback_group=g)
-        self.client = node.create_client(PlutoPilot, "pluto_service", callback_group=g)
+        topics = ["%s/drone_command" % ("/" + ns if ns else "")]
+        # plutonode's global topics, routed by pluto_index
+        if ns and node.get_parameter("pluto_global").value:
+            node.create_subscription(PlutoMsg, "/drone_command",
+                                     lambda m: self._on_cmd(m) if m.pluto_index == self.index else None, 10,
+                                     callback_group=g)
+            node.create_subscription(PlutoMsgAP, "/drone_ap_command",
+                                     lambda m: self._on_ap(m) if getattr(m, "pluto_index", 0) == self.index else None,
+                                     10, callback_group=g)
+            topics.append("/drone_command (pluto_index %d)" % idx)
+        service = "/pluto_service" if idx == 0 else "pluto_service"
+        self.client = node.create_client(PlutoPilot, service, callback_group=g)
+        self.log.info("pluto: %s; telemetry -> %s" % (", ".join(topics), service))
         for cmd in (msp.MSP_ATTITUDE, msp.MSP_RAW_IMU, msp.MSP_ALTITUDE, msp.MSP_ANALOG):
             self.fcu.on(cmd, lambda p, c=cmd: self.telemetry.__setitem__(c, p))
         node.create_timer(0.1, self._send_telemetry, callback_group=g)

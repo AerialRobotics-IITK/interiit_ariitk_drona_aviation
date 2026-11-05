@@ -19,7 +19,7 @@ Sources (param `source`):
       -p input_topic:="/vrpn_mocap/{name}/pose"
 
 The mocap rigid body must be defined with x forward, y left, z up on the drone
-(FLU), and its origin at the drone centre. magisros setpoint_velocity uses /<name>/odom.
+(FLU), and its origin at the drone centre. Use /<name>/odom as feedback for your controllers.
 """
 import math
 import time

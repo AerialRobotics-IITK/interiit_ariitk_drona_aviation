@@ -6,9 +6,10 @@ and against MagisV2 SITL (tcp://127.0.0.1:5761+10*N).
 RC arbitration (the firmware is flown through sticks, like the Pluto app):
   * the node streams MSP_SET_RAW_RC at rc_rate from its own thread;
   * aux channels hold arm state and modes (command plugin);
-  * stick sources (rc/override, setpoint_velocity, takeoff climb) each set
-    roll/pitch/throttle/yaw with a timestamp; the newest fresh one wins;
-  * pluto_compat can take over all 8 channels (existing PlutoMsg teleop).
+  * stick sources (rc/override, takeoff climb) each set roll/pitch/throttle/yaw
+    with a timestamp; the newest fresh one wins;
+  * pluto_compat: drone_command (custom_msgs/PlutoMsg) sets all 8 channels and, like
+    plutonode, is held until the next one; a newer stick source takes the sticks only.
 """
 import threading
 import time
@@ -25,14 +26,17 @@ from .plugins import PLUGINS
 
 
 class MagisRosNode(Node):
-    def __init__(self):
-        super().__init__("magisros")
-        self.declare_parameter("fcu_url", "tcp://127.0.0.1:5761")
+    def __init__(self, name="magisros", default_fcu_url="tcp://127.0.0.1:5761"):
+        super().__init__(name)
+        self.declare_parameter("fcu_url", default_fcu_url)
         self.declare_parameter("plugin_allowlist", ["sys_status", "imu", "altitude", "battery", "rc_io",
-                                                    "command", "setpoint_velocity", "pluto_compat"])
+                                                    "command", "pluto_compat"])
         self.declare_parameter("rc_rate", 50.0)
         self.declare_parameter("rc_override_timeout", 0.5)
         self.declare_parameter("frame_id", "base_link")
+        # pluto_ros2_package compatibility (plugin pluto_compat)
+        self.declare_parameter("pluto_latch", True)     # hold the last drone_command, like plutonode
+        self.pluto_latch = bool(self.get_parameter("pluto_latch").value)
 
         self.frame_id = self.get_parameter("frame_id").value
         self.rc_timeout = float(self.get_parameter("rc_override_timeout").value)
@@ -89,27 +93,47 @@ class MagisRosNode(Node):
         with self.state_lock:
             self._force_low_until = time.monotonic() + seconds
 
+    def release_arm(self):
+        """FCU disarmed on its own: drop the ARM switch everywhere it is held."""
+        with self.state_lock:
+            self.aux[3] = AUX4_DISARMED
+            if self._full:
+                self._full[1][7] = AUX4_DISARMED
+
+    def arm_switch_on(self):
+        with self.state_lock:
+            return (self._full[1][7] if self._full else self.aux[3]) >= 1300
+
     def compute_rc(self):
         now = time.monotonic()
         with self.state_lock:
+            aux = self.aux
             if self._full:
-                if now - self._full[0] < self.rc_timeout:
-                    return list(self._full[1])
-                # The full override (pluto_compat drone_command) went quiet: keep its AUX
-                # switches (arm, alt hold, modes) and fall back to centred sticks, so an armed
-                # drone holds altitude instead of disarming (and dropping) on a stalled stream.
-                self.aux = [int(v) for v in self._full[1][4:8]]
-                self._full = None
-                self.get_logger().warn("drone_command stream stopped: keeping its arm/mode switches, sticks centred (holding)")
+                t_full, full = self._full
+                if self.pluto_latch or now - t_full < self.rc_timeout:
+                    # Pluto drone_command (pluto_compat). Like plutonode it is held until the
+                    # next one. A newer stick source (rc/override, takeoff climb) takes the
+                    # sticks; the Pluto command's AUX switches (arm, modes) stay.
+                    newer = [(t, s) for t, s in self._sticks.values() if now - t < self.rc_timeout and t > t_full]
+                    if not newer:
+                        return list(full)
+                    aux = [int(v) for v in full[4:8]]
+                else:
+                    # pluto_latch false and the stream went quiet: keep its AUX switches and
+                    # centre the sticks, so an armed drone holds altitude instead of dropping.
+                    self.aux = [int(v) for v in full[4:8]]
+                    aux = self.aux
+                    self._full = None
+                    self.get_logger().warn("drone_command stream stopped: keeping its arm/mode switches, sticks centred (holding)")
             fresh = [(t, s) for t, s in self._sticks.values() if now - t < self.rc_timeout]
             roll, pitch, throttle, yaw = max(fresh)[1] if fresh else [NEUTRAL, NEUTRAL, None, NEUTRAL]
-            armed_cmd = self.aux[3] >= 1300
-            althold = self.aux[2] >= 1300
+            armed_cmd = aux[3] >= 1300
+            althold = aux[2] >= 1300
             if throttle is None:
                 throttle = NEUTRAL if (armed_cmd and althold and self.armed) else THROTTLE_LOW
             if now < self._force_low_until or not armed_cmd:
                 throttle = THROTTLE_LOW
-            return [roll, pitch, throttle, yaw] + list(self.aux)
+            return [roll, pitch, throttle, yaw] + list(aux)
 
     def _rc_loop(self):
         period = 1.0 / float(self.get_parameter("rc_rate").value)
@@ -136,9 +160,9 @@ class MagisRosNode(Node):
         super().destroy_node()
 
 
-def main(args=None):
+def main(args=None, **node_kwargs):
     rclpy.init(args=args)
-    node = MagisRosNode()
+    node = MagisRosNode(**node_kwargs)
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(node)
     try:
@@ -148,6 +172,15 @@ def main(args=None):
     finally:
         node.destroy_node()
         rclpy.shutdown()
+
+
+def main_plutonode(args=None):
+    """`ros2 run magisros plutonode`: a drop-in for pluto_ros2_package's plutonode.
+
+    No namespace, connects to a Pluto in AP mode (tcp://192.168.4.1:23), listens to
+    /drone_command and /drone_ap_command (pluto_index 0) and calls /pluto_service.
+    """
+    main(args, name="pluto_node", default_fcu_url="tcp://192.168.4.1:23")
 
 
 if __name__ == "__main__":
