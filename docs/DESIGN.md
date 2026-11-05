@@ -315,7 +315,9 @@ MagisRosNode
 ```
 
 - **RC arbitration** (`compute_rc`):
-  - A full 8-channel override from `pluto_compat` wins while it's fresh (0.5 s).
+  - A full 8-channel override from `pluto_compat` wins while it's fresh (0.5 s). When it
+    goes quiet, magisros keeps its AUX switches (arm, mode) and centres the sticks, so an
+    armed drone holds altitude instead of disarming.
   - Otherwise the **newest** stick source wins: `rc/override`, `setpoint_velocity` or
     the takeoff climb. A source is dropped after 0.5 s of silence.
   - With no source, sticks are neutral and the throttle holds (alt hold armed) or stays
@@ -326,7 +328,8 @@ MagisRosNode
   - AUX2 1450–1550 is developer mode.
   - AUX3 ≥ 1300 is alt hold.
   - AUX4 ≥ 1300 is ARM.
-- **Safety.** When the FCU disarms on its own (land, failsafe, crash) while AUX4 is
+- **Safety.** `set_mode ANGLE` (manual throttle) is refused while armed: switching in flight
+  would cut the throttle to idle. When the FCU disarms on its own (land, failsafe, crash) while AUX4 is
   still ARM, magisros drops AUX4. The firmware could otherwise re-arm ("chuck to arm").
   A land watchdog disarms if the drone stays below 0.15 m for 4 s after LAND.
 - **Odometry** is not fed to the firmware. `setpoint_velocity` uses it to close the
