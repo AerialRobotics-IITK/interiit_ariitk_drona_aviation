@@ -1,11 +1,13 @@
 ###############################################################################
 # MagisV2 workspace commands: hardware firmware, SITL, Gazebo sims, ROS 2 dev.
 #
-# Lives in magis_bringup; ~/magis_ws/Makefile is a symlink to it.
+# Lives in magis_bringup; the workspace root Makefile includes it (run make from the root).
 #
-#   make sim 4        Gazebo + 4 drones (SITL + magisros), in Docker
-#   make real FCU=... same ROS interface on real drones over MSP (+ mocap)
+#   make docker       build the image (ROS 2 Foxy + Gazebo 11)    make build   build the workspace
 #   make dev          ROS 2 Foxy shell (workspace built and sourced), in Docker
+#   make sim 4        Gazebo + 4 drones (SITL + magisros each), in Docker
+#   make real FCU=... the same ROS interface on real Plutos over MSP (+ mocap)
+#   (or start the pieces yourself from your own swarm manager: README section 4)
 #   make fw           hardware firmware .hex          make flash   flash it
 #   make help         everything else
 ###############################################################################
@@ -15,14 +17,15 @@ FW      ?= $(realpath $(WS)/src/MagisV2)
 BOARD   ?= PRIMUS_X2_v1
 IMAGE   ?= magis-sim:foxy
 CONTEXT ?= default
+MODEL   ?= magis_x2
 GUI     ?= true
 WORLD   ?= mocap_arena
-FCU     ?= tcp://192.168.4.1:23
-MOCAP   ?= true
-PLUGINS ?=
 DRIFT   ?= 1
 HW      ?=
-MODEL   ?= magis_x2
+PLUGINS ?=
+FCU     ?= tcp://192.168.4.1:23
+MOCAP   ?= true
+MAX_DRONES ?= 10
 GPU     ?= auto
 RUN_DIR ?= $(HOME)/.magis/sitl
 ROS_DOMAIN_ID ?= 0
@@ -35,18 +38,15 @@ SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
 COLCON_PATHS := src/magis_gazebo src/magisros src/magis_bringup src/pluto_ros2_package
 
-# "make sim 4" / "make sim-lite 3": treat a trailing number as the drone count.
-ifneq ($(filter sim sim-lite swarm-test odom-check,$(firstword $(MAKECMDGOALS))),)
+# "make sim 4" / "make sim-lite 3": a trailing number is the drone count
+ifneq ($(filter sim sim-lite,$(firstword $(MAKECMDGOALS))),)
   N := $(word 2,$(MAKECMDGOALS))
   ifneq ($(N),)
     $(eval $(N):;@:)
   endif
 endif
 N := $(if $(N),$(N),1)
-MAX_DRONES ?= 10
-
-# drone count: an integer 1..MAX_DRONES
-ifneq ($(filter sim sim-lite swarm-test odom-check,$(firstword $(MAKECMDGOALS))),)
+ifneq ($(filter sim sim-lite,$(firstword $(MAKECMDGOALS))),)
   ifneq ($(shell echo '$(N)' | grep -Eqx '[0-9]+' && [ $(N) -ge 1 ] && [ $(N) -le $(MAX_DRONES) ] && echo ok),ok)
     $(error drone count must be 1..$(MAX_DRONES), got '$(N)'  (e.g.  make $(firstword $(MAKECMDGOALS)) 4))
   endif
@@ -71,7 +71,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(WS):$(WS) -v $(FW):$(FW) -v $(RUN_DIR):/home/magis/.magis/sitl \
 	-w $(WS)
 
-.PHONY: preview run swarm-test odom-check real help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build sim dev shell stop clean clean-ws ws-check
+.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -84,29 +84,27 @@ help:
 	@echo "SITL on the host (no Docker)"
 	@echo "  make sitl                    build Build/SITL/magis_sitl"
 	@echo "  make sitl-test               closed-loop flight test (built-in physics)"
-	@echo "  make sim-lite [N]            N drones, built-in physics, no Gazebo (MSP 5761, 5771, ...)"
+	@echo "  make sim-lite [N]            N SITLs + built-in physics, no Gazebo (MSP 5761, 5771, ...)"
 	@echo ""
-	@echo "Gazebo + ROS 2 Foxy (Docker image $(IMAGE))"
+	@echo "ROS 2 Foxy + Gazebo 11 (Docker image $(IMAGE))"
 	@echo "  make docker                  build the image"
 	@echo "  make build                   colcon build + container SITL build"
-	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)] [DRIFT=0] [HW=profile.yaml]   N = 1..$(MAX_DRONES) drones (default 1)"
-	@echo "                               Gazebo + N drones: SITL + magisros in /drone1../droneN"
-	@echo "                               world-frame odom per drone: /droneK/odom, /droneK/pose, TF"
-	@echo "  make dev                     shell with the workspace sourced (run in other terminals)"
-	@echo "  make swarm-test [N]          take off / hover / land all N drones of a running sim"
-	@echo "  make odom-check [N] [ARGS=--fly]  check /droneK/odom frames, rate, spawn positions, TF"
+	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)] [DRIFT=0] [HW=profile.yaml] [MODEL=$(MODEL)]"
+	@echo "                               Gazebo + N = 1..$(MAX_DRONES) drones: SITL + magisros in /drone1../droneN,"
+	@echo "                               magis_mocap -> /droneK/odom (world frame)"
+	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
 	@echo ""
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
 	@echo "  make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 [MOCAP=false]"
-	@echo "                               magisros per drone + magis_mocap from /vrpn_mocap/droneK/pose"
-	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side) (visual test)"
+	@echo "                               magisros per drone (drone1, drone2, ... in FCU order)"
+	@echo "                               + magis_mocap from /vrpn_mocap/droneK/pose"
+	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
 	@echo "  make run CMD=\"...\"           one command in a workspace container"
 	@echo "  make stop                    stop all magis containers"
 	@echo "  make clean-ws                remove colcon build/install/log"
 	@echo ""
 	@echo "Examples:  make sim 4      then in another terminal:  make dev"
-	@echo "           ros2 topic echo /drone1/magisros/state"
-	@echo "           ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL '{altitude: 1.0}'"
+	@echo "Your own swarm manager can start the same pieces itself: README section 4."
 
 # ---- hardware --------------------------------------------------------------
 fw:
@@ -153,8 +151,17 @@ sim: ws-check
 		source install/setup.bash && \
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS))'
 
+# real drones: one magisros per FCU url (drone1, drone2, ... in order) + mocap bridge
+real: ws-check
+	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
+	$(DOCKER_RUN) --name magis-real --group-add dialout \
+		$(foreach d,$(wildcard /dev/ttyUSB* /dev/ttyACM*),--device $(d)) $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
+
 dev: ws-check
-	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev $(IMAGE) bash -c '\
+	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev --group-add dialout \
+		$(foreach d,$(wildcard /dev/ttyUSB* /dev/ttyACM*),--device $(d)) $(IMAGE) bash -c '\
 		test -f install/setup.bash || echo "workspace not built yet: run  make build  (or colcon build here)"; \
 		exec bash --rcfile <(echo "source /opt/ros/foxy/setup.bash; source /usr/share/gazebo/setup.sh; \
 		  test -f install/setup.bash && source install/setup.bash; \
@@ -171,23 +178,6 @@ preview: ws-check
 # run one command in a workspace container, e.g.  make run CMD="ros2 topic list"
 run: ws-check
 	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && $(CMD)'
-
-# against a running  make sim N:  take off all N drones, hover, land
-swarm-test: ws-check
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
-		ros2 run magis_bringup swarm_takeoff.py --count $(N) $(ARGS)'
-
-odom-check: ws-check
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
-		ros2 run magis_bringup odom_check.py --count $(N) $(ARGS)'
-
-# real drones: one magisros per FCU url (drone1, drone2, ... in order) + mocap bridge
-real: ws-check
-	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
-	$(DOCKER_RUN) --name magis-real --group-add dialout \
-		$(foreach d,$(wildcard /dev/ttyUSB* /dev/ttyACM*),--device $(d)) $(IMAGE) bash -c '\
-		source install/setup.bash && \
-		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
 stop:
 	-@docker --context $(CONTEXT) ps -q --filter name=magis- | xargs -r docker --context $(CONTEXT) stop

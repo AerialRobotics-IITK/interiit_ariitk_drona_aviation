@@ -1,12 +1,12 @@
 # Hardware profile for the magis_x2 (Pluto 1.2) simulation model.
 #
-# Copy this file to describe a specific drone (or batch of drones) and start the sim with it:
-#   make sim 4 HW=/path/to/my_pluto.yaml          (launch argument hardware:=...)
+# Copy this file to describe a specific drone (or batch of drones) and render drones with it:
+#   ros2 run magis_gazebo render_model.py --instance 0 --namespace drone1 --hardware my_pluto.yaml -o drone1.sdf
 #
 # Every error can be either a MEASURED value for your hardware or `null` = random within
 # the matching *_max range (a different, repeatable value per drone, seeded by its UDP port).
 # Frames: body FLU (x forward, y left, z up), world ENU. Units: SI.
-# `make sim DRIFT=0` switches the whole drift section off (ideal drone, no wind).
+# render_model.py --no-drift switches the whole drift section off (ideal drone, no wind).
 
 airframe:
   mass: 0.060                  # kg, with battery

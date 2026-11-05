@@ -11,14 +11,12 @@ models/
     └── meshes/             visual meshes (.dae / .stl): only for looks
 ```
 
-How the simulation uses it (`make sim N MODEL=<folder>`):
-1. `sim.launch.py` renders `model.sdf.xacro` once per drone, with `instance` = 0..N−1 and
-   `namespace` = `drone1..droneN`.
-2. It writes the values of `hardware.yaml` (or `HW=...`) into each rendered SDF. These are
-   the mass and inertia of the first link, the MagisPlugin airframe parameters, and the
-   drift values.
-3. It spawns the drones, starts one MagisV2 SITL and one magisros per drone, and starts
-   `magis_mocap`.
+How a drone is made from it, with `render_model.py --model <folder>`:
+1. It renders `model.sdf.xacro` with `instance` (0, 1, ...) and `namespace` (`drone1`, ...).
+2. It writes the values of `hardware.yaml` (or `--hardware ...`) into the SDF: the mass and
+   inertia of the first link, the MagisPlugin airframe parameters, and the drift values.
+3. Your swarm manager spawns that SDF, and starts a MagisV2 SITL and a magisros for the drone
+   (`magis_bringup` README, section 4).
 
 The physics is one rigid body (the first link) plus rotor forces from MagisPlugin. Meshes
 don't affect flight. See [`../docs/PHYSICS.md`](../docs/PHYSICS.md).
@@ -31,7 +29,8 @@ model, only a hardware profile:
 ```bash
 cp src/magis_gazebo/models/magis_x2/hardware.yaml src/my_pluto.yaml   # keep it inside ~/magis_ws
 # edit mass, inertia, thrust_max, linear_drag, accel_bias, ...
-make sim 4 HW=src/my_pluto.yaml
+make sim 4 HW=src/my_pluto.yaml          # or, from your own swarm manager:
+ros2 run magis_gazebo render_model.py --instance 0 --namespace drone1 --hardware src/my_pluto.yaml -o drone1.sdf
 ```
 
 Keep `thrust_max ≈ mass × 9.81`, so the drone hovers at about 1500 µs: MagisV2's altitude
@@ -114,8 +113,10 @@ The firmware has one mixer, so a model for MagisV2 must be a quad X with this ch
 cd ~/magis_ws
 make build                          # installs the new folder (models are installed by colcon)
 make preview MODEL=my_quad          # looks right? axes: red +X (front), green +Y, blue +Z
-make sim 1 MODEL=my_quad            # one drone
 ```
+
+Then fly it: `make sim 1 MODEL=my_quad DRIFT=0`. Your own swarm manager uses
+`render_model.py ... --model my_quad` (`magis_bringup` README, section 4).
 
 Then, in `make dev`:
 
@@ -125,7 +126,7 @@ ros2 topic echo /drone1/odom                # after the climb it should hold ~1 
 ```
 
 Checks before trusting a model:
-- `make sim 1 MODEL=my_quad DRIFT=0`: after takeoff the drone hovers in place. If it spins,
+- Rendered with `--no-drift`: after takeoff the drone hovers in place. If it spins,
   the `direction` signs are wrong. If it rolls or pitches away, the positions or channel
   order are wrong.
 - It **holds its height** once the takeoff climb ends. If it slowly sinks, `thrust_max` is
@@ -135,10 +136,8 @@ Checks before trusting a model:
   flies it **forward** along its nose.
 
 These steps were tested by making a model from `magis_x2` with a 60 mm arm and 80 g mass:
-it held 0.9 m in place with `DRIFT=0`, yawed clockwise on `rc_yaw: 1600`, flew along its
+it held 0.9 m in place without drift, yawed clockwise on `rc_yaw: 1600`, flew along its
 nose on `rc_pitch: 1560`, and landed.
-- `make swarm-test 4` and `make odom-check 4 ARGS=--fly` (the latter with `DRIFT=0`) pass
-  with `MODEL=my_quad`.
 
 ## Rendering a model by hand
 
@@ -148,4 +147,4 @@ gz sdf -k drone1.sdf          # validate
 ```
 
 A hand-rendered SDF uses the defaults in the xacro (and the plugin draws its own random
-drift values). `make sim` applies `hardware.yaml` on top.
+drift values). `render_model.py` applies `hardware.yaml` on top.
