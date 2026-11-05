@@ -20,7 +20,31 @@ ros2 launch magisros magisros.launch.py namespace:=drone2 fcu_url:=tcp://127.0.0
 | `setpoint_velocity` | `~/setpoint_velocity/cmd_vel` (`TwistStamped`), `cmd_vel_unstamped` |
 | `pluto_compat` | `drone_command`, `drone_ap_command`, `pluto_service` (from `pluto_ros2_package`) |
 
-How it flies the firmware:
+## magis_mocap: world-frame odometry, same topics in sim and on hardware
+
+One node serves every drone and publishes, per drone `<name>`:
+
+| Output | Content |
+|---|---|
+| `/<name>/odom` (`nav_msgs/Odometry`) | `frame_id: world` (ENU), `child_frame_id: <name>/base_link` (FLU); pose in world; twist (linear + angular) in the **world** frame, mocap style |
+| `/<name>/pose` (`geometry_msgs/PoseStamped`) | same pose |
+| TF | `world -> <name>/base_link` |
+
+| `source` | Input (default `input_topic`) | Use |
+|---|---|---|
+| `gazebo` | `nav_msgs/Odometry` `/{name}/gz/odom` | sim (`sim.launch.py` starts it) |
+| `pose` | `geometry_msgs/PoseStamped` `/vrpn_mocap/{name}/pose` | OptiTrack / Vicon (vrpn_mocap, mocap4r2, ...); velocity by differencing + low-pass (`velocity_lpf_hz`) |
+| `odom` | `nav_msgs/Odometry` `/{name}/odom_in` | any other estimator (UWB, VIO), re-framed |
+
+```bash
+ros2 run magisros magis_mocap --ros-args -p count:=4 -p source:=gazebo
+ros2 run magisros magis_mocap --ros-args -p drones:="[drone1, drone2]" -p source:=pose -p input_topic:="/vrpn_mocap/{name}/pose"
+```
+
+Define the mocap rigid bodies with x forward, y left, z up and the origin at the drone
+centre, and a z-up (ENU) mocap world. `setpoint_velocity` reads `/<name>/odom`.
+
+## How it flies the firmware
 - RC is streamed at 50 Hz from its own thread. AUX channels hold arm and mode
   (Rx_ESP mapping: AUX3 = alt hold, AUX4 = arm). The newest fresh stick source wins
   (`rc/override`, `setpoint_velocity`, takeoff climb); `pluto_compat` can take all 8 channels.
@@ -28,7 +52,10 @@ How it flies the firmware:
   velocity mode, `(rc-1500)/4` cm/s), then centre the stick to hold.
 - Land: the firmware's LAND command. When the FCU disarms on its own (land,
   failsafe, crash) magisros releases its ARM channel so the firmware cannot re-arm.
-- `setpoint_velocity` closes the horizontal loop with odometry (`odom_topic`,
-  Gazebo ground truth in sim), because the firmware only takes stick angles.
+- `setpoint_velocity` closes the horizontal loop with odometry (`odom_topic`, default
+  `/<ns>/odom` from `magis_mocap`), because the firmware only takes stick angles.
+  `stick_per_deg` = 14 µs per degree of tilt, measured from the firmware's angle mode
+  in SITL (verify on the real drone). Measured in Gazebo: 0.3 m/s command -> 0.25 m/s
+  within ~2 s, brakes on release.
 
 Python 3.8 (Foxy); no Foxy-specific APIs.
