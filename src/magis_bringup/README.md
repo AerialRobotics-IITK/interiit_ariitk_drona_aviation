@@ -281,7 +281,129 @@ does. If the stream stops for 0.5 s, magisros keeps its arm and mode switches an
 sticks, so the drone holds altitude instead of disarming. For typing commands by hand, use
 the services and topics above.
 
-## 6. The ROS interface (the same for sim and real drones)
+## 6. Write your own controller (roll, pitch, yaw, throttle)
+
+MagisV2 only takes **sticks**: roll, pitch, yaw and throttle, plus switches for arming and
+modes. It has no position or velocity input. A position, velocity or trajectory controller
+therefore runs in ROS: it reads where the drone is, decides on sticks, and publishes them.
+
+```
+ your setpoint ─► [ your controller ] ── /droneK/magisros/rc/override ──► magisros ──MSP──► MagisV2
+                        ▲                 [roll, pitch, throttle, yaw] µs          (angle + alt-hold loops)
+                        └──────── /droneK/odom (position, velocity, attitude) ◄── Gazebo / mocap
+```
+
+### What each stick does (alt-hold mode, the default)
+
+Measured in the simulation (true values from Gazebo) with the real firmware:
+
+| Stick (µs from 1500) | Firmware does | Measured |
+|---|---|---|
+| **roll** | tilt angle, + = right side down | ±20 → 1.3°, ±60 → 4.2°, ±100 → 7.2°, ±150 → 12.4°, ±200 → 17.6°, ≥ ±300 → 22° (limit) |
+| **pitch** | tilt angle, + = nose down (flies forward) | same as roll |
+| **yaw** | turn rate, + = **clockwise** seen from above | linear: ±100 → 0.27 rad/s, ±200 → 0.53, ±400 → 1.07 rad/s |
+| **throttle** | climb rate (alt hold), + = up; 1500 = hold altitude | ±40 µs deadband; ±100 → 0.22 m/s, ±200 → 0.45 m/s |
+
+Rules of thumb for a controller:
+- **tilt** ≈ 14 µs per degree (linear up to about 12°);
+- **yaw rate** ≈ 375 µs per rad/s;
+- **climb** ≈ 430 µs per m/s, beyond the ±40 µs deadband.
+
+Roll and pitch are **relative to the drone's nose**. ENU yaw rate is counter-clockwise
+positive, so `yaw_stick = 1500 − 375 · ω_z`.
+
+The map comes from the simulation. Check it on your real Pluto before trusting the gains
+(issue #4); `make sim 1` plus a short script like
+`magis_bringup/scripts/example_stick_controller.py` is a good starting point.
+
+### Topics to use
+
+| | Topic | Notes |
+|---|---|---|
+| **output** | `/droneK/magisros/rc/override` (`magisros_msgs/OverrideRCIn`) | `channels: [roll, pitch, throttle, yaw]`, µs, 1000–2000. Publish at **20–50 Hz**: after 0.5 s without a message the sticks centre (hold altitude, level). `0` in a channel = leave it at its default. |
+| feedback | `/droneK/odom` (`nav_msgs/Odometry`) | position, velocity (world ENU) and attitude: everything a position/velocity loop needs |
+| feedback | `/droneK/magisros/imu/data` (`sensor_msgs/Imu`) | the flight controller's own attitude estimate and rates |
+| feedback | `/droneK/magisros/altitude` | the flight controller's altitude estimate (barometer + accelerometer) |
+| status | `/droneK/magisros/state` | `armed`, `connected`: stop sending when not armed |
+| arm, take off, land | `/droneK/magisros/cmd/takeoff`, `cmd/land`, `cmd/arming` | use these rather than sticks for arming and landing |
+
+### How a controller fits in
+
+1. **Take off with magisros** (`cmd/takeoff`), then start sending sticks. The takeoff climb
+   is itself a stick source, and while both send, the newest wins every cycle and they fight.
+2. **Stream sticks** while you're in control. Stop sending, and the drone holds its
+   altitude and levels off, but drifts with any speed it still has.
+3. **Land with `cmd/land`.** The firmware's LAND works even while your sticks are still
+   arriving. Stop or reset your controller when `state.armed` turns false.
+
+magisros picks the **newest** stick source among `rc/override`, its own
+`setpoint_velocity` (only active while something publishes to its `cmd_vel`) and the
+takeoff climb. To run with no built-in velocity controller at all:
+
+```bash
+make sim 4 PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat     # sim
+make real FCU=... PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat  # real drones
+```
+
+### The usual cascade
+
+```
+position error ──P──► velocity setpoint ──PI──► acceleration (world) ──rotate by yaw──► (forward, left)
+   ─► tilt = atan(a / g) ──► pitch = 1500 + 14·pitch°   roll = 1500 + 14·roll°   (roll° = −atan(a_left / g))
+yaw error ──P──► turn rate ──► yaw = 1500 − 375·ω
+height error ──P──► climb rate ──► throttle = 1500 ± max(50, 430·|v_z|)   (1500 when |v_z| is tiny)
+```
+
+Clamp tilt to about 12° so you stay in the linear part of the map. Keep yaw rate at or
+below 1 rad/s.
+
+### Ready-made example
+
+`example_stick_controller.py` implements exactly this. It accepts a **position setpoint**
+or a **velocity command** and outputs only sticks:
+
+```bash
+# terminal 1
+make sim 1 PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat
+# terminal 2 (make dev)
+ros2 run magis_bringup example_stick_controller.py --drone drone1 &
+ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL "{altitude: 1.0}"
+
+# go to x 1.0, y 0.5, z 1.3 m facing +Y (yaw 90°: orientation z = sin(45°), w = cos(45°))
+ros2 topic pub -t 3 -r 2 /drone1/ctrl/setpoint geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: world}, pose: {position: {x: 1.0, y: 0.5, z: 1.3}, orientation: {z: 0.7071, w: 0.7071}}}"
+
+# fly a velocity (world frame); when it stops, the controller holds the drone where it is
+ros2 topic pub -r 20 /drone1/ctrl/cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.3}}"
+
+ros2 service call /drone1/magisros/cmd/land magisros_msgs/srv/CommandTOL "{}"
+```
+
+Tested in simulation with magisros's own velocity controller switched off:
+- the setpoint was reached in about 5 s, within 2 cm and 0.1° (6 cm overshoot);
+- the velocity command moved the drone 0.6 m and then held it;
+- the drone returned home to (0.00, 0.00, 1.00);
+- landing worked with the controller still running.
+
+The core of it, to start your own:
+
+```python
+from magisros_msgs.msg import OverrideRCIn
+from nav_msgs.msg import Odometry
+
+rc = node.create_publisher(OverrideRCIn, "/drone1/magisros/rc/override", 10)
+
+def send(roll_deg, pitch_deg, yaw_rate, climb):      # degrees, degrees, rad/s (CCW +), m/s
+    thr = 1500 if abs(climb) < 0.03 else 1500 + math.copysign(max(50, 430 * abs(climb)), climb)
+    msg = OverrideRCIn()
+    msg.channels = [int(1500 + 14 * roll_deg), int(1500 + 14 * pitch_deg), int(thr), int(1500 - 375 * yaw_rate)]
+    rc.publish(msg)                                   # call at 20-50 Hz from a timer
+```
+
+For a swarm, run one controller per drone (`--drone drone2`, ...). Each one reads its own
+`/droneK/odom` and writes its own `/droneK/magisros/rc/override`.
+
+## 7. The ROS interface (the same for sim and real drones)
 
 Drone *K* (1..N) lives in the namespace `/droneK`.
 
@@ -314,7 +436,7 @@ Drone *K* (1..N) lives in the namespace `/droneK`.
 
 `~/.magis/sitl/swarm.yaml` lists every simulated drone's spawn position and ports.
 
-## 7. Fly real drones
+## 8. Fly real drones
 
 Real Plutos speak MSP over WiFi (TCP port 23) or USB. `magisros` is the same node in
 sim and on hardware, and `magis_mocap` turns your motion-capture data into the same
@@ -340,7 +462,7 @@ Then run your node, or `example_square.py`, exactly as in simulation.
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
 land (`cmd/land`) or disarm (`cmd/arming` false) ready.
 
-## 8. Tests
+## 9. Tests
 
 With a simulation running (`make sim N` in another terminal):
 
@@ -373,7 +495,7 @@ All rows use the staggered drone spawning (issue #1, fixed): every drone spawned
 **With the window (GUI)**, 4 drones, `example_square.py`: real-time factor 1.00, 56–63 FPS,
 all 4 drones flew the square and landed.
 
-## 9. All commands
+## 10. All commands
 
 | Command | Does |
 |---|---|
@@ -387,15 +509,16 @@ all 4 drones flew the square and landed.
 | `make fw [BOARD=PRIMUS_X2_v1]`, `make flash`, `make st-flash` | build and flash the real firmware |
 | `make sitl`, `make sitl-test`, `make sim-lite [N]` | firmware simulation on the host, no Docker |
 
-Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10).
+Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
+`PLUGINS` (magisros plugins, comma separated; empty = all).
 
-## 10. Your own ROS packages
+## 11. Your own ROS packages
 
 Put them in `~/magis_ws/src/`, then build them in a `make dev` shell with `cb`, or add
 their folder to `COLCON_PATHS` in the Makefile so `make build` includes them. Code
-written against the interface in section 6 runs unchanged on real drones.
+written against the interface in section 7 runs unchanged on real drones.
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -409,7 +532,7 @@ written against the interface in section 6 runs unchanged on real drones.
 | A drone won't arm | `ros2 topic echo /droneK/magisros/state`; delete `~/.magis/sitl/I<K-1>/` to reset its saved settings |
 | Velocity commands only move up/down | no `/droneK/odom` (on real drones: check the mocap topic) |
 
-## 12. How it fits together
+## 13. How it fits together
 
 In-depth docs:
 - **[docs/DESIGN.md](docs/DESIGN.md)**: components, processes and ports, data flow (commands,
