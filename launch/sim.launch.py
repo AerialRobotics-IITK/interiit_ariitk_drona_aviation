@@ -3,11 +3,15 @@
   ros2 launch magis_bringup sim.launch.py count:=4
   ros2 launch magis_bringup sim.launch.py count:=1 gui:=false
 
+  ros2 launch magis_bringup sim.launch.py count:=10 world:=magis_empty
+
 Drone i (0-based) is /drone<i+1>:
-  model drone<i+1> on a grid (ceil(sqrt(N)) columns, `spacing` apart), MagisPlugin on udp 9002+10i
+  model drone<i+1> on a grid centred on the world origin (ceil(sqrt(N)) columns,
+  `spacing` apart), MagisPlugin on udp 9002+10i
   magis_sitl -I i (MSP tcp 5761+10i), eeprom in <run_dir>/I<i>/
   magisros in namespace /drone<i+1>  (/drone<i+1>/magisros/state, cmd/arming, ...)
-  ground truth /drone<i+1>/odom
+  magis_mocap (source gazebo): /drone<i+1>/odom, /drone<i+1>/pose, TF world -> drone<i+1>/base_link
+<run_dir>/swarm.yaml lists every drone's spawn position and ports.
 """
 import math
 import os
@@ -42,10 +46,9 @@ def _drones(context):
     if count > 10:
         print("[magis_bringup] warning: %d drones; tested up to 10 (lockstep: one UDP round trip per drone per step)" % count)
 
-    cols = int(math.ceil(math.sqrt(count)))
     actions = []
-    for i in range(count):
-        x, y = (i % cols) * spacing, (i // cols) * spacing
+    manifest = {"world_frame": "world", "count": count, "spacing": spacing, "drones": []}
+    for i, (x, y) in enumerate(grid(count, spacing)):
         name = "drone%d" % (i + 1)
         inst_dir = os.path.join(run_dir, "I%d" % i)
         os.makedirs(inst_dir, exist_ok=True)
@@ -68,29 +71,55 @@ def _drones(context):
                                 output="screen",
                                 parameters=[{"fcu_url": "tcp://127.0.0.1:%d" % (5761 + 10 * i),
                                              "use_sim_time": True}]))
+        manifest["drones"].append({"name": name, "instance": i, "spawn": [x, y, 0.0],
+                                   "msp": "tcp://127.0.0.1:%d" % (5761 + 10 * i), "physics_udp": 9002 + 10 * i})
         print("[magis_bringup] %s: spawn (%.1f, %.1f)  MSP tcp://127.0.0.1:%d  physics udp 9002+10*%d" % (
             name, x, y, 5761 + 10 * i, i))
+    actions.append(Node(package="magisros", executable="magis_mocap", name="magis_mocap", output="screen",
+                        parameters=[{"count": count, "source": "gazebo", "use_sim_time": True}]))
+    with open(os.path.join(run_dir, "swarm.yaml"), "w") as f:
+        yaml.safe_dump(manifest, f, sort_keys=False)
     # spawn after gzserver is up
     return [TimerAction(period=3.0, actions=actions)]
 
 
+def grid(count, spacing):
+    """Spawn positions: ceil(sqrt(N)) columns, centred on the world origin."""
+    cols = int(math.ceil(math.sqrt(count)))
+    rows = int(math.ceil(count / cols))
+    return [(round(((i % cols) - (cols - 1) / 2.0) * spacing, 3), round(((i // cols) - (rows - 1) / 2.0) * spacing, 3))
+            for i in range(count)]
+
+
+def _world(context):
+    """world:=<name> (a world in magis_gazebo/worlds) or a path."""
+    w = LaunchConfiguration("world").perform(context)
+    if os.path.sep not in w:
+        w = os.path.join(get_package_share_directory("magis_gazebo"), "worlds",
+                         w if w.endswith(".world") else w + ".world")
+    if not os.path.isfile(w):
+        raise RuntimeError("world not found: %s" % w)
+    gazebo_ros = get_package_share_directory("gazebo_ros")
+    return [IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(gazebo_ros, "launch", "gzserver.launch.py")),
+                                     launch_arguments={"world": w, "verbose": "true"}.items())]
+
+
 def generate_launch_description():
     gazebo_ros = get_package_share_directory("gazebo_ros")
-    world_default = os.path.join(get_package_share_directory("magis_gazebo"), "worlds", "magis_empty.world")
     fw = os.environ.get("MAGIS_FW", os.path.expanduser("~/MagisV2"))
     sitl_default = os.environ.get("MAGIS_SITL_BIN", os.path.join(fw, "Build", "SITL", "magis_sitl"))
 
     gui = LaunchConfiguration("gui")
     return LaunchDescription([
         DeclareLaunchArgument("count", default_value="1", description="number of drones"),
-        DeclareLaunchArgument("spacing", default_value="1.0", description="metres between drones (x axis)"),
+        DeclareLaunchArgument("spacing", default_value="1.0", description="metres between drones on the grid"),
         DeclareLaunchArgument("gui", default_value="true"),
-        DeclareLaunchArgument("world", default_value=world_default),
+        DeclareLaunchArgument("world", default_value="mocap_arena",
+                              description="world name in magis_gazebo/worlds (mocap_arena, magis_empty) or a path"),
         DeclareLaunchArgument("run_dir", default_value="~/.magis/sitl"),
         DeclareLaunchArgument("sitl_bin", default_value=sitl_default),
         DeclareLaunchArgument("magisros", default_value="true"),
-        IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(gazebo_ros, "launch", "gzserver.launch.py")),
-                                 launch_arguments={"world": LaunchConfiguration("world"), "verbose": "true"}.items()),
+        OpaqueFunction(function=_world),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(gazebo_ros, "launch", "gzclient.launch.py")),
                                  condition=IfCondition(gui)),
         OpaqueFunction(function=_drones),
