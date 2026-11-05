@@ -3,6 +3,7 @@
 The firmware takes sticks, not velocities, so this plugin closes the loop:
   horizontal: velocity PI (needs odometry) -> tilt -> roll/pitch sticks
               (stick_per_deg 14: measured MagisV2 angle-mode steady state, ~14 us per degree)
+  yaw rate: yaw_stick_per_rad_s 370 (measured in SITL: 50 us of stick -> 0.135 rad/s)
   vertical:   alt hold is velocity mode, stick = 1500 + 400 * vz (m/s)
   yaw:        rate, stick = 1500 - yaw_stick_per_rad_s * wz   (stick right = clockwise)
 
@@ -28,7 +29,7 @@ class SetpointVelocityPlugin(Plugin):
     def __init__(self, node):
         super().__init__(node)
         for name, default in (("odom_topic", "odom"), ("vel_kp", 1.2), ("vel_ki", 0.3), ("max_tilt_deg", 12.0),
-                              ("stick_per_deg", 14.0), ("yaw_stick_per_rad_s", 100.0), ("max_vz", 1.0)):
+                              ("stick_per_deg", 14.0), ("yaw_stick_per_rad_s", 370.0), ("max_vz", 1.0)):
             node.declare_parameter(name, default)
         self.p = lambda n: node.get_parameter(n).value
         self.cmd = None          # (t, vx, vy, vz, wz, body)
