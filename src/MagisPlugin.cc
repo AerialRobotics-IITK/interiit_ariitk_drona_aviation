@@ -18,6 +18,7 @@
 #include <cstring>
 #include <sstream>
 
+#include <gazebo/msgs/any.pb.h>
 #include <ignition/math/Pose3.hh>
 #include <ignition/math/Quaternion.hh>
 
@@ -84,6 +85,13 @@ void MagisPlugin::Load ( physics::ModelPtr model, sdf::ElementPtr sdf ) {
     rotors_.push_back ( r );
   }
   if ( rotors_.empty ( ) ) gzwarn << "[MagisPlugin] no <control> elements: vehicle has no rotors\n";
+
+  // Rotor commands for the spinning-prop visuals (MagisPropVisual). Visual only.
+  node_ = transport::NodePtr ( new transport::Node ( ) );
+  node_->Init ( world_->Name ( ) );
+  for ( const Rotor &r : rotors_ )
+    rotorPubs_.push_back (
+        node_->Advertise< msgs::Any > ( "~/" + model_->GetName ( ) + "/rotor_" + std::to_string ( r.channel ), 1, 30 ) );
 
   sock_ = socket ( AF_INET, SOCK_DGRAM, 0 );
   int one = 1;
@@ -179,6 +187,19 @@ void MagisPlugin::OnUpdateEnd ( ) {
 
   if ( replyPending_ && havePeer_ ) SendState ( );
   replyPending_ = false;
+  PublishRotors ( );
+}
+
+void MagisPlugin::PublishRotors ( ) {
+  const double t = world_->SimTime ( ).Double ( );
+  if ( lastRotorPub_ >= 0.0 && t - lastRotorPub_ < 1.0 / 30.0 && t >= lastRotorPub_ ) return;
+  lastRotorPub_ = t;
+  for ( size_t i = 0; i < rotors_.size ( ) && i < rotorPubs_.size ( ); i++ ) {
+    msgs::Any m;
+    m.set_type ( msgs::Any::DOUBLE );
+    m.set_double_value ( rotors_ [ i ].command );
+    rotorPubs_ [ i ]->Publish ( m );
+  }
 }
 
 void MagisPlugin::SendState ( ) {
