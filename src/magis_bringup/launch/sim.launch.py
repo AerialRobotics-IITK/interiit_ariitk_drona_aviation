@@ -13,15 +13,12 @@ Drone i (0-based) is /drone<i+1>:
   magis_mocap (source gazebo): /drone<i+1>/odom, /drone<i+1>/pose, TF world -> drone<i+1>/base_link
 <run_dir>/swarm.yaml lists every drone's spawn position and ports.
 """
-import copy
+import importlib.util
 import math
 import os
-import random
-import xml.etree.ElementTree as ET
 
-import xacro
 import yaml
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, LogInfo, OpaqueFunction,
                             RegisterEventHandler, TimerAction)
@@ -42,17 +39,10 @@ def _drones(context):
     drift = LaunchConfiguration("drift").perform(context).lower() in ("1", "true", "yes", "on")
     magisros_params = {"plugin_allowlist": plugins} if plugins else {}
 
-    share = get_package_share_directory("magis_gazebo")
     model = LaunchConfiguration("model").perform(context)
-    model_dir = os.path.join(share, "models", model)
-    xacro_file = os.path.join(model_dir, "model.sdf.xacro")
-    if not os.path.isfile(xacro_file):
-        raise RuntimeError("model '%s' not found: expected %s (models live in magis_gazebo/models/, rebuild "
-                           "after adding one: make build)" % (model, xacro_file))
-    hw_file = LaunchConfiguration("hardware").perform(context) or os.path.join(model_dir, "hardware.yaml")
-    with open(os.path.expanduser(hw_file)) as f:
-        hardware = yaml.safe_load(f)
-    print("[magis_bringup] model: %s, hardware profile: %s" % (model, hw_file))
+    hw_file = LaunchConfiguration("hardware").perform(context) or None
+    render = _render_module().render
+    print("[magis_bringup] model: %s, hardware profile: %s" % (model, hw_file or "<model>/hardware.yaml"))
 
     if not os.path.isfile(sitl_bin):
         raise RuntimeError("magis_sitl not found at '%s' (run: make build)" % sitl_bin)
@@ -67,18 +57,12 @@ def _drones(context):
         name = "drone%d" % (i + 1)
         inst_dir = os.path.join(run_dir, "I%d" % i)
         os.makedirs(inst_dir, exist_ok=True)
-        hw = drone_hardware(hardware, name)
-        hw_drift = drift and bool(hw["drift"].get("enabled", True))
+        sdf, hw = render(model, i, name, hw_file, drift)
+        hw_drift = hw["drift_enabled"]
         if hw_drift:
-            hw["drift"] = resolve_drift(hw, 9002 + 10 * i)
             d = hw["drift"]
             print("[magis_bringup] %s drift: accel bias %s m/s2, gyro bias %s rad/s, thrust scale %s, wind %s m/s" % (
                 name, d["imu"]["accel_bias"], d["imu"]["gyro_bias"], d["motors"]["thrust_scale"], d["wind"]["mean"]))
-        sdf = xacro.process_file(xacro_file, mappings={
-            "instance": str(i), "namespace": name,
-            "mass": str(hw["airframe"]["mass"]), "thrust_max": str(hw["airframe"]["thrust_max"]),
-            "drift": "1" if hw_drift else "0"}).toxml()
-        sdf = apply_hardware(sdf, hw, hw_drift)
         sdf_path = os.path.join(inst_dir, name + ".sdf")
         with open(sdf_path, "w") as f:
             f.write(sdf)
@@ -117,86 +101,13 @@ def _drones(context):
     return [TimerAction(period=3.0, actions=actions)]
 
 
-def _merge(base, over):
-    out = copy.deepcopy(base)
-    for k, v in (over or {}).items():
-        out[k] = _merge(out.get(k, {}), v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
-    return out
-
-
-def drone_hardware(hardware, name):
-    """The profile for one drone: the defaults merged with drones.<name> overrides."""
-    base = {k: v for k, v in hardware.items() if k != "drones"}
-    return _merge(base, (hardware.get("drones") or {}).get(name))
-
-
-def resolve_drift(hw, port):
-    """Concrete drift values for one drone: measured ones from the profile, the rest drawn
-    once from a generator seeded by drift.seed (or the drone's UDP port)."""
-    dr = copy.deepcopy(hw.get("drift", {}))
-    imu, motors, wind = dr.setdefault("imu", {}), dr.setdefault("motors", {}), dr.setdefault("wind", {})
-    seed = dr.get("seed")
-    rng = random.Random(port if seed is None else int(seed))
-    u = lambda: rng.uniform(-1.0, 1.0)
-    # always draw everything, in a fixed order: setting one value doesn't change the others
-    am, gm = float(imu.get("accel_bias_max", 0.05)), float(imu.get("gyro_bias_max", 0.005))
-    acc = [round(am * u(), 4), round(am * u(), 4), round(0.3 * am * u(), 4)]
-    gyr = [round(gm * u(), 5) for _ in range(3)]
-    mis = float(motors.get("thrust_mismatch", 0.03))
-    thr = [round(1.0 + mis * u(), 4) for _ in range(4)]
-    d, sp = math.pi * u(), float(wind.get("mean_max", 0.05)) * 0.5 * (u() + 1.0)
-    wnd = [round(sp * math.cos(d), 4), round(sp * math.sin(d), 4)]
-    for key, sec, val in (("accel_bias", imu, acc), ("gyro_bias", imu, gyr), ("thrust_scale", motors, thr), ("mean", wind, wnd)):
-        if sec.get(key) is None:
-            sec[key] = val
-    return dr
-
-
-def apply_hardware(sdf_xml, hw, drift):
-    """Write a hardware profile into a rendered model SDF (first link's inertial, MagisPlugin, drift)."""
-    root = ET.fromstring(sdf_xml)
-    af, dr = hw["airframe"], hw.get("drift", {})
-    imu, motors, wind = dr.get("imu", {}), dr.get("motors", {}), dr.get("wind", {})
-    inertial = root.find("./model/link/inertial")
-    inertial.find("mass").text = str(af["mass"])
-    for tag, val in zip(("ixx", "iyy", "izz"), af.get("inertia", [])):
-        inertial.find("inertia/" + tag).text = str(val)
-    plugin = next(p for p in root.iter("plugin") if p.get("filename") == "libMagisPlugin.so")
-
-    def put(tag, value):
-        el = plugin.find(tag)
-        if value is None:
-            if el is not None:
-                plugin.remove(el)
-            return
-        if el is None:
-            el = ET.SubElement(plugin, tag)
-        el.text = " ".join(str(v) for v in value) if isinstance(value, (list, tuple)) else str(value)
-
-    for tag in ("thrust_max", "torque_per_thrust", "motor_time_constant", "linear_drag"):
-        put(tag, af.get(tag))
-    put("drift", 1 if drift else 0)
-    put("drift_seed", dr.get("seed"))
-    put("accel_bias", imu.get("accel_bias"))
-    put("accel_bias_max", imu.get("accel_bias_max"))
-    put("gyro_bias", imu.get("gyro_bias"))
-    put("gyro_bias_max", imu.get("gyro_bias_max"))
-    put("accel_noise", imu.get("accel_noise"))
-    put("gyro_noise", imu.get("gyro_noise"))
-    put("thrust_mismatch", motors.get("thrust_mismatch"))
-    mean = wind.get("mean")
-    put("wind_mean", list(mean) + [0.0] if mean is not None and len(mean) == 2 else mean)
-    put("wind_mean_max", wind.get("mean_max"))
-    put("wind_gust", wind.get("gust"))
-    put("wind_gust_tau", wind.get("gust_tau"))
-    scales = motors.get("thrust_scale")
-    for c in plugin.findall("control"):
-        old = c.find("thrust_scale")
-        if old is not None:
-            c.remove(old)
-        if scales is not None:
-            ET.SubElement(c, "thrust_scale").text = str(scales[int(c.get("channel"))])
-    return ET.tostring(root, encoding="unicode")
+def _render_module():
+    """magis_gazebo's render_model.py (installed as a script): one drone's SDF + hardware profile."""
+    path = os.path.join(get_package_prefix("magis_gazebo"), "lib", "magis_gazebo", "render_model.py")
+    spec = importlib.util.spec_from_file_location("magis_render_model", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def grid(count, spacing):

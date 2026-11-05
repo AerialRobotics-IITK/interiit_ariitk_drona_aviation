@@ -117,8 +117,8 @@
       <torque_per_thrust>0.01</torque_per_thrust>
       <motor_time_constant>0.03</motor_time_constant>
       <linear_drag>0.05</linear_drag>
-      <!-- drift model defaults; sim.launch.py writes the values of hardware.yaml (next to this
-           file, or HW=...) over these. Measured values: <accel_bias>, <gyro_bias>, <wind_mean>
+      <!-- drift model defaults; scripts/render_model.py writes the values of hardware.yaml (next to
+           this file, or the profile given to it) over these. Measured values: <accel_bias>, <gyro_bias>, <wind_mean>
            (x y z), and <thrust_scale> inside each <control>. -->
       <drift>$(arg drift)</drift>
       <accel_bias_max>0.05</accel_bias_max>     <!-- m/s² per axis: tilt error ~0.3°, the main drift -->
