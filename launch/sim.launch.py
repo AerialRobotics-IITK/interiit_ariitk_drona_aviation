@@ -35,6 +35,8 @@ def _drones(context):
     run_dir = os.path.expanduser(LaunchConfiguration("run_dir").perform(context))
     sitl_bin = LaunchConfiguration("sitl_bin").perform(context)
     with_ros = LaunchConfiguration("magisros").perform(context).lower() == "true"
+    plugins = [p.strip() for p in LaunchConfiguration("plugins").perform(context).split(",") if p.strip()]
+    magisros_params = {"plugin_allowlist": plugins} if plugins else {}
 
     share = get_package_share_directory("magis_gazebo")
     xacro_file = os.path.join(share, "models", "magis_x2", "model.sdf.xacro")
@@ -80,7 +82,7 @@ def _drones(context):
         if with_ros:
             actions.append(Node(package="magisros", executable="magisros_node", name="magisros", namespace=name,
                                 output="screen",
-                                parameters=[{"fcu_url": "tcp://127.0.0.1:%d" % (5761 + 10 * i),
+                                parameters=[dict(magisros_params, fcu_url="tcp://127.0.0.1:%d" % (5761 + 10 * i)), {
                                              "use_sim_time": True}]))
         manifest["drones"].append({"name": name, "instance": i, "spawn": [x, y, 0.0],
                                    "msp": "tcp://127.0.0.1:%d" % (5761 + 10 * i), "physics_udp": 9002 + 10 * i})
@@ -131,6 +133,8 @@ def generate_launch_description():
         DeclareLaunchArgument("run_dir", default_value="~/.magis/sitl"),
         DeclareLaunchArgument("sitl_bin", default_value=sitl_default),
         DeclareLaunchArgument("magisros", default_value="true"),
+        DeclareLaunchArgument("plugins", default_value="",
+                              description="magisros plugins, comma separated (empty = all), e.g. drop setpoint_velocity"),
         OpaqueFunction(function=_world),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(gazebo_ros, "launch", "gzclient.launch.py")),
                                  condition=IfCondition(gui)),
