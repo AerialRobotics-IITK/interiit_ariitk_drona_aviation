@@ -78,6 +78,7 @@ void MagisPlugin::Load ( physics::ModelPtr model, sdf::ElementPtr sdf ) {
     r.channel   = c->Get< int > ( "channel" );
     r.position  = param< ignition::math::Vector3d > ( c, "position", ignition::math::Vector3d::Zero );
     r.direction = param< double > ( c, "direction", 1.0 );
+    r.thrustScale = param< double > ( c, "thrust_scale", 0.0 );    // 0 = not set (drift model may randomise)
     if ( r.channel < 0 || r.channel >= 16 ) {
       gzerr << "[MagisPlugin] control channel " << r.channel << " out of range\n";
       continue;
@@ -85,6 +86,7 @@ void MagisPlugin::Load ( physics::ModelPtr model, sdf::ElementPtr sdf ) {
     rotors_.push_back ( r );
   }
   if ( rotors_.empty ( ) ) gzwarn << "[MagisPlugin] no <control> elements: vehicle has no rotors\n";
+  LoadDrift ( sdf );
 
   // Rotor commands for the spinning-prop visuals (MagisPropVisual). Visual only.
   node_ = transport::NodePtr ( new transport::Node ( ) );
@@ -139,13 +141,62 @@ bool MagisPlugin::ReceiveServo ( int timeout_ms ) {
   return got;
 }
 
+void MagisPlugin::LoadDrift ( const sdf::ElementPtr &sdf ) {
+  drift_ = param< bool > ( sdf, "drift", true );
+  // default seed: the UDP port, so every drone of a swarm gets different (but repeatable) errors
+  const int seed = param< int > ( sdf, "drift_seed", bindPort_ );
+  rng_.seed ( static_cast< uint32_t > ( seed ) );
+  if ( ! drift_ ) {
+    for ( Rotor &r : rotors_ ) r.thrustScale = 1.0;
+    gzmsg << "[MagisPlugin] " << model_->GetName ( ) << ": drift model off (ideal sensors, no wind)\n";
+    return;
+  }
+  const double accBiasMax  = param< double > ( sdf, "accel_bias_max", 0.10 );    // m/s² per axis
+  const double gyroBiasMax = param< double > ( sdf, "gyro_bias_max", 0.005 );    // rad/s per axis
+  const double mismatch    = param< double > ( sdf, "thrust_mismatch", 0.03 );   // ± fraction per motor
+  const double windMax     = param< double > ( sdf, "wind_mean_max", 0.15 );     // m/s
+  accelNoise_ = param< double > ( sdf, "accel_noise", 0.3 );     // m/s² sigma
+  gyroNoise_  = param< double > ( sdf, "gyro_noise", 0.01 );     // rad/s sigma
+  gustSigma_  = param< double > ( sdf, "wind_gust", 0.15 );      // m/s sigma
+  gustTau_    = param< double > ( sdf, "wind_gust_tau", 4.0 );   // s
+  // Each error is either a measured value (element present, e.g. <accel_bias>x y z</accel_bias>)
+  // or random within its *_max range. Random draws always happen, in the same order, so one
+  // measured value does not change the random values of the others.
+  std::uniform_real_distribution< double > u ( -1.0, 1.0 );
+  // vertical accel bias only offsets the climb estimate: horizontal axes matter for drift
+  const ignition::math::Vector3d accRand ( accBiasMax * u ( rng_ ), accBiasMax * u ( rng_ ), 0.3 * accBiasMax * u ( rng_ ) );
+  const ignition::math::Vector3d gyroRand ( gyroBiasMax * u ( rng_ ), gyroBiasMax * u ( rng_ ), gyroBiasMax * u ( rng_ ) );
+  accelBias_ = sdf->HasElement ( "accel_bias" ) ? sdf->Get< ignition::math::Vector3d > ( "accel_bias" ) : accRand;
+  gyroBias_  = sdf->HasElement ( "gyro_bias" ) ? sdf->Get< ignition::math::Vector3d > ( "gyro_bias" ) : gyroRand;
+  for ( Rotor &r : rotors_ ) {
+    const double rnd = 1.0 + mismatch * u ( rng_ );
+    if ( r.thrustScale <= 0.0 ) r.thrustScale = rnd;
+  }
+  const double dir = M_PI * u ( rng_ ), speed = windMax * 0.5 * ( u ( rng_ ) + 1.0 );
+  windMean_ = sdf->HasElement ( "wind_mean" ) ? sdf->Get< ignition::math::Vector3d > ( "wind_mean" )
+                                               : ignition::math::Vector3d ( speed * std::cos ( dir ), speed * std::sin ( dir ), 0.0 );
+  windMean_.Z ( 0.0 );
+  gzmsg << "[MagisPlugin] " << model_->GetName ( ) << ": drift model on: accel bias (" << accelBias_.X ( ) << ", "
+        << accelBias_.Y ( ) << ", " << accelBias_.Z ( ) << ") m/s2, gyro bias (" << gyroBias_.X ( ) << ", "
+        << gyroBias_.Y ( ) << ", " << gyroBias_.Z ( ) << ") rad/s, thrust scale";
+  for ( const Rotor &r : rotors_ ) gzmsg << " " << r.thrustScale;
+  gzmsg << ", wind (" << windMean_.X ( ) << ", " << windMean_.Y ( ) << ") m/s + gusts " << gustSigma_ << " m/s\n";
+}
+
+void MagisPlugin::StepWind ( double dt ) {
+  // Ornstein-Uhlenbeck gusts per horizontal axis: correlation time gustTau_, std gustSigma_
+  const double a = std::sqrt ( 2.0 * dt / gustTau_ ) * gustSigma_;
+  windGust_.X ( windGust_.X ( ) - windGust_.X ( ) * dt / gustTau_ + a * gauss_ ( rng_ ) );
+  windGust_.Y ( windGust_.Y ( ) - windGust_.Y ( ) * dt / gustTau_ + a * gauss_ ( rng_ ) );
+}
+
 void MagisPlugin::ApplyRotorForces ( double dt ) {
   double yawTorque = 0.0;
   for ( Rotor &r : rotors_ ) {
     const uint16_t pwm = connected_ ? pwm_ [ r.channel ] : 0;
     const double u     = pwm >= 1000 ? std::min ( std::max ( ( pwm - 1000 ) / 1000.0, 0.0 ), 1.0 ) : 0.0;
     r.command += ( u - r.command ) * std::min ( dt / motorTau_, 1.0 );
-    const double thrust = thrustMax_ * r.command * r.command;
+    const double thrust = thrustMax_ * r.thrustScale * r.command * r.command;
     // Thrust along the body z axis. AddLinkForce takes force and offset in the link
     // frame (AddForceAtRelativePosition takes a WORLD-frame force: thrust would stay
     // vertical when the body tilts and the vehicle could never translate).
@@ -153,7 +204,13 @@ void MagisPlugin::ApplyRotorForces ( double dt ) {
     yawTorque += r.direction * torquePerThrust_ * thrust;
   }
   link_->AddRelativeTorque ( ignition::math::Vector3d ( 0, 0, yawTorque ) );
-  link_->AddForce ( -linearDrag_ * link_->WorldLinearVel ( ) );
+  // drag on the velocity relative to the air (wind = mean + gusts when the drift model is on)
+  ignition::math::Vector3d air = link_->WorldLinearVel ( );
+  if ( drift_ ) {
+    StepWind ( dt );
+    air -= windMean_ + windGust_;
+  }
+  link_->AddForce ( -linearDrag_ * air );
 }
 
 void MagisPlugin::OnUpdateBegin ( ) {
@@ -184,6 +241,10 @@ void MagisPlugin::OnUpdateEnd ( ) {
   prevVel_            = vel;
   havePrevVel_        = true;
   specificForceBody_  = pose.Rot ( ).RotateVectorReverse ( acc - world_->Gravity ( ) );
+  if ( drift_ ) {
+    specificForceBody_ += accelBias_ + ignition::math::Vector3d ( accelNoise_ * gauss_ ( rng_ ), accelNoise_ * gauss_ ( rng_ ),
+                                                                  accelNoise_ * gauss_ ( rng_ ) );
+  }
 
   if ( replyPending_ && havePeer_ ) SendState ( );
   replyPending_ = false;
@@ -205,7 +266,11 @@ void MagisPlugin::PublishRotors ( ) {
 void MagisPlugin::SendState ( ) {
   const ignition::math::Pose3d pose  = link_->WorldPose ( );
   const ignition::math::Vector3d vel = link_->WorldLinearVel ( );
-  const ignition::math::Vector3d gyr = link_->RelativeAngularVel ( );    // body FLU
+  ignition::math::Vector3d gyr = link_->RelativeAngularVel ( );    // body FLU
+  if ( drift_ ) {
+    gyr += gyroBias_ + ignition::math::Vector3d ( gyroNoise_ * gauss_ ( rng_ ), gyroNoise_ * gauss_ ( rng_ ),
+                                                  gyroNoise_ * gauss_ ( rng_ ) );
+  }
   const ignition::math::Vector3d &f  = specificForceBody_;
 
   // Gazebo: world ENU, body FLU.  ArduPilot JSON: world NED, body FRD.
