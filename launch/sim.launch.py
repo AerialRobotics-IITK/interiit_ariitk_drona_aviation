@@ -134,7 +134,7 @@ def generate_launch_description():
         DeclareLaunchArgument("sitl_bin", default_value=sitl_default),
         DeclareLaunchArgument("magisros", default_value="true"),
         DeclareLaunchArgument("plugins", default_value="",
-                              description="magisros plugins, comma separated (empty = all), e.g. drop setpoint_velocity"),
+                              description="magisros plugins, comma separated (empty = all)"),
         OpaqueFunction(function=_world),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(gazebo_ros, "launch", "gzclient.launch.py")),
                                  condition=IfCondition(gui)),
