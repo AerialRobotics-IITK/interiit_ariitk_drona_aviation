@@ -6,7 +6,7 @@ Simulate **1 to 10 Pluto drones** in Gazebo, running the real MagisV2 flight fir
 so the same code, and the Pluto keyboard teleop, fly real drones.
 
 ```bash
-git clone --recursive git@github.com:rubikscube05/magis_ws.git ~/magis_ws
+git clone git@github.com:AerialRobotics-IITK/magis_ws.git ~/magis_ws
 cd ~/magis_ws
 make docker && make build     # once (needs only Docker)
 make sim 4                    # terminal 1: Gazebo + 4 drones
@@ -23,4 +23,4 @@ interface, real drones with mocap, tests, troubleshooting.
 | [`src/magis_gazebo`](src/magis_gazebo) | Gazebo plugin, Pluto 1.2 model, worlds |
 | [`src/magisros`](src/magisros) | ROS 2 ⇄ MSP bridge (pluto_ros2_package `plutonode` compatible), mocap odometry bridge |
 | [`src/magis_bringup`](src/magis_bringup) | launch files, Docker image, Makefile, tests, examples |
-| [`src/pluto_ros2_package`](https://github.com/rubikscube05/pluto_ros2_package) | existing Pluto teleop (submodule) |
+| [`src/pluto_ros2_package`](src/pluto_ros2_package) | Pluto teleop and messages (`custom_msgs`, `plutodrone`, `plutoserver`), from DronaAviation/pluto_ros2_package |
