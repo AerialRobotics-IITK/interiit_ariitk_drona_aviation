@@ -23,7 +23,7 @@ are built. For the physics and sensor maths inside the plugin, see
 ```mermaid
 flowchart LR
   subgraph user["Your code"]
-    N["ROS 2 nodes<br/>(example_square.py, teleop, swarm controller)"]
+    N["ROS 2 nodes<br/>(your controllers, Pluto teleop)"]
   end
   subgraph ros["ROS 2 (Foxy)"]
     MR1["magisros<br/>/drone1"]
@@ -93,7 +93,7 @@ sequenceDiagram
   participant M as magisros (/droneK)
   participant F as MagisV2 firmware (SITL or Pluto)
   participant P as MagisPlugin
-  U->>M: cmd/takeoff, setpoint_velocity/cmd_vel, rc/override
+  U->>M: drone_command (sticks + AUX), rc/override, cmd/takeoff
   Note over M: plugins turn commands into<br/>stick values (µs);<br/>RC thread picks the newest source
   M->>F: MSP_SET_RAW_RC at 50 Hz<br/>(roll, pitch, throttle, yaw, AUX1-4)
   Note over F: rx → modes (AUX4 arm, AUX3 alt hold)<br/>angle + alt-hold PIDs → mixer
@@ -102,15 +102,16 @@ sequenceDiagram
   Note over P: thrust, yaw torque, drag<br/>applied to base_link
 ```
 
-1. **Your node** calls a service (`cmd/takeoff`), publishes a velocity
-   (`setpoint_velocity/cmd_vel`) or publishes raw sticks (`rc/override`).
-2. **magisros** turns that into stick values:
-   - takeoff: arm, then a climb stick `1500 + 400·rate` (alt hold is velocity mode:
+1. **Your node** publishes sticks and switches (`drone_command`, `custom_msgs/PlutoMsg`,
+   held until the next one like plutonode), raw sticks (`rc/override`), or calls a service
+   (`cmd/takeoff`, `cmd/land`). magisros has no position or velocity controller: those
+   loops are yours (README section 6).
+2. **magisros** turns that into the 8 RC channels:
+   - `drone_command`: all 8 channels as sent. `command_type` 1 or 2 is sent to the firmware
+     as `MSP_SET_COMMAND` (take off / land).
+   - takeoff service: arm, then a climb stick `1500 + 400·rate` (alt hold is velocity mode:
      `(rc − 1500)/4` cm/s), then centre.
-   - velocity: a PI loop on `/droneK/odom` gives tilt angles, which become roll and
-     pitch sticks (14 µs per degree). Vertical speed becomes the throttle
-     (`1500 + 400·vz`) and yaw rate becomes the yaw stick.
-   - land: `MSP_SET_COMMAND` LAND, plus a watchdog.
+   - land service: `MSP_SET_COMMAND` LAND, plus a watchdog.
 3. The **RC thread** sends `MSP_SET_RAW_RC` at 50 Hz with all 8 channels. AUX channels
    hold arm and mode.
 4. The **firmware** runs exactly as on the drone: RX → flight modes → attitude and
@@ -154,8 +155,7 @@ flowchart LR
   MC --> A["/droneK/odom<br/>world → droneK/base_link"]
   MC --> B["/droneK/pose"]
   MC --> C["TF world → droneK/base_link"]
-  A --> SV["magisros setpoint_velocity"]
-  A --> UN["your nodes"]
+  A --> UN["your controllers"]
 ```
 
 `magis_mocap` gives every consumer one contract, whatever the source:
@@ -311,15 +311,16 @@ MagisRosNode
 │                      MSP v1 framing (msp.py), callbacks per message id
 ├── RC thread          50 Hz MSP_SET_RAW_RC; arbitration below
 └── plugins            sys_status, imu, altitude, battery, rc_io, command,
-                       setpoint_velocity, pluto_compat   (param plugin_allowlist)
+                       pluto_compat   (param plugin_allowlist)
 ```
 
 - **RC arbitration** (`compute_rc`):
-  - A full 8-channel override from `pluto_compat` wins while it's fresh (0.5 s). When it
-    goes quiet, magisros keeps its AUX switches (arm, mode) and centres the sticks, so an
-    armed drone holds altitude instead of disarming.
-  - Otherwise the **newest** stick source wins: `rc/override`, `setpoint_velocity` or
-    the takeoff climb. A source is dropped after 0.5 s of silence.
+  - `drone_command` (`pluto_compat`) sets all 8 channels and is **held** until the next one,
+    like plutonode (`pluto_latch`). A newer `rc/override` or takeoff climb takes the sticks,
+    and the held AUX switches stay. With `pluto_latch` false it expires after 0.5 s, and
+    the drone then holds altitude with its switches kept.
+  - Otherwise the **newest** stick source wins: `rc/override` or the takeoff climb. A
+    source is dropped after 0.5 s of silence.
   - With no source, sticks are neutral and the throttle holds (alt hold armed) or stays
     low (disarmed).
   - Throttle is forced low while arming.
@@ -332,10 +333,12 @@ MagisRosNode
   would cut the throttle to idle. When the FCU disarms on its own (land, failsafe, crash) while AUX4 is
   still ARM, magisros drops AUX4. The firmware could otherwise re-arm ("chuck to arm").
   A land watchdog disarms if the drone stays below 0.15 m for 4 s after LAND.
-- **Odometry** is not fed to the firmware. `setpoint_velocity` uses it to close the
-  horizontal loop.
-- **Compatibility.** `pluto_compat` serves the topics of `pluto_ros2_package`
-  (`drone_command`, `drone_ap_command`, `pluto_service`), so existing teleop works.
+- **Odometry** is not fed to the firmware. Your controllers use it to close position and
+  velocity loops.
+- **Compatibility.** `pluto_compat` serves the `plutonode` interface of `pluto_ros2_package`:
+  `/droneK/drone_command`, the global `/drone_command` routed by `pluto_index` (drone1 = 0),
+  `drone_ap_command`, and telemetry to `/pluto_service`. `ros2 run magisros plutonode` is a
+  drop-in for `plutonode`, so the Pluto keyboard teleop and `plutoserver` work unchanged.
 
 ## 9. Containers and the Makefile
 
@@ -370,7 +373,7 @@ from the host's. `sim.launch.py`:
 |---|---|
 | `make sitl-test` | firmware + `json_physics.py`: arm, climb, alt hold, attitude truth |
 | `make swarm-test N` | all drones take off to 1 m, hold (deviation ≤ 0.3 m), land and disarm |
-| `make odom-check N ARGS=--fly` | `/droneK/odom` frames, rate ≥ 50 Hz, TF, spawn positions; one drone flies +X 0.9 m (world) while the others must hold within 0.2 m |
+| `make odom-check N ARGS=--fly` | `/droneK/odom` frames, rate ≥ 50 Hz, TF, spawn positions; one drone pitches forward on sticks (rc/override 1530, 1 s) and must move 0.3–0.9 m along +X (world) while the others must hold within 0.2 m |
 | `make preview` | renders the model from three cameras to check the meshes and frames |
 
 What the flight tests found is a good guide to what can go wrong in a SITL. None of these
@@ -390,5 +393,5 @@ Details in `MagisV2/docs/development/SITL-Plan.md`, Phase 6.
 | Sensor noise, bias, vibration | `sitlJsonStateToSensors` in `MagisV2/src/main/sitl/sitl_json.cpp` |
 | ToF rangers, optical flow | extra JSON fields from the plugin + SITL drivers for `ranging_vl53l*` / `opticflow_*` |
 | A new ROS feature | a magisros plugin in `magisros/plugins/` (subclass `Plugin`, poll an MSP message, publish) |
-| A swarm / formation controller | a ROS node using `/droneK/odom` and `setpoint_velocity` (see `example_square.py`) |
+| A position / velocity / swarm controller | a ROS node reading `/droneK/odom` and sending `/droneK/drone_command` (README section 6) |
 | A different airframe | a new model xacro: mass, inertia, `<control>` rotors (position, direction from the mixer, PHYSICS.md §4.4) |
