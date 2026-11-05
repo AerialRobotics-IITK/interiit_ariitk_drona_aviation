@@ -1,0 +1,132 @@
+<?xml version="1.0"?>
+<!--
+  Pluto X class quadcopter for MagisV2 SITL.
+
+  Rendered per drone by xacro:
+    xacro model.sdf.xacro instance:=0 namespace:=drone1 > drone1.sdf
+
+  Body frame FLU. Rotors in firmware mixer order (flight/mixer.cpp, quad X):
+    channel 0 REAR_R, 1 FRONT_R, 2 REAR_L, 3 FRONT_L
+  direction: +1 = rotor reaction torque on the body is +z (CCW from above, i.e. the prop
+  spins CW). The firmware drives yaw with -yaw_motor_direction * mixer yaw column
+  (mixer.cpp, yaw_motor_direction = 1), so direction = -(mixer yaw column):
+  REAR_R and FRONT_L props spin CW, FRONT_R and REAR_L CCW (Cleanflight quad X).
+
+  Pluto 1.2: ~60 g with battery, 160 x 160 mm, 130 mm wheelbase, STM32F3 + ICM-20948,
+  ICP-10111, INA219. Thrust / inertia are first estimates: measure the real drone and
+  update them (see magis_bringup/config/airframe_x2.yaml).
+-->
+<sdf version="1.6" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="instance" default="0"/>
+  <xacro:arg name="namespace" default="drone1"/>
+  <xacro:arg name="mass" default="0.060"/>
+  <xacro:arg name="thrust_max" default="0.59"/>
+
+  <xacro:property name="instance" value="$(arg instance)"/>
+  <!-- Pluto 1.2: 130 mm wheelbase (motor to motor, diagonal) -> 46 mm per axis; 160 x 160 mm over the guards -->
+  <xacro:property name="arm" value="0.046"/>
+  <!-- visual meshes (from pluto_swarm_sim/pluto_gazebo/models/pluto_x), placed relative to the link
+       origin = centre of mass; vz = mesh base (motor bottom) height -->
+  <xacro:property name="vz" value="-0.010"/>
+  <xacro:property name="m" value="model://magis_x2/meshes"/>
+
+  <xacro:macro name="rotor_visuals" params="name x y sx sy prop_rgba">
+    <visual name="${name}_motor">
+      <pose>${x} ${y} ${vz} 0 0 0</pose>
+      <geometry><mesh><uri>${m}/motors.dae</uri><scale>0.01 0.01 0.01</scale></mesh></geometry>
+      <material><ambient>0.6 0.6 0.62 1</ambient><diffuse>0.75 0.75 0.78 1</diffuse><specular>0.6 0.6 0.6 1</specular></material>
+    </visual>
+    <visual name="${name}_prop">
+      <pose>${x} ${y} ${vz + 0.025} 0 0 0</pose>
+      <geometry><mesh><uri>${m}/prop.dae</uri><scale>0.02 0.02 0.02</scale></mesh></geometry>
+      <material><ambient>${prop_rgba}</ambient><diffuse>${prop_rgba}</diffuse></material>
+    </visual>
+    <!-- guard.stl: U-shaped ring in its y-z plane (radius 1.08 -> 32.5 mm at scale 0.03, centre at
+         y = +1.0 -> 30 mm), struts along -x. Pitch -90 deg lays the ring flat with the struts down,
+         yaw points the bulge outward, the 30 mm radial offset centres the ring on the motor axis:
+         outer edge at 46 + 32.5 mm -> ~157 mm span (Pluto 1.2: 160 mm). -->
+    <visual name="${name}_guard">
+      <pose>${x + sx * 0.030 * 0.70711} ${y + sy * 0.030 * 0.70711} ${vz + 0.028} 0 ${-pi / 2} ${atan2(-sy, -sx) - pi / 2}</pose>
+      <geometry><mesh><uri>${m}/guard.stl</uri><scale>0.03 0.03 0.03</scale></mesh></geometry>
+      <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.08 0.08 0.08 1</diffuse></material>
+    </visual>
+  </xacro:macro>
+
+  <model name="$(arg namespace)">
+    <link name="base_link">
+      <inertial>
+        <mass>$(arg mass)</mass>
+        <!-- 4 x ~5 g motor+prop at 65 mm radius + 40 g body: Izz ~ 4*0.005*0.065^2 + body ~ 9e-5,
+             Ixx = Iyy ~ half of the rotor part + body ~ 4.5e-5 (first estimate, measure the real drone) -->
+        <inertia>
+          <ixx>4.5e-5</ixx><iyy>4.5e-5</iyy><izz>9.0e-5</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+
+      <collision name="body_collision">
+        <!-- guard span 160 x 160 mm, 20 mm tall: landing gear = motor bottoms -->
+        <geometry><box><size>0.16 0.16 0.02</size></box></geometry>
+        <surface>
+          <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
+          <contact><ode><kp>1e5</kp><kd>10</kd><max_vel>0.1</max_vel><min_depth>0.001</min_depth></ode></contact>
+        </surface>
+      </collision>
+
+      <visual name="body">
+        <pose>0 0 ${vz} 0 0 0</pose>
+        <geometry><mesh><uri>${m}/body.dae</uri><scale>0.01 0.01 0.01</scale></mesh></geometry>
+        <material><ambient>0.08 0.08 0.08 1</ambient><diffuse>0.12 0.12 0.12 1</diffuse><specular>0.2 0.2 0.2 1</specular></material>
+      </visual>
+      <!-- shell: cap.dae is long along its y axis; yaw 90 deg runs it fore-aft like the real Pluto -->
+      <visual name="cap">
+        <pose>0 0 ${vz + 0.027} 0 0 ${pi / 2}</pose>
+        <geometry><mesh><uri>${m}/cap.dae</uri><scale>0.0088 0.0088 0.0088</scale></mesh></geometry>
+        <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse><specular>0.5 0.5 0.5 1</specular></material>
+      </visual>
+      <!-- battery under the shell (red on the real drone) -->
+      <visual name="battery">
+        <pose>0 0 ${vz + 0.012} 0 0 0</pose>
+        <geometry><box><size>0.045 0.02 0.008</size></box></geometry>
+        <material><ambient>0.7 0.05 0.05 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material>
+      </visual>
+      <!-- front props red, rear props blue, so heading is visible -->
+      <xacro:rotor_visuals name="rear_right"  x="${-arm}" y="${-arm}" sx="-1" sy="-1" prop_rgba="0.1 0.3 0.9 1"/>
+      <xacro:rotor_visuals name="front_right" x="${arm}"  y="${-arm}" sx="1"  sy="-1" prop_rgba="0.9 0.1 0.1 1"/>
+      <xacro:rotor_visuals name="rear_left"   x="${-arm}" y="${arm}"  sx="-1" sy="1"  prop_rgba="0.1 0.3 0.9 1"/>
+      <xacro:rotor_visuals name="front_left"  x="${arm}"  y="${arm}"  sx="1"  sy="1"  prop_rgba="0.9 0.1 0.1 1"/>
+    </link>
+
+    <plugin name="magis_plugin" filename="libMagisPlugin.so">
+      <link_name>base_link</link_name>
+      <fdm_addr>127.0.0.1</fdm_addr>
+      <fdm_port_in>${9002 + 10 * instance}</fdm_port_in>
+      <lock_step>1</lock_step>
+      <timeout_ms>1000</timeout_ms>
+      <thrust_max>$(arg thrust_max)</thrust_max>
+      <torque_per_thrust>0.01</torque_per_thrust>
+      <motor_time_constant>0.03</motor_time_constant>
+      <linear_drag>0.05</linear_drag>
+      <control channel="0"><position>${-arm} ${-arm} 0</position><direction>1</direction></control>
+      <control channel="1"><position>${arm} ${-arm} 0</position><direction>-1</direction></control>
+      <control channel="2"><position>${-arm} ${arm} 0</position><direction>-1</direction></control>
+      <control channel="3"><position>${arm} ${arm} 0</position><direction>1</direction></control>
+    </plugin>
+
+    <!-- raw ground truth (world frame). magis_mocap re-publishes it as the mocap-style
+         /<ns>/odom, /<ns>/pose and TF world -> <ns>/base_link, the same topics a real
+         mocap system feeds on hardware. -->
+    <plugin name="ground_truth" filename="libgazebo_ros_p3d.so">
+      <ros>
+        <namespace>/$(arg namespace)</namespace>
+        <remapping>odom:=gz/odom</remapping>
+      </ros>
+      <body_name>base_link</body_name>
+      <frame_name>world</frame_name>
+      <update_rate>100</update_rate>
+      <xyz_offset>0 0 0</xyz_offset>
+      <rpy_offset>0 0 0</rpy_offset>
+      <gaussian_noise>0.0</gaussian_noise>
+    </plugin>
+  </model>
+</sdf>
