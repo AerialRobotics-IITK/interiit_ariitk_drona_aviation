@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.5)
 project(magis_bringup)
-# Workspace tooling only (Docker image, Makefile, docs): nothing to build or install.
+# make sim (launch/sim.launch.py) plus workspace tooling (Docker image, Makefile, docs).
 find_package(ament_cmake REQUIRED)
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 ament_package()

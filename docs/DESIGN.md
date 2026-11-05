@@ -30,7 +30,7 @@ flowchart LR
     MRN["magisros<br/>/droneN"]
     MC["magis_mocap"]
   end
-  subgraph sim["Simulation (started by your swarm manager)"]
+  subgraph sim["Simulation (make sim N, or your swarm manager)"]
     S1["magis_sitl -I 0<br/>(MagisV2 firmware)"]
     SN["magis_sitl -I N-1"]
     GZ["gzserver<br/>MagisPlugin × N<br/>p3d × N"]
@@ -60,13 +60,14 @@ flowchart LR
 | **magis_mocap** | `magisros/magisros/mocap.py` | world-frame odometry for all drones, from Gazebo or mocap |
 | **magisros_msgs** | `magisros/magisros_msgs` | State, RCIn, OverrideRCIn, Altitude; CommandBool, CommandTOL, SetMode |
 | **render_model.py** | `magis_gazebo/scripts` | one drone's SDF from a model + hardware profile (drift values drawn here) |
-| **bringup** | `magis_bringup` | Dockerfile, Makefile, user guide, these docs |
+| **bringup** | `magis_bringup` | `sim.launch.py` (`make sim`), Dockerfile, Makefile, user guide, these docs |
 | **tools** | `MagisV2/tools` | `sim_magis.py`, `json_physics.py` (built-in physics), MSP test clients |
 
 ## 3. Processes and ports
 
-A simulation of N drones is these processes (README section 4 has the commands). Your
-swarm manager starts them; they can all run in one `make dev` container:
+A simulation of N drones is these processes (README section 4 has the commands).
+`make sim N` starts them all in one container (`magis-sim`) through `sim.launch.py`; your own
+swarm manager can start them itself, e.g. in a `make dev` container:
 
 | Process | Count | Listens / connects |
 |---|---|---|
@@ -76,7 +77,12 @@ swarm manager starts them; they can all run in one `make dev` container:
 | `magis_mocap` | 1 | subscribes `/droneK/gz/odom`, publishes `/droneK/odom`, `/droneK/pose`, TF |
 | `render_model.py` + `spawn_entity.py` | N, short-lived | render `drone<i+1>`'s SDF (hardware profile applied) and spawn it; spawn one at a time (Gazebo pauses for each) |
 
-Instance `i` = drone `i+1`; keep one SITL `eeprom.bin` per drone (e.g. `~/.magis/sitl/I<i>/`).
+Instance `i` = drone `i+1`; keep one SITL `eeprom.bin` per drone (`make sim`: `~/.magis/sitl/I<i>/`,
+plus `~/.magis/sitl/swarm.yaml` with spawn positions, ports and drift values).
+
+`sim.launch.py` renders each drone with `render_model.py` (the same code a swarm manager
+uses), spawns them on a grid centred on the origin (`ceil(√N)` columns), staggered 0.5 s
+apart with a 120 s spawn timeout, then starts the SITLs, magisros nodes and `magis_mocap`.
 
 All containers use host networking, so ROS 2 discovery works between `make dev` shells
 and the host. `ROS_DOMAIN_ID` separates sessions.
@@ -347,6 +353,7 @@ MagisRosNode
 make docker   → magis-sim:foxy   (osrf/ros:foxy-desktop + gazebo_ros_pkgs, xacro, colcon;
                                   user "magis" with your UID)
 make build    → in a container: SITL into MagisV2/Build/foxy, colcon build --symlink-install
+make sim N    → container "magis-sim":  ros2 launch magis_bringup sim.launch.py count:=N
 make dev      → container "magis-dev-<pid>": interactive shell, workspace sourced, USB serial
                 devices passed through (start Gazebo, SITLs, magisros, your nodes here)
 make run      → one command in a container
