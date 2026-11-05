@@ -1,0 +1,185 @@
+"""Cascade controller core: plain Python, no ROS, so it can be unit tested and simulated.
+
+    position sp --P--> velocity sp --PID--> accel sp (world) --yaw rotation--> tilt (roll, pitch)
+                                                                  --> stick us --> firmware
+    yaw sp --P--> turn rate --> stick us                                       (angle + rate + mixer)
+    z sp --P--> climb rate --> throttle stick us                               (firmware alt hold)
+
+World frame is ENU, body frame FLU. The firmware owns the angle P, the rate PID and the mixer
+(the right half of the usual multicopter architecture), so this stops at the stick values.
+Sign conventions (magis_bringup README, section 6): pitch + = nose down = flies forward,
+roll + = right side down = flies right, yaw + = clockwise, throttle + = climb.
+"""
+import math
+from dataclasses import dataclass, field
+from typing import Tuple
+
+G = 9.80665
+CENTRE = 1500
+
+
+def clamp(x: float, lo: float, hi: float) -> float:
+    return lo if x < lo else hi if x > hi else x
+
+
+def wrap_pi(a: float) -> float:
+    return (a + math.pi) % (2.0 * math.pi) - math.pi
+
+
+def yaw_from_quat(x: float, y: float, z: float, w: float) -> float:
+    return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
+def limit_norm(v: Tuple[float, float], limit: float) -> Tuple[float, float]:
+    n = math.hypot(v[0], v[1])
+    if n <= limit or n < 1e-9:
+        return v
+    s = limit / n
+    return (v[0] * s, v[1] * s)
+
+
+@dataclass
+class Params:
+    pos_kp_xy: float = 1.0
+    pos_kp_z: float = 1.0
+    max_vel_xy: float = 1.0
+    max_vel_z: float = 0.4
+    vel_kp_xy: float = 2.0
+    vel_ki_xy: float = 0.5
+    vel_kd_xy: float = 0.0
+    vel_d_lpf_hz: float = 5.0
+    vel_i_max: float = 1.0
+    max_accel_xy: float = 2.0
+    max_accel_slew: float = 10.0
+    max_tilt_deg: float = 12.0
+    stick_per_deg: float = 14.0
+    yaw_kp: float = 1.5
+    max_yaw_rate: float = 1.0
+    stick_per_rad_s: float = 375.0
+    stick_per_mps_z: float = 430.0
+    throttle_deadband: float = 50.0
+    z_hold_deadband: float = 0.03
+
+
+@dataclass
+class State:
+    pos: Tuple[float, float, float]
+    vel: Tuple[float, float, float]   # world frame
+    yaw: float
+
+
+@dataclass
+class Setpoint:
+    """mode 'position': pos + yaw are used. mode 'velocity': vel (world) + yaw_rate are used."""
+    mode: str = "position"
+    pos: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    yaw: float = 0.0
+    vel: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    yaw_rate: float = 0.0
+
+
+@dataclass
+class Output:
+    roll: int = CENTRE
+    pitch: int = CENTRE
+    throttle: int = CENTRE
+    yaw: int = CENTRE
+    # debug / telemetry
+    vel_sp: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    accel_sp: Tuple[float, float] = (0.0, 0.0)
+    roll_deg: float = 0.0
+    pitch_deg: float = 0.0
+
+
+@dataclass
+class Cascade:
+    p: Params = field(default_factory=Params)
+
+    def __post_init__(self):
+        self.reset()
+
+    def reset(self):
+        self._i = [0.0, 0.0]
+        self._a = [0.0, 0.0]
+        self._prev_v = None
+        self._d = [0.0, 0.0]
+
+    # ---- stages (public so each can be tested alone) -----------------------------------------
+    def position_to_velocity(self, st: State, sp: Setpoint) -> Tuple[float, float, float]:
+        p = self.p
+        vx = p.pos_kp_xy * (sp.pos[0] - st.pos[0])
+        vy = p.pos_kp_xy * (sp.pos[1] - st.pos[1])
+        vx, vy = limit_norm((vx, vy), p.max_vel_xy)
+        vz = clamp(p.pos_kp_z * (sp.pos[2] - st.pos[2]), -p.max_vel_z, p.max_vel_z)
+        return (vx, vy, vz)
+
+    def velocity_to_accel(self, st: State, vel_sp, dt: float) -> Tuple[float, float]:
+        p = self.p
+        amax = min(p.max_accel_xy, G * math.tan(math.radians(p.max_tilt_deg)))
+        ex, ey = vel_sp[0] - st.vel[0], vel_sp[1] - st.vel[1]
+
+        # D on the measurement (no kick on setpoint steps), low-passed
+        if self._prev_v is not None and dt > 0.0 and p.vel_kd_xy > 0.0:
+            alpha = dt / (dt + 1.0 / (2.0 * math.pi * max(p.vel_d_lpf_hz, 1e-3)))
+            for k in range(2):
+                raw = -(st.vel[k] - self._prev_v[k]) / dt
+                self._d[k] += alpha * (raw - self._d[k])
+        self._prev_v = (st.vel[0], st.vel[1])
+
+        ax = p.vel_kp_xy * ex + self._i[0] + p.vel_kd_xy * self._d[0]
+        ay = p.vel_kp_xy * ey + self._i[1] + p.vel_kd_xy * self._d[1]
+        sat = math.hypot(ax, ay) > amax
+        # conditional integration: do not wind up while saturated, unless it unwinds
+        for k, e, a in ((0, ex, ax), (1, ey, ay)):
+            if not sat or e * a < 0.0:
+                self._i[k] = clamp(self._i[k] + p.vel_ki_xy * e * dt, -p.vel_i_max, p.vel_i_max)
+        ax, ay = limit_norm((ax, ay), amax)
+
+        # jerk limit
+        step = p.max_accel_slew * dt
+        dx, dy = limit_norm((ax - self._a[0], ay - self._a[1]), step)
+        self._a = [self._a[0] + dx, self._a[1] + dy]
+        return (self._a[0], self._a[1])
+
+    def accel_to_attitude(self, accel, yaw: float) -> Tuple[float, float]:
+        """World horizontal accel + yaw -> (roll_deg, pitch_deg), clamped to max_tilt_deg."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        a_fwd = c * accel[0] + s * accel[1]
+        a_left = -s * accel[0] + c * accel[1]
+        m = self.p.max_tilt_deg
+        pitch = clamp(math.degrees(math.atan2(a_fwd, G)), -m, m)           # + = nose down = forward
+        roll = clamp(-math.degrees(math.atan2(a_left, G)), -m, m)          # + = right down = right
+        return roll, pitch
+
+    def climb_to_throttle(self, vz: float) -> int:
+        p = self.p
+        if abs(vz) < p.z_hold_deadband:
+            return CENTRE
+        mag = max(p.throttle_deadband, p.stick_per_mps_z * abs(vz))
+        return stick(CENTRE + math.copysign(mag, vz))
+
+    def yaw_rate_to_stick(self, w: float) -> int:
+        return stick(CENTRE - self.p.stick_per_rad_s * clamp(w, -self.p.max_yaw_rate, self.p.max_yaw_rate))
+
+    # ---- full loop ---------------------------------------------------------------------------
+    def update(self, st: State, sp: Setpoint, dt: float) -> Output:
+        p = self.p
+        if sp.mode == "velocity":
+            vx, vy = limit_norm((sp.vel[0], sp.vel[1]), p.max_vel_xy)
+            vel_sp = (vx, vy, clamp(sp.vel[2], -p.max_vel_z, p.max_vel_z))
+            w = sp.yaw_rate
+        else:
+            vel_sp = self.position_to_velocity(st, sp)
+            w = p.yaw_kp * wrap_pi(sp.yaw - st.yaw)
+        accel = self.velocity_to_accel(st, vel_sp, dt)
+        roll, pitch = self.accel_to_attitude(accel, st.yaw)
+        return Output(roll=stick(CENTRE + p.stick_per_deg * roll),
+                      pitch=stick(CENTRE + p.stick_per_deg * pitch),
+                      throttle=self.climb_to_throttle(vel_sp[2]),
+                      yaw=self.yaw_rate_to_stick(w),
+                      vel_sp=vel_sp, accel_sp=accel, roll_deg=roll, pitch_deg=pitch)
+
+
+def stick(us: float) -> int:
+    """Stick value in us, clamped to 1000..2000 (never 0, which would release the channel)."""
+    return int(round(clamp(us, 1000.0, 2000.0)))
