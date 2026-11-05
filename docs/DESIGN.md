@@ -54,6 +54,7 @@ flowchart LR
 |---|---|---|
 | **MagisV2 SITL** (`magis_sitl`) | `MagisV2`, `TARGET=SITL` | the flight firmware as a Linux program: MSP over TCP, physics over UDP |
 | **MagisPlugin** | `magis_gazebo/src/MagisPlugin.cc` | Gazebo model plugin: motor commands → forces, body state → JSON |
+| **MagisPropVisual** | `magis_gazebo/src/MagisPropVisual.cc` | visual plugin: spins each prop mesh from the rotor commands MagisPlugin publishes on `~/<model>/rotor_<ch>` (render only) |
 | **magis_x2** model, worlds | `magis_gazebo/models`, `worlds` | Pluto 1.2 geometry and meshes; mocap arena, empty world, preview world |
 | **magisros** | `magisros/magisros` | ROS 2 ⇄ MSP bridge, one node per drone (MAVROS-like plugins) |
 | **magis_mocap** | `magisros/magisros/mocap.py` | world-frame odometry for all drones, from Gazebo or mocap |
