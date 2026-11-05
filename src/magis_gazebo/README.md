@@ -22,7 +22,7 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
   spins the prop mesh from MagisPlugin's rotor commands (`~/<model>/rotor_<ch>`, 30 Hz).
   Visual only: the physics is unchanged. Speed is scaled down (`max_speed`, default 80 rad/s
   at full command) so the props don't strobe at screen frame rates.
-- `worlds/mocap_arena.world` (default for `make sim`): 8 x 8 m mocap arena, origin at the
+- `worlds/mocap_arena.world`: 8 x 8 m mocap arena, origin at the
   centre, red/green/blue axes = +X/+Y/+Z, 1 m grid, camera posts, 1 kHz physics.
 - `worlds/magis_empty.world`: ground plane only.
 - `worlds/model_preview.world` + `scripts/preview_model.sh` (`make preview`): renders the
@@ -45,4 +45,5 @@ applied along the body z axis with `AddLinkForce` (link frame).
 ```
 
 Standalone: `gazebo --verbose worlds/magis_empty.world`, spawn a rendered model, then
-`MagisV2/tools/sim_magis.py --physics gazebo`. Usually started by `magis_bringup` (`make sim N`).
+`MagisV2/tools/sim_magis.py --physics gazebo`. `scripts/render_model.py` renders one drone
+with its hardware profile; the `magis_bringup` README (section 4) lists how to start a drone.
