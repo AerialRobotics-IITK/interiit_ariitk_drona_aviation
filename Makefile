@@ -1,7 +1,7 @@
 ###############################################################################
 # MagisV2 workspace commands: hardware firmware, SITL, Gazebo sims, ROS 2 dev.
 #
-# Lives in magis_bringup; ~/magis_ws/Makefile is a symlink to it.
+# Lives in magis_bringup; the workspace root Makefile includes it (run make from the root).
 #
 #   make docker       build the image (ROS 2 Foxy + Gazebo 11)    make build   build the workspace
 #   make dev          ROS 2 Foxy shell (workspace built and sourced), in Docker
