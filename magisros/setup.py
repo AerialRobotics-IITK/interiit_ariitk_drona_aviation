@@ -19,5 +19,6 @@ setup(
     maintainer_email="vbhav.iitk@gmail.com",
     description="MAVROS-like ROS 2 interface to MagisV2 / Pluto flight controllers over MSP",
     license="GPL-3.0-or-later",
-    entry_points={"console_scripts": ["magisros_node = magisros.node:main"]},
+    entry_points={"console_scripts": ["magisros_node = magisros.node:main",
+                                      "magis_mocap = magisros.mocap:main"]},
 )
