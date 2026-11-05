@@ -1,11 +1,13 @@
 #!/bin/bash
-# Render magis_x2 in worlds/model_preview.world headless and copy one image per camera to $1
+# Render a model (default magis_x2, or $2) in worlds/model_preview.world headless and copy one
+# image per camera to $1
 # (default ./magis_preview). Needs the workspace sourced (GAZEBO_MODEL_PATH) and a display/GPU.
 set -e
 OUT=${1:-./magis_preview}
 SHARE=$(ros2 pkg prefix magis_gazebo)/share/magis_gazebo
 rm -rf /tmp/magis_preview; mkdir -p "$OUT"
-xacro "$SHARE/models/magis_x2/model.sdf.xacro" namespace:=preview instance:=9 > /tmp/magis_preview_model.sdf
+MODEL=${2:-magis_x2}
+xacro "$SHARE/models/$MODEL/model.sdf.xacro" namespace:=preview instance:=9 drift:=0 > /tmp/magis_preview_model.sdf
 # no SITL: the plugin just waits; gravity is off in the preview world
 gzserver "$SHARE/worlds/model_preview.world" > "$OUT/gz.log" 2>&1 &
 GZ=$!
