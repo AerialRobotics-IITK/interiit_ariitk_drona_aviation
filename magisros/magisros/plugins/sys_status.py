@@ -61,10 +61,11 @@ class SysStatusPlugin(Plugin):
             mode += "+DEV"
         msg.mode = mode
         msg.active_boxes = active
-        if self.node.armed and not msg.armed and self.node.aux[3] == AUX4_ARMED:
+        if self.node.armed and not msg.armed and self.node.arm_switch_on():
             # FCU disarmed on its own (LAND finished, failsafe, crash): release the
-            # ARM channel, or the firmware may re-arm while it is still held.
-            self.node.set_aux(3, AUX4_DISARMED)
+            # ARM channel (also in a held Pluto drone_command), or the firmware may
+            # re-arm while it is still held.
+            self.node.release_arm()
             self.node.release_sticks("takeoff")
             self.log.info("FCU disarmed (land / failsafe / crash): ARM channel released")
         self.node.armed = msg.armed
