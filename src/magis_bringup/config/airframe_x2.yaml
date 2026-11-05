@@ -1,0 +1,7 @@
+# magis_x2 airframe parameters passed to the model xacro.
+# First estimates; measure the real Pluto X and update.
+mass: 0.060          # kg
+# N per rotor at full command. Chosen so hover is at ~1500 us: MagisV2 alt hold
+# starts from initialThrottleHold = 1500 and resets its velocity integrator when
+# the stick is centred, so it holds well only if hover is near mid-throttle.
+thrust_max: 0.59
