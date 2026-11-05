@@ -1,4 +1,5 @@
-# ALTHOLD (default, Pluto-style), ANGLE (manual throttle), ACRO, DEV (developer mode on).
+# ALTHOLD (default, Pluto-style altitude hold), ANGLE (manual throttle from rc/override;
+# only while disarmed), DEV_ON / DEV_OFF (developer mode, AUX2).
 string mode
 ---
 bool success
