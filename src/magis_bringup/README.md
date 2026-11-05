@@ -56,13 +56,13 @@ magis_ws/                          the repo = a colcon workspace
     │   ├── scripts/
     │   │   ├── swarm_takeoff.py   test: take off, hover, land   (make swarm-test)
     │   │   └── odom_check.py      test: odometry and frames     (make odom-check)
-    │   ├── config/airframe_x2.yaml    mass, thrust used by sim.launch.py
     │   ├── docker/                Dockerfile (ROS 2 Foxy + Gazebo 11), entrypoint
     │   └── Makefile
     ├── magis_gazebo/              Gazebo side
     │   ├── src/MagisPlugin.cc     the plugin: motors → forces, state → SITL
     │   ├── include/magis_gazebo/MagisPlugin.hh
-    │   ├── models/magis_x2/       Pluto 1.2 model (model.sdf.xacro, meshes/)
+    │   ├── models/magis_x2/       Pluto 1.2 model (model.sdf.xacro, meshes/,
+    │   │                          hardware.yaml = airframe + drift profile to edit)
     │   ├── worlds/                mocap_arena, magis_empty, model_preview
     │   ├── scripts/preview_model.sh   make preview
     │   └── docs/PHYSICS.md        the physics and sensor maths
@@ -162,6 +162,39 @@ ros2 launch plutoserver drone_comb.launch.py      # Pluto keyboard teleop for dr
 
 Section 5 shows how to fly with roll, pitch, yaw and throttle; section 6 how to build your
 own controller on top.
+
+### Drift and hardware profiles
+
+Like a real Pluto in altitude hold, the simulated drones **drift**: nothing holds their
+position. Each drone gets its own accelerometer and gyro bias and noise, motor thrust
+mismatch, and wind with gusts, so each wanders in its own direction while holding altitude.
+Your controller has to correct this, closing the loop on `/droneK/odom` (Gazebo truth in
+sim, mocap on the real drone). magisros never feeds `/droneK/odom` into the firmware.
+
+```bash
+make sim 4                                   # drift on (default)
+make sim 4 DRIFT=0                           # ideal drones: they hover exactly in place
+make sim 4 HW=src/my_profiles/pluto_07.yaml  # your own hardware profile
+```
+
+The profile is `magis_gazebo/models/magis_x2/hardware.yaml`; copy it inside the workspace
+to make your own. It holds:
+- **airframe:** mass, inertia, motor thrust, drag, motor lag;
+- **IMU:** accelerometer and gyro bias (a measured `[x, y, z]`, or `null` for a random
+  value within `*_max`), and noise;
+- **motors:** the thrust scale of each motor;
+- **wind:** steady and gusts;
+- **per-drone overrides:** `drones: {drone2: {...}}`.
+
+Defaults (random per drone): accelerometer bias up to 0.05 m/s² (≈ 0.3° tilt), steady wind
+up to 0.05 m/s, gusts 0.05 m/s. The details and equations are in
+`magis_gazebo/docs/PHYSICS.md` §12. The `make sim` output shows what each drone got
+(`drone2 drift: accel bias [...]`), and so does `~/.magis/sitl/swarm.yaml`. Copy the values
+into a profile to keep a drone's behaviour.
+
+For example, a measured accelerometer bias of `[0.08, 0, 0]` m/s² drifts the drone along
++X at about 0.12 m/s (tested). With every other error at 0 and no wind, the other drones
+stay exactly in place.
 
 **Stop**: Ctrl-C in terminal 1, or `make stop` (stops every magis container).
 
@@ -436,7 +469,7 @@ With a simulation running (`make sim N` in another terminal):
 ```bash
 make swarm-test 4          # all drones take off to 1 m, hover, land; prints SWARM PASS/FAIL
 make odom-check 4 ARGS=--fly
-                           # checks /droneK/odom (frames, rate, TF, spawn positions), then flies
+                           # checks /droneK/odom (frames, rate, TF, spawn positions); with DRIFT=0 it also flies
                            # one drone pitches forward (sticks) and moves ~0.6 m along +X while the others hold; PASS/FAIL
 make preview               # render the drone model to ~/.magis/sitl/preview/{iso,top,side}.jpg
 make sitl-test             # firmware-only flight test, no Docker or Gazebo
@@ -477,6 +510,7 @@ and landed.
 | `make sitl`, `make sitl-test`, `make sim-lite [N]` | firmware simulation on the host, no Docker |
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
+`DRIFT=0|1` (default 1), `HW` (hardware profile YAML),
 `PLUGINS` (magisros plugins, comma separated; empty = all).
 
 ## 11. Your own ROS packages
@@ -525,5 +559,5 @@ Notes:
 - The simulated drone hovers at mid-stick (about 1500 µs) on purpose. MagisV2's altitude hold
   assumes it, so a real Pluto that hovers well above mid-stick (heavy payload, weak battery) will sag
   after each stick release.
-- Model values (60 g, 130 mm wheelbase, thrust, inertia) live in `config/airframe_x2.yaml`
-  and `magis_gazebo/models/magis_x2/model.sdf.xacro`. Measure your drone and update them.
+- Model values (mass, inertia, thrust, drag, sensor errors, wind) live in
+  `magis_gazebo/models/magis_x2/hardware.yaml`. Measure your drone and update them (section 4).
