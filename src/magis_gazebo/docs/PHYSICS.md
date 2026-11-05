@@ -309,8 +309,9 @@ firmware runs one `loop()` per physics step and sees exactly the simulated time.
 | `<control channel="i">` | | `<position>` x y z (body FLU, m), `<direction>` ±1 (yaw reaction sign) |
 
 The values to edit live in **`models/magis_x2/hardware.yaml`** (the hardware profile):
-airframe (mass, inertia, thrust, drag, motor lag) and the drift model (§12). `sim.launch.py`
-writes them into each drone's SDF; `make sim N HW=my_pluto.yaml` uses another profile.
+airframe (mass, inertia, thrust, drag, motor lag) and the drift model (§12).
+`scripts/render_model.py` writes them into each drone's SDF (`--hardware my_pluto.yaml` for
+another profile).
 
 ## 10. Fitting the model to a real drone
 
@@ -341,7 +342,7 @@ noise), when the simulation needs to be harder than reality rather than ideal.
 
 A real Pluto in altitude hold has no position hold: it drifts. The drift model reproduces the
 causes, so a position controller (yours, closing the loop on mocap) has something real to
-correct. It's on by default (`make sim N`); `DRIFT=0` gives the ideal drone.
+correct. It's on by default; `render_model.py --no-drift` gives the ideal drone.
 
 | Error | Where it acts | Effect |
 |---|---|---|
@@ -358,10 +359,10 @@ g ← g − g · dt / τ + σ_g · √(2 dt / τ) · N(0, 1)       (stationary s
 ```
 
 Each value is either **measured** (set it in `hardware.yaml`) or **random** within its range.
-Random values are drawn once per drone by `sim.launch.py`, from a generator seeded by the
+Random values are drawn once per drone by `render_model.py`, from a generator seeded by the
 drone's UDP port, so they differ between drones and repeat between runs. Every drone's SDF
-gets explicit values. The launch prints them (`droneK drift: accel bias [...]`) and records
-them in `~/.magis/sitl/swarm.yaml`; copy them into a profile to keep them. The plugin's own
+gets explicit values. `render_model.py` prints them (`droneK drift: accel bias [...]`, or all
+of them with `--json`); copy them into a profile to keep them. The plugin's own
 random draw (from `*_max`) is only used when an SDF has no explicit value, e.g. a model
 rendered by hand.
 
