@@ -20,6 +20,8 @@ WORLD   ?= mocap_arena
 FCU     ?= tcp://192.168.4.1:23
 MOCAP   ?= true
 PLUGINS ?=
+DRIFT   ?= 1
+HW      ?=
 GPU     ?= auto
 RUN_DIR ?= $(HOME)/.magis/sitl
 ROS_DOMAIN_ID ?= 0
@@ -86,7 +88,7 @@ help:
 	@echo "Gazebo + ROS 2 Foxy (Docker image $(IMAGE))"
 	@echo "  make docker                  build the image"
 	@echo "  make build                   colcon build + container SITL build"
-	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)]   N = 1..$(MAX_DRONES) drones (default 1)"
+	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)] [DRIFT=0] [HW=profile.yaml]   N = 1..$(MAX_DRONES) drones (default 1)"
 	@echo "                               Gazebo + N drones: SITL + magisros in /drone1../droneN"
 	@echo "                               world-frame odom per drone: /droneK/odom, /droneK/pose, TF"
 	@echo "  make dev                     shell with the workspace sourced (run in other terminals)"
@@ -148,7 +150,7 @@ sim: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) $(if $(PLUGINS),plugins:=$(PLUGINS))'
+		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS))'
 
 dev: ws-check
 	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev $(IMAGE) bash -c '\

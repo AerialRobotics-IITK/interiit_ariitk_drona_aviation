@@ -13,7 +13,8 @@ Static, per /droneK:
 --fly: all take off to 1 m; drone --mover pitches forward (rc/override pitch 1530 for
   1 s; drones spawn facing +X), then coasts: ~0.6 m, less than the 1 m grid spacing so it
   cannot reach a neighbour; its odom must move along +X (world) by >= 0.3 m with little
-  sideways motion, the others must stay put; then all land.
+  sideways motion, the others must stay put; then all land. With the drift model on
+  (swarm.yaml drift: true) every drone wanders, so these motion checks are only reported.
 """
 import argparse
 import math
@@ -122,9 +123,12 @@ def main():
         c.check(rate >= args.min_rate, "%s: odom rate %.0f Hz (>= %.0f)" % (k, rate, args.min_rate))
 
     spawn = {}
+    drift = False
     if os.path.isfile(args.swarm_yaml):
         with open(args.swarm_yaml) as f:
-            spawn = {e["name"]: e["spawn"] for e in yaml.safe_load(f)["drones"]}
+            manifest = yaml.safe_load(f)
+        spawn = {e["name"]: e["spawn"] for e in manifest["drones"]}
+        drift = bool(manifest.get("drift", False))
     for k, d in drones.items():
         o = d.odom
         c.check(o.header.frame_id == "world" and o.child_frame_id == k + "/base_link",
@@ -172,8 +176,14 @@ def main():
             time.sleep(0.05)
         time.sleep(3.0)         # sticks centre after 0.5 s: the drone levels and coasts to a stop
         after = {k: d.xyz() for k, d in drones.items()}
+        if drift:
+            log.info("drift model is on (make sim DRIFT=0 for the hold test): movement reported, not checked")
         for k in drones:
             dx, dy = after[k][0] - before[k][0], after[k][1] - before[k][1]
+            if drift:
+                log.info("info %s: moved dx %+.2f dy %+.2f m, height %.2f m" % (
+                    k, dx, dy, after[k][2]))
+                continue
             if k == args.mover:
                 c.check(0.3 < dx < 0.9 and abs(dy) < 0.3 * dx,
                         "%s: pitched forward (facing +X), odom moved dx %.2f dy %.2f" % (k, dx, dy))
