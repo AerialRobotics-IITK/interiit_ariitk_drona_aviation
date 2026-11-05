@@ -61,6 +61,7 @@ magis_ws/                          the repo = a colcon workspace
     ├── magis_gazebo/              Gazebo side
     │   ├── src/MagisPlugin.cc     the plugin: motors → forces, state → SITL
     │   ├── include/magis_gazebo/MagisPlugin.hh
+    │   ├── models/README.md       how to make or change a model
     │   ├── models/magis_x2/       Pluto 1.2 model (model.sdf.xacro, meshes/,
     │   │                          hardware.yaml = airframe + drift profile to edit)
     │   ├── worlds/                mocap_arena, magis_empty, model_preview
@@ -175,6 +176,7 @@ sim, mocap on the real drone). magisros never feeds `/droneK/odom` into the firm
 make sim 4                                   # drift on (default)
 make sim 4 DRIFT=0                           # ideal drones: they hover exactly in place
 make sim 4 HW=src/my_profiles/pluto_07.yaml  # your own hardware profile
+make sim 4 MODEL=my_quad                     # your own model (magis_gazebo/models/README.md)
 ```
 
 The profile is `magis_gazebo/models/magis_x2/hardware.yaml`; copy it inside the workspace
@@ -510,7 +512,7 @@ and landed.
 | `make sitl`, `make sitl-test`, `make sim-lite [N]` | firmware simulation on the host, no Docker |
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
-`DRIFT=0|1` (default 1), `HW` (hardware profile YAML),
+`DRIFT=0|1` (default 1), `HW` (hardware profile YAML), `MODEL` (model folder, default magis_x2),
 `PLUGINS` (magisros plugins, comma separated; empty = all).
 
 ## 11. Your own ROS packages
