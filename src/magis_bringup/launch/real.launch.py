@@ -46,7 +46,7 @@ def generate_launch_description():
         DeclareLaunchArgument("fcu_urls", default_value="tcp://192.168.4.1:23",
                               description="comma separated: tcp://host:port or serial:///dev/ttyUSB0:115200"),
         DeclareLaunchArgument("mocap", default_value="true"),
-        DeclareLaunchArgument("plugins", default_value="", description="magisros plugins, comma separated (empty = all)"),
+        DeclareLaunchArgument("plugins", default_value="", description="magisros plugins, comma separated (empty = default set, without pluto_compat: add it to use drone_command)"),
         DeclareLaunchArgument("mocap_source", default_value="pose", description="pose (PoseStamped) or odom"),
         DeclareLaunchArgument("mocap_topic", default_value="",
                               description="input template, default /vrpn_mocap/{name}/pose"),

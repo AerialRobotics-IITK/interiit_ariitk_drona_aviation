@@ -101,7 +101,7 @@ sequenceDiagram
   participant M as magisros (/droneK)
   participant F as MagisV2 firmware (SITL or Pluto)
   participant P as MagisPlugin
-  U->>M: drone_command (sticks + AUX), rc/override, cmd/takeoff
+  U->>M: arm, take_off, land (services), drone_command (sticks + AUX), rc/override
   Note over M: plugins turn commands into<br/>stick values (µs);<br/>RC thread picks the newest source
   M->>F: MSP_SET_RAW_RC at 50 Hz<br/>(roll, pitch, throttle, yaw, AUX1-4)
   Note over F: rx → modes (AUX4 arm, AUX3 alt hold)<br/>angle + alt-hold PIDs → mixer
@@ -111,17 +111,22 @@ sequenceDiagram
 ```
 
 1. **Your node** publishes sticks and switches (`drone_command`, `custom_msgs/PlutoMsg`,
-   held until the next one like plutonode), raw sticks (`rc/override`), or calls a service
-   (`cmd/takeoff`, `cmd/land`). magisros has no position or velocity controller: those
+   held until the next one like plutonode), raw sticks (`rc/override`), or calls the services
+   `arm`, `take_off` and `land`. magisros has no position or velocity controller: those
    loops are yours (README section 6).
 2. **magisros** turns that into the 8 RC channels:
-   - `drone_command`: all 8 channels as sent. `command_type` 1 or 2 is sent to the firmware
-     as `MSP_SET_COMMAND` (take off / land).
-   - takeoff service: arm, then a climb stick `1500 + 400·rate` (alt hold is velocity mode:
-     `(rc − 1500)/4` cm/s), then centre.
-   - land service: `MSP_SET_COMMAND` LAND, plus a watchdog.
+   - `drone_command`: sticks and AUX1-3 as sent. AUX4 (arm) is **not** taken from it: it
+     comes from the arm latch (section 8, "Safety interlock"). `command_type` 1 and 2 call the
+     same functions as the `take_off` and `land` services.
+   - `arm` service: sets the latch (ARM switch on, throttle held low) and waits for the FCU
+     to report armed.
+   - `take_off` service: refused unless armed; then a climb stick `1500 + 400·rate` (alt
+     hold is velocity mode: `(rc − 1500)/4` cm/s), measured on the firmware altitude
+     estimate, then centre.
+   - `land` service: `MSP_SET_COMMAND` LAND, plus a watchdog. The firmware's take-off
+     command is never sent.
 3. The **RC thread** sends `MSP_SET_RAW_RC` at 50 Hz with all 8 channels. AUX channels
-   hold arm and mode.
+   hold modes; AUX4 follows the arm latch.
 4. The **firmware** runs exactly as on the drone: RX → flight modes → attitude and
    altitude controllers → mixer → `pwmWriteMotor`.
 5. In SITL, `pwmWriteMotor` is wrapped at link time. Each value is recorded in
@@ -319,7 +324,7 @@ MagisRosNode
 │                      MSP v1 framing (msp.py), callbacks per message id
 ├── RC thread          50 Hz MSP_SET_RAW_RC; arbitration below
 └── plugins            sys_status, imu, altitude, battery, rc_io, command,
-                       pluto_compat   (param plugin_allowlist)
+                       (default set); pluto_compat is opt-in via param plugin_allowlist
 ```
 
 - **RC arbitration** (`compute_rc`):
@@ -332,15 +337,46 @@ MagisRosNode
   - With no source, sticks are neutral and the throttle holds (alt hold armed) or stays
     low (disarmed).
   - Throttle is forced low while arming.
+  - **AUX4 is forced in `compute_rc`**: 1000 while the arm latch is false, 1500 while true,
+    whatever the sources asked for.
 - **AUX mapping** (Rx_ESP):
   - AUX1 1800 is neutral; 900–1300 is MAG, 1300–1700 HEADFREE.
   - AUX2 1450–1550 is developer mode.
   - AUX3 ≥ 1300 is alt hold.
   - AUX4 ≥ 1300 is ARM.
 - **Safety.** `set_mode ANGLE` (manual throttle) is refused while armed: switching in flight
-  would cut the throttle to idle. When the FCU disarms on its own (land, failsafe, crash) while AUX4 is
-  still ARM, magisros drops AUX4. The firmware could otherwise re-arm ("chuck to arm").
-  A land watchdog disarms if the drone stays below 0.15 m for 4 s after LAND.
+  would cut the throttle to idle. When the FCU disarms on its own (land, failsafe, crash)
+  the arm latch is cleared, so AUX4 drops to 1000 (also in a held `drone_command`). The
+  firmware could otherwise re-arm ("chuck to arm"). A land watchdog disarms if the drone
+  stays below 0.15 m for 4 s after LAND.
+
+### Safety interlock (arm, take-off, land)
+
+Arming is a hard switch. `arm_enabled` is a latch inside the node (per node instance, false
+at start). `compute_rc`, the single place that finishes the 8 channels sent to the FCU,
+forces AUX4 from it, so no code path (`drone_command`, `rc/override`, `set_mode`, the climb)
+can arm around it. The latch is set only by `request_arm(True)` (service `arm`, deprecated
+`cmd/arming`, or `drone_command` aux4 with `allow_msg_arming`). It is cleared by `arm false`
+(also `drone_command` aux4 1000 while armed), when the FCU disarms by itself, when the FCU link
+drops, and at node start. `arm false` is always obeyed, also in the air.
+
+The states come from FCU telemetry plus the node's own phase. `request_arm`,
+`request_takeoff` and `request_land` (used by the services, the deprecated aliases and
+`command_type`) answer as follows:
+
+| Request | DISARMED | ARMED_ON_GROUND | TAKING_OFF | FLYING | LANDING |
+|---|---|---|---|---|---|
+| `arm true` | arm (needs connected and ok_to_arm) | already armed | already armed | already armed | already armed |
+| `arm false` | already disarmed | disarm | disarm + WARN | disarm + WARN | disarm + WARN |
+| `take_off h` | **refused: not armed, call /droneK/arm first** | start climb | refused: take-off in progress | refused: already flying | refused: landing |
+| `land true` | refused: not armed | land | abort climb, land | land | already landing |
+| `land false` | no-op | no-op | no-op | no-op | no-op |
+
+With the FCU not connected every request is refused except `arm false`, which clears the latch.
+`FLYING` is derived: armed, no climb or land running, firmware altitude ≥ 0.15 m. The climb
+altitude is relative to the firmware altitude estimate at the call (no odometry needed). An armed
+drone left on the ground is not auto-disarmed by the firmware in Rx_ESP mode (AUX arming); if it
+disarms anyway the latch is cleared and `arm true` is needed again.
 - **Odometry** is not fed to the firmware. Your controllers use it to close position and
   velocity loops.
 - **Compatibility.** `pluto_compat` serves the `plutonode` interface of `pluto_ros2_package`:
