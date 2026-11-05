@@ -35,7 +35,7 @@ flowchart LR
     SN["magis_sitl -I N-1"]
     GZ["gzserver<br/>MagisPlugin × N<br/>p3d × N"]
   end
-  subgraph hw["Real drones"]
+  subgraph hw["Real drones (make real)"]
     P1["Pluto 1<br/>MagisV2 on STM32F3"]
     MOC["Mocap system<br/>(vrpn_mocap)"]
   end
@@ -60,7 +60,7 @@ flowchart LR
 | **magis_mocap** | `magisros/magisros/mocap.py` | world-frame odometry for all drones, from Gazebo or mocap |
 | **magisros_msgs** | `magisros/magisros_msgs` | State, RCIn, OverrideRCIn, Altitude; CommandBool, CommandTOL, SetMode |
 | **render_model.py** | `magis_gazebo/scripts` | one drone's SDF from a model + hardware profile (drift values drawn here) |
-| **bringup** | `magis_bringup` | `sim.launch.py` (`make sim`), Dockerfile, Makefile, user guide, these docs |
+| **bringup** | `magis_bringup` | `sim.launch.py` (`make sim`), `real.launch.py` (`make real`), Dockerfile, Makefile, user guide, these docs |
 | **tools** | `MagisV2/tools` | `sim_magis.py`, `json_physics.py` (built-in physics), MSP test clients |
 
 ## 3. Processes and ports
@@ -88,7 +88,8 @@ All containers use host networking, so ROS 2 discovery works between `make dev` 
 and the host. `ROS_DOMAIN_ID` separates sessions.
 
 Real drones: one `magisros_node` per Pluto (its `fcu_url`), plus `magis_mocap source:=pose`.
-No SITL, no Gazebo.
+No SITL, no Gazebo. `make real FCU=url1,...` starts them through `real.launch.py` (`/drone1`,
+`/drone2`, ... in URL order) in a container with USB serial devices passed in.
 
 ## 4. Data flow
 
@@ -354,6 +355,7 @@ make docker   → magis-sim:foxy   (osrf/ros:foxy-desktop + gazebo_ros_pkgs, xac
                                   user "magis" with your UID)
 make build    → in a container: SITL into MagisV2/Build/foxy, colcon build --symlink-install
 make sim N    → container "magis-sim":  ros2 launch magis_bringup sim.launch.py count:=N
+make real     → container "magis-real": real.launch.py fcu_urls:=..., serial devices passed through
 make dev      → container "magis-dev-<pid>": interactive shell, workspace sourced, USB serial
                 devices passed through (start Gazebo, SITLs, magisros, your nodes here)
 make run      → one command in a container
