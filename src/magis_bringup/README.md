@@ -46,13 +46,14 @@ All commands below are run from `~/magis_ws`. `make help` lists them all.
 
 ```
 magis_ws/                          the repo = a colcon workspace
-├── Makefile -> src/magis_bringup/Makefile     make sim, make dev, make docker, make build, make fw, ...
+├── Makefile -> src/magis_bringup/Makefile     make sim, make real, make dev, make docker, make fw, ...
 ├── README.md                      short overview
 └── src/
     ├── magis_bringup/             make sim, Docker image, Makefile, docs   ← start here
     │   ├── README.md              this guide
     │   ├── docs/DESIGN.md         system design and data flow
     │   ├── launch/sim.launch.py   make sim: Gazebo + N × (SITL + magisros) + magis_mocap
+    │   ├── launch/real.launch.py  make real: N × magisros on real Plutos + magis_mocap
     │   ├── docker/                Dockerfile (ROS 2 Foxy + Gazebo 11), entrypoint
     │   └── Makefile
     ├── magis_gazebo/              Gazebo side
@@ -463,7 +464,19 @@ Drone *K* (1..N) lives in the namespace `/droneK`.
 
 Real Plutos speak MSP over WiFi (TCP port 23) or USB. `magisros` is the same node in sim and
 on hardware, and `magis_mocap` turns your motion-capture data into the same `/droneK/odom`.
-In a `make dev` shell (host networking; USB serial devices are passed in):
+
+```bash
+make real                                                   # one Pluto, joined to its own WiFi (192.168.4.1)
+make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 # several Plutos on one router
+make real FCU=serial:///dev/ttyUSB0:115200 MOCAP=false      # USB cable, no mocap
+```
+
+Drone *K* is the *K*-th address in `FCU` (up to 10), in `/droneK`. `make real` starts one
+magisros per drone plus `magis_mocap` reading `/vrpn_mocap/droneK/pose`
+(`ARGS="mocap_topic:=/your/{name}/pose"` for another topic).
+
+The same by hand, e.g. from your own swarm manager, in a `make dev` shell (host networking;
+USB serial devices are passed in):
 
 ```bash
 # one magisros per drone (drone K = your K-th Pluto)
@@ -504,6 +517,7 @@ the issue tracker, issue #1).
 | Command | Does |
 |---|---|
 | `make sim [N] [GUI=false] [WORLD=...] [DRIFT=0] [HW=...] [MODEL=...]` | Gazebo + N = 1..10 drones |
+| `make real [FCU=url1,url2,...] [MOCAP=false]` | real Plutos: magisros per drone + mocap odometry |
 | `make dev` | ROS 2 shell (open as many as you like); `cb` rebuilds your workspace |
 | `make run CMD="..."` | run one command in the container |
 | `make stop` | stop all magis containers |
@@ -514,7 +528,7 @@ the issue tracker, issue #1).
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD` (mocap_arena),
 `DRIFT=0|1` (1), `HW` (hardware profile YAML), `MODEL` (magis_x2), `PLUGINS` (magisros plugins),
-`MAX_DRONES` (10).
+`FCU` (tcp://192.168.4.1:23), `MOCAP` (true), `MAX_DRONES` (10).
 
 ## 11. Your own ROS packages
 
@@ -551,14 +565,14 @@ In-depth docs:
 | `MagisV2` (`TARGET=SITL`) | ArduPilot SITL | the flight firmware, built for your PC as well as the drone |
 | `magis_gazebo` | `ardupilot_gazebo` | Gazebo plugin (motors, sensors, lockstep), Pluto model, worlds |
 | `magisros` | MAVROS | ROS 2 ⇄ MSP bridge (`magisros`) and the odometry bridge (`magis_mocap`) |
-| `magis_bringup` (this repo) | `ardupilot_gz` | `make sim` (launch), Docker image, Makefile, user guide, design docs |
+| `magis_bringup` (this repo) | `ardupilot_gz` | `make sim`, `make real` (launch files), Docker image, Makefile, user guide, design docs |
 | `pluto_ros2_package` | | existing Pluto teleop, works through magisros |
 
 Per drone *K* (instance *K−1*): firmware MSP on `tcp://127.0.0.1:5761+10(K−1)`, physics on
 UDP `9002+10(K−1)`, saved settings in `~/.magis/sitl/I<K−1>/`.
 
 Notes:
-- The containers use host networking and run as your user. ROS discovery works between `make sim`, all `make dev` shells and the host.
+- The containers use host networking and run as your user. ROS discovery works between `make sim`, `make real`, all `make dev` shells and the host.
 - The simulated drone hovers at mid-stick (about 1500 µs) on purpose. MagisV2's altitude hold
   assumes it, so a real Pluto that hovers well above mid-stick (heavy payload, weak battery) will sag
   after each stick release.
