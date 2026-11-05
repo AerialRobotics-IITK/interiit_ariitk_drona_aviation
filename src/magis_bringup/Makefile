@@ -6,6 +6,7 @@
 #   make docker       build the image (ROS 2 Foxy + Gazebo 11)    make build   build the workspace
 #   make dev          ROS 2 Foxy shell (workspace built and sourced), in Docker
 #   make sim 4        Gazebo + 4 drones (SITL + magisros each), in Docker
+#   make real FCU=... the same ROS interface on real Plutos over MSP (+ mocap)
 #   (or start the pieces yourself from your own swarm manager: README section 4)
 #   make fw           hardware firmware .hex          make flash   flash it
 #   make help         everything else
@@ -22,6 +23,8 @@ WORLD   ?= mocap_arena
 DRIFT   ?= 1
 HW      ?=
 PLUGINS ?=
+FCU     ?= tcp://192.168.4.1:23
+MOCAP   ?= true
 MAX_DRONES ?= 10
 GPU     ?= auto
 RUN_DIR ?= $(HOME)/.magis/sitl
@@ -68,7 +71,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(WS):$(WS) -v $(FW):$(FW) -v $(RUN_DIR):/home/magis/.magis/sitl \
 	-w $(WS)
 
-.PHONY: sim preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
+.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -90,6 +93,11 @@ help:
 	@echo "                               Gazebo + N = 1..$(MAX_DRONES) drones: SITL + magisros in /drone1../droneN,"
 	@echo "                               magis_mocap -> /droneK/odom (world frame)"
 	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
+	@echo ""
+	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
+	@echo "  make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 [MOCAP=false]"
+	@echo "                               magisros per drone (drone1, drone2, ... in FCU order)"
+	@echo "                               + magis_mocap from /vrpn_mocap/droneK/pose"
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
 	@echo "  make run CMD=\"...\"           one command in a workspace container"
 	@echo "  make stop                    stop all magis containers"
@@ -142,6 +150,14 @@ sim: ws-check
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS))'
+
+# real drones: one magisros per FCU url (drone1, drone2, ... in order) + mocap bridge
+real: ws-check
+	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
+	$(DOCKER_RUN) --name magis-real --group-add dialout \
+		$(foreach d,$(wildcard /dev/ttyUSB* /dev/ttyACM*),--device $(d)) $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
 dev: ws-check
 	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev --group-add dialout \
