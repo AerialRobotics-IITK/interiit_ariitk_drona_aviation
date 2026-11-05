@@ -1,0 +1,217 @@
+<?xml version="1.0"?>
+<!--
+  Mocap arena for MagisV2 SITL swarms (generated layout, edit freely).
+
+  World frame = mocap frame: ENU, origin at the centre of the 8 x 8 m mat,
+  red axis = +X, green = +Y, blue = +Z, 1 m grid. sim.launch.py spawns the drones
+  on a grid centred on the origin, and magis_mocap publishes /droneN/odom in this
+  frame, as an OptiTrack / Vicon system would on hardware.
+
+  1 kHz physics: one step per SITL lockstep frame.
+-->
+<sdf version="1.6">
+  <world name="magis_mocap_arena">
+    <physics name="1ms" type="ode">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>1000</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.80665</gravity>
+
+    <include><uri>model://sun</uri></include>
+    <include><uri>model://ground_plane</uri></include>
+
+    <model name="mocap_arena">
+      <static>true</static>
+      <link name="visuals">
+        <visual name="mat">
+          <pose>0 0 0.0005 0 0 0</pose>
+          <geometry><box><size>8 8 0.001</size></box></geometry>
+          <material><ambient>0.25 0.27 0.3 1</ambient><diffuse>0.25 0.27 0.3 1</diffuse></material>
+        </visual>
+        <visual name="grid_x0">
+          <pose>0 -4 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.02 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_y0">
+          <pose>-4 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.02 8 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_x1">
+          <pose>0 -3 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.02 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_y1">
+          <pose>-3 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.02 8 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_x2">
+          <pose>0 -2 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.02 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_y2">
+          <pose>-2 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.02 8 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_x3">
+          <pose>0 -1 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.02 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_y3">
+          <pose>-1 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.02 8 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_x4">
+          <pose>0 0 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.03 0.0005</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material>
+        </visual>
+        <visual name="grid_y4">
+          <pose>0 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.03 8 0.0005</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material>
+        </visual>
+        <visual name="grid_x5">
+          <pose>0 1 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.02 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_y5">
+          <pose>1 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.02 8 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_x6">
+          <pose>0 2 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.02 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_y6">
+          <pose>2 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.02 8 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_x7">
+          <pose>0 3 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.02 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_y7">
+          <pose>3 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.02 8 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_x8">
+          <pose>0 4 0.0012 0 0 0</pose>
+          <geometry><box><size>8 0.02 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="grid_y8">
+          <pose>4 0 0.0012 0 0 0</pose>
+          <geometry><box><size>0.02 8 0.0005</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+        <visual name="axis_x">
+          <pose>0.25 0 0.003 0 0 0</pose>
+          <geometry><box><size>0.5 0.04 0.004</size></box></geometry>
+          <material><ambient>0.9 0.1 0.1 1</ambient><diffuse>0.9 0.1 0.1 1</diffuse></material>
+        </visual>
+        <visual name="axis_y">
+          <pose>0 0.25 0.003 0 0 0</pose>
+          <geometry><box><size>0.04 0.5 0.004</size></box></geometry>
+          <material><ambient>0.1 0.8 0.1 1</ambient><diffuse>0.1 0.8 0.1 1</diffuse></material>
+        </visual>
+        <visual name="axis_z">
+          <pose>0 0 0.25 0 0 0</pose>
+          <geometry><box><size>0.02 0.02 0.5</size></box></geometry>
+          <material><ambient>0.1 0.3 0.9 1</ambient><diffuse>0.1 0.3 0.9 1</diffuse></material>
+        </visual>
+        <visual name="plus_x_marker">
+          <pose>4 0 0.15 0 0 0</pose>
+          <geometry><box><size>0.02 0.6 0.3</size></box></geometry>
+          <material><ambient>0.9 0.1 0.1 1</ambient><diffuse>0.9 0.1 0.1 1</diffuse></material>
+        </visual>
+        <visual name="post0">
+          <pose>4 4 1.5 0 0 0</pose>
+          <geometry><box><size>0.06 0.06 3.0</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material>
+        </visual>
+        <visual name="camera0">
+          <pose>3.88 3.88 2.9 0 0 0</pose>
+          <geometry><box><size>0.12 0.12 0.08</size></box></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material>
+        </visual>
+        <visual name="post1">
+          <pose>-4 4 1.5 0 0 0</pose>
+          <geometry><box><size>0.06 0.06 3.0</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material>
+        </visual>
+        <visual name="camera1">
+          <pose>-3.88 3.88 2.9 0 0 0</pose>
+          <geometry><box><size>0.12 0.12 0.08</size></box></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material>
+        </visual>
+        <visual name="post2">
+          <pose>-4 -4 1.5 0 0 0</pose>
+          <geometry><box><size>0.06 0.06 3.0</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material>
+        </visual>
+        <visual name="camera2">
+          <pose>-3.88 -3.88 2.9 0 0 0</pose>
+          <geometry><box><size>0.12 0.12 0.08</size></box></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material>
+        </visual>
+        <visual name="post3">
+          <pose>4 -4 1.5 0 0 0</pose>
+          <geometry><box><size>0.06 0.06 3.0</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material>
+        </visual>
+        <visual name="camera3">
+          <pose>3.88 -3.88 2.9 0 0 0</pose>
+          <geometry><box><size>0.12 0.12 0.08</size></box></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material>
+        </visual>
+        <visual name="net_n">
+          <pose>0 4 1.5 0 0 0</pose>
+          <geometry><box><size>8 0.005 3</size></box></geometry>
+          <material><ambient>0.6 0.7 0.8 1</ambient><diffuse>0.6 0.7 0.8 1</diffuse></material><transparency>0.85</transparency>
+        </visual>
+        <visual name="net_s">
+          <pose>0 -4 1.5 0 0 0</pose>
+          <geometry><box><size>8 0.005 3</size></box></geometry>
+          <material><ambient>0.6 0.7 0.8 1</ambient><diffuse>0.6 0.7 0.8 1</diffuse></material><transparency>0.85</transparency>
+        </visual>
+        <visual name="net_e">
+          <pose>4 0 1.5 0 0 0</pose>
+          <geometry><box><size>0.005 8 3</size></box></geometry>
+          <material><ambient>0.6 0.7 0.8 1</ambient><diffuse>0.6 0.7 0.8 1</diffuse></material><transparency>0.85</transparency>
+        </visual>
+        <visual name="net_w">
+          <pose>-4 0 1.5 0 0 0</pose>
+          <geometry><box><size>0.005 8 3</size></box></geometry>
+          <material><ambient>0.6 0.7 0.8 1</ambient><diffuse>0.6 0.7 0.8 1</diffuse></material><transparency>0.85</transparency>
+        </visual>
+      </link>
+    </model>
+
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.75 0.8 0.85 1</background>
+      <shadows>false</shadows>
+    </scene>
+
+    <gui fullscreen="0">
+      <camera name="user_camera">
+        <pose>-5.5 -5.5 4.5 0 0.5 0.785</pose>
+      </camera>
+    </gui>
+  </world>
+</sdf>
