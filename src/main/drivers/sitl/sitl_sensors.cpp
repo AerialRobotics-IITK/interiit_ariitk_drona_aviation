@@ -34,7 +34,15 @@
 
 /* Scale factors matching the real drivers. */
 #define SITL_ACC_LSB_PER_G      4096.0f     // acc_1G = 512 * 8 (icm20948AccInit)
-#define SITL_GYRO_LSB_PER_DPS   131.0f      // gyro->scale = 1 / 131
+/*
+ * Gyro: emulate the hardware, not the driver's scale. icm20948GyroInit writes
+ * GYRO_CONFIG_1 = 0x1F (bank 2): GYRO_FS_SEL = 3, +-2000 dps, 16.4 LSB/dps.
+ * The driver still uses gyro->scale = 1/131 (the +-250 dps value), so on a real
+ * Pluto the firmware sees body rates 8x smaller than true, and its PID/IMU gains
+ * are tuned with that. The SITL reproduces it: raw = dps * 16.4, scale 1/131.
+ */
+#define SITL_GYRO_LSB_PER_DPS   16.4f       // sensor output at FS_SEL = 3 (+-2000 dps)
+#define SITL_GYRO_FW_SCALE      ( 1.0f / 131.0f )    // accgyro_icm20948.cpp gyro->scale
 #define SITL_MAG_LSB_PER_GAUSS  666.667f    // AK09916: 0.15 uT/LSB
 #define SITL_BARO_PERIOD_MS     7u          // ICP-10111 NORMAL measurement time
 
@@ -113,7 +121,7 @@ bool icm20948AccDetect ( acc_t *acc ) {
 bool icm20948GyroDetect ( gyro_t *gyro ) {
   gyro->init  = icm20948GyroInit;
   gyro->read  = mpuGyroRead;
-  gyro->scale = 1.0f / SITL_GYRO_LSB_PER_DPS;
+  gyro->scale = SITL_GYRO_FW_SCALE;
   return true;
 }
 

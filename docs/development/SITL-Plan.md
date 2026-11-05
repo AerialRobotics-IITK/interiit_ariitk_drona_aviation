@@ -270,7 +270,7 @@ Findings about the firmware (not SITL issues):
 | Drones | Real-time factor | `swarm_takeoff.py` (1 m, 15 s hover, land) |
 |---|---|---|
 | 4 | 1.00 | 4/4 PASS, within ±0.16 m, all disarmed |
-| 10 | 0.98 | 10/10 PASS, within ±0.15 m, all disarmed |
+| 10 | 0.98 | 10/10 PASS, within ±0.15 m, all disarmed (re-verified after the Phase 6 fixes) |
 
 Lockstep overlaps the drones: each plugin replies at the end of a physics step,
 so all SITL processes compute in parallel before the next step's waits.
@@ -284,6 +284,39 @@ Findings about the firmware (real-drone relevant):
   disarms, AUX4 still at ARM with throttle not low can re-arm through the
   "chuck to arm" path (`rc_controls.cpp`). magisros releases ARM when the FCU disarms on its own.
 - Pending: `magis_swarm` formation controller on `setpoint_velocity`.
+
+### Phase 6 — world-frame odometry, real-drone launch, fidelity fixes ✅
+- `magis_mocap` (magisros): `/droneN/odom` (`world` → `droneN/base_link`, world-frame
+  twist), `/droneN/pose`, TF, for every drone. Source `gazebo` in sim, `pose` (mocap
+  PoseStamped, velocity by differencing) on hardware, so sim and real drones expose the
+  same topics. `make real FCU=url1,url2,...` runs magisros per Pluto plus the mocap bridge.
+- `mocap_arena.world` (origin at the centre, drones on a centred grid,
+  `<run_dir>/swarm.yaml` with spawn positions), `model_preview.world` + `make preview`.
+- `magis_x2` uses the Pluto 1.2 geometry (60 g, motors at ±46 mm, 160 mm guard span)
+  with the `pluto_x` meshes.
+- `make odom-check N ARGS=--fly`: frames, rate (100 Hz), TF, spawn positions, then one
+  drone flies +X 0.9 m while the others must hold. 4 and 10 drones: PASS, 0 failed checks.
+
+Simulation bugs found by the flight check (all fixed):
+- **Yaw torque sign.** The mixer applies `-yaw_motor_direction * axisPID[YAW] * yaw`
+  (`yaw_motor_direction = 1`), so the reaction-torque direction of each rotor is minus
+  the mixer yaw column (REAR_R and FRONT_L props spin CW). Gazebo and `json_physics.py`
+  used the column itself: positive yaw feedback, invisible while the sim was perfectly
+  symmetric (yaw exactly 0.0), then a spin-up and crash after any disturbance.
+- **Thrust frame.** `Link::AddForceAtRelativePosition` takes a world-frame force: thrust
+  stayed vertical when the body tilted, so drones could never translate (hover tests
+  could not see it). Now `AddLinkForce` (link frame).
+- **Gyro full scale.** `icm20948GyroInit` sets `GYRO_CONFIG_1 = 0x1F` (bank 2):
+  `GYRO_FS_SEL = 3`, ±2000 dps, 16.4 LSB/dps, while the driver keeps
+  `gyro->scale = 1/131` (the ±250 dps value). On the real Pluto the PID and IMU code
+  therefore see body rates 8× smaller than true, and the tuning is built around that.
+  The SITL now emits 16.4 LSB/dps and keeps the driver's 1/131, like the hardware
+  (before, it emitted 131 LSB/dps: 8× the real rate-loop gain and clipping at 250 dps).
+  Worth a look on the firmware side: the comment says 16.4 but the code uses 1/131.
+- Lockstep: the SITL now drains its socket and keeps the newest physics reply, so a
+  reply that arrives after the 100 ms timeout cannot leave it a frame behind for good.
+- `setpoint_velocity` stick gain: 14 µs per degree (measured angle-mode steady state),
+  not 5.
 
 ### Later
 - ToF lasers (`rng_1..rng_6`), optical flow, `PlutoPilot.cpp` Developer Mode

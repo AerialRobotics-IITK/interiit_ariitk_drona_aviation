@@ -32,6 +32,7 @@ static const double EARTH_FIELD_NED_GAUSS [ 3 ] = { 0.33, 0.0, 0.33 };
 
 static int sock = -1;
 static uint32_t frameCount = 0;
+static uint32_t staleDropped = 0;    // late physics replies skipped (see sitlJsonStep)
 static sitlJsonState_t lastState;
 static bool haveState = false;
 
@@ -213,6 +214,25 @@ bool sitlJsonStep ( uint32_t timeout_ms ) {
   char buf [ 2048 ];
   ssize_t n = recv ( sock, buf, sizeof ( buf ) - 1, 0 );
   if ( n <= 0 ) return false;
+
+  /*
+   * Drain and keep the newest state. A reply that arrives after a timeout
+   * (the backend stalls while Gazebo spawns models, CPU contention, ...) is
+   * followed by the reply to the servo packet resent after the timeout; reading
+   * only one datagram per step would leave the firmware one physics frame
+   * behind per stall, for good. Stale frames make the attitude estimator and
+   * the rate loops run on old sensor data (seen as random crashes of the
+   * first-connected drone in multi-drone sims).
+   */
+  char newer [ sizeof ( buf ) ];
+  for ( ;; ) {
+    ssize_t m = recv ( sock, newer, sizeof ( newer ) - 1, MSG_DONTWAIT );
+    if ( m <= 0 ) break;
+    memcpy ( buf, newer, ( size_t ) m );
+    n = m;
+    if ( staleDropped++ == 0 )
+      fprintf ( stderr, "[SITL] skipped a late physics reply (backend stalled); staying in lockstep\n" );
+  }
   buf [ n ] = '\0';
 
   sitlJsonState_t s;
