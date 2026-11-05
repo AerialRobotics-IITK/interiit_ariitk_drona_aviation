@@ -4,6 +4,7 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
 `ardupilot_gazebo`. No ROS dependency in the plugin (builds with plain CMake or colcon).
 
 **How the physics works (rotor model, frames, sensor maths): [docs/PHYSICS.md](docs/PHYSICS.md)**
+**How to make or change a drone model: [models/README.md](models/README.md)**
 
 - `MagisPlugin` (`libMagisPlugin.so`): ArduPilot JSON SITL protocol, lockstep.
   Each physics step it waits for `magis_sitl`'s motor packet, applies rotor
