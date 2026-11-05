@@ -19,7 +19,8 @@ MSP_EEPROM_WRITE = 250
 
 # MSP_SET_COMMAND values (command/command.h)
 CMD_NONE = 0
-CMD_TAKE_OFF = 1
+CMD_TAKE_OFF = 1    # NEVER SENT by magisros: it can arm the FCU outside the arm latch (node.compute_rc interlock).
+                    # Take-off is the guided climb in node.request_takeoff.
 CMD_LAND = 2
 
 # Box permanent ids (io/serial_msp.cpp boxes[])

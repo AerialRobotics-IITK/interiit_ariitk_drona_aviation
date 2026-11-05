@@ -9,10 +9,12 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/State.msg"
   "msg/RCIn.msg"
   "msg/OverrideRCIn.msg"
+  "msg/Rpty.msg"
   "msg/Altitude.msg"
   "srv/CommandBool.srv"
   "srv/CommandTOL.srv"
   "srv/SetMode.srv"
+  "srv/TakeOff.srv"
   DEPENDENCIES std_msgs
 )
 

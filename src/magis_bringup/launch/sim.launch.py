@@ -154,7 +154,7 @@ def generate_launch_description():
         DeclareLaunchArgument("drift", default_value="true",
                               description="drift model: sensor bias/noise, motor mismatch, wind (false = ideal drones)"),
         DeclareLaunchArgument("plugins", default_value="",
-                              description="magisros plugins, comma separated (empty = all)"),
+                              description="magisros plugins, comma separated (empty = default set, without pluto_compat: add it to use drone_command)"),
         OpaqueFunction(function=_world),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(gazebo_ros, "launch", "gzclient.launch.py")),
                                  condition=IfCondition(gui)),
