@@ -15,9 +15,21 @@ ros2 launch magisros magisros.launch.py namespace:=drone2 fcu_url:=tcp://127.0.0
 | `imu` | `~/imu/data`, `~/imu/mag` (FLU = REP-103 `base_link`, orientation ENU) |
 | `altitude` | `~/altitude` |
 | `battery` | `~/battery` |
-| `rc_io` | `~/rc/in`, `~/rc/override` |
-| `command` | `~/cmd/arming`, `~/cmd/takeoff`, `~/cmd/land`, `~/set_mode` |
+| `rc_io` | `~/rc/in`, `~/rc/override` (expires after 0.5 s), `rpty` (`magisros_msgs/Rpty`: roll, pitch, throttle, yaw in µs, held until the next message; 0 releases a channel, all 0 releases the override; `/droneK/rpty`; parameter `rpty_timeout`, 0 = hold). Sticks only: it cannot arm |
+| `command` | `arm` (`std_srvs/SetBool`), `take_off` (`magisros_msgs/TakeOff`), `land` (`std_srvs/SetBool`): relative names: `/droneK/arm`, `/droneK/take_off`, `/droneK/land` in namespace droneK, `/arm`, `/take_off`, `/land` with `plutonode`; deprecated aliases `~/cmd/arming`, `~/cmd/takeoff`, `~/cmd/land`; `~/set_mode` |
 | `pluto_compat` | `drone_command` + global `/drone_command` (`pluto_index`), `drone_ap_command`, `/pluto_service`: the `plutonode` interface of `pluto_ros2_package` |
+
+```bash
+ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"
+ros2 service call /drone1/take_off magisros_msgs/srv/TakeOff "{altitude: 1.0}"
+ros2 service call /drone1/land std_srvs/srv/SetBool "{data: true}"
+ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"   # kill switch
+```
+
+Arming is a safety switch: `take_off` is refused unless the drone was armed with `arm`.
+Parameters: `allow_msg_arming` (false), `default_takeoff_altitude` (1.0 m),
+`takeoff_alt_min` / `takeoff_alt_max` (0.2 / 2.5 m), `arm_timeout` (2.0 s). The `command`
+plugin needs `sys_status` (armed flag) and `altitude` to confirm arming and to climb.
 
 magisros has no position or velocity controller. It exposes the sticks (`drone_command`,
 `rc/override`), the commands and the telemetry; build controllers on top
@@ -50,6 +62,19 @@ ros2 run magisros magis_mocap --ros-args -p drones:="[drone1, drone2]" -p source
 Define the mocap rigid bodies with x forward, y left, z up and the origin at the drone
 centre, and a z-up (ENU) mocap world. Use `/<name>/odom` as your controllers' feedback.
 
+## rpty: roll, pitch, throttle, yaw
+
+`/droneK/rpty` (`magisros_msgs/msg/Rpty`, plugin `rc_io`): `roll`, `pitch`, `throttle`, `yaw`
+in µs (1000..2000, 1500 = centre). The values are stored and held until the next message
+(a timer re-applies them at 20 Hz) and override the sticks of a held `drone_command`; the
+newest source wins. `0` releases a channel, all four `0` release the override. It has no AUX
+channels and cannot arm. `rpty_timeout` (s, default 0 = hold) releases it after that long
+without a message.
+
+```bash
+ros2 topic pub -r 10 /drone1/rpty magisros_msgs/msg/Rpty "{roll: 1500, pitch: 1560, throttle: 1500, yaw: 1500}"
+```
+
 ## How it flies the firmware
 - RC is streamed at 50 Hz from its own thread. AUX channels hold arm and mode
   (Rx_ESP mapping: AUX3 = alt hold, AUX4 = arm).
@@ -60,15 +85,25 @@ centre, and a z-up (ENU) mocap world. Use `/<name>/odom` as your controllers' fe
 - Each drone listens on `/droneK/drone_command` and on `/drone_command` with
   `pluto_index == K−1` (parameter `pluto_index`, `pluto_global`). Telemetry for index 0
   goes to `/pluto_service`.
-- Takeoff: arm with throttle low, then a guided climb (the firmware's alt hold is
-  velocity mode, `(rc-1500)/4` cm/s), then centre the stick to hold.
+- Arm: the `arm` service sets the **arm latch**: the ARM switch (AUX4) goes to 1500 with
+  throttle held low, and the service waits for the FCU to report armed. AUX4 is forced from
+  the latch in `compute_rc`, the one place the final channels are built: `drone_command`
+  `rc_aux4: 1500` cannot arm (unless `allow_msg_arming`), `rc_aux4: 1000` while armed disarms.
+- Takeoff: refused unless armed, then a guided climb (the firmware's alt hold is
+  velocity mode, `(rc-1500)/4` cm/s) on the firmware altitude estimate, then centre the stick
+  to hold. `drone_command` `command_type: 1` calls the same function. The firmware's own MSP
+  take-off command is never sent. A `drone_command` held from before take-off resumes after
+  the climb.
 - Modes: `set_mode` ALTHOLD, ANGLE (manual throttle from `rc/override`; refused while armed),
   DEV_ON / DEV_OFF.
-- Land: the firmware's LAND command. When the FCU disarms on its own (land,
-  failsafe, crash), magisros releases the ARM channel, including in a held
-  `drone_command`, so the firmware cannot re-arm.
+- Land: the firmware's LAND command (`land` service or `command_type: 2`). When the FCU
+  disarms on its own (land, failsafe, crash), or the FCU link drops, the arm latch is
+  cleared and the ARM channel released, including in a held `drone_command`, so the firmware
+  cannot re-arm; `arm` is needed again. `arm false` is the kill switch and works in the air.
 
-Choose plugins with the `plugin_allowlist` parameter. From `magis_bringup` that's
+The default plugins are `sys_status, imu, altitude, battery, rc_io, command`. `pluto_compat`
+(`drone_command`) is **not** loaded by default; add it with `plugin_allowlist` to use
+`drone_command` or the keyboard teleop. Choose plugins with the `plugin_allowlist` parameter. From `magis_bringup` that's
 `make sim N PLUGINS=a,b,...` / `make real PLUGINS=...` (launch argument `plugins:=`).
 
 Python 3.8 (Foxy); no Foxy-specific APIs.

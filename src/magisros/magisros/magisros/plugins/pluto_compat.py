@@ -10,6 +10,13 @@ Each drone listens on two names:
   /drone_command  with pluto_index == this drone's index   (plutonode's global topic; drone1 = 0)
 Like plutonode, the last command is held until the next one (parameter pluto_latch).
 Telemetry goes to /pluto_service for pluto_index 0 (plutoserver's name), else ~/pluto_service.
+
+Arming and take-off are gated (see node.py, the arm latch):
+  * rc_aux4 1500 cannot arm (it is ignored with a throttled warning; call the arm service),
+    unless the parameter allow_msg_arming is true;
+  * rc_aux4 1000 while armed acts as a disarm, exactly like `arm false` (teleop Space key);
+  * command_type 1 = take_off(default_takeoff_altitude), 2 = land, through the same functions
+    as the services. The firmware's MSP take-off command is never sent.
 """
 import re
 import struct
@@ -60,15 +67,41 @@ class PlutoCompatPlugin(Plugin):
             self.fcu.on(cmd, lambda p, c=cmd: self.telemetry.__setitem__(c, p))
         node.create_timer(0.1, self._send_telemetry, callback_group=g)
 
+    def _handle_arm_switch(self, aux4):
+        """D5: aux4 in a drone_command is a request, never a way around the arm latch."""
+        node = self.node
+        if aux4 >= 1300:
+            if node.arm_enabled:
+                return
+            if node.allow_msg_arming:
+                ok, why = node.request_msg_arm()
+                if not ok:
+                    node.warn_throttled("msg_arm", "drone_command arm refused: %s" % why)
+            else:
+                node.warn_throttled("msg_arm", "drone_command cannot arm; call %s" % node.arm_service_name())
+        elif node.arm_enabled or node.armed:
+            node.request_arm(False, source="drone_command", wait=False)    # kill switch, never blocks
+
+    def _handle_command_type(self, command_type):
+        """D6: command_type goes through the same gated functions as the services."""
+        node = self.node
+        if command_type == 1:
+            node.request_takeoff(node.default_takeoff_altitude(), source="drone_command")
+        elif command_type == 2:
+            node.request_land(True, source="drone_command")
+        elif command_type and node.armed:
+            # other firmware commands (flips) are only forwarded to an armed FCU
+            self.fcu.send(msp.MSP_SET_COMMAND, struct.pack("<H", command_type))
+
     def _on_cmd(self, m):
         self.auto_pilot = bool(m.is_auto_pilot_on)
         ch = [m.rc_roll, m.rc_pitch, m.rc_throttle, m.rc_yaw, m.rc_aux1, m.rc_aux2, m.rc_aux3, m.rc_aux4]
         if self.auto_pilot and ch[7] == 1500:
             for i in range(4):
                 ch[i] += self.ap[i] - 1500
-        self.node.set_full_override(ch)
-        if m.command_type:
-            self.fcu.send(msp.MSP_SET_COMMAND, struct.pack("<H", m.command_type))
+        self._handle_arm_switch(m.rc_aux4)
+        self.node.set_full_override(ch)     # AUX4 of the final channels comes from the arm latch (node.compute_rc)
+        self._handle_command_type(m.command_type)
         if m.trim_roll or m.trim_pitch:
             self.trim = [max(-1000, min(1000, self.trim[0] + m.trim_roll)),
                          max(-1000, min(1000, self.trim[1] + m.trim_pitch))]
@@ -78,7 +111,7 @@ class PlutoCompatPlugin(Plugin):
     def _on_ap(self, m):
         self.ap = [m.rc_roll, m.rc_pitch, m.rc_throttle, m.rc_yaw]
         if m.command_type and self.auto_pilot:
-            self.fcu.send(msp.MSP_SET_COMMAND, struct.pack("<H", m.command_type))
+            self._handle_command_type(m.command_type)
 
     def _send_telemetry(self):
         if not self.client.service_is_ready() or msp.MSP_ATTITUDE not in self.telemetry:

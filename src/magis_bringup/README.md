@@ -154,8 +154,11 @@ ros2 topic list                                   # all drones' topics
 ros2 topic echo /drone1/magisros/state            # connected / armed / mode / battery
 ros2 topic echo /drone1/odom                      # position in the world frame
 
-ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL "{altitude: 1.0}"
-ros2 service call /drone1/magisros/cmd/land magisros_msgs/srv/CommandTOL "{}"
+# arm first: take_off is refused unless the drone is armed
+ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"
+ros2 service call /drone1/take_off magisros_msgs/srv/TakeOff "{altitude: 1.0}"
+ros2 service call /drone1/land std_srvs/srv/SetBool "{data: true}"
+ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"   # kill switch, works at any time
 
 ros2 launch plutoserver drone_comb.launch.py      # Pluto keyboard teleop for drone1 (section 5)
 ```
@@ -212,14 +215,14 @@ in simulation and on real drones.
 custom_msgs/msg/PlutoMsg
   rc_roll, rc_pitch, rc_yaw, rc_throttle    µs, 1000..2000, 1500 = centre
   rc_aux1, rc_aux2, rc_aux3, rc_aux4        mode / arm switches (table below)
-  command_type                              0 none, 1 take off, 2 land
+  command_type                              0 none, 1 take off, 2 land (both gated, see below)
   pluto_index                               which drone, on the global /drone_command (drone1 = 0)
   trim_roll, trim_pitch, is_auto_pilot_on   as in pluto_ros2_package
 ```
 
 | Channel | Value | Effect |
 |---|---|---|
-| `rc_aux4` | **1500** / 1000 | **armed** / disarmed |
+| `rc_aux4` | 1500 / **1000** | **cannot arm** (ignored, throttled warning "call /droneK/arm") / **disarm** while armed (same as `arm false`) |
 | `rc_aux3` | **1500** / 1000 | **altitude hold** (throttle = climb rate) / manual throttle |
 | `rc_aux2` | 1000 / 1500 | developer mode off / on (runs the PlutoPilot user code) |
 | `rc_aux1` | **1800** / 1500 / 1000 | normal (sticks relative to the nose) / **headfree** (relative to the heading at arming) / MAG |
@@ -240,15 +243,27 @@ something changes, or keep streaming at 20–50 Hz from your controller. Publish
 that stays running. The first messages of a brand-new publisher (e.g. a one-off
 `ros2 topic pub`) can be lost before ROS discovery finishes.
 
-### Take off, move, land
+> **`drone_command` is off by default.** The `pluto_compat` plugin (the `plutonode` interface) is no
+> longer in the default plugin set: fly with the `arm`, `take_off` and `land` services and the
+> `rpty` topic. To use `drone_command` or the keyboard teleop below, start with
+> `make sim 1 PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` (or `make real PLUGINS=...`).
+> `ros2 run magisros plutonode` always includes it.
 
-Each command is complete: copy any single line into a `make dev` terminal. They keep
-publishing (`-r 10`); press Ctrl-C before sending the next one. The drone keeps the last
-values it received.
+### Arm, take off, move, land
+
+**Arming is a safety switch.** The drone cannot take off unless it was armed through the arm
+service first. Each command below is complete: copy any single line into a `make dev`
+terminal. The `drone_command` lines keep publishing (`-r 10`); press Ctrl-C before sending
+the next one. The drone keeps the last values it received.
 
 ```bash
-# take off: send while DISARMED (rc_aux4 1500). The firmware arms itself and climbs to ~1.2 m.
-ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500, command_type: 1}"
+# 1. arm: motors armed, idle spin. Refused unless the FCU is connected and ok_to_arm.
+ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"
+
+# 2. take off: climb to 1 m above the take-off point and hold. Refused unless armed.
+ros2 service call /drone1/take_off magisros_msgs/srv/TakeOff "{altitude: 1.0}"
+# (command_type: 1 in a drone_command does the same, with altitude = parameter
+#  default_takeoff_altitude, 1.0 m, and the same arm check)
 
 # move (the drone keeps the last values; send "centre" to stop leaning)
 ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1560, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # pitch forward
@@ -262,27 +277,79 @@ ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1
 ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500}"   # centre: hold
 
 # land: the firmware descends, touches down and disarms
-ros2 topic pub -r 10 /drone1/drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500, command_type: 2}"
+ros2 service call /drone1/land std_srvs/srv/SetBool "{data: true}"
+# (command_type: 2 in a drone_command does the same)
+
+# kill switch: disarm at any time, also in the air (the motors stop)
+ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"
 ```
+
+Every response has `success` and `message`; the message says why a request was refused
+(`not armed, call /drone1/arm first`, `already flying`, ...). In `plutonode` mode (no
+namespace) the services are `/arm`, `/take_off` and `/land`.
 
 Other drones: change `/drone1/` to `/drone2/` ... `/drone10/`. Or use the global topic with
 `pluto_index` (0 = drone1, 1 = drone2, ...):
 
 ```bash
-ros2 topic pub -r 10 /drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500, pluto_index: 1, command_type: 1}"   # drone2 take off
+ros2 topic pub -r 10 /drone_command custom_msgs/msg/PlutoMsg "{rc_roll: 1500, rc_pitch: 1500, rc_yaw: 1500, rc_throttle: 1500, rc_aux1: 1800, rc_aux2: 1000, rc_aux3: 1500, rc_aux4: 1500, pluto_index: 1, command_type: 1}"   # drone2 take off (needs /drone2/arm first)
 ```
 
 Notes:
-- `command_type: 1` only works from **disarmed**. If the drone is already armed, the firmware
-  ignores it.
-- When the firmware disarms by itself (after LAND, failsafe, crash), magisros drops the held
-  `rc_aux4` to 1000 so the drone can't re-arm. Send `aux4 1500` again to fly.
-- The same works with magisros services instead of messages:
-  `ros2 service call /drone1/magisros/cmd/takeoff magisros_msgs/srv/CommandTOL "{altitude: 1.0}"`,
-  `cmd/land`, `cmd/arming`, `set_mode` (ALTHOLD, ANGLE: disarmed only, DEV_ON/DEV_OFF).
+- **`command_type` is gated.** `1` is the same as `/droneK/take_off` and is refused (with a
+  throttled warning) unless the drone is armed; `2` is the same as `/droneK/land`. The
+  firmware's own take-off command, which could arm by itself, is never sent.
+- **`rc_aux4: 1500` cannot arm.** With the arm latch open it is ignored and logs
+  "drone_command cannot arm; call /droneK/arm" (at most every 5 s). `rc_aux4: 1000` while armed
+  disarms, like `arm false`: if you stream `rc_aux4: 1000` and then call `/droneK/arm true`,
+  your next message disarms again, so stream `rc_aux4: 1500` once armed. The parameter
+  `allow_msg_arming:=true` brings the old behaviour back (an escape hatch, off by default).
+- The arm latch is cleared (aux4 forced to 1000) by `arm false`, when the firmware disarms by
+  itself (after LAND, failsafe, crash), when the FCU link is lost and at node start. Call
+  `/droneK/arm true` again before the next flight; a held `drone_command` cannot re-arm.
+- A `drone_command` held from before take-off (for example throttle 1600, pitch 1560) resumes
+  after the take-off climb releases the sticks. Send a centred command first if you do not
+  want that.
+- The old services `/droneK/magisros/cmd/arming`, `cmd/takeoff` and `cmd/land` still exist as
+  deprecated aliases of the same functions: `cmd/takeoff` no longer arms by itself.
+  `set_mode` (ALTHOLD, ANGLE: disarmed only, DEV_ON/DEV_OFF) is unchanged and cannot arm.
+- Services come from the `command` plugin (`plugin_allowlist`). Without it there are no
+  services and the drone can only be armed with `allow_msg_arming`.
 - Raw sticks without the AUX channels: `/droneK/magisros/rc/override` (`magisros_msgs/OverrideRCIn`,
   `channels: [roll, pitch, throttle, yaw]`, `0` = default). This expires after 0.5 s; a newer
   `rc/override` takes the sticks from a held `drone_command` and keeps its AUX switches.
+
+### Sticks with `rpty` (roll, pitch, throttle, yaw)
+
+`/droneK/rpty` (`magisros_msgs/msg/Rpty`) is the simple way to fly after arming and taking off
+with the services. It carries only the four sticks:
+
+```
+uint16 roll        # µs, 1000..2000, 1500 = centre (clamped)
+uint16 pitch
+uint16 throttle    # in alt hold: (throttle − 1500)/4 cm/s climb rate, 1500 = hold altitude
+uint16 yaw
+```
+
+- The values are **stored and held** until the next message, like a `drone_command`. They
+  override the sticks of any held `drone_command` (its AUX switches stay) and of
+  `rc/override`, while the newest source wins.
+- `0` releases that channel to the default (centre; throttle 0 = hold in alt hold). All four
+  `0` releases the override completely.
+- It has no AUX channels, so it **cannot arm**: arm with `/droneK/arm` first.
+- Parameter `rpty_timeout` (s, default `0` = hold until the next message) releases the
+  override when no message arrives for that long. Set it (for example `1.0`) as a failsafe
+  against a publisher that dies while the last values are still applied.
+- In alt hold the motors stay at idle after arming until the throttle goes above 1500 once;
+  `take_off` does that for you.
+
+```bash
+ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"
+ros2 service call /drone1/take_off magisros_msgs/srv/TakeOff "{altitude: 1.0}"
+ros2 topic pub -r 10 /drone1/rpty magisros_msgs/msg/Rpty "{roll: 1500, pitch: 1560, throttle: 1500, yaw: 1500}"   # lean forward
+ros2 topic pub --once /drone1/rpty magisros_msgs/msg/Rpty "{roll: 0, pitch: 0, throttle: 0, yaw: 0}"            # release
+ros2 service call /drone1/land std_srvs/srv/SetBool "{data: true}"
+```
 
 ### The pluto_ros2_package workflow (keyboard teleop)
 
@@ -300,10 +367,13 @@ Keys:
 
 | Key | Action | Key | Action |
 |---|---|---|---|
-| Space | arm / disarm | q | take off |
+| Space | disarm (kill switch; it cannot arm) | q | take off (only after `/droneK/arm`) |
 | e | land | w / s | up / down |
 | ↑ / ↓ | forward / back | ← / → | left / right |
 | a / d | yaw left / right | r | centre all sticks |
+
+Arm first with `ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"`; the
+teleop's Space key no longer arms, and while armed its `aux4 1000` disarms.
 
 Movement keys are held until another key (press `r` to stop). The teleop reads your keyboard
 through the desktop (X11), so keys typed in any window reach it while it runs. Outside Docker,
@@ -378,9 +448,14 @@ import rclpy
 from custom_msgs.msg import PlutoMsg
 from nav_msgs.msg import Odometry
 
+from magisros_msgs.srv import TakeOff
+from std_srvs.srv import SetBool
+
 rclpy.init()
 node = rclpy.create_node("my_controller")
 cmd = node.create_publisher(PlutoMsg, "/drone1/drone_command", 10)
+arm = node.create_client(SetBool, "/drone1/arm")
+take_off = node.create_client(TakeOff, "/drone1/take_off")
 odom = {}
 node.create_subscription(Odometry, "/drone1/odom", lambda m: odom.update(msg=m), 10)
 
@@ -390,7 +465,7 @@ def sticks(roll_deg=0.0, pitch_deg=0.0, yaw_rate=0.0, climb=0.0, command_type=0)
     m.rc_pitch = int(1500 + 14 * pitch_deg)
     m.rc_yaw = int(1500 - 375 * yaw_rate)                      # rad/s, counter-clockwise +
     m.rc_throttle = 1500 if abs(climb) < 0.03 else int(1500 + math.copysign(max(50, 430 * abs(climb)), climb))
-    m.rc_aux1, m.rc_aux2, m.rc_aux3, m.rc_aux4 = 1800, 1000, 1500, 1500
+    m.rc_aux1, m.rc_aux2, m.rc_aux3, m.rc_aux4 = 1800, 1000, 1500, 1500   # aux4 1500 does not arm: the arm service does
     m.command_type = command_type
     return m
 
@@ -399,7 +474,18 @@ def step():                                    # your control law here, 50 Hz
         cmd.publish(sticks(pitch_deg=2.0))     # e.g. lean forward 2 degrees
 
 node.create_timer(0.02, step)
-cmd.publish(sticks(command_type=1))            # take off (from disarmed)
+
+def call(client, request):
+    future = client.call_async(request)
+    rclpy.spin_until_future_complete(node, future)
+    return future.result()
+
+arm.wait_for_service()
+res = call(arm, SetBool.Request(data=True))                    # arm first: take_off is refused otherwise
+node.get_logger().info("arm: %s (%s)" % (res.success, res.message))
+if res.success:
+    res = call(take_off, TakeOff.Request(altitude=1.0))        # climbs, then holds
+    node.get_logger().info("take_off: %s (%s)" % (res.success, res.message))
 rclpy.spin(node)
 ```
 
@@ -415,10 +501,13 @@ Drone *K* (1..N) lives in the namespace `/droneK`.
 | Pose only | `/droneK/pose` | `geometry_msgs/PoseStamped` |
 | TF | `world` → `droneK/base_link` | |
 | Status (connected, armed, mode, battery) | `/droneK/magisros/state` | `magisros_msgs/State` |
-| Take off / land | `/droneK/magisros/cmd/takeoff`, `cmd/land` | `magisros_msgs/srv/CommandTOL` |
-| Arm / disarm | `/droneK/magisros/cmd/arming` | `magisros_msgs/srv/CommandBool` |
+| **Arm** / disarm (`true` / `false`, the kill switch) | `/droneK/arm` | `std_srvs/srv/SetBool` |
+| **Take off** (altitude in m; refused unless armed) | `/droneK/take_off` | `magisros_msgs/srv/TakeOff` |
+| **Land** (`true`) | `/droneK/land` | `std_srvs/srv/SetBool` |
+| Deprecated aliases of the three above | `/droneK/magisros/cmd/arming`, `cmd/takeoff`, `cmd/land` | `magisros_msgs/srv/CommandBool`, `CommandTOL` |
 | Flight mode | `/droneK/magisros/set_mode` | `magisros_msgs/srv/SetMode` |
-| **Sticks + switches** | `/droneK/drone_command`, or `/drone_command` with `pluto_index` K−1 | `custom_msgs/PlutoMsg` |
+| **Sticks** (roll, pitch, throttle, yaw; held) | `/droneK/rpty` | `magisros_msgs/msg/Rpty` |
+| Sticks + switches (needs `pluto_compat`, off by default) | `/droneK/drone_command`, or `/drone_command` with `pluto_index` K−1 | `custom_msgs/PlutoMsg` |
 | Pluto autopilot offsets | `/droneK/drone_ap_command`, `/drone_ap_command` | `custom_msgs/PlutoMsgAP` |
 | Pluto telemetry (drone1) | calls `/pluto_service` | `custom_msgs/srv/PlutoPilot` |
 | IMU, magnetometer | `/droneK/magisros/imu/data`, `imu/mag` | `sensor_msgs/Imu`, `MagneticField` |
@@ -461,11 +550,19 @@ Then run your node or the Pluto teleop exactly as in simulation. For one Pluto w
 Docker, `ros2 run magisros plutonode` is the drop-in for pluto_ros2_package's `plutonode`.
 
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
-land (`cmd/land`) or disarm (`cmd/arming` false) ready.
+land (`/droneK/land`) or disarm ready. The kill switch is `/droneK/arm false`: it works at any
+time, also in the air, and stops the motors. Arming is an explicit step: nothing takes off
+unless `/droneK/arm true` came first, and the arm latch is cleared again after every disarm,
+on FCU link loss and at start-up. A drone armed on the ground does not disarm by itself in
+Rx_ESP mode (see section 12).
 
 ## 9. Tests
 
 With a simulation running (`make sim N` in another terminal):
+
+> `swarm-test` and `odom-check --fly` still call the deprecated `cmd/takeoff` **without arming
+> first**, so with the arm interlock they report take-off refused. They need an `arm` call before
+> `take_off` (follow-up, see the arm / take-off section in section 5).
 
 ```bash
 make swarm-test 4          # all drones take off to 1 m, hover, land; prints SWARM PASS/FAIL
@@ -512,7 +609,7 @@ and landed.
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
 `DRIFT=0|1` (default 1), `HW` (hardware profile YAML), `MODEL` (model folder, default magis_x2),
-`PLUGINS` (magisros plugins, comma separated; empty = all).
+`PLUGINS` (magisros plugins, comma separated; empty = the default set, which has no `pluto_compat`, so `drone_command` is off: use `PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` for it).
 
 ## 11. Your own ROS packages
 
@@ -532,7 +629,11 @@ written against the interface in section 7 runs unchanged on real drones.
 | `port ... already in use` | an old sim is still running: `make stop` |
 | Drones behave strangely, or move without commands | another ROS 2 system on the same network and domain is publishing to `/droneK/...`. Isolate yours: `ROS_DOMAIN_ID=21 make sim 4` and `ROS_DOMAIN_ID=21 make dev` |
 | `ros2 topic list` in `make dev` shows no drones | same `ROS_DOMAIN_ID` in both terminals? sim fully started? |
-| A drone won't arm | `ros2 topic echo /droneK/magisros/state`; delete `~/.magis/sitl/I<K-1>/` to reset its saved settings |
+| A drone won't arm | `ros2 topic echo /droneK/magisros/state`; delete `~/.magis/sitl/I<K-1>/` to reset its saved settings. The `/droneK/arm` message says why (`FCU not ready to arm: ...`) |
+| `take_off` refused: `not armed, call /droneK/arm first` | arm first: `ros2 service call /droneK/arm std_srvs/srv/SetBool "{data: true}"`. This also applies to `command_type: 1` and to the old `cmd/takeoff` |
+| `drone_command cannot arm; call /droneK/arm` in the log | `rc_aux4: 1500` no longer arms. Call the arm service (or set `allow_msg_arming:=true`) |
+| Drone is disarmed after landing / reconnecting, and `take_off` is refused again | by design: the arm latch is cleared on disarm, FCU self-disarm and link loss. Call `/droneK/arm true` again |
+| Drone disarmed by itself while waiting on the ground | firmware auto-disarm (`auto_disarm_delay`, 5 s with throttle low) only applies when arming by sticks. In Rx_ESP mode (AUX4 arm, throttle held at 1500 after arming) it should not trigger; if it does, the latch is cleared and `/droneK/arm true` is needed again |
 | Velocity commands only move up/down | no `/droneK/odom` (on real drones: check the mocap topic) |
 
 ## 13. How it fits together
