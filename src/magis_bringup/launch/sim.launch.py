@@ -43,11 +43,16 @@ def _drones(context):
     magisros_params = {"plugin_allowlist": plugins} if plugins else {}
 
     share = get_package_share_directory("magis_gazebo")
-    xacro_file = os.path.join(share, "models", "magis_x2", "model.sdf.xacro")
-    hw_file = LaunchConfiguration("hardware").perform(context) or os.path.join(share, "models", "magis_x2", "hardware.yaml")
+    model = LaunchConfiguration("model").perform(context)
+    model_dir = os.path.join(share, "models", model)
+    xacro_file = os.path.join(model_dir, "model.sdf.xacro")
+    if not os.path.isfile(xacro_file):
+        raise RuntimeError("model '%s' not found: expected %s (models live in magis_gazebo/models/, rebuild "
+                           "after adding one: make build)" % (model, xacro_file))
+    hw_file = LaunchConfiguration("hardware").perform(context) or os.path.join(model_dir, "hardware.yaml")
     with open(os.path.expanduser(hw_file)) as f:
         hardware = yaml.safe_load(f)
-    print("[magis_bringup] hardware profile: %s" % hw_file)
+    print("[magis_bringup] model: %s, hardware profile: %s" % (model, hw_file))
 
     if not os.path.isfile(sitl_bin):
         raise RuntimeError("magis_sitl not found at '%s' (run: make build)" % sitl_bin)
@@ -148,7 +153,7 @@ def resolve_drift(hw, port):
 
 
 def apply_hardware(sdf_xml, hw, drift):
-    """Write a hardware profile into a rendered magis_x2 SDF (inertia, plugin, drift)."""
+    """Write a hardware profile into a rendered model SDF (first link's inertial, MagisPlugin, drift)."""
     root = ET.fromstring(sdf_xml)
     af, dr = hw["airframe"], hw.get("drift", {})
     imu, motors, wind = dr.get("imu", {}), dr.get("motors", {}), dr.get("wind", {})
@@ -231,8 +236,10 @@ def generate_launch_description():
         DeclareLaunchArgument("run_dir", default_value="~/.magis/sitl"),
         DeclareLaunchArgument("sitl_bin", default_value=sitl_default),
         DeclareLaunchArgument("magisros", default_value="true"),
+        DeclareLaunchArgument("model", default_value="magis_x2",
+                              description="model folder in magis_gazebo/models (model.sdf.xacro + hardware.yaml)"),
         DeclareLaunchArgument("hardware", default_value="",
-                              description="hardware profile YAML (default magis_gazebo/models/magis_x2/hardware.yaml)"),
+                              description="hardware profile YAML (default <model>/hardware.yaml)"),
         DeclareLaunchArgument("drift", default_value="true",
                               description="drift model: sensor bias/noise, motor mismatch, wind (false = ideal drones)"),
         DeclareLaunchArgument("plugins", default_value="",
