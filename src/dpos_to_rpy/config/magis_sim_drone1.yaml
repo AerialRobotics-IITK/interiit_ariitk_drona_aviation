@@ -1,0 +1,82 @@
+# dpos_to_rpy on the Magis Gazebo simulation, drone1 (Magis README sections 4, 6, 7).
+# Vehicle values from src/magis_gazebo/models/magis_x2/hardware.yaml.
+se3_controller:
+  ros__parameters:
+    use_sim_time: true             # Magis runs on simulation time
+    vehicle:
+      mass_kg: 0.060               # hardware.yaml airframe.mass
+      gravity_mps2: 9.81
+      min_thrust_n: 0.0
+      max_thrust_n: 2.36           # hardware.yaml airframe.thrust_max 0.59 N x 4 motors
+    limits:
+      max_tilt_deg: 12.0           # README: stick-to-tilt map is linear up to about 12 deg
+    gains:
+      kp: [0.25, 0.25, 0.3]        # N/m; ~2 rad/s natural frequency for 60 g
+      kv: [0.2, 0.2, 0.22]         # N/(m/s); damping ratio ~0.8
+    control:
+      rate_hz: 50.0                # README: send at 20-50 Hz
+      state_timeout_s: 0.2
+      setpoint_timeout_s: 0.5
+      use_feedforward: true
+      allow_runtime_gain_tuning: true    # simulation only
+    frames:
+      world: world                 # /drone1/odom header.frame_id
+      body: drone1/base_link       # /drone1/odom child_frame_id
+    odom:
+      twist_in_body_frame: false   # README section 7: /droneK/odom velocities are in the WORLD frame
+    output:
+      thrust_mode: newtons
+      hover_thrust_normalized: 0.5
+      publish_debug: true
+    topics:
+      odom: /drone1/odom
+      setpoint: /drone1/setpoint
+      attitude_cmd: /drone1/se3/attitude_cmd
+      thrust_cmd: /drone1/se3/thrust_cmd
+      debug_euler: /drone1/se3/debug/euler_deg
+      debug_error: /drone1/se3/debug/position_error
+    qos:
+      odom_reliability: best_effort   # matches reliable AND best-effort publishers
+      odom_depth: 5
+      setpoint_reliability: reliable
+      setpoint_depth: 5
+      cmd_reliability: reliable
+      cmd_depth: 1
+
+pluto_stick_adapter:
+  ros__parameters:
+    use_sim_time: true             # same clock as se3_controller, or every input looks stale
+    control:
+      rate_hz: 50.0                # README: send at 20-50 Hz; magisros drops an override after 0.5 s
+      state_timeout_s: 0.2
+      setpoint_timeout_s: 0.5
+      command_timeout_s: 0.2       # attitude command age; se3_controller publishes at 50 Hz
+    frames:
+      world: world
+      body: drone1/base_link
+    sticks:                        # README section 6, altitude hold with aux1 = 1800
+      center_us: 1500.0
+      min_us: 1000.0
+      max_us: 2000.0
+      tilt_us_per_deg: 14.0        # ~14 us per degree
+      max_tilt_deg: 12.0           # linear up to about 12 deg (keep equal to se3 limits.max_tilt_deg)
+      yaw_us_per_radps: 375.0      # ~375 us per rad/s
+      yaw_kp: 1.0                  # 1/s
+      max_yaw_rate_radps: 0.5
+      climb_us_per_mps: 430.0      # ~430 us per m/s beyond the deadband
+      climb_min_offset_us: 50.0    # firmware deadband is +-40 us
+      climb_deadband_mps: 0.03
+      z_kp: 1.0                    # 1/s
+      max_climb_mps: 0.4
+    topics:
+      odom: /drone1/odom
+      setpoint: /drone1/setpoint
+      attitude_cmd: /drone1/se3/attitude_cmd
+      rc_override: /drone1/magisros/rc/override
+    qos:
+      odom_reliability: best_effort
+      odom_depth: 5
+      input_reliability: reliable
+      input_depth: 5
+      output_reliability: reliable
+      output_depth: 1
