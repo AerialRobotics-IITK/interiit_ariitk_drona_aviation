@@ -4,7 +4,6 @@ import struct
 from magisros_msgs.msg import State
 
 from .. import msp
-from ..rc import AUX4_ARMED, AUX4_DISARMED
 from .base import Plugin
 
 
@@ -28,7 +27,7 @@ class SysStatusPlugin(Plugin):
 
     def _publish_disconnected(self):
         if not self.fcu.connected:
-            self.node.armed = False
+            self.node.fcu_lost()        # disarmed, arm latch cleared
             msg = State()
             msg.header.stamp = self.stamp()
             msg.connected = False
@@ -61,12 +60,22 @@ class SysStatusPlugin(Plugin):
             mode += "+DEV"
         msg.mode = mode
         msg.active_boxes = active
-        if self.node.armed and not msg.armed and self.node.arm_switch_on():
-            # FCU disarmed on its own (LAND finished, failsafe, crash): release the
-            # ARM channel (also in a held Pluto drone_command), or the firmware may
-            # re-arm while it is still held.
-            self.node.release_arm()
-            self.node.release_sticks("takeoff")
-            self.log.info("FCU disarmed (land / failsafe / crash): ARM channel released")
-        self.node.armed = msg.armed
+        blockers = []
+        if msg.calibrating:
+            blockers.append("calibrating")
+        if msg.mag_calibration_required:
+            blockers.append("magnetometer calibration required")
+        if msg.low_battery:
+            blockers.append("low battery")
+        if msg.crash:
+            blockers.append("crash flag set")
+        if not msg.ok_to_arm and not blockers:
+            blockers.append("not level")
+        with self.node.state_lock:
+            self.node.ok_to_arm = msg.ok_to_arm
+            self.node.arm_blockers = blockers
+        # armed flag; a drop from armed to disarmed (LAND finished, failsafe, crash) clears the
+        # arm latch and releases the ARM channel (also in a held drone_command), so the
+        # firmware cannot re-arm while it is still held
+        self.node.on_fcu_state(msg.armed)
         self.pub.publish(msg)
