@@ -1,8 +1,9 @@
 // Turns the controller's desired attitude into Pluto/MagisV2 stick overrides.
 // Publishes magisros_msgs/OverrideRCIn: channels [roll, pitch, throttle, yaw] in us.
-// magisros lets an override expire after 0.5 s and then falls back to the held
-// drone_command, so if this node stops sending (stale input, crash), the drone
-// returns to the held sticks (hover in altitude hold) instead of flying away.
+// magisros lets an override expire after 0.5 s (rc_override_timeout) and then falls back
+// to centre sticks, or to a held drone_command / rpty if one exists. So if this node stops
+// sending (stale input, crash), the drone hovers in altitude hold instead of flying away.
+// That expiry is why this node uses rc/override and not the held rpty topic.
 // Every value is a REQUIRED parameter (see config/magis_sim_drone1.yaml).
 #include <array>
 #include <chrono>
@@ -200,7 +201,7 @@ private:
     const double a_sp = age(setpoint_->header.stamp);
     const double a_att = age(attitude_->header.stamp);
     if (a_odom > state_timeout_s_ || a_sp > setpoint_timeout_s_ || a_att > command_timeout_s_) {
-      // Send NOTHING: magisros drops the override after 0.5 s -> held drone_command (hover).
+      // Send NOTHING: magisros drops the override after 0.5 s -> centre sticks (hover).
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 1000,
         "stale input (odom %.2f s, setpoint %.2f s, attitude %.2f s): not overriding",

@@ -40,8 +40,16 @@ make dev                     # terminal 2
 ros2 launch dpos_to_rpy magis_sim_drone1.launch.py
 ```
 
-Arm and take off first (Magis README section 5), with `aux1 1800, aux2 1000, aux3 1500, aux4 1500`.
-The adapter only overrides the sticks, so the AUX switches come from the held `drone_command`. Then:
+Arm and take off with the magisros services first (Magis README section 5), then start the setpoint:
+
+```bash
+ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"
+ros2 service call /drone1/take_off magisros_msgs/srv/TakeOff "{altitude: 1.0}"
+```
+
+`take_off` returns at once and climbs in the background (0.4 m/s by default). Wait until the
+drone holds its height (about 4 s for 1 m) before starting the setpoint, so the adapter doesn't
+take the sticks from the take-off climb. Use the same `z` as the take-off altitude.
 
 ```bash
 ros2 run dpos_to_rpy fixed_setpoint.py --ros-args -p x:=0.5 -p y:=0.0 -p z:=1.0 \
@@ -53,7 +61,16 @@ ros2 run dpos_to_rpy fixed_setpoint.py --ros-args -p x:=0.5 -p y:=0.0 -p z:=1.0 
 
 If odometry, the setpoint or the attitude command goes stale (see the `*_timeout_s` values),
 or the mapping throws, the adapter **publishes nothing**. magisros drops an override after
-0.5 s and falls back to the held `drone_command`, which in altitude hold means hovering in place.
+0.5 s and falls back to centre sticks, which in altitude hold means hovering in place.
+
+The adapter uses `/droneK/magisros/rc/override` on purpose. The newer `/droneK/rpty` topic is
+**held** until the next message, so a crashed controller would leave its last tilt applied.
+
+Don't publish `rpty` (or a held `drone_command`) while the adapter runs. magisros re-applies
+a held `rpty` at 20 Hz and the newest source wins, so the two would fight. Release it first:
+`ros2 topic pub --once /drone1/rpty magisros_msgs/msg/Rpty "{roll: 0, pitch: 0, throttle: 0, yaw: 0}"`
+
+Kill switch at any time: `ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"`
 
 ## Calibration
 
