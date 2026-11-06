@@ -1,7 +1,10 @@
 """arm, take_off, land (and the deprecated ~/cmd/arming, ~/cmd/takeoff, ~/cmd/land), ~/set_mode.
 
   arm       std_srvs/SetBool           data true = arm, false = disarm (kill switch, always obeyed)
-  take_off  magisros_msgs/TakeOff      altitude m above the take-off point; refused unless armed
+  take_off  magisros_msgs/TakeOff      altitude m above the take-off point; refused unless armed.
+                                       Lifts off (liftoff_height), then publishes one cmd_pos for the
+                                       magis_control controller, which climbs the rest of the way and
+                                       holds x/y/z/yaw. The controller must be running.
   land      std_srvs/SetBool           data true = firmware LAND (descends, touches down, disarms)
 
 The service names are relative: in namespace droneK they are /droneK/arm, /droneK/take_off and
