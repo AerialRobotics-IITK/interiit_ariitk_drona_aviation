@@ -48,8 +48,18 @@ with `not armed, call /droneK/arm first` if step 2 was skipped, and with `no fre
 ```bash
 ros2 service call /drone1/take_off magisros_msgs/srv/TakeOff "{altitude: 1.0}"
 ```
+**4. Fly with `cmd_pos`& `cmd_vel`.** 
+First you need to launch the controller, They are geometry messages where you enter the velocity setpoint and angular_z setpoint and the setpoint position coordinates and the yaw respectively. 
+```bash
+# go to x=1, y=0.5, z=1.2, yaw 0 (published once: position holds)
+ros2 topic pub --once /drone1/cmd_pos geometry_msgs/msg/Twist "{linear: {x: 1.0, y: 0.5, z: 1.2}, angular: {z: 0.0}}"
+# fly +x at 0.3 m/s (stream it, 10+ Hz: it brakes and holds after 0.5 s without messages)
+ros2 topic pub -r 20 /drone1/cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.3}}"
+```
 
-**4. Fly with `/droneK/rpty`.** Send roll, pitch, throttle and yaw as stick values in
+Release the controller (controller/release) before land, or the sticks may fight the landing. Parameters: config/default.yaml (launch accepts the common ones, e.g. max_tilt_deg:=8.0).
+
+**5. Fly with `/droneK/rpty`.** Send roll, pitch, throttle and yaw as stick values in
 microseconds (1000..2000, **1500 = centre**). The values are **held** until the next
 message, so there is no need to stream them. `0` releases a channel back to its default
 (sticks centred; throttle 0 = hold altitude), and all four `0` release the override.
@@ -66,7 +76,7 @@ ros2 topic pub --once /drone1/rpty magisros_msgs/msg/Rpty "{roll: 0, pitch: 0, t
 Keep the values small: 1560 is a gentle push, 2000 is full stick. To make `rpty` release
 by itself when your node dies, set the `rpty_timeout` parameter (seconds; default 0 = hold).
 
-**5. Land.** Release the controller first so it does not fight the landing.
+**6. Land.** Release the controller first so it does not fight the landing.
 
 ```bash
 ros2 service call /drone1/controller/release std_srvs/srv/Trigger
