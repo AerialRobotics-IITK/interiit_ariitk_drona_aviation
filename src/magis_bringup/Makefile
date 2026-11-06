@@ -36,7 +36,7 @@ FW_FOXY_BUILD := $(FW)/Build/foxy
 SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
-COLCON_PATHS := src/magis_gazebo src/magisros src/magis_bringup src/pluto_ros2_package src/dpos_to_rpy
+COLCON_PATHS := src/magis_gazebo src/magisros src/magis_bringup src/pluto_ros2_package src/controller
 
 # "make sim 4" / "make sim-lite 3": a trailing number is the drone count
 ifneq ($(filter sim sim-lite,$(firstword $(MAKECMDGOALS))),)

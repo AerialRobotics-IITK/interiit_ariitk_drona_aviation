@@ -33,6 +33,8 @@ struct Config
   double gravity_mps2;     // local gravitational acceleration
   Eigen::Vector3d kp;      // position gain per axis [x, y, z], N/m
   Eigen::Vector3d kv;      // velocity gain per axis [x, y, z], N/(m/s)
+  Eigen::Vector3d ka;      // acceleration gain per axis [x, y, z], N/(m/s^2); 0 = measured
+                           // acceleration is not fed back (classic Lee controller)
   double min_thrust_n;     // lower thrust bound sent to the vehicle
   double max_thrust_n;     // total maximum thrust of all motors
   double max_tilt_rad;     // maximum allowed tilt of the thrust vector from vertical
@@ -43,6 +45,9 @@ struct State
   Eigen::Vector3d position;   // world frame, m
   Eigen::Vector3d velocity;   // world frame, m/s
   Eigen::Matrix3d attitude;   // body -> world
+  // world frame, m/s^2, kinematic (gravity NOT included; hovering = 0). Only used when ka != 0.
+  // OK TO HARDCODE: zero means "no measurement", which is only valid with ka = 0 (the node checks).
+  Eigen::Vector3d acceleration{Eigen::Vector3d::Zero()};
 };
 
 struct Setpoint
@@ -73,6 +78,7 @@ inline void validate(const Config & c)
   require(std::isfinite(c.gravity_mps2) && c.gravity_mps2 > 0.0, "gravity_mps2 must be > 0");
   require(c.kp.allFinite() && (c.kp.array() >= 0.0).all(), "kp must be finite and >= 0");
   require(c.kv.allFinite() && (c.kv.array() >= 0.0).all(), "kv must be finite and >= 0");
+  require(c.ka.allFinite() && (c.ka.array() >= 0.0).all(), "ka must be finite and >= 0");
   require(std::isfinite(c.min_thrust_n) && c.min_thrust_n >= 0.0, "min_thrust_n must be >= 0");
   require(std::isfinite(c.max_thrust_n) && c.max_thrust_n > c.min_thrust_n,
     "max_thrust_n must be > min_thrust_n");
@@ -95,7 +101,7 @@ inline Eigen::Vector3d euler_from_rotmat(const Eigen::Matrix3d & R)
 inline Command compute(const State & s, const Setpoint & sp, const Config & c)
 {
   if (!s.position.allFinite() || !s.velocity.allFinite() || !s.attitude.allFinite() ||
-    !sp.position.allFinite() || !sp.velocity.allFinite() || !sp.acceleration.allFinite() ||
+    !s.acceleration.allFinite() || !sp.position.allFinite() || !sp.velocity.allFinite() || !sp.acceleration.allFinite() ||
     !std::isfinite(sp.yaw_rad))
   {
     throw std::invalid_argument("non-finite input (NaN or Inf)");
@@ -106,11 +112,15 @@ inline Command compute(const State & s, const Setpoint & sp, const Config & c)
   // Step 1: translational errors
   const Eigen::Vector3d e_p = s.position - sp.position;
   const Eigen::Vector3d e_v = s.velocity - sp.velocity;
+  const Eigen::Vector3d e_a = s.acceleration - sp.acceleration;
   cmd.position_error = e_p;
 
-  // Step 2: desired force = PD (per-axis gains) + gravity + feedforward
-  Eigen::Vector3d F = -c.kp.cwiseProduct(e_p) - c.kv.cwiseProduct(e_v) +
-    c.mass_kg * c.gravity_mps2 * kUp + c.mass_kg * sp.acceleration;
+  // Step 2: desired force = PD (per-axis gains) + acceleration feedback + gravity + feedforward.
+  // The ka term acts like extra virtual mass: it resists accelerations the setpoint did not ask
+  // for (gusts, prop wash, payload swing). It needs a clean, low-latency acceleration estimate;
+  // a heavily filtered one adds phase lag and can destabilise the loop, so raise ka gradually.
+  Eigen::Vector3d F = -c.kp.cwiseProduct(e_p) - c.kv.cwiseProduct(e_v) -
+    c.ka.cwiseProduct(e_a) + c.mass_kg * c.gravity_mps2 * kUp + c.mass_kg * sp.acceleration;
 
   // Step 2b: tilt limit. Keep the vertical component, shrink the horizontal one if needed.
   if (F.z() < kEpsilon) {

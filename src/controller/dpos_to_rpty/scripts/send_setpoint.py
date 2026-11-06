@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Bench-test helper: publish one fixed setpoint for dpos_to_rpy, freshly stamped.
+"""Bench-test helper: publish one fixed setpoint for dpos_to_rpty, freshly stamped.
 
 All values are required parameters, e.g.:
-  python3 fixed_setpoint.py --ros-args -p x:=0.0 -p y:=0.0 -p z:=1.0 -p yaw_deg:=0.0 \
+  python3 send_setpoint.py --ros-args -p x:=0.0 -p y:=0.0 -p z:=1.0 -p yaw_deg:=0.0 \
       -p topic:=/drone1/setpoint -p frame:=world -p rate_hz:=20.0 -p use_sim_time:=true
 """
 import math
@@ -15,9 +15,9 @@ from geometry_msgs.msg import Transform, Twist
 from trajectory_msgs.msg import MultiDOFJointTrajectory, MultiDOFJointTrajectoryPoint
 
 
-class FixedSetpoint(Node):
+class SendSetpoint(Node):
     def __init__(self):
-        super().__init__('fixed_setpoint')
+        super().__init__('send_setpoint')
         self.x = float(self.require('x'))
         self.y = float(self.require('y'))
         self.z = float(self.require('z'))
@@ -57,7 +57,7 @@ class FixedSetpoint(Node):
 
 def main():
     rclpy.init(args=sys.argv)
-    node = FixedSetpoint()
+    node = SendSetpoint()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

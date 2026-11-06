@@ -4,7 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
-#include "dpos_to_rpy/stick_mapping.hpp"
+#include "dpos_to_rpty/attitude_to_sticks.hpp"
 
 namespace ctl = drone::control;
 using Eigen::Matrix3d;
@@ -37,9 +37,9 @@ Matrix3d tilt(double deg, const Vector3d & axis)
 }
 
 ctl::Sticks run(const Matrix3d & R_d, double yaw_now = 0.0, double z = 1.0, double z_d = 1.0,
-  double yaw_d = 0.0)
+  double yaw_d = 0.0, double vz_d = 0.0)
 {
-  return ctl::compute_sticks(R_d, yaw_now, z, z_d, yaw_d, cfg());
+  return ctl::compute_sticks(R_d, yaw_now, z, z_d, vz_d, yaw_d, cfg());
 }
 }  // namespace
 
@@ -87,9 +87,19 @@ TEST(Sticks, YawRateSignAndWrap) {
   EXPECT_NEAR(run(I, -3.0, 1.0, 1.0, 3.0).yaw_us, 1606.2, 0.1);   // shortest way round
 }
 
+TEST(Sticks, ClimbFeedforward) {
+  const Matrix3d I = Matrix3d::Identity();
+  EXPECT_NEAR(run(I, 0.0, 1.0, 1.0, 0.0, 0.2).throttle_us, 1586.0, 1e-6);  // on height, climbing 0.2
+  EXPECT_NEAR(run(I, 0.0, 1.0, 1.1, 0.0, -0.1).throttle_us, 1500.0, 1e-6); // ff cancels error
+  EXPECT_NEAR(run(I, 0.0, 1.0, 1.4, 0.0, 0.3).throttle_us, 1715.0, 1e-6);  // 0.7 clamped to 0.5
+}
+
 TEST(Sticks, ValidateRejectsBadConfig) {
   auto c = cfg();
   c.center_us = 2500.0;
+  EXPECT_THROW(ctl::validate(c), std::invalid_argument);
+  c = cfg();
+  c.min_us = 0.0;   // would collide with rpty's "release"
   EXPECT_THROW(ctl::validate(c), std::invalid_argument);
   EXPECT_NO_THROW(ctl::validate(cfg()));
 }

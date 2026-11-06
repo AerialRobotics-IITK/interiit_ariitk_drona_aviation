@@ -1,0 +1,7 @@
+# Example per-drone override, loaded AFTER magis_sim.yaml for /drone2 only.
+# Put only the values that differ; everything else comes from the shared file.
+# Delete this file if all your drones are identical.
+# /**/position_controller:
+#  ros__parameters:
+#    vehicle:
+#      mass_kg: 0.065               # e.g. drone2 carries a small payload

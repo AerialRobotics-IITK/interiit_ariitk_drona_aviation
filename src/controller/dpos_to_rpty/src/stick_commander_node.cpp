@@ -1,24 +1,32 @@
-// Turns the controller's desired attitude into Pluto/MagisV2 stick overrides.
-// Publishes magisros_msgs/OverrideRCIn: channels [roll, pitch, throttle, yaw] in us.
-// magisros lets an override expire after 0.5 s (rc_override_timeout) and then falls back
-// to centre sticks, or to a held drone_command / rpty if one exists. So if this node stops
-// sending (stale input, crash), the drone hovers in altitude hold instead of flying away.
-// That expiry is why this node uses rc/override and not the held rpty topic.
-// Every value is a REQUIRED parameter (see config/magis_sim_drone1.yaml).
+// Turns the controller's desired attitude into Pluto/MagisV2 stick values [us] and sends them
+// on one of two outputs (output.mode):
+//   rpty         magisros_msgs/Rpty on /droneK/rpty. HELD by magisros until the next message,
+//                so this node RELEASES it (all four channels 0) whenever it stops commanding:
+//                stale or invalid input, Ctrl-C / SIGTERM, normal exit. A hard crash or kill -9
+//                cannot release it: keep the disarm command ready.
+//   rc_override  magisros_msgs/OverrideRCIn on /droneK/magisros/rc/override. Expires after 0.5 s
+//                by itself, so a crash falls back to centre sticks (hover in altitude hold).
+// Either way, stopping means centre sticks + altitude hold = hover.
+// Every value is a REQUIRED parameter (see config/magis_sim.yaml).
+// One instance per drone, in that drone's namespace; topics in the YAML are relative.
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <string>
 #include <type_traits>
 #include <utility>
 
-#include "dpos_to_rpy/stick_mapping.hpp"
+#include "dpos_to_rpty/ros_common.hpp"
+#include "dpos_to_rpty/attitude_to_sticks.hpp"
 #include "geometry_msgs/msg/quaternion_stamped.hpp"
 #include "magisros_msgs/msg/override_rc_in.hpp"
+#include "magisros_msgs/msg/rpty.hpp"
 #include "nav_msgs/msg/odometry.hpp"
-#include "rcl_interfaces/msg/parameter_descriptor.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "trajectory_msgs/msg/multi_dof_joint_trajectory.hpp"
 
@@ -26,34 +34,14 @@ namespace
 {
 using geometry_msgs::msg::QuaternionStamped;
 using magisros_msgs::msg::OverrideRCIn;
+using magisros_msgs::msg::Rpty;
 using nav_msgs::msg::Odometry;
 using trajectory_msgs::msg::MultiDOFJointTrajectory;
 namespace ctl = drone::control;
 
-// OK TO HARDCODE: ROS stores quaternions as (x, y, z, w); Eigen's constructor takes (w, x, y, z).
-Eigen::Matrix3d to_rotation(const geometry_msgs::msg::Quaternion & q)
-{
-  Eigen::Quaterniond e(q.w, q.x, q.y, q.z);
-  if (e.norm() < ctl::kEpsilon) {throw std::invalid_argument("zero-length quaternion");}
-  e.normalize();
-  return e.toRotationMatrix();
-}
-
-double yaw_of(const Eigen::Matrix3d & R) {return std::atan2(R(1, 0), R(0, 0));}
-
-rclcpp::QoS make_qos(const std::string & reliability, int64_t depth, const std::string & name)
-{
-  if (depth < 1) {throw std::invalid_argument(name + "_depth must be >= 1");}
-  rclcpp::QoS qos{rclcpp::KeepLast(static_cast<size_t>(depth))};
-  if (reliability == "reliable") {
-    qos.reliable();
-  } else if (reliability == "best_effort") {
-    qos.best_effort();
-  } else {
-    throw std::invalid_argument(name + "_reliability must be 'reliable' or 'best_effort'");
-  }
-  return qos;
-}
+using drone::ros::make_qos;
+using drone::ros::to_rotation;
+using drone::ros::yaw_of;
 
 // OverrideRCIn.channels may be generated as a fixed array or a vector: handle both.
 template<typename T, typename = void>
@@ -72,40 +60,42 @@ void fill_channels(C & ch, const std::array<double, 4> & us)
 }
 }  // namespace
 
-class PlutoStickAdapter : public rclcpp::Node
+class StickCommanderNode : public rclcpp::Node
 {
 public:
-  explicit PlutoStickAdapter(const rclcpp::NodeOptions & options = rclcpp::NodeOptions())
-  : Node("pluto_stick_adapter", options)
+  explicit StickCommanderNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions())
+  : Node("stick_commander", options)
   {
     load_parameters();
     create_interfaces();
     RCLCPP_INFO(
-      get_logger(), "ready: %.1f Hz, %.1f us/deg tilt (max %.1f deg), output %s",
-      rate_hz_, cfg_.tilt_us_per_deg, cfg_.max_tilt_deg, topic_rc_.c_str());
+      get_logger(), "ready: %.1f Hz, %.1f us/deg tilt (max %.1f deg), body '%s', output %s on %s",
+      rate_hz_, cfg_.tilt_us_per_deg, cfg_.max_tilt_deg, body_frame_.c_str(), output_mode_.c_str(),
+      rclcpp::expand_topic_or_service_name(use_rpty_ ? topic_rpty_ : topic_rc_, get_name(), get_namespace()).c_str());
+  }
+
+  ~StickCommanderNode() override {release("node shutting down");}
+
+  // rpty only: send all-zero (= release every channel) once, if we are currently holding it.
+  void release(const char * why)
+  {
+    if (!use_rpty_ || !holding_rpty_ || !rpty_pub_) {return;}
+    rpty_pub_->publish(Rpty{});   // all fields 0
+    holding_rpty_ = false;
+    RCLCPP_WARN(get_logger(), "released rpty (%s): centre sticks, altitude hold", why);
   }
 
 private:
+  // Thin wrappers so the parameter list below reads the same as in position_controller_node.
   template<typename T>
   T require(const std::string & name, const std::string & description)
   {
-    rcl_interfaces::msg::ParameterDescriptor d;
-    d.description = description;
-    try {
-      declare_parameter(name, rclcpp::ParameterValue{}, d);  // no default value
-      return get_parameter(name).get_value<T>();
-    } catch (const std::exception & e) {
-      throw std::runtime_error(
-              "required parameter '" + name + "' (" + description +
-              ") is missing or has the wrong type: " + e.what());
-    }
+    return drone::ros::Params(*this).require<T>(name, description);
   }
 
   double require_positive(const std::string & name, const std::string & description)
   {
-    const double v = require<double>(name, description);
-    if (!std::isfinite(v) || v <= 0.0) {throw std::invalid_argument(name + " must be > 0");}
-    return v;
+    return drone::ros::Params(*this).require_positive(name, description);
   }
 
   void load_parameters()
@@ -115,8 +105,9 @@ private:
     setpoint_timeout_s_ = require_positive("control.setpoint_timeout_s", "max setpoint age [s]");
     command_timeout_s_ = require_positive("control.command_timeout_s", "max attitude command age [s]");
 
-    world_frame_ = require<std::string>("frames.world", "world (ENU) frame id");
-    body_frame_ = require<std::string>("frames.body", "body (FLU) frame id");
+    // "{ns}" is replaced by this node's namespace (e.g. "{ns}/base_link" -> "drone2/base_link")
+    world_frame_ = drone::ros::Params(*this).require_frame("frames.world", "world (ENU) frame id");
+    body_frame_ = drone::ros::Params(*this).require_frame("frames.body", "body (FLU) frame id");
 
     cfg_.center_us = require<double>("sticks.center_us", "stick centre [us]");
     cfg_.min_us = require<double>("sticks.min_us", "lowest stick value [us]");
@@ -136,7 +127,15 @@ private:
     topic_odom_ = require<std::string>("topics.odom", "odometry input");
     topic_setpoint_ = require<std::string>("topics.setpoint", "trajectory setpoint input");
     topic_attitude_ = require<std::string>("topics.attitude_cmd", "attitude command input");
-    topic_rc_ = require<std::string>("topics.rc_override", "stick override output");
+    topic_rc_ = require<std::string>("topics.rc_override", "stick override output (rc_override)");
+    topic_rpty_ = require<std::string>("topics.rpty", "held stick output (rpty)");
+    output_mode_ = require<std::string>("output.mode", "'rpty' or 'rc_override'");
+    if (output_mode_ != "rpty" && output_mode_ != "rc_override") {
+      throw std::invalid_argument("output.mode must be 'rpty' or 'rc_override'");
+    }
+    use_rpty_ = output_mode_ == "rpty";
+    use_climb_feedforward_ = require<bool>(
+      "control.use_climb_feedforward", "add the setpoint's vertical velocity to the climb rate");
 
     odom_reliability_ = require<std::string>("qos.odom_reliability", "reliable | best_effort");
     odom_depth_ = require<int64_t>("qos.odom_depth", "odometry queue depth");
@@ -181,7 +180,11 @@ private:
         attitude_ = m;
       });
 
-    rc_pub_ = create_publisher<OverrideRCIn>(topic_rc_, out_qos);
+    if (use_rpty_) {
+      rpty_pub_ = create_publisher<Rpty>(topic_rpty_, out_qos);
+    } else {
+      rc_pub_ = create_publisher<OverrideRCIn>(topic_rc_, out_qos);
+    }
     const auto period = std::chrono::nanoseconds(static_cast<int64_t>(1e9 / rate_hz_));
     timer_ = create_wall_timer(period, [this]() {step();});
   }
@@ -201,7 +204,9 @@ private:
     const double a_sp = age(setpoint_->header.stamp);
     const double a_att = age(attitude_->header.stamp);
     if (a_odom > state_timeout_s_ || a_sp > setpoint_timeout_s_ || a_att > command_timeout_s_) {
-      // Send NOTHING: magisros drops the override after 0.5 s -> centre sticks (hover).
+      // rc_override: send NOTHING, magisros drops it after 0.5 s -> centre sticks (hover).
+      // rpty: it would be held forever, so release it now.
+      release("stale input");
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 1000,
         "stale input (odom %.2f s, setpoint %.2f s, attitude %.2f s): not overriding",
@@ -216,16 +221,33 @@ private:
       const auto & pt = setpoint_->points[0];
       const double z_d = pt.transforms[0].translation.z;
       const double yaw_d = yaw_of(to_rotation(pt.transforms[0].rotation));
-      s = ctl::compute_sticks(R_d, yaw_of(R), odom_->pose.pose.position.z, z_d, yaw_d, cfg_);
+      const double vz_d = (use_climb_feedforward_ && !pt.velocities.empty()) ?
+        pt.velocities[0].linear.z : 0.0;
+      s = ctl::compute_sticks(
+        R_d, yaw_of(R), odom_->pose.pose.position.z, z_d, vz_d, yaw_d, cfg_);
     } catch (const std::exception & e) {
+      release("invalid input");
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000, "not overriding: %s", e.what());
       return;
     }
 
-    OverrideRCIn out;
-    // Channel order [roll, pitch, throttle, yaw], per the Magis README (section 5).
-    fill_channels(out.channels, std::array<double, 4>{s.roll_us, s.pitch_us, s.throttle_us, s.yaw_us});
-    rc_pub_->publish(out);
+    if (use_rpty_) {
+      // compute_sticks clamps to [min_us, max_us] and validate() requires min_us > 0,
+      // so a commanded channel can never be 0 (= release).
+      Rpty out;
+      out.roll = static_cast<uint16_t>(std::lround(s.roll_us));
+      out.pitch = static_cast<uint16_t>(std::lround(s.pitch_us));
+      out.throttle = static_cast<uint16_t>(std::lround(s.throttle_us));
+      out.yaw = static_cast<uint16_t>(std::lround(s.yaw_us));
+      rpty_pub_->publish(out);
+      holding_rpty_ = true;
+    } else {
+      OverrideRCIn out;
+      // Channel order [roll, pitch, throttle, yaw], per the Magis README (section 5).
+      fill_channels(
+        out.channels, std::array<double, 4>{s.roll_us, s.pitch_us, s.throttle_us, s.yaw_us});
+      rc_pub_->publish(out);
+    }
 
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 1000,
@@ -236,7 +258,8 @@ private:
   ctl::StickConfig cfg_{};
   double rate_hz_{}, state_timeout_s_{}, setpoint_timeout_s_{}, command_timeout_s_{};
   std::string world_frame_, body_frame_;
-  std::string topic_odom_, topic_setpoint_, topic_attitude_, topic_rc_;
+  std::string topic_odom_, topic_setpoint_, topic_attitude_, topic_rc_, topic_rpty_, output_mode_;
+  bool use_rpty_{}, use_climb_feedforward_{}, holding_rpty_{false};
   std::string odom_reliability_, input_reliability_, output_reliability_;
   int64_t odom_depth_{}, input_depth_{}, output_depth_{};
 
@@ -248,17 +271,38 @@ private:
   rclcpp::Subscription<MultiDOFJointTrajectory>::SharedPtr setpoint_sub_;
   rclcpp::Subscription<QuaternionStamped>::SharedPtr attitude_sub_;
   rclcpp::Publisher<OverrideRCIn>::SharedPtr rc_pub_;
+  rclcpp::Publisher<Rpty>::SharedPtr rpty_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
+
+namespace
+{
+std::atomic<bool> g_stop{false};
+void on_signal(int) {g_stop = true;}
+}  // namespace
 
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
+  // Handle Ctrl-C / SIGTERM ourselves: rclcpp's handler shuts the context down at once, and a
+  // shut-down node can no longer publish the rpty release.
+  rclcpp::uninstall_signal_handlers();
+  std::signal(SIGINT, on_signal);
+  std::signal(SIGTERM, on_signal);
+
   int exit_code = 0;
   try {
-    rclcpp::spin(std::make_shared<PlutoStickAdapter>());
+    auto node = std::make_shared<StickCommanderNode>();
+    rclcpp::executors::SingleThreadedExecutor exec;
+    exec.add_node(node);
+    while (rclcpp::ok() && !g_stop) {
+      exec.spin_once(std::chrono::milliseconds(50));
+    }
+    node->release("shutdown signal");
+    // OK TO HARDCODE: give the middleware a moment to deliver the release before exiting.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
   } catch (const std::exception & e) {
-    RCLCPP_FATAL(rclcpp::get_logger("pluto_stick_adapter"), "startup failed: %s", e.what());
+    RCLCPP_FATAL(rclcpp::get_logger("stick_commander"), "startup failed: %s", e.what());
     exit_code = 1;
   }
   rclcpp::shutdown();

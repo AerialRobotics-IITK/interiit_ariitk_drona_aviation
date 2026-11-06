@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <package format="3">
-  <name>dpos_to_rpy</name>
+  <name>dpos_to_rpty</name>
   <version>0.1.0</version>
   <description>Geometric SE(3) position controller plus a Pluto/MagisV2 stick adapter (desired attitude to roll/pitch/yaw/throttle overrides); all values from parameters</description>
   <maintainer email="you@example.com">pyxis-insta</maintainer>

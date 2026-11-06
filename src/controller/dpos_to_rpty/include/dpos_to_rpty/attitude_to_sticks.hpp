@@ -5,6 +5,10 @@
 //   roll  + = right side down          pitch + = nose down (flies forward)
 //   yaw   + = clockwise seen from above, so an ENU yaw rate w maps to centre - k * w
 //   throttle = climb rate (+ = up), with a deadband around centre
+//
+// Vertical loop: in altitude hold the firmware owns thrust and tracks a climb rate, so the
+// height loop here is position -> climb rate:  climb = vz_d + z_kp * (z_d - z_now).
+// vz_d is the setpoint's vertical velocity (feedforward); the firmware closes velocity -> thrust.
 #pragma once
 
 #include <Eigen/Dense>
@@ -14,7 +18,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "dpos_to_rpy/se3_controller.hpp"   // kPi, kEpsilon
+#include "dpos_to_rpty/position_controller.hpp"   // kPi, kEpsilon
 
 namespace drone::control
 {
@@ -49,6 +53,8 @@ inline void validate(const StickConfig & c)
     };
   req(std::isfinite(c.min_us) && std::isfinite(c.max_us) && c.min_us < c.max_us,
     "min_us must be < max_us");
+  // rpty treats 0 as "release this channel": a commanded value must never reach it.
+  req(c.min_us > 0.0, "min_us must be > 0 (0 means 'release' on rpty)");
   req(c.center_us > c.min_us && c.center_us < c.max_us,
     "center_us must lie between min_us and max_us");
   req(c.tilt_us_per_deg > 0.0, "tilt_us_per_deg must be > 0");
@@ -63,12 +69,13 @@ inline void validate(const StickConfig & c)
 inline double wrap_pi(double a) {return std::atan2(std::sin(a), std::cos(a));}
 
 // R_d: desired attitude (body -> world, ENU). yaw_now: current heading [rad, ENU].
+// vz_d: setpoint vertical velocity [m/s, up], pass 0 for no climb feedforward.
 inline Sticks compute_sticks(
-  const Eigen::Matrix3d & R_d, double yaw_now, double z_now, double z_d, double yaw_d,
-  const StickConfig & c)
+  const Eigen::Matrix3d & R_d, double yaw_now, double z_now, double z_d, double vz_d,
+  double yaw_d, const StickConfig & c)
 {
   if (!R_d.allFinite() || !std::isfinite(yaw_now) || !std::isfinite(z_now) ||
-    !std::isfinite(z_d) || !std::isfinite(yaw_d))
+    !std::isfinite(z_d) || !std::isfinite(vz_d) || !std::isfinite(yaw_d))
   {
     throw std::invalid_argument("non-finite input (NaN or Inf)");
   }
@@ -89,7 +96,7 @@ inline Sticks compute_sticks(
   s.roll_deg = std::clamp(std::atan2(-left, r3.z()) * rad_to_deg, -c.max_tilt_deg, c.max_tilt_deg);
   s.yaw_rate_radps = std::clamp(
     c.yaw_kp * wrap_pi(yaw_d - yaw_now), -c.max_yaw_rate_radps, c.max_yaw_rate_radps);
-  s.climb_mps = std::clamp(c.z_kp * (z_d - z_now), -c.max_climb_mps, c.max_climb_mps);
+  s.climb_mps = std::clamp(vz_d + c.z_kp * (z_d - z_now), -c.max_climb_mps, c.max_climb_mps);
 
   auto clamp_us = [&c](double v) {return std::clamp(v, c.min_us, c.max_us);};
   s.roll_us = clamp_us(c.center_us + c.tilt_us_per_deg * s.roll_deg);
