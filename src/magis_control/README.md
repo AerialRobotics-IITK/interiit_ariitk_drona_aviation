@@ -52,9 +52,15 @@ Differences from the textbook diagram, and why:
 ## Use
 
 ```bash
+# 1. In a NEW terminal (make dev, with make sim running in another): start the controller and leave it
+#    running. Do this before take_off. Simulation: add use_sim_time:=true
+ros2 launch magis_control control.launch.py namespace:=drone1 use_sim_time:=true
+
+# 2. Back in your first make dev terminal:
 ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"
+# take_off lifts off, then publishes one cmd_pos (start x, y, yaw, z = start z + altitude): the
+# controller climbs the rest of the way and holds the position, so the drone does not drift
 ros2 service call /drone1/take_off magisros_msgs/srv/TakeOff "{altitude: 1.0}"
-ros2 launch magis_control control.launch.py namespace:=drone1
 
 # go to x=1, y=0.5, z=1.2, yaw 0 (published once: position holds)
 ros2 topic pub --once /drone1/cmd_pos geometry_msgs/msg/Twist "{linear: {x: 1.0, y: 0.5, z: 1.2}, angular: {z: 0.0}}"

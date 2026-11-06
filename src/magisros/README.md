@@ -27,6 +27,14 @@ ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"   # kill swit
 ```
 
 Arming is a safety switch: `take_off` is refused unless the drone was armed with `arm`.
+`take_off` only lifts the drone off the ground (`liftoff_height`, 0.25 m, firmware altitude hold).
+It records the pose from `/droneK/odom` when called (refused without fresh odom, `odom_timeout`
+0.3 s) and, at lift-off, publishes one `/droneK/cmd_pos` (x, y, yaw as recorded, z = start z +
+`altitude`). The [magis_control](../magis_control) controller must be running: it climbs the
+rest of the way and holds x/y/z/yaw, so the drone does not drift. Launch it in a new terminal
+before calling `take_off` (`ros2 launch magis_control control.launch.py namespace:=drone1
+use_sim_time:=true`, without `use_sim_time` on a real drone) and leave it running. Without a
+controller the drone just hovers at lift-off height (a warning is logged).
 Parameters: `allow_msg_arming` (false), `default_takeoff_altitude` (1.0 m),
 `takeoff_alt_min` / `takeoff_alt_max` (0.2 / 2.5 m), `arm_timeout` (2.0 s). The `command`
 plugin needs `sys_status` (armed flag) and `altitude` to confirm arming and to climb.
@@ -69,7 +77,8 @@ in µs (1000..2000, 1500 = centre). The values are stored and held until the nex
 (a timer re-applies them at 20 Hz) and override the sticks of a held `drone_command`; the
 newest source wins. `0` releases a channel, all four `0` release the override. It has no AUX
 channels and cannot arm. `rpty_timeout` (s, default 0 = hold) releases it after that long
-without a message.
+without a message. With the controller running set `rpty_timeout` to about 0.3 (the controller
+streams `rpty` at 50 Hz), so a dead controller cannot leave a stale tilt held.
 
 ```bash
 ros2 topic pub -r 10 /drone1/rpty magisros_msgs/msg/Rpty "{roll: 1500, pitch: 1560, throttle: 1500, yaw: 1500}"
