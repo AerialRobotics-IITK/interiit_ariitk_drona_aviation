@@ -53,7 +53,9 @@ def _drones(context):
 
     actions = []
     manifest = {"world_frame": "world", "count": count, "spacing": spacing, "drift": drift, "drones": []}
-    for i, (x, y) in enumerate(grid(count, spacing)):
+    spawn = LaunchConfiguration("spawn").perform(context).strip()
+    positions = parse_spawn(spawn, count) if spawn else grid(count, spacing)
+    for i, (x, y) in enumerate(positions):
         name = "drone%d" % (i + 1)
         inst_dir = os.path.join(run_dir, "I%d" % i)
         os.makedirs(inst_dir, exist_ok=True)
@@ -118,6 +120,17 @@ def grid(count, spacing):
             for i in range(count)]
 
 
+def parse_spawn(text, count):
+    """spawn:="x1,y1;x2,y2;..." -> [(x1, y1), ...], exactly `count` positions."""
+    try:
+        pts = [tuple(float(v) for v in p.split(",")) for p in text.split(";") if p.strip()]
+    except ValueError:
+        raise RuntimeError("spawn must look like 'x1,y1;x2,y2;...' (got '%s')" % text)
+    if len(pts) != count or any(len(p) != 2 for p in pts):
+        raise RuntimeError("spawn needs %d 'x,y' pairs separated by ';' (got '%s')" % (count, text))
+    return pts
+
+
 def _world(context):
     """world:=<name> (a world in magis_gazebo/worlds) or a path."""
     w = LaunchConfiguration("world").perform(context)
@@ -146,6 +159,8 @@ def generate_launch_description():
         DeclareLaunchArgument("count", default_value="1", description="number of drones, 1..max_count"),
         DeclareLaunchArgument("max_count", default_value="10", description="upper limit for count (tested: 10)"),
         DeclareLaunchArgument("spacing", default_value="1.0", description="metres between drones on the grid"),
+        DeclareLaunchArgument("spawn", default_value="",
+                              description="spawn positions 'x1,y1;x2,y2;...' (one per drone), instead of the grid"),
         DeclareLaunchArgument("gui", default_value="true"),
         DeclareLaunchArgument("world", default_value="mocap_arena",
                               description="world name in magis_gazebo/worlds (mocap_arena, magis_empty) or a path"),

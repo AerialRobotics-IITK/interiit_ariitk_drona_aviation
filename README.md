@@ -13,10 +13,30 @@ make sim 4                    # terminal 1: Gazebo + 4 drones (1..10)
 make dev                      # terminal 2: ROS 2 shell: arm, take off, fly with /droneK/rpty, land (below)
 make dev                      # terminal 3: the position controller (magis_control), before take off (below)
 make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23   # real Plutos: same ROS topics
+make formation               # formation in simulation: asks shape, number of drones, start x,y (below)
 ```
 
 **Full guide: [src/magis_bringup/README.md](src/magis_bringup/README.md)**: setup, the ROS
 interface, real drones with mocap, tests, troubleshooting.
+
+## Formation from random starts (`magis_formation`)
+
+Fly 1–10 drones from wherever they stand into a **circle** or a **line**, neighbours **0.40 m** apart,
+centred on (0, 0) at 1 m, without collisions (Hungarian + Murty assignment, straight-line paths at one
+height, altitude layers 0.30 m apart only as a last resort, smooth minimum-jerk motion, live safety checks).
+
+```bash
+# simulation: you give the start x,y of every drone
+make formation                                                    # asks shape, number, start x,y
+make formation SHAPE=line SPAWN="-1.0,-1.2;1.0,-1.2;-1.0,1.2;1.0,1.2"  # same, no questions
+
+# real drones: the start positions come from mocap odometry (/droneK/odom)
+make real FCU=...                                                 # terminal 1
+ros2 launch magis_formation formation.launch.py count:=4 formation:=circle   # terminal 2 (make dev)
+ros2 service call /formation/start std_srvs/srv/Trigger           # terminal 3 (make dev)
+```
+
+Details, parameters and the safety rules: [src/magis_formation/README.md](src/magis_formation/README.md).
 
 ## Fly a drone: arm, take off, rpty, land
 
@@ -113,5 +133,6 @@ Notes:
 | [`src/magis_gazebo`](src/magis_gazebo) | Gazebo plugin, Pluto 1.2 model + hardware profile, worlds, `render_model.py` |
 | [`src/magisros`](src/magisros) | ROS 2 ⇄ MSP bridge (pluto_ros2_package `plutonode` compatible), mocap odometry bridge |
 | [`src/magis_control`](src/magis_control) | Position / velocity setpoint controller: `Twist` in, `rpty` sticks out |
+| [`src/magis_formation`](src/magis_formation) | Formation (circle / line, 0.40 m apart) from random starts for 1–10 drones: C++ planner + `cmd_vel` executor, `make formation` |
 | [`src/magis_bringup`](src/magis_bringup) | `make sim`, `make real`, Docker image, Makefile, user guide, design docs |
 | [`src/pluto_ros2_package`](src/pluto_ros2_package) | Pluto teleop and messages (`custom_msgs`, `plutodrone`, `plutoserver`), from DronaAviation/pluto_ros2_package |

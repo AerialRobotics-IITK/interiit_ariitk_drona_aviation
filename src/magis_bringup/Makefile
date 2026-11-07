@@ -23,6 +23,8 @@ WORLD   ?= mocap_arena
 DRIFT   ?= 1
 HW      ?=
 PLUGINS ?=
+SPAWN   ?=
+SHAPE   ?=
 FCU     ?= tcp://192.168.4.1:23
 MOCAP   ?= true
 MAX_DRONES ?= 10
@@ -36,7 +38,7 @@ FW_FOXY_BUILD := $(FW)/Build/foxy
 SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
-COLCON_PATHS := src/magis_gazebo src/magisros src/magis_control src/magis_bringup src/pluto_ros2_package
+COLCON_PATHS := src/magis_gazebo src/magisros src/magis_control src/magis_formation src/magis_bringup src/pluto_ros2_package
 
 # "make sim 4" / "make sim-lite 3": a trailing number is the drone count
 ifneq ($(filter sim sim-lite,$(firstword $(MAKECMDGOALS))),)
@@ -71,7 +73,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(WS):$(WS) -v $(FW):$(FW) -v $(RUN_DIR):/home/magis/.magis/sitl \
 	-w $(WS)
 
-.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
+.PHONY: sim formation formation-run real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -92,6 +94,9 @@ help:
 	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)] [DRIFT=0] [HW=profile.yaml] [MODEL=$(MODEL)]"
 	@echo "                               Gazebo + N = 1..$(MAX_DRONES) drones: SITL + magisros in /drone1../droneN,"
 	@echo "                               magis_mocap -> /droneK/odom (world frame)"
+	@echo "  make formation [SHAPE=circle|line] [SPAWN=\"x1,y1;x2,y2;...\"] [GUI=false]"
+	@echo "                               formation in simulation: asks the shape, the number of drones and"
+	@echo "                               their start x,y (unless given), then Gazebo + drones fly it"
 	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
 	@echo ""
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
@@ -149,7 +154,18 @@ sim: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS))'
+		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(if $(SPAWN),spawn:="$(SPAWN)")'
+
+# formation in simulation: formation_sim.sh asks for SHAPE / SPAWN, then runs formation-run
+formation:
+	@bash $(WS)/src/magis_formation/scripts/formation_sim.sh "$(SHAPE)" "$(SPAWN)" "$(GUI)" "$(WS)"
+
+formation-run: ws-check
+	@test -f $(WS)/install/magis_formation/share/magis_formation/launch/formation_sim.launch.py -a -x $(SITL_FOXY_BIN) \
+		|| $(MAKE) --no-print-directory build
+	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch magis_formation formation_sim.launch.py formation:=$(or $(SHAPE),circle) spawn:="$(SPAWN)" gui:=$(GUI) world:=$(WORLD) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true)'
 
 # real drones: one magisros per FCU url (drone1, drone2, ... in order) + mocap bridge
 real: ws-check
