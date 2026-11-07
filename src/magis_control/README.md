@@ -140,6 +140,17 @@ Launched with `max_vel_xy:=3.0 max_vel_z:=3.0`.
 - **z leg:** it reaches only about 1.1 m/s (firmware limit 1.2 m/s). After the climb stops, the drone
   surges about 10 m above the target (firmware altitude estimate, see above).
 
+Before tuning (run A): x and y level off near 2.5 m/s, and the position error grows to 5–6 m.
+
+![3 m/s step test, before tuning](docs/results/vel_3mps_before_tuning.png)
+
+After tuning (current defaults, the same as run C): x and y reach 3 m/s in about 1.5 s, and the
+position error stays near the v²/2a minimum. In the z leg the firmware caps climb at about 1.1 m/s,
+and after it the drone surges up (the altitude panel shows the firmware estimate in red dropping
+away from the true height).
+
+![3 m/s step test, tuned](docs/results/vel_3mps_tuned.png)
+
 ### 2. Velocity step, vx = 0.5 m/s for 10 s, then v = 0 for 3 s
 
 `steps:="0.5,0,0,10"`, two runs, which agree to about 0.02.
@@ -156,6 +167,8 @@ Launched with `max_vel_xy:=3.0 max_vel_z:=3.0`.
 - **Height and yaw:** height drifts about 0.1 m (firmware altitude hold, not corrected in velocity mode).
   Yaw error stays below 0.5°.
 - The maximums are the instants the command changes. Acceleration error is about 0.1 m/s² elsewhere.
+
+![vx = 0.5 m/s for 10 s](docs/results/vel_0p5mps.png)
 
 ### 3. Position step, A (x = 0) to B (x = 5 m)
 
@@ -175,6 +188,12 @@ Launched with `max_vel_xy:=3.0 max_vel_z:=3.0`.
   position integrator would settle faster.
 - **Speed cap:** travel time is set by the 1 m/s cap. Raise `max_vel_xy` for faster moves (expect some
   overshoot at the target).
+
+![Position step x 0 to 5 m](docs/results/pos_0_to_5m.png)
+
+Each plot shows, top to bottom: the command or target (dashed) against the measured value, then the
+position, velocity and acceleration error (x, y, z), then the yaw error, and last the altitude, with
+the true height against the firmware's own estimate.
 
 ## Use
 
