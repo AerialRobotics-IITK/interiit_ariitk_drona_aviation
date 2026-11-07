@@ -48,6 +48,152 @@ Differences from the textbook diagram, and why:
 | `magisros/state` (in) | `magisros_msgs/State` | armed flag |
 | `rpty` (out) | `magisros_msgs/Rpty` | sticks µs, only while active |
 | `controller/release` | `std_srvs/Trigger` | stop controlling, release the sticks |
+| `controller/reference/{position,velocity,acceleration}` (out) | `geometry_msgs/Vector3Stamped` | what the drone was asked to do (world ENU) |
+| `controller/measured/acceleration` (out) | `geometry_msgs/Vector3Stamped` | odom velocity differentiated, low-passed (`accel_lpf_hz`) |
+| `controller/error/{position,velocity,acceleration}` (out) | `geometry_msgs/Vector3Stamped` | reference − measured |
+| `controller/error/yaw` (out) | `std_msgs/Float64` | yaw reference − yaw, rad, wrapped |
+
+## Tracking error
+
+While active, every control tick compares what you asked for with what the drone did
+(`core.Tracker`, error = reference − measured, world frame). Measured position and velocity come
+from `odom`, and measured acceleration is the odom velocity differentiated on the odom stamps.
+The reference depends on the mode:
+
+| | position mode (`cmd_pos`) | velocity mode (`cmd_vel`) |
+|---|---|---|
+| position | the `cmd_pos` you gave | `cmd_vel` integrated from where velocity mode started (where a perfect drone would be) |
+| velocity | the position loop's velocity setpoint | the `cmd_vel` you gave |
+| acceleration | x, y: the acceleration the controller expects: its setpoint (tilt) − `drag_ff_xy` × measured velocity; z: derivative of the z velocity reference | same |
+| yaw | the `cmd_pos` yaw | yaw rate integrated |
+
+RMS and max of each error norm (reset on each activation) are logged every `tracking_log_period`
+s and when the controller goes idle:
+
+```
+tracking error over 655 samples (RMS / max): pos 0.042 / 0.118 m, vel 0.031 / 0.300 m/s, acc ...
+```
+
+**Live plot window.** `control.launch.py` also starts `error_plot`, which waits silently and
+opens a window as soon as you send a `cmd_pos` / `cmd_vel`. The window has four rolling plots
+(position, velocity and acceleration error in x, y, z, and yaw error), each titled with its RMS
+over the visible window and the current value. After the controller goes idle, the next command
+starts a fresh trace. If you closed the window, the next command reopens it. Options:
+`plot:=false` (no window, e.g. headless), `plot_window:=30.0` (seconds shown). It needs a display
+(`make dev` forwards X11). Without one it logs a warning and exits, and the topics still publish.
+Standalone: `ros2 run magis_control error_plot --ros-args -r __ns:=/drone1`.
+
+**Step test.** `vel_steps` sends a sequence of velocity legs (`cmd_vel`) and/or position legs
+(`cmd_pos`) and records every controller tick from `controller/tracking`. That topic is a
+`Float64MultiArray` with all the data above, laid out as in `core.TRACKING_FIELDS`. It also records
+the firmware altitude estimate. It then prints a per-leg RMS / max table, step-response numbers for
+position legs (time to 90%, overshoot, settling time, final error) and a table every 0.5 s. It writes
+`vel_steps.csv` and `vel_steps.png` to `out_dir`. Legs are separated by `;`:
+
+| Leg | Meaning |
+|---|---|
+| `vx,vy,vz,sec` or `v:vx,vy,vz,sec` | velocity leg, m/s, world ENU (after a final velocity leg it sends v = 0 for `settle_sec`) |
+| `p:x,y,z,sec` or `p:x,y,z,yaw,sec` | position leg, m, world ENU, yaw in rad (default 0) |
+
+The drone must be armed and airborne with the controller running:
+
+```bash
+ros2 launch magis_control control.launch.py namespace:=drone1 use_sim_time:=true max_vel_xy:=3.0 max_vel_z:=3.0
+ros2 run magis_control vel_steps --ros-args -r __ns:=/drone1 -p use_sim_time:=true \
+    -p steps:="3,0,0,5; 0,3,0,5; 0,0,3,5" -p out_dir:=$HOME/.magis/sitl/vel_steps
+ros2 run magis_control vel_steps --ros-args -r __ns:=/drone1 -p use_sim_time:=true \
+    -p steps:="p:0,0,1,4; p:5,0,1,15" -p out_dir:=$HOME/.magis/sitl/pos_steps
+```
+
+Limits to keep in mind: the firmware altitude hold maps the throttle stick to at most +1.2 / −1.0 m/s
+climb (`altitudehold.cpp`), so a larger `vz` cannot be tracked. After a long climb the firmware
+altitude estimate can drop by metres when the climb stops, and the drone then surges up (seen
+in every Gazebo run). `magis_bringup` now publishes `/clock` at 200 Hz (`config/gazebo.yaml`).
+The gazebo_ros default of 10 Hz made every `use_sim_time` timer, including this 50 Hz loop, tick at 10 Hz.
+
+Other ways to plot: `ros2 run rqt_plot rqt_plot /drone1/controller/error/velocity/vector/x`, or record
+with `ros2 bag record -e '/drone1/controller/.*' /drone1/odom` (Foxy: `ros2 bag record -a`).
+`publish_tracking: false` turns the topics off.
+
+## Results (Gazebo, SITL firmware, current defaults)
+
+All runs: one drone in `make sim`, take off to 1 m, then `vel_steps`. Errors are reference − measured
+(see [Tracking error](#tracking-error)), with |e| the norm over x, y, z.
+
+### 1. Velocity step, 3 m/s in x, then y, then z (5 s each), tuning
+
+Launched with `max_vel_xy:=3.0 max_vel_z:=3.0`.
+
+| Run | Change | xy position error RMS / max | Speed after 5 s at 3 m/s | Time to 2.9 m/s |
+|---|---|---|---|---|
+| A | old defaults (12° tilt, 2 m/s², Kp 2, Ki 0.5) | 4.90 / 6.67 m | 2.54 m/s | never |
+| B | limits: 20° tilt, 4 m/s², `vel_i_max` 3, measured tilt map | 3.77 / 4.98 m | 2.59 m/s | never |
+| **C** | **B + `drag_ff_xy` 0.85, Kp 3, Ki 1 (current defaults)** | **2.46 / 2.97 m** | **2.99 m/s** | **1.56 s** |
+| D | C + `vel_pos_kp` 1 (path correction) | 2.12 / 3.74 m | 3.02 / 3.68 m/s (overshoots) | 1.52 s |
+
+- **A and B:** the acceleration setpoint sat at its cap, and then mostly went to fighting drag, so the
+  gains didn't matter. The drag feedforward and the higher integrator cap fixed that.
+- **Lag can't reach zero:** a drone limited to acceleration a always lags a velocity step by at least
+  v²/2a (1.3 m at 3.6 m/s²), so the position error never reaches zero for step commands.
+- **Path correction:** `vel_pos_kp` makes the drone catch up after the step, but it flies faster than
+  commanded to do so and keeps moving after the command stops, so it is off by default.
+- **z leg:** it reaches only about 1.1 m/s (firmware limit 1.2 m/s). After the climb stops, the drone
+  surges about 10 m above the target (firmware altitude estimate, see above).
+
+Before tuning (run A): x and y level off near 2.5 m/s, and the position error grows to 5–6 m.
+
+![3 m/s step test, before tuning](docs/results/vel_3mps_before_tuning.png)
+
+After tuning (current defaults, the same as run C): x and y reach 3 m/s in about 1.5 s, and the
+position error stays near the v²/2a minimum. In the z leg the firmware caps climb at about 1.1 m/s,
+and after it the drone surges up (the altitude panel shows the firmware estimate in red dropping
+away from the true height).
+
+![3 m/s step test, tuned](docs/results/vel_3mps_tuned.png)
+
+### 2. Velocity step, vx = 0.5 m/s for 10 s, then v = 0 for 3 s
+
+`steps:="0.5,0,0,10"`, two runs, which agree to about 0.02.
+
+| Phase | Position error RMS / max | Velocity error RMS / max | Acceleration error RMS / max | Speed at end |
+|---|---|---|---|---|
+| vx = 0.5, 10 s | 0.11 / 0.19 m | 0.09 / 0.50 m/s | 0.28 / 1.92 m/s² | 0.48 m/s |
+| stop, 3 s | 0.12 / 0.17 m | 0.16 / 0.49 m/s | 0.49 / 1.83 m/s² | −0.02 m/s |
+
+- **Start:** 0.5 m/s is reached in 0.7 s (peak 0.57 m/s at 1 s).
+- **Cruise:** the velocity error stays within ±0.03 m/s after 1.5 s. The position error peaks at
+  0.19 m while speeding up, then the drone runs slightly fast and closes it to 0.02 m by 10 s.
+- **Stop:** it overshoots to −0.10 m/s and settles in about 2 s.
+- **Height and yaw:** height drifts about 0.1 m (firmware altitude hold, not corrected in velocity mode).
+  Yaw error stays below 0.5°.
+- The maximums are the instants the command changes. Acceleration error is about 0.1 m/s² elsewhere.
+
+![vx = 0.5 m/s for 10 s](docs/results/vel_0p5mps.png)
+
+### 3. Position step, A (x = 0) to B (x = 5 m)
+
+`steps:="p:0,0,1,4; p:5,0,1,15"`, default speed cap `max_vel_xy` 1.0 m/s.
+
+| Peak speed | Time to 90% (4.5 m) | Overshoot | Settled within 0.10 m | Settled within 0.05 m | Final error | y / z drift |
+|---|---|---|---|---|---|---|
+| 1.14 m/s | 4.72 s | 0.000 m | 7.0 s | 9.1 s | 0.03 m (0.00 m by 13 s) | ±0.02 / ±0.04 m |
+
+- **Error definition:** in position mode the position error is target − position, so it starts at the
+  full 5 m and falls to 0. The velocity reference is the position loop's setpoint, capped at 1 m/s and
+  slowing over the last metre.
+- **Cruise:** the drone cruises at 1.02–1.06 m/s (velocity error about −0.03 m/s).
+- **Braking:** it brakes about 0.3 m/s behind the loop's slowdown, but doesn't overshoot B.
+- **Last 10 cm:** these take about 4 s. Below about 0.1 m/s the drone moves slower than asked
+  (0.02 m/s when asked for 0.12 m/s) until the integrator catches up. A higher `pos_kp_xy` or a small
+  position integrator would settle faster.
+- **Speed cap:** travel time is set by the 1 m/s cap. Raise `max_vel_xy` for faster moves (expect some
+  overshoot at the target).
+
+![Position step x 0 to 5 m](docs/results/pos_0_to_5m.png)
+
+Each plot shows, top to bottom: the command or target (dashed) against the measured value, then the
+position, velocity and acceleration error (x, y, z), then the yaw error, and last the altitude, with
+the true height against the firmware's own estimate.
 
 ## Use
 
@@ -75,6 +221,6 @@ Parameters: `config/default.yaml` (launch accepts the common ones, e.g. `max_til
 
 ## Status
 
-Built and unit-tested on paper only: not yet flown in Gazebo or on a Pluto. The gains and the
-stick maps are starting points, check them in `make sim` first (README of `magis_bringup`, section 6).
+Flown in Gazebo (SITL firmware) with the step test above; not yet flown on a Pluto. `drag_ff_xy` and
+the tilt map come from the simulation: measure both on hardware (issue #4).
 Tests: `python3 -m pytest src/magis_control/test` (no ROS needed).
