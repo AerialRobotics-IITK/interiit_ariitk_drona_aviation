@@ -102,9 +102,11 @@ make sim 4                 # Gazebo window + 4 drones   (any number 1..10, defau
 make sim 10 GUI=false      # 10 drones, no window
 make sim 4 DRIFT=0         # ideal drones that hover exactly in place (default: they drift, see below)
 make sim 4 HW=src/my_pluto.yaml   MODEL=my_quad   WORLD=magis_empty
+make sim 4 SPAWN="-1.5,0.4;-0.3,-1.5;0.5,1.5;1.5,-0.6"   # drones at these x,y instead of the grid
+make formation             # formation from random starts (magis_formation): asks shape, number, x,y
 ```
 
-Each drone runs its own copy of the firmware. They spawn on a grid around the centre of the
+Each drone runs its own copy of the firmware. They spawn on a grid (or at `SPAWN`) around the centre of the
 8 × 8 m "mocap arena" (red axis = +X, green = +Y, 1 m grid), drone *K* in `/droneK`.
 `~/.magis/sitl/swarm.yaml` lists every drone's spawn position, ports and drift values.
 Stop with Ctrl-C or `make stop`. Then, in another terminal, `make dev` and fly (sections 5–6).

@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>magis_formation</name>
+  <version>0.1.0</version>
+  <description>Formation from random starts (formation_makin.md): C++ planner (Hungarian, Murty, L1-L4) and a
+    ROS 2 executor that flies the plan on /droneK/cmd_vel through magis_control.</description>
+  <maintainer email="anuragrp5002@gmail.com">anurag</maintainer>
+  <license>GPL-3.0-or-later</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>magisros_msgs</exec_depend>
+  <exec_depend>magis_control</exec_depend>
+  <exec_depend>magis_bringup</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
