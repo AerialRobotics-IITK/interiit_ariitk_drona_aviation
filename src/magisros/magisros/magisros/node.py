@@ -20,12 +20,19 @@ Safety interlock (arming is a hard switch):
     link drops and at start-up.
   * take-off, land and arm share one state machine: request_arm, request_takeoff,
     request_land. The firmware's own MSP take-off command is never sent.
+
+Take-off hand-off: take_off only lifts the drone off the ground (liftoff_height, ALTHOLD climb).
+The pose from `odom` is recorded when the service is called; when lift-off is reached one
+`cmd_pos` (x0, y0, z0 + altitude, yaw0) is published for the magis_control controller, which
+climbs the rest of the way and holds the position, so the drone does not drift.
 """
 import math
 import threading
 import time
 
 import rclpy
+from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 
@@ -69,6 +76,9 @@ class MagisRosNode(Node):
         self.declare_parameter("takeoff_alt_max", 2.5)              # m
         self.declare_parameter("arm_timeout", 2.0)                  # s to wait for the FCU to confirm arm / disarm
         self.declare_parameter("takeoff_climb_rate", 0.4)           # m/s
+        self.declare_parameter("liftoff_height", 0.25)              # m: take_off climbs this far itself, then cmd_pos takes over
+                                                                    # (must be above GROUND_ALT)
+        self.declare_parameter("odom_timeout", 0.3)                 # s: odom older than this is not fresh
 
         self.frame_id = self.get_parameter("frame_id").value
         self.rc_timeout = float(self.get_parameter("rc_override_timeout").value)
@@ -92,9 +102,14 @@ class MagisRosNode(Node):
         self._full = None             # (t, [8 channels]) from pluto_compat
         self._force_low_until = 0.0   # arming: hold throttle low
         self.last_rc = [NEUTRAL, NEUTRAL, THROTTLE_LOW, NEUTRAL] + self.aux
+        self.odom = None              # (t_monotonic, x, y, z, yaw) from `odom` (world ENU), for the take-off hand-off
         self._log_lock = threading.Lock()     # guards the two log bookkeeping members below only
         self._warn_times = {}         # throttled log keys
         self._deprecated_warned = set()
+
+        # take-off hand-off: world pose in, cmd_pos out (relative names: /droneK/odom, /droneK/cmd_pos)
+        self.cmd_pos_pub = self.create_publisher(Twist, "cmd_pos", 10)
+        self.create_subscription(Odometry, "odom", self._on_odom, 10)
 
         url = self.get_parameter("fcu_url").value
         self.fcu = FcuLink(url, self.get_logger(), on_connect=self._on_connect, on_disconnect=self._on_disconnect)
@@ -115,6 +130,13 @@ class MagisRosNode(Node):
         self._rc_thread = threading.Thread(target=self._rc_loop, name="rc_stream", daemon=True)
         self.fcu.start()
         self._rc_thread.start()
+
+    def _on_odom(self, msg):
+        q = msg.pose.pose.orientation
+        p = msg.pose.pose.position
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        with self.state_lock:
+            self.odom = (time.monotonic(), p.x, p.y, p.z, yaw)
 
     # ---- RC arbitration -------------------------------------------------------
     def set_sticks(self, source, roll=NEUTRAL, pitch=NEUTRAL, throttle=None, yaw=NEUTRAL):
@@ -420,17 +442,25 @@ class MagisRosNode(Node):
                 return self._result(source, op, False, "take-off needs ALTHOLD mode")
             if self.altitude is None:
                 return self._result(source, op, False, "no altitude estimate from the FCU yet (altitude plugin?)")
-            target = self.altitude + height
+            # the hold position comes from odom: without fresh odom nothing could hold x/y
+            odom_timeout = float(self.get_parameter("odom_timeout").value)
+            if self.odom is None or time.monotonic() - self.odom[0] > odom_timeout:
+                return self._result(source, op, False, "no fresh odom, cannot hold position (is magis_mocap running?)")
+            _, x0, y0, z0, yaw0 = self.odom
+            hold = (x0, y0, z0 + height, yaw0)      # cmd_pos sent at lift-off (world frame, z from odom)
+            # firmware altitude: only the short lift-off, the controller does the rest
+            lift = min(float(self.get_parameter("liftoff_height").value), height)
+            target = self.altitude + lift
             rate = float(self.get_parameter("takeoff_climb_rate").value)
             self._phase = TAKING_OFF
             self._motion_gen += 1
             gen = self._motion_gen
-        threading.Thread(target=self._climb_to, args=(target, rate, gen), name="takeoff_climb", daemon=True).start()
-        return self._result(source, op, True, "climbing to %.2f m" % target)
+        threading.Thread(target=self._climb_to, args=(target, rate, gen, hold), name="takeoff_climb", daemon=True).start()
+        return self._result(source, op, True, "lifting off, then cmd_pos to z=%.2f m" % hold[2])
 
-    def _climb_to(self, target, rate, gen):
+    def _climb_to(self, target, rate, gen, hold):
         stick = int(1500 + 400 * max(0.15, min(rate, 1.2)))     # (rc-1500)/4 cm/s
-        end = time.monotonic() + 30.0
+        end = time.monotonic() + 10.0       # lift-off only, not the full climb
         reached = False
         while time.monotonic() < end:
             with self.state_lock:
@@ -449,8 +479,20 @@ class MagisRosNode(Node):
             self._phase = None              # climb finished: FLYING is derived from the altitude
             self._sticks.pop("takeoff", None)      # stick centred: alt hold
             alt = self.altitude
-        self.get_logger().info("[%s] take-off: %s, holding at %.2f m" % (
-            self.tag, "target reached" if reached else "timeout", alt or 0.0))
+        if not reached:
+            # no cmd_pos: the drone stays in the firmware altitude hold, as before
+            self.get_logger().warn("[%s] take-off: lift-off timeout at %.2f m, no cmd_pos sent, holding altitude" % (
+                self.tag, alt or 0.0))
+            return
+        # hand over to the controller: one cmd_pos (held by the controller), published outside state_lock
+        msg = Twist()
+        msg.linear.x, msg.linear.y, msg.linear.z, msg.angular.z = hold
+        if self.cmd_pos_pub.get_subscription_count() == 0:
+            self.get_logger().warn("[%s] take-off: nobody listens to cmd_pos (is the magis_control controller running?), "
+                                   "hovering at lift-off height" % self.tag)
+        self.cmd_pos_pub.publish(msg)
+        self.get_logger().info("[%s] take-off: lift-off done at %.2f m, cmd_pos x=%.2f y=%.2f z=%.2f yaw=%.2f" % (
+            self.tag, alt or 0.0, hold[0], hold[1], hold[2], hold[3]))
 
     def request_land(self, value=True, source="service"):
         """land true: the firmware LAND command (descends, touches down, disarms)."""
