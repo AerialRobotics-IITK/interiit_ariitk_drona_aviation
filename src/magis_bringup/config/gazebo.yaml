@@ -1,0 +1,6 @@
+# gazebo_ros_init (the gzserver node named "gazebo"). Passed by sim.launch.py.
+gazebo:
+  ros__parameters:
+    # /clock rate. The gazebo_ros default is 10 Hz, and every node with use_sim_time runs its timers
+    # on /clock, so a 50 Hz controller loop would really tick at 10 Hz. 200 Hz covers 50-100 Hz loops.
+    publish_rate: 200.0
