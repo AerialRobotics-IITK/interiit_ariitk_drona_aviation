@@ -4,8 +4,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from magis_control.core import (CENTRE, G, Cascade, Params, Setpoint, State, wrap_pi,  # noqa: E402
-                                yaw_from_quat)
+from magis_control.core import (CENTRE, G, AccelEstimator, Cascade, Output, Params,  # noqa: E402
+                                Setpoint, State, Tracker, wrap_pi, yaw_from_quat)
 
 
 def test_wrap_and_quat():
@@ -57,8 +57,10 @@ def test_yaw_position_mode_shortest_way():
     assert out.yaw < CENTRE                                   # +20 deg ccw
 
 
-def simulate(c, sp_fn, seconds=20.0, dt=0.02, wind=(0.0, 0.0), yaw=0.3, tau=0.15, start=(0.0, 0.0)):
-    """Point mass: tilt angle follows the command with a first-order lag, a = g tan(tilt)."""
+def simulate(c, sp_fn, seconds=20.0, dt=0.02, wind=(0.0, 0.0), yaw=0.3, tau=0.15, start=(0.0, 0.0),
+             drag=0.85):
+    """Point mass: tilt angle follows the command with a first-order lag, a = g tan(tilt) - drag v.
+    drag 0.85/s is what the Gazebo model shows (and what the default drag_ff_xy compensates)."""
     x, y, vx, vy = start[0], start[1], 0.0, 0.0
     roll_a = pitch_a = 0.0
     log = []
@@ -68,8 +70,8 @@ def simulate(c, sp_fn, seconds=20.0, dt=0.02, wind=(0.0, 0.0), yaw=0.3, tau=0.15
         pitch_a += dt / tau * (out.pitch_deg - pitch_a)
         a_fwd = G * math.tan(math.radians(pitch_a))
         a_left = -G * math.tan(math.radians(roll_a))
-        ax = math.cos(yaw) * a_fwd - math.sin(yaw) * a_left + wind[0]
-        ay = math.sin(yaw) * a_fwd + math.cos(yaw) * a_left + wind[1]
+        ax = math.cos(yaw) * a_fwd - math.sin(yaw) * a_left + wind[0] - drag * vx
+        ay = math.sin(yaw) * a_fwd + math.cos(yaw) * a_left + wind[1] - drag * vy
         vx += ax * dt
         vy += ay * dt
         x += vx * dt
@@ -110,3 +112,120 @@ def test_accel_slew_limited():
     st = State((0, 0, 1), (0, 0, 0), 0.0)
     out = c.update(st, Setpoint(mode="velocity", vel=(1, 0, 0)), 0.02)
     assert math.hypot(*out.accel_sp) <= c.p.max_accel_slew * 0.02 + 1e-9
+
+
+def test_accel_estimator():
+    est = AccelEstimator(lpf_hz=5.0)
+    for k in range(200):                                      # v = 0.5 t  ->  a = 0.5
+        t = k * 0.02
+        est.update(t, (0.5 * t, 0.0, -0.2 * t))
+        est.update(t, (0.5 * t, 0.0, -0.2 * t))               # duplicate stamp: ignored
+    assert abs(est.accel[0] - 0.5) < 1e-6 and abs(est.accel[2] + 0.2) < 1e-6
+
+
+def test_tracker_position_mode():
+    tr = Tracker()
+    st = State((1.0, 2.0, 0.5), (0.1, 0.0, 0.0), 0.2)
+    out = Output(vel_sp=(0.3, 0.0, 0.1), accel_sp=(0.4, -0.1))
+    r = tr.update(st, Setpoint(mode="position", pos=(1.5, 2.0, 1.0), yaw=0.0), out, (0.2, 0.0, 0.0), 0.02)
+    assert r.pos_err == (0.5, 0.0, 0.5)
+    assert abs(r.vel_err[0] - 0.2) < 1e-12 and r.vel_err[2] == 0.1
+    assert abs(r.acc_err[0] - 0.2) < 1e-12 and r.acc_err[1] == -0.1
+    assert abs(r.yaw_err + 0.2) < 1e-12
+    assert tr.stats["pos"].n == 1 and abs(tr.stats["pos"].rms - math.hypot(0.5, 0.5)) < 1e-12
+
+
+def test_tracker_velocity_mode_integrates_reference():
+    tr = Tracker()
+    sp = Setpoint(mode="velocity", vel=(0.5, 0.0, 0.0), yaw_rate=0.1)
+    st = State((0.0, 0.0, 1.0), (0.0, 0.0, 0.0), 0.0)
+    for _ in range(51):                                       # first sample anchors, 50 x 0.02 = 1 s
+        r = tr.update(st, sp, Output(), (0.0, 0.0, 0.0), 0.02)
+    assert abs(r.pos_ref[0] - 0.5) < 1e-9 and abs(r.yaw_ref - 0.1) < 1e-9
+    assert abs(r.pos_err[0] - 0.5) < 1e-9 and r.vel_err == (0.5, 0.0, 0.0)   # drone did not move
+
+
+def test_tracking_error_closed_loop():
+    """Point mass flying a velocity step: errors are large at first and converge."""
+    c, tr, est = Cascade(), Tracker(), AccelEstimator()
+    dt, yaw, tau = 0.02, 0.3, 0.15
+    x = y = vx = vy = roll_a = pitch_a = 0.0
+    sp = Setpoint(mode="velocity", vel=(0.5, 0.0, 0.0))
+    for k in range(int(15.0 / dt)):
+        st = State((x, y, 1.0), (vx, vy, 0.0), yaw)
+        est.update(k * dt, st.vel)
+        out = c.update(st, sp, dt)
+        r = tr.update(st, sp, out, est.accel, dt)
+        roll_a += dt / tau * (out.roll_deg - roll_a)
+        pitch_a += dt / tau * (out.pitch_deg - pitch_a)
+        a_fwd, a_left = G * math.tan(math.radians(pitch_a)), -G * math.tan(math.radians(roll_a))
+        vx += (math.cos(yaw) * a_fwd - math.sin(yaw) * a_left) * dt
+        vy += (math.sin(yaw) * a_fwd + math.cos(yaw) * a_left) * dt
+        x += vx * dt
+        y += vy * dt
+    assert math.hypot(*r.vel_err) < 0.02 and math.hypot(*r.acc_err) < 0.05
+    assert tr.stats["vel"].max > 0.4                          # the step itself was seen
+    assert abs(r.pos_err[1]) < 0.05                           # no lateral drift from the yawed frame
+
+
+def test_tracking_row_layout():
+    from magis_control.core import TRACKING_FIELDS, tracking_row
+    tr = Tracker()
+    st = State((1.0, 2.0, 3.0), (0.1, 0.2, 0.3), 0.5)
+    r = tr.update(st, Setpoint(mode="position", pos=(1.5, 2.0, 3.0), yaw=0.0), Output(), (0, 0, 0), 0.02)
+    row = tracking_row(7.0, "position", r)
+    assert len(row) == len(TRACKING_FIELDS) == 36
+    f = dict(zip(TRACKING_FIELDS, row))
+    assert f["t"] == 7.0 and f["mode"] == 0.0 and f["meas_pos_y"] == 2.0 and f["err_pos_x"] == 0.5
+    assert f["meas_vel_z"] == 0.3 and abs(f["yaw_err"] + 0.5) < 1e-12
+
+
+def test_tilt_map():
+    c = Cascade()
+    assert c.tilt_to_stick_us(0.0) == 0.0
+    assert abs(c.tilt_to_stick_us(7.2) - 100.0) < 1e-9 and abs(c.tilt_to_stick_us(-12.4) + 150.0) < 1e-9
+    assert abs(c.tilt_to_stick_us(15.0) - 175.0) < 1e-9                      # between 12.4 and 17.6
+    lin = Cascade(Params(tilt_map_deg=[], tilt_map_us=[]))
+    assert lin.tilt_to_stick_us(10.0) == 140.0                               # falls back to 14 us/deg
+
+
+def test_roll_pitch_signs():
+    from magis_control.core import roll_pitch_from_quat
+    h = math.radians(10) / 2
+    r, p = roll_pitch_from_quat(math.sin(h), 0, 0, math.cos(h))             # +10 deg about x (forward)
+    assert abs(math.degrees(r) - 10) < 1e-9 and abs(p) < 1e-9
+    r, p = roll_pitch_from_quat(0, math.sin(h), 0, math.cos(h))             # +10 deg about y (left): nose down
+    assert abs(math.degrees(p) - 10) < 1e-9 and abs(r) < 1e-9
+
+
+def test_velocity_path_correction():
+    c = Cascade(Params(vel_pos_kp=1.0, vel_pos_max=0.5, max_vel_xy=5.0))
+    sp = Setpoint(mode="velocity", vel=(1.0, 0.0, 0.0))
+    c.update(State((0, 0, 1), (0, 0, 0), 0.0), sp, 0.1)                      # anchors the path at x=0
+    for _ in range(20):                                                      # path runs to x=2, drone stuck
+        out = c.update(State((0, 0, 1), (0, 0, 0), 0.0), sp, 0.1)
+    assert abs(out.vel_sp[0] - 1.5) < 1e-9                                   # 1.0 + capped correction 0.5
+    out = Cascade().update(State((0, 0, 1), (0, 0, 0), 0.0), sp, 0.1)
+    assert out.vel_sp[0] == 1.0                                              # off by default
+
+
+def test_drag_feedforward_removes_steady_error():
+    """Point mass with linear drag 0.8/s: with matching feedforward the PI barely needs the integrator."""
+    for ff, imax in ((0.0, 3.0), (0.8, 3.0)):
+        c = Cascade(Params(max_vel_xy=3.0, max_tilt_deg=20.0, max_accel_xy=4.0, vel_i_max=imax, drag_ff_xy=ff))
+        vx = 0.0
+        for _ in range(int(3.0 / 0.02)):
+            out = c.update(State((0, 0, 1), (vx, 0, 0), 0.0), Setpoint(mode="velocity", vel=(2.5, 0, 0)), 0.02)
+            vx += (G * math.tan(math.radians(out.pitch_deg)) - 0.8 * vx) * 0.02
+        if ff:
+            assert abs(vx - 2.5) < 0.05, vx
+        else:
+            v_no_ff = vx
+    assert v_no_ff < vx                                                      # feedforward gets there faster
+
+
+def test_tracker_acc_reference_net_of_drag():
+    tr = Tracker(drag_ff=0.8)
+    st = State((0, 0, 1), (2.5, 0.0, 0.0), 0.0)
+    r = tr.update(st, Setpoint(mode="velocity", vel=(2.5, 0, 0)), Output(accel_sp=(2.0, 0.0)), (0, 0, 0), 0.02)
+    assert abs(r.acc_ref[0]) < 1e-12 and abs(r.acc_err[0]) < 1e-12       # steady cruise: no accel error

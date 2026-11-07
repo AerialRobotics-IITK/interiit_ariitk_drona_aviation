@@ -7,17 +7,30 @@ Inputs  (relative names, /droneK/...):
   magisros/state                 armed flag
 The most recent of cmd_vel / cmd_pos selects the mode.
 Output: rpty (magisros_msgs/Rpty), only while active; released (all 0) otherwise.
+
+Tracking error (while active, world frame ENU, error = reference - measured, see core.Tracker):
+  controller/reference/{position,velocity,acceleration}   geometry_msgs/Vector3Stamped
+  controller/measured/acceleration                        geometry_msgs/Vector3Stamped
+  controller/error/{position,velocity,acceleration}       geometry_msgs/Vector3Stamped
+  controller/error/yaw                                    std_msgs/Float64 (rad)
+  controller/tracking                                     std_msgs/Float64MultiArray, everything
+                                                          above in one message per tick (layout:
+                                                          core.TRACKING_FIELDS, also in layout.dim)
+Measured position and velocity are odom itself. RMS / max are logged every tracking_log_period s
+and when the controller goes idle.
 """
 import math
 
 import rclpy
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist, Vector3Stamped
 from magisros_msgs.msg import Rpty, State as FcuState
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from std_msgs.msg import Float64, Float64MultiArray, MultiArrayDimension
 from std_srvs.srv import Trigger
 
-from .core import Cascade, Params, Setpoint, State, yaw_from_quat
+from .core import (TRACKING_FIELDS, AccelEstimator, Cascade, Params, Setpoint, State, Tracker,
+                   roll_pitch_from_quat, tracking_row, yaw_from_quat)
 
 IDLE, ACTIVE = "idle", "active"
 
@@ -29,12 +42,18 @@ class Controller(Node):
         self.vel_frame = self.declare_parameter("velocity_frame", "world").value
         self.sp_timeout = self.declare_parameter("setpoint_timeout", 0.5).value
         self.odom_timeout = self.declare_parameter("odom_timeout", 0.3).value
+        self.publish_tracking = self.declare_parameter("publish_tracking", True).value
+        accel_lpf_hz = self.declare_parameter("accel_lpf_hz", 5.0).value
+        self.track_log_period = self.declare_parameter("tracking_log_period", 5.0).value
         if self.vel_frame not in ("world", "body"):
             raise ValueError("velocity_frame must be 'world' or 'body'")
         defaults = Params()
         self.params = Params(**{k: self.declare_parameter(k, getattr(defaults, k)).value
                                 for k in defaults.__dataclass_fields__})
         self.cascade = Cascade(self.params)
+        self.accel_est = AccelEstimator(accel_lpf_hz)
+        self.tracker = Tracker(accel_lpf_hz, self.params.drag_ff_xy)
+        self.t_track_log = None
 
         self.state = None
         self.t_odom = None
@@ -49,6 +68,14 @@ class Controller(Node):
         self.create_subscription(Twist, "cmd_pos", self.on_cmd_pos, 10)
         self.create_subscription(FcuState, "magisros/state", self.on_state, 10)
         self.create_service(Trigger, "controller/release", self.on_release)
+        if self.publish_tracking:
+            v3 = lambda name: self.create_publisher(Vector3Stamped, "controller/" + name, 10)  # noqa: E731
+            self.track_pubs = {k: v3(k) for k in (
+                "reference/position", "reference/velocity", "reference/acceleration",
+                "measured/acceleration",
+                "error/position", "error/velocity", "error/acceleration")}
+            self.yaw_err_pub = self.create_publisher(Float64, "controller/error/yaw", 10)
+            self.tracking_pub = self.create_publisher(Float64MultiArray, "controller/tracking", 50)
         self.last = self.now()
         self.create_timer(1.0 / self.rate, self.tick)
 
@@ -58,8 +85,11 @@ class Controller(Node):
     # ---- inputs ------------------------------------------------------------------------------
     def on_odom(self, m: Odometry):
         q, p, v = m.pose.pose.orientation, m.pose.pose.position, m.twist.twist.linear
-        self.state = State((p.x, p.y, p.z), (v.x, v.y, v.z), yaw_from_quat(q.x, q.y, q.z, q.w))
+        roll, pitch = roll_pitch_from_quat(q.x, q.y, q.z, q.w)
+        self.state = State((p.x, p.y, p.z), (v.x, v.y, v.z), yaw_from_quat(q.x, q.y, q.z, q.w), roll, pitch)
         self.t_odom = self.now()
+        stamp = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        self.accel_est.update(stamp if stamp > 0.0 else self.t_odom, self.state.vel)
 
     def on_state(self, m: FcuState):
         was = self.armed
@@ -110,13 +140,17 @@ class Controller(Node):
     def activate(self):
         if self.mode_state == IDLE:
             self.cascade.reset()
+            self.tracker.reset()
             self.mode_state = ACTIVE
             self.last = self.now()
+            self.t_track_log = self.last
             self.get_logger().info("controller active (%s mode)" % self.sp.mode)
 
     def go_idle(self, why):
         if self.mode_state == ACTIVE:
             self.get_logger().info("controller idle: " + why)
+            if self.tracker.last is not None:
+                self.get_logger().info(self.tracker.summary())
         self.mode_state = IDLE
         self.sp = None
         self.pub.publish(Rpty())   # all 0: release, firmware centres the sticks and holds altitude
@@ -139,6 +173,29 @@ class Controller(Node):
         self.last = t
         out = self.cascade.update(self.state, self.sp, dt)
         self.pub.publish(Rpty(roll=out.roll, pitch=out.pitch, throttle=out.throttle, yaw=out.yaw))
+        self.track(out, dt, t)
+
+    def track(self, out, dt, t):
+        tr = self.tracker.update(self.state, self.sp, out, self.accel_est.accel, dt)
+        if self.publish_tracking:
+            stamp = self.get_clock().now().to_msg()
+            for name, v in (("reference/position", tr.pos_ref), ("reference/velocity", tr.vel_ref),
+                            ("reference/acceleration", tr.acc_ref),
+                            ("measured/acceleration", tr.acc_meas),
+                            ("error/position", tr.pos_err), ("error/velocity", tr.vel_err),
+                            ("error/acceleration", tr.acc_err)):
+                m = Vector3Stamped()
+                m.header.stamp, m.header.frame_id = stamp, "world"
+                m.vector.x, m.vector.y, m.vector.z = (float(x) for x in v)
+                self.track_pubs[name].publish(m)
+            self.yaw_err_pub.publish(Float64(data=float(tr.yaw_err)))
+            m = Float64MultiArray(data=tracking_row(t, self.sp.mode, tr))
+            m.layout.dim = [MultiArrayDimension(label=",".join(TRACKING_FIELDS),
+                                                size=len(TRACKING_FIELDS), stride=len(TRACKING_FIELDS))]
+            self.tracking_pub.publish(m)
+        if self.track_log_period > 0.0 and t - self.t_track_log >= self.track_log_period:
+            self.t_track_log = t
+            self.get_logger().info(self.tracker.summary())
 
 
 def main(args=None):
