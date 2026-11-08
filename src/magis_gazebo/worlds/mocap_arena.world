@@ -21,6 +21,14 @@
     <include><uri>model://sun</uri></include>
     <include><uri>model://ground_plane</uri></include>
 
+    <!-- Used by task1_mission to place each drone at a random arena position. -->
+    <plugin name="gazebo_ros_state" filename="libgazebo_ros_state.so">
+      <ros>
+        <namespace>/gazebo</namespace>
+      </ros>
+      <update_rate>100.0</update_rate>
+    </plugin>
+
     <model name="mocap_arena">
       <static>true</static>
       <link name="visuals">

@@ -18,15 +18,21 @@ watch telemetry and fly it from your keyboard.
 | `key_handling.py` | Subscribes to `/input_key`, converts key codes into `PlutoMsg` on `/drone_command` |
 | `PlutoServer.py` | `pluto_service` server that logs incoming telemetry and replies with RC values |
 | `RequestData.py` | Second/experimental `pluto_service` server (same idea, prints telemetry) |
+| `task1_mission.py` | Entry point that runs the Task 1 nodes together |
+| `formations.py` | `formation_node`: shapes, Hungarian assignment, random starts / teleport |
+| `trajectory.py` | `trajectory_node`: minimum-jerk paths, flatness mapping, CBF safety |
+| `wave.py` | `wave_node`: travelling-wave setpoints after the formation is reached |
+| `safety.py` | Layer-B CBF velocity filter used by the trajectory node |
 | `__init__.py` | Marks this directory as a Python package (empty) |
 
 Supporting package files (one level up):
 
 | File | Role |
 |------|------|
-| `setup.py` | Declares the four console scripts listed under **Running** |
+| `setup.py` | Declares the console scripts listed under **Running** |
 | `package.xml` | ROS 2 package manifest (`ament_python`) |
 | `launch/drone_comb.launch.py` | Starts `keyCommand` + `keyHandling` together |
+| `launch/task1_mission.launch.py` | Full Task 1 simulation: Gazebo + SITL swarm + all mission nodes |
 
 ## How the pieces connect
 
@@ -188,6 +194,186 @@ Then start the driver in another terminal:
 ```bash
 ros2 run plutodrone plutonode
 ```
+
+## Autonomous Task 1 mission — formation shapes
+
+Task 1 is split into independently runnable nodes. `task1_mission`
+runs all of them in one process, so a single launch starts the whole mission.
+
+```
+formation_node  --/formation/targets (PoseArray)-->  trajectory_node
+   shape + Hungarian assignment                         minimum-jerk + CBF
+                                                             ^
+                              wave_node --/formation/wave_targets (30 Hz)
+                              travelling wave after the formation is reached
+```
+
+### `formation_node` — where every drone should go
+
+1. samples random `(x, y)` start positions inside the arena,
+2. teleports the Gazebo models there (`/gazebo/set_entity_state`),
+3. waits for the drones to settle, reads `/droneK/odom`,
+4. builds the requested shape (`line`, `circle`, `square`, `grid`),
+5. assigns drones to slots with the Hungarian algorithm, minimizing
+   `sum ||p_start - p_slot||^2` (short, non-crossing trajectories),
+6. publishes one target per drone on `/formation/targets`
+   (`geometry_msgs/PoseArray`, transient-local) and status on
+   `/formation/status`.
+
+Run it alone against an already running simulation:
+
+```bash
+ros2 run plutoserver formation_node --ros-args -p count:=4 -p shape:=circle
+ros2 topic echo /formation/targets
+```
+
+### `trajectory_node` — how every drone gets there
+
+For each drone it plans a rest-to-rest **minimum-jerk quintic**
+
+```
+s(tau) = 10 tau^3 - 15 tau^4 + 6 tau^5,   tau = t / T
+```
+
+with `v(0) = v(T) = 0`, `a(0) = a(T) = 0`. The duration is chosen from the
+peak bounds `|v|_peak = 1.875 d / T` and `|a|_peak = 5.7735 d / T^2`, then
+multiplied by `duration_safety`, so the executed trajectory stays under
+`v_max` / `a_max`.
+
+The minimum-jerk acceleration is mapped through differential flatness:
+roll/pitch come from the horizontal acceleration, collective throttle from
+the vertical component. A cascaded `position -> velocity -> acceleration`
+loop closes the outer loop on `/droneK/odom`.
+
+A CBF velocity filter (`safety.py`) runs every tick. For each pair inside
+`sensing_radius` it enforces
+
+```
+h = ||p_i - p_j||^2 - d_safe^2
+hdot + gamma * h >= 0
+```
+
+by reciprocally projecting the requested velocities apart. This is Layer B;
+the ORCA/BVC predictive layer and the full HOCBF QP are the next step.
+
+Run it alone if another node publishes `/formation/targets`:
+
+```bash
+ros2 run plutoserver trajectory_node --ros-args -p count:=4
+```
+
+### `wave_node` — make the formation move like a wave
+
+`wave_node` waits until every drone has reached its slot, then publishes
+`geometry_msgs/PoseArray` setpoints on `/formation/wave_targets` at 30 Hz.
+The vertical offset is
+
+```
+dz_i(t) = A * env(t) * sin(2*pi*f*t - i*phase_step)
+```
+
+where `env(t)` is a smoothstep ramp, so the wave starts exactly at the
+formation with no position jump. `phase_step` defaults to `2*pi/count`, so
+the crest travels along the line (a classic sequential wave).
+
+The trajectory node must run in wave mode to track this stream:
+
+```bash
+ros2 run plutoserver trajectory_node --ros-args -p motion:=wave -p count:=4
+ros2 run plutoserver wave_node --ros-args \
+  -p wave_amplitude:=0.35 -p wave_frequency:=0.3 -p wave_phase_step:=1.57
+```
+
+`wave_node` automatically reduces `wave_frequency` if `A*omega` or
+`A*omega^2` would exceed `v_max` / `a_max`.
+
+To stop the wave and return to the formation:
+
+```bash
+ros2 service call /wave/stop std_srvs/srv/Trigger
+make wave-stop                 # same thing, short-hand
+```
+
+The node republishes the base slots and stops the stream; the trajectory
+node flies back to the assigned formation. You can also make the wave
+self-terminating with `-p wave_duration:=20.0`. If the wave node is killed
+with Ctrl-C, the trajectory node notices the stale stream after 0.5 s and
+also falls back to the base formation.
+
+The default shape is a line along X: 4 drones at 1.2 m spacing sit at
+`x = -1.8, -0.6, +0.6, +1.8`, all at `z = 1.5` m. Use `shape:=circle` for a
+ring, `shape:=square` for four corners, `shape:=grid` for a matrix.
+`line_axis:=y` turns the line, `line_z_spacing` makes it diagonal.
+
+```bash
+# easiest: Gazebo + 4 drones + Task 1
+make build          # once, after pulling these changes
+make task1 4
+make task1 4 SHAPE=circle
+make task1 4 MOTION=wave                 # formation, then a travelling wave
+make task1 4 MOTION=wave SHAPE=circle
+make task1 4 GUI=false SHAPE=square
+
+# or straight from a sourced workspace
+ros2 launch plutoserver task1_mission.launch.py count:=4
+ros2 launch plutoserver task1_mission.launch.py count:=4 shape:=circle
+ros2 launch plutoserver task1_mission.launch.py count:=4 motion:=wave
+ros2 launch plutoserver task1_mission.launch.py motion:=wave wave_amplitude:=0.4
+ros2 launch plutoserver task1_mission.launch.py count:=6 gui:=false shape:=grid
+ros2 launch plutoserver task1_mission.launch.py line_axis:=y line_spacing:=1.5
+
+# the nodes individually (e.g. on already running sim or real drones)
+ros2 run plutoserver formation_node --ros-args -p count:=4 -p shape:=circle -p teleport:=false
+ros2 run plutoserver trajectory_node --ros-args -p count:=4
+ros2 run plutoserver trajectory_node --ros-args -p count:=4 -p motion:=wave
+ros2 run plutoserver wave_node --ros-args -p count:=4 -p wave_amplitude:=0.35
+```
+
+Useful parameters:
+
+| Parameter | Default | Node | Meaning |
+|-----------|---------|------|---------|
+| `count` | `4` | all | Number of drones (`/drone1` .. `/droneN`) |
+| `shape` | `line` | formation | `line`, `circle`, `square`, `grid` |
+| `seed` | `-1` | formation | Random seed; `-1` picks new start positions every run |
+| `arena_size` | `8.0` | formation | Arena side length (m); `mocap_arena` is 8 x 8 m |
+| `arena_margin` | `0.6` | formation | Keep-out distance from the arena walls |
+| `min_start_separation` | `1.2` | formation | Minimum distance between random start positions |
+| `random_starts` | `true` | formation | Randomize the start positions |
+| `teleport` | `true` | formation | Move Gazebo models to the random starts |
+| `formation_z` | `1.5` | formation | Formation altitude (m) |
+| `line_axis` | `x` | formation | `x` or `y` |
+| `line_spacing` | `1.2` | formation | Distance between neighbours on a line (m) |
+| `line_center_x` / `line_center_y` | `0.0` / `0.0` | formation | Line centre |
+| `line_z_spacing` | `0.0` | formation | Extra height per line slot (`0` = flat) |
+| `circle_radius` | `1.5` | formation | Circle radius (m) |
+| `circle_center_x` / `circle_center_y` | `0.0` / `0.0` | formation | Circle centre |
+| `circle_start_angle` | `0.0` | formation | Angle of the first slot (rad) |
+| `formation_min_spacing` | `1.0` | formation | Minimum neighbour spacing on a circle |
+| `square_spacing` | `2.0` | formation | Side length for `shape:=square` |
+| `grid_spacing` | `1.2` | formation | Spacing for `shape:=grid` |
+| `v_max` | `2.5` | trajectory | Maximum speed (m/s), 2.0–3.5 |
+| `a_max` | `2.0` | trajectory | Maximum acceleration (m/s^2) |
+| `duration_safety` | `1.3` | trajectory | Minimum-jerk duration safety factor |
+| `min_duration` | `1.5` | trajectory | Minimum trajectory duration (s) |
+| `safety_enabled` | `true` | trajectory | Enable the CBF velocity filter |
+| `d_safe` | `1.0` | trajectory | Preferred inter-drone distance (m) |
+| `sensing_radius` | `4.5` | trajectory | Neighbour radius for the filter (m) |
+| `cbf_gamma` | `1.5` | trajectory | CBF class-K gain |
+| `land_at_end` | `false` | trajectory | Land after hovering in formation |
+| `motion` | `formation` | trajectory/wave | `formation` (hover) or `wave` |
+| `wave_amplitude` | `0.35` | wave | Vertical wave amplitude (m) |
+| `wave_lateral_amplitude` | `0.0` | wave | Lateral y-sway amplitude (m) |
+| `wave_frequency` | `0.30` | wave | Wave frequency (Hz) |
+| `wave_phase_step` | `2*pi/count` | wave | Phase offset per drone (rad) |
+| `wave_ramp_time` | `3.0` | wave | Smooth wave onset (s) |
+| `wave_start_delay` | `2.0` | wave | Wait after arrival before waving (s) |
+| `wave_duration` | `0.0` | wave | Wave length (`0` = until stopped) |
+| `wave_arrival_tolerance` | `0.35` | wave | Slot-arrival tolerance (m) |
+
+The random start positions use Gazebo's `/gazebo/set_entity_state` service.
+The `mocap_arena` and `magis_empty` worlds load `libgazebo_ros_state.so` for
+this. On real drones use `teleport:=false` (or `random_starts:=false`).
 
 ## Quick troubleshooting
 

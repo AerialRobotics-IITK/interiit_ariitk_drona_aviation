@@ -4,3 +4,13 @@
 /log/
 __pycache__/
 *.pyc
+.vscode/
+*.db
+build/
+install/
+log/
+.vscode/
+*.db
+build/
+install/
+log/
