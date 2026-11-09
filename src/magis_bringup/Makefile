@@ -20,6 +20,8 @@ CONTEXT ?= default
 MODEL   ?= magis_x2
 GUI     ?= true
 WORLD   ?= mocap_arena
+SHAPE   ?= line
+MOTION  ?= formation
 DRIFT   ?= 1
 HW      ?=
 PLUGINS ?=
@@ -38,15 +40,15 @@ SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
 COLCON_PATHS := src/magis_gazebo src/magisros src/magis_control src/magis_bringup src/pluto_ros2_package
 
-# "make sim 4" / "make sim-lite 3": a trailing number is the drone count
-ifneq ($(filter sim sim-lite,$(firstword $(MAKECMDGOALS))),)
+# "make sim 4" / "make sim-lite 3" / "make task1 4": a trailing number is the drone count
+ifneq ($(filter sim sim-lite task1,$(firstword $(MAKECMDGOALS))),)
   N := $(word 2,$(MAKECMDGOALS))
   ifneq ($(N),)
     $(eval $(N):;@:)
   endif
 endif
 N := $(if $(N),$(N),1)
-ifneq ($(filter sim sim-lite,$(firstword $(MAKECMDGOALS))),)
+ifneq ($(filter sim sim-lite task1,$(firstword $(MAKECMDGOALS))),)
   ifneq ($(shell echo '$(N)' | grep -Eqx '[0-9]+' && [ $(N) -ge 1 ] && [ $(N) -le $(MAX_DRONES) ] && echo ok),ok)
     $(error drone count must be 1..$(MAX_DRONES), got '$(N)'  (e.g.  make $(firstword $(MAKECMDGOALS)) 4))
   endif
@@ -71,7 +73,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(WS):$(WS) -v $(FW):$(FW) -v $(RUN_DIR):/home/magis/.magis/sitl \
 	-w $(WS)
 
-.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
+.PHONY: sim task1 wave-stop real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -92,6 +94,9 @@ help:
 	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)] [DRIFT=0] [HW=profile.yaml] [MODEL=$(MODEL)]"
 	@echo "                               Gazebo + N = 1..$(MAX_DRONES) drones: SITL + magisros in /drone1../droneN,"
 	@echo "                               magis_mocap -> /droneK/odom (world frame)"
+	@echo "  make task1 [N] [GUI=false] [SHAPE=line|circle|square|grid] [MOTION=formation|wave]"
+	@echo "                               Task 1: Gazebo + N drones, formation + trajectories"
+	@echo "  make wave-stop               stop a running wave and return to the formation"
 	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
 	@echo ""
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
@@ -150,6 +155,19 @@ sim: ws-check
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(WORLD) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS))'
+
+# Task 1: Gazebo + N drones that start at random arena positions and form a shape
+task1: ws-check
+	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
+	$(DOCKER_RUN) --name magis-task1 $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch plutoserver task1_mission.launch.py count:=$(N) gui:=$(GUI) shape:=$(SHAPE) motion:=$(MOTION)'
+
+# Stop a running wave: the wave node republishes the base formation
+wave-stop: ws-check
+	$(DOCKER_RUN) --name magis-wave-stop-$$$$ $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 service call /wave/stop std_srvs/srv/Trigger'
 
 # real drones: one magisros per FCU url (drone1, drone2, ... in order) + mocap bridge
 real: ws-check

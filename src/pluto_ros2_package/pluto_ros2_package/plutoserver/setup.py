@@ -26,6 +26,10 @@ setup(
             'plutoreceivedata = plutoserver.RequestData:main',
             'keyCommand = plutoserver.key_command:main',
             'keyHandling = plutoserver.key_handling:main',
+            'formation_node = plutoserver.formations:main',
+            'trajectory_node = plutoserver.trajectory:main',
+            'wave_node = plutoserver.wave:main',
+            'task1_mission = plutoserver.task1_mission:main',
         ],
     },
 )
