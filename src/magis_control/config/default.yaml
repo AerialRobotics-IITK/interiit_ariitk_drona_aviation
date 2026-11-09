@@ -1,11 +1,16 @@
 # Defaults for magis_control (also the built-in defaults of the node).
-# Tuned only on paper and in a point-mass test: tune on the simulator first.
+# Velocity loop tuned in Gazebo with a 3 m/s step test (vel_steps); check on a real Pluto (issue #4).
 controller:
   ros__parameters:
     rate: 50.0                 # Hz, control loop
     velocity_frame: world      # frame of cmd_vel linear: world (ENU) | body (FLU, yaw-rotated)
     setpoint_timeout: 0.5      # s without a setpoint: velocity mode brakes and holds position
     odom_timeout: 0.3          # s without odom: release rpty (firmware levels and holds altitude)
+
+    # tracking error (reference - measured, published under controller/error/...)
+    publish_tracking: true     # publish controller/{reference,measured,error}/... topics
+    accel_lpf_hz: 5.0          # Hz, low-pass on the measured (odom-differentiated) acceleration
+    tracking_log_period: 5.0   # s between RMS / max log lines while active (0: only on idle)
 
     # position P (outer loop)
     pos_kp_xy: 1.0             # 1/s
@@ -17,12 +22,19 @@ controller:
     vel_ki_xy: 0.5
     vel_kd_xy: 0.0
     vel_d_lpf_hz: 5.0
-    vel_i_max: 1.0             # m/s^2, integrator clamp (absorbs wind / bias)
-    max_accel_xy: 2.0          # m/s^2, also limited by max_tilt_deg
-    max_accel_slew: 10.0       # m/s^3, jerk limit on the horizontal accel setpoint
+    vel_i_max: 3.0             # m/s^2, integrator clamp (absorbs wind / bias / unmodelled drag)
+    max_accel_xy: 4.0          # m/s^2, also limited by max_tilt_deg
+    max_accel_slew: 20.0       # m/s^3, jerk limit on the horizontal accel setpoint
+    drag_ff_xy: 0.85           # 1/s, accel feedforward = drag_ff_xy * velocity setpoint
+                               # (Gazebo: 2.2 m/s^2 holds 2.5 m/s; measure on hardware)
+    vel_pos_kp: 0.0            # 1/s, velocity mode: pull back onto the commanded path (0 = off;
+    vel_pos_max: 1.0           # m/s cap; lower position error, but overshoots the commanded velocity)
     # accel + yaw -> attitude -> sticks
-    max_tilt_deg: 12.0         # stay in the linear part of the firmware's stick->angle map
-    stick_per_deg: 14.0        # us per degree of tilt
+    max_tilt_deg: 20.0         # firmware limit is 20 deg (max_angle_inclination 200), ~22 measured
+    stick_per_deg: 14.0        # us per degree, only if tilt_map_* is empty
+    # measured stick -> tilt map (magis_bringup README section 6): |deg| -> |us from 1500|
+    tilt_map_deg: [0.0, 1.3, 4.2, 7.2, 12.4, 17.6, 22.0]
+    tilt_map_us: [0.0, 20.0, 60.0, 100.0, 150.0, 200.0, 300.0]
     yaw_kp: 1.5                # 1/s, yaw error -> turn rate (position mode)
     max_yaw_rate: 1.0          # rad/s
     stick_per_rad_s: 375.0     # us per rad/s of turn rate

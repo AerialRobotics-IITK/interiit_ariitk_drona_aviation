@@ -187,7 +187,12 @@ def _world(context):
         raise RuntimeError("world not found: %s" % w)
     gazebo_ros = get_package_share_directory("gazebo_ros")
     return [IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(gazebo_ros, "launch", "gzserver.launch.py")),
-                                     launch_arguments={"world": w, "verbose": "true"}.items())]
+                                     launch_arguments={
+                                         "world": w, "verbose": "true",
+                                         # /clock at 200 Hz instead of 10 (config/gazebo.yaml)
+                                         "extra_gazebo_args": "--ros-args --params-file " + os.path.join(
+                                             get_package_share_directory("magis_bringup"), "config", "gazebo.yaml"),
+                                     }.items())]
 
 
 def generate_launch_description():

@@ -4,8 +4,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from magis_control.core import (CENTRE, G, Cascade, Params, Setpoint, State, wrap_pi,  # noqa: E402
-                                yaw_from_quat)
+from magis_control.core import (CENTRE, G, AccelEstimator, Cascade, Output, Params,  # noqa: E402
+                                Setpoint, State, Tracker, wrap_pi, yaw_from_quat)
 
 
 def test_wrap_and_quat():
@@ -57,8 +57,10 @@ def test_yaw_position_mode_shortest_way():
     assert out.yaw < CENTRE                                   # +20 deg ccw
 
 
-def simulate(c, sp_fn, seconds=20.0, dt=0.02, wind=(0.0, 0.0), yaw=0.3, tau=0.15, start=(0.0, 0.0)):
-    """Point mass: tilt angle follows the command with a first-order lag, a = g tan(tilt)."""
+def simulate(c, sp_fn, seconds=20.0, dt=0.02, wind=(0.0, 0.0), yaw=0.3, tau=0.15, start=(0.0, 0.0),
+             drag=0.85):
+    """Point mass: tilt angle follows the command with a first-order lag, a = g tan(tilt) - drag v.
+    drag 0.85/s is what the Gazebo model shows (and what the default drag_ff_xy compensates)."""
     x, y, vx, vy = start[0], start[1], 0.0, 0.0
     roll_a = pitch_a = 0.0
     log = []
@@ -68,8 +70,8 @@ def simulate(c, sp_fn, seconds=20.0, dt=0.02, wind=(0.0, 0.0), yaw=0.3, tau=0.15
         pitch_a += dt / tau * (out.pitch_deg - pitch_a)
         a_fwd = G * math.tan(math.radians(pitch_a))
         a_left = -G * math.tan(math.radians(roll_a))
-        ax = math.cos(yaw) * a_fwd - math.sin(yaw) * a_left + wind[0]
-        ay = math.sin(yaw) * a_fwd + math.cos(yaw) * a_left + wind[1]
+        ax = math.cos(yaw) * a_fwd - math.sin(yaw) * a_left + wind[0] - drag * vx
+        ay = math.sin(yaw) * a_fwd + math.cos(yaw) * a_left + wind[1] - drag * vy
         vx += ax * dt
         vy += ay * dt
         x += vx * dt
