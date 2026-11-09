@@ -130,6 +130,9 @@ with `ros2 bag record -e '/drone1/controller/.*' /drone1/odom` (Foxy: `ros2 bag 
 
 ## Results (Gazebo, SITL firmware, current defaults)
 
+Results 1 to 5 were measured with the earlier 60 g model (inertia 4.5e-5 / 4.5e-5 / 9.0e-5 kg m²,
+`thrust_max` 0.59 N). [Result 6](#6-pluto-12-cad-hardware-54-g-and-the-gain-sweep) repeats the step test on the 54 g CAD model.
+
 All runs: one drone in `make sim`, take off to 1 m, then `vel_steps`. Errors are reference − measured
 (see [Tracking error](#tracking-error)), with |e| the norm over x, y, z.
 
@@ -268,6 +271,44 @@ Safety paths (same run, drones hovering at 1 m):
 
 The sag is the firmware altitude hold restarting its hover correction (it resets it when it is
 switched on).
+
+### 6. Pluto 1.2 CAD hardware (54 g) and the gain sweep
+
+`magis_gazebo/models/magis_x2/hardware.yaml` now holds the Pluto 1.2 CAD values: mass 0.054 kg,
+inertia 6.43e-5 / 6.61e-5 / 1.241e-4 kg m², `thrust_max` 0.53 N per motor (= mass × g, hover at about
+1500 µs). `linear_drag`, the motor lag and the drift model are unchanged.
+
+**3 m/s step** (`3,0,0,5; 0,3,0,5`, `max_vel_xy:=3.0`), one run each, position error RMS / max in m:
+
+| Leg | 60 g model | 54 g CAD model |
+|---|---|---|
+| x 3 m/s, 5 s | 2.31 / 2.58 | 2.34 / 2.60 |
+| y 3 m/s, 5 s | 2.79 / 3.08 | 3.02 / 3.26 |
+| settle, v = 0 | 1.44 / 2.95 | 1.79 / 3.19 |
+
+**Gain sweep on the CAD model.** Each run flies a closed square (+x, +y, −x, −y, one leg each) with the
+setting below, position error RMS in m, mean of the four legs, and the settle error after the last leg:
+
+| Setting | 3 m/s: mean / settle | 1 m/s: mean / settle |
+|---|---|---|
+| defaults (`drag_ff_xy` 0.85, `vel_kp_xy` 3, `vel_ki_xy` 1) | 2.46 / 1.00 | 0.40 / 0.33 (repeat run: 0.45 / 0.19) |
+| `drag_ff_xy` 0.94 | 2.43 / 0.65 | 0.41 / 0.20 |
+| + `vel_kp_xy` 4, `vel_ki_xy` 2 | 2.42 / 0.67 | 0.42 / 0.24 |
+| + `max_accel_slew` 40 | 2.59 / 1.11 (max 5.1) | not run |
+| + `vel_pos_kp` 0.5 | 2.46 / 0.76 | not run |
+| `vel_kp_xy` 6, `vel_ki_xy` 3 (with `drag_ff_xy` 0.94) | not run | 0.58 / 0.42 |
+
+- **No setting beats the defaults.** Repeating the default 1 m/s run moved single legs by up to 0.2 m,
+  so differences below about 0.1 m are noise. Higher gains (`vel_kp_xy` 6) are clearly worse.
+- **The step error is the acceleration lag, not the gains.** The reference jumps to full speed. The drone
+  reaches 3 m/s after about 2 s (mean acceleration about 1.9 m/s², cap 3.6 m/s² from the 20° tilt
+  limit), and with `vel_pos_kp: 0` that gap is never pulled back. The lag grows with v² (2.4 m at 3 m/s,
+  0.4 m at 1 m/s, 0.11 m at 0.5 m/s).
+- `drag_ff_xy` 0.94 (0.85 × 0.060 / 0.054, refitted to the lighter drone) cut the 3 m/s settle error
+  from 1.00 to 0.65 m but is inside the noise at 1 m/s, so the default stays at 0.85.
+
+The formation error is much smaller because its reference is a smooth trajectory, see
+[magis_formation](../magis_formation/README.md#result-4-drone-line-on-the-54-g-model).
 
 ## Direct z: magis_control flies the height
 
