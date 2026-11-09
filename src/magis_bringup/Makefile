@@ -103,7 +103,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	--network host --ipc host \
 	$(if $(filter 1,$(GPU)),--gpus all,) \
 	-e DISPLAY=$(DISPLAY) -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
-	--device /dev/dri \
+	$(if $(wildcard /dev/dri),--device /dev/dri,) \
 	$(if $(filter 1,$(GPU)),-e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia,) \
 	--user $$(id -u):$$(id -g) -e HOME=/home/magis \
 	-e ROS_DOMAIN_ID=$(ROS_DOMAIN_ID) \
@@ -220,6 +220,11 @@ docker:
 build: ws-check
 	$(DOCKER_RUN) $(IMAGE) bash -c '\
 		make -s -C $(FW) TARGET=SITL BUILD_DIR=$(FW_HUMBLE_BUILD) -j$$(nproc) && \
+		py=$$(python3 -c "import sys; print(\"python%d.%d\" % sys.version_info[:2])") && \
+		if grep -rhoE --include=CMakeCache.txt "python3\.[0-9]+" build 2>/dev/null | grep -qvFx "$$py"; then \
+			echo "build/ was made with another Python than $$py (old Foxy/host build): cleaning build install log"; \
+			rm -rf build install log; \
+		fi && \
 		colcon build --symlink-install --base-paths $(COLCON_PATHS) --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo'
 
 # FOR TESTING: Gazebo + N drones, odometry = Gazebo ground truth only (magis_mocap source:=gazebo publishes
