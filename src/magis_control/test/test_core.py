@@ -270,3 +270,59 @@ def test_tracker_acc_reference_net_of_drag():
     st = State((0, 0, 1), (2.5, 0.0, 0.0), 0.0)
     r = tr.update(st, Setpoint(mode="velocity", vel=(2.5, 0, 0)), Output(accel_sp=(2.0, 0.0)), (0, 0, 0), 0.02)
     assert abs(r.acc_ref[0]) < 1e-12 and abs(r.acc_err[0]) < 1e-12       # steady cruise: no accel error
+
+
+def _vertical_sim(c, vz_sp, seconds, hover_true=1540.0, tilt=0.0, z0=1.0, vz0=0.0):
+    """Point mass in z: thrust ~ (stick - 1000) / (hover_true - 1000) * g, along the tilted body z.
+    hover_true differs from the controller's hover_stick (1500), so the integrator must find it."""
+    z, vz, out = z0, vz0, []
+    for _ in range(int(seconds / 0.02)):
+        st = State((0.0, 0.0, z), (0.0, 0.0, vz), 0.0, tilt, 0.0)
+        u = c.velocity_to_throttle_direct(st, vz_sp, 0.02)
+        az = G * (u - 1000.0) / (hover_true - 1000.0) * math.cos(tilt) - G
+        vz += az * 0.02
+        z += vz * 0.02
+        out.append((z, vz, u))
+    return out
+
+
+def test_direct_z_finds_hover_and_tracks_climb():
+    c = Cascade(Params(z_mode="direct"))
+    hold = _vertical_sim(c, 0.0, 15.0)
+    assert abs(hold[-1][1]) < 0.01                             # holds: vz -> 0
+    assert abs(hold[-1][2] - 1540) <= 2                        # integrator found the real hover stick
+    climb = _vertical_sim(c, 0.3, 6.0, z0=hold[-1][0])
+    assert abs(climb[-1][1] - 0.3) < 0.02                      # tracks 0.3 m/s
+    assert all(1300 <= u <= 1800 for _, _, u in hold + climb)  # stick range respected
+
+
+def test_direct_z_tilt_compensation_and_slew():
+    c = Cascade(Params(z_mode="direct"))
+    tilted = _vertical_sim(c, 0.0, 15.0, tilt=math.radians(15.0))
+    assert abs(tilted[-1][1]) < 0.01                           # leaning 15 deg does not sink it
+    c2 = Cascade(Params(z_mode="direct"))
+    st = State((0, 0, 1.0), (0, 0, 0.0), 0.0)
+    c2.start_direct(st, 1500)
+    us = [c2.velocity_to_throttle_direct(st, 0.4, 0.02) for _ in range(5)]
+    assert us[0] <= 1500 + 800 * 0.02 + 1                      # slew: at most 16 us per 20 ms tick
+    assert all(b - a <= 17 for a, b in zip([1500] + us, us))
+
+
+def test_direct_z_bumpless_start():
+    c = Cascade(Params(z_mode="direct", hover_stick=1450.0))
+    st = State((0, 0, 1.0), (0, 0, 0.0), 0.0, math.radians(10.0), 0.0)
+    c.start_direct(st, 1500)                                   # firmware currently sees 1500
+    assert abs(c.velocity_to_throttle_direct(st, 0.0, 0.02) - 1500) <= 1
+    c.reset()
+    assert c.z_direct is False and c._zstick is None
+
+
+def test_update_uses_direct_z_only_when_switched():
+    c = Cascade(Params(z_mode="direct"))
+    st = State((0, 0, 1.0), (0, 0, 0.0), 0.0)
+    sp = Setpoint(mode="velocity", vel=(0.0, 0.0, 0.03))
+    assert c.update(st, sp, 0.02).throttle in (CENTRE, CENTRE + 42)   # althold stick until switched
+    c.z_direct = True
+    c.start_direct(st, CENTRE)
+    u = c.update(st, sp, 0.02).throttle
+    assert CENTRE <= u <= CENTRE + 17                          # direct: small, slew-limited change

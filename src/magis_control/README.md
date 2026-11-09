@@ -25,11 +25,15 @@ Differences from the textbook diagram, and why:
 
 - **Stops at sticks, not thrust and body rates.** The firmware has no attitude or thrust input;
   tilt maps to a stick value through the measured map (`stick_per_deg`).
-- **Vertical axis rides the firmware altitude hold.** Climb rate maps to the throttle stick;
-  zero climb centres it and the firmware holds height. No z velocity PID. The firmware ignores
-  sticks within ±40 µs of centre and flies (stick − 1500) / 4 cm/s, so the smallest climb is one
-  step of `throttle_deadband` = 42 µs (10 cm/s). Slower climbs are pulsed (`z_pulse_period`), see
-  [result 4](#4-height-hold-in-formation-throttle-step-and-pulses).
+- **Vertical axis: two modes (`z_mode`).**
+  - `althold` (default in `config/default.yaml`, real drones): the throttle stick is a climb-rate
+    request to the firmware altitude hold, which closes its loop on its own barometer/accelerometer
+    estimate. The firmware ignores sticks within ±40 µs of centre and flies (stick − 1500) / 4 cm/s,
+    so the smallest climb is one step of `throttle_deadband` = 42 µs (10 cm/s); slower climbs are
+    pulsed (`z_pulse_period`), see [result 4](#4-height-hold-in-formation-throttle-step-and-pulses).
+  - `direct` (simulation default via `make formation`): after take-off this controller switches the
+    firmware to manual throttle and flies z itself, closed on odom like x / y, see
+    [Direct z](#direct-z-magis_control-flies-the-height) and [result 5](#5-direct-z-vs-firmware-altitude-hold-in-formation).
 - **Velocity setpoint is a first-class input**, not only the output of the position loop;
   the newest of `cmd_vel` / `cmd_pos` selects the mode.
 - **Anti-windup** (conditional integration), **D on the measurement** with a low-pass, a **jerk
@@ -235,6 +239,67 @@ firmware altitude hold would have to accept small climb rates. Candidate: `z_pul
 Top to bottom: formation climb request (dashed) and the drone's real vz, height error
 (formation reference − drone), throttle stick. Measured with `GUI=false`; odom is Gazebo ground truth
 without noise, so the z spikes are real motion, not measurement noise.
+
+### 5. Direct z vs firmware altitude hold, in formation
+
+The same 4-drone circle (`make formation Z=althold` vs `Z=direct`), errors over the whole formation
+flight (moves and hover), formation command minus odom:
+
+| `z_mode` | z error RMS / max | vz error RMS / max | xy position error RMS |
+|---|---|---|---|
+| `althold` | 2.7 / 8.2 cm | 0.048 / 0.176 m/s | 1.5 cm |
+| **`direct`** | **0.3 / 3.8 cm** | **0.001 / 0.029 m/s** | 1.4 cm |
+
+The drone follows the formation's height reference (the single 3 cm dip is the reference itself
+stepping down: a move is planned from the height the drone had at that moment). The throttle is a
+steady ~1503 µs instead of jumping between 1458 / 1500 / 1542. The hover stick in Gazebo is
+1500–1503, so `hover_stick: 1500` fits the simulated Pluto; odom here is exact ground truth, so real
+drones will be noisier.
+
+![Height: firmware altitude hold vs direct z](docs/results/z_althold_vs_direct.png)
+
+Safety paths (same run, drones hovering at 1 m):
+
+| Event | Result |
+|---|---|
+| `controller/release` | magisros back to ALTHOLD in the same RC frame (firmware reports it after 0.6 s); slow sag of 3.5 cm (max 0.07 m/s), back at 1.00 m |
+| controller killed (`kill -9`) | magisros back to ALTHOLD 0.6 s later (`manual_throttle_timeout` 0.5 s); sag 4.4 cm, holds at 1.01 m. Other drones unaffected |
+| `land` / formation `land_all` | ALTHOLD first, then the firmware LAND: all landed at 0.58 m/s and disarmed |
+
+The sag is the firmware altitude hold restarting its hover correction (it resets it when it is
+switched on).
+
+## Direct z: magis_control flies the height
+
+```
+                    take-off (magisros, firmware altitude hold)
+                                     │ cmd_pos, controller active
+ z_mode direct, above z_direct_min_alt (0.4 m), z_direct_delay (1.5 s), |vz| < 0.3 m/s
+                                     │ throttle held at 1500, magisros/set_mode ANGLE
+                                     ▼
+ vz setpoint (cmd_vel z, or pos_kp_z · height error) ──► PI (vel_kp_z, vel_ki_z) ──► a_z
+ throttle = zero + (hover_stick − zero + stick_per_mps2_z · a_z) / cos(tilt)   clamped, slew limited
+                                     │ /droneK/rpty throttle = motor power (manual throttle)
+```
+
+- **Switching:** 1500 is "hold" in altitude hold and about hover power in manual throttle
+  (motor command = 1100 + 0.9 · (stick − 1000)), so the stick is held at 1500 while the mode changes
+  and the loop starts from it (`start_direct`): no jump in either direction.
+- **Integrator** finds the real hover throttle (battery, drone, ground effect); `hover_stick` is
+  only the feedforward. **Tilt compensation** (1 / cos tilt) keeps it from sinking while it leans.
+- **Limits:** `z_stick_min` / `z_stick_max` (1300 / 1800 µs) and `z_stick_slew` (800 µs/s).
+- **Never a low-throttle fallback.** magisros allows manual throttle in flight only while a stick
+  source is sending a throttle, and goes back to ALTHOLD with centred sticks (hold) in the same RC
+  frame when it stops: release, controller idle, odom lost, `land`, or no rpty for
+  `manual_throttle_timeout` (0.5 s, a dead controller). The controller follows if the firmware
+  reports ALTHOLD and asks again after `z_direct_retry` s.
+- **Not yet on a real Pluto.** Measure `hover_stick` there (the stick that hovers in manual
+  throttle) and test over a soft floor; real drones stay on `althold` until then.
+
+```bash
+make formation Z=direct            # default in simulation; Z=althold for the firmware altitude hold
+ros2 launch magis_control control.launch.py namespace:=drone1 use_sim_time:=true z_mode:=direct
+```
 
 ## Use
 

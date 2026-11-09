@@ -32,7 +32,9 @@ OVERRIDES = ["rate", "velocity_frame", "setpoint_timeout", "odom_timeout", "pos_
              "max_vel_xy", "max_vel_z", "vel_kp_xy", "vel_ki_xy", "vel_kd_xy", "vel_i_max",
              "max_accel_xy", "max_tilt_deg", "stick_per_deg", "yaw_kp", "max_yaw_rate", "accel_lpf_hz",
              "max_accel_slew", "drag_ff_xy", "vel_pos_kp", "vel_pos_max",
-             "tracking_log_period", "throttle_deadband", "z_hold_deadband", "z_pulse_period"]
+             "tracking_log_period", "throttle_deadband", "z_hold_deadband", "z_pulse_period",
+             "z_mode", "hover_stick", "vel_kp_z", "vel_ki_z"]
+STRINGS = ("velocity_frame", "z_mode")
 
 
 def _spawn(context):
@@ -41,7 +43,7 @@ def _spawn(context):
     for name in OVERRIDES:
         value = LaunchConfiguration(name).perform(context)
         if value != "":
-            extra[name] = value if name == "velocity_frame" else float(value)
+            extra[name] = value if name in STRINGS else float(value)
     params.update(extra)
     nodes = [Node(package="magis_control", executable="controller", name="controller",
                   namespace=LaunchConfiguration("namespace"), output="screen", parameters=[params])]

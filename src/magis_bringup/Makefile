@@ -94,7 +94,7 @@ help:
 	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)] [DRIFT=0] [HW=profile.yaml] [MODEL=$(MODEL)]"
 	@echo "                               Gazebo + N = 1..$(MAX_DRONES) drones: SITL + magisros in /drone1../droneN,"
 	@echo "                               magis_mocap -> /droneK/odom (world frame)"
-	@echo "  make formation [SHAPE=circle|line] [SPAWN=\"x1,y1;x2,y2;...\"] [GUI=false] [PLOT=swarm|drone|both|none]"
+	@echo "  make formation [SHAPE=circle|line] [SPAWN=\"x1,y1;x2,y2;...\"] [GUI=false] [PLOT=swarm|drone|both|none] [Z=direct|althold]"
 	@echo "                               formation in simulation: asks the shape, the number of drones and"
 	@echo "                               their start x,y (unless given), then Gazebo + drones fly it"
 	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
@@ -165,7 +165,7 @@ formation-run: ws-check
 		|| $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_formation formation_sim.launch.py formation:=$(or $(SHAPE),circle) spawn:="$(SPAWN)" gui:=$(GUI) world:=$(WORLD) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(PLOT),error_plot:=$(PLOT))'
+		ros2 launch magis_formation formation_sim.launch.py formation:=$(or $(SHAPE),circle) spawn:="$(SPAWN)" gui:=$(GUI) world:=$(WORLD) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(PLOT),error_plot:=$(PLOT)) $(if $(Z),z_mode:=$(Z))'
 
 # real drones: one magisros per FCU url (drone1, drone2, ... in order) + mocap bridge
 real: ws-check

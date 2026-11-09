@@ -12,6 +12,15 @@ Inputs  (relative names, /droneK/...):
 The most recent of cmd_vel / cmd_pos selects the mode.
 Output: rpty (magisros_msgs/Rpty), only while active; released (all 0) otherwise.
 
+z_mode 'direct' (else 'althold', the throttle is a climb-rate request to the firmware altitude
+hold): after take-off, once above z_direct_min_alt and steady for z_direct_delay s, it asks
+magisros (magisros/set_mode ANGLE) for manual throttle and flies z itself (core: vertical velocity
+PI -> throttle = motor power). The stick is held at 1500 during the switch: 1500 is "hold" in
+altitude hold and ~hover power in manual, so neither mode sees a jump. Going idle releases rpty,
+and magisros then reverts to ALTHOLD with centred sticks in the same frame (it holds, it does not
+fall); magisros also reverts if rpty stops for manual_throttle_timeout (controller dead). If
+magisros/state reports ALTHOLD while direct, the controller follows and retries later.
+
 Tracking error (while active, world frame ENU, error = reference - measured, see core.Tracker):
   controller/reference/{position,velocity,acceleration}   geometry_msgs/Vector3Stamped
   controller/measured/acceleration                        geometry_msgs/Vector3Stamped
@@ -28,15 +37,17 @@ import math
 import rclpy
 from geometry_msgs.msg import Twist, Vector3Stamped
 from magisros_msgs.msg import Rpty, State as FcuState
+from magisros_msgs.srv import SetMode
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from std_msgs.msg import Float64, Float64MultiArray, MultiArrayDimension
 from std_srvs.srv import Trigger
 
-from .core import (TRACKING_FIELDS, AccelEstimator, Cascade, Params, Setpoint, State, Tracker,
+from .core import (CENTRE, TRACKING_FIELDS, AccelEstimator, Cascade, Params, Setpoint, State, Tracker,
                    roll_pitch_from_quat, tracking_row, yaw_from_quat)
 
 IDLE, ACTIVE = "idle", "active"
+Z_ALT, Z_SWITCHING, Z_DIRECT = "althold", "switching", "direct"
 
 
 class Controller(Node):
@@ -54,7 +65,18 @@ class Controller(Node):
         defaults = Params()
         self.params = Params(**{k: self.declare_parameter(k, getattr(defaults, k)).value
                                 for k in defaults.__dataclass_fields__})
+        if self.params.z_mode not in ("althold", "direct"):
+            raise ValueError("z_mode must be 'althold' or 'direct'")
+        self.z_min_alt = self.declare_parameter("z_direct_min_alt", 0.4).value
+        self.z_delay = self.declare_parameter("z_direct_delay", 1.5).value
+        self.z_retry = self.declare_parameter("z_direct_retry", 5.0).value
         self.cascade = Cascade(self.params)
+        self.z_state = Z_ALT           # althold -> switching -> direct
+        self.t_z = 0.0                 # when z_state last changed / the controller became active
+        self.t_z_retry = 0.0
+        self.fcu_mode = ""
+        self.althold_reports = 0
+        self.set_mode = self.create_client(SetMode, "magisros/set_mode")
         self.accel_est = AccelEstimator(accel_lpf_hz)
         self.tracker = Tracker(accel_lpf_hz, self.params.drag_ff_xy)
         self.t_track_log = None
@@ -101,8 +123,17 @@ class Controller(Node):
     def on_state(self, m: FcuState):
         was = self.armed
         self.armed = bool(m.armed)
+        self.fcu_mode = m.mode
         if was and not self.armed:
             self.go_idle("disarmed")
+        # direct z, but the firmware says altitude hold (magisros reverted: stale rpty, ...):
+        # follow it, the throttle stick means climb rate again
+        if self.z_state == Z_DIRECT and self.now() - self.t_z > 1.0 and m.mode.startswith("ALTHOLD"):
+            self.althold_reports += 1
+            if self.althold_reports >= 2:
+                self.z_to_althold("firmware reports ALTHOLD")
+        else:
+            self.althold_reports = 0
 
     def on_cmd_vel(self, m: Twist):
         if not self.accept():
@@ -150,9 +181,50 @@ class Controller(Node):
         return resp
 
     # ---- state machine -----------------------------------------------------------------------
+    # ---- z: altitude hold <-> direct ------------------------------------------------------
+    def z_to_althold(self, why):
+        if self.z_state != Z_ALT:
+            self.get_logger().warn("z: back to the firmware altitude hold (%s)" % why)
+        self.z_state, self.t_z = Z_ALT, self.now()
+        self.t_z_retry = self.t_z + self.z_retry
+        self.cascade.z_direct = False
+
+    def z_update(self, t):
+        """Ask for manual throttle once airborne and steady (z_mode direct)."""
+        if self.params.z_mode != "direct" or self.z_state != Z_ALT or t < self.t_z_retry:
+            return
+        st = self.state
+        if t - self.t_z < self.z_delay or st.pos[2] < self.z_min_alt or abs(st.vel[2]) > 0.3:
+            return
+        if not self.set_mode.service_is_ready():
+            self.get_logger().warn("z: magisros/set_mode not available, staying in altitude hold",
+                                   throttle_duration_sec=10.0)
+            return
+        self.z_state, self.t_z = Z_SWITCHING, t
+        fut = self.set_mode.call_async(SetMode.Request(mode="ANGLE"))
+        fut.add_done_callback(self.on_z_switched)
+        self.get_logger().info("z: requesting manual throttle at %.2f m (stick held at 1500)" % st.pos[2])
+
+    def on_z_switched(self, fut):
+        if self.z_state != Z_SWITCHING:
+            return                                          # went idle meanwhile
+        try:
+            res = fut.result()
+        except Exception as e:                              # noqa: BLE001
+            res = None
+            self.get_logger().warn("z: set_mode failed: %r" % (e,))
+        if res is None or not res.success:
+            self.z_to_althold("manual throttle refused: %s" % (res.message if res else "no answer"))
+            return
+        self.cascade.start_direct(self.state, CENTRE)       # the firmware sees 1500 right now
+        self.cascade.z_direct = True
+        self.z_state, self.t_z = Z_DIRECT, self.now()
+        self.get_logger().info("z: direct (manual throttle, this controller flies z)")
+
     def activate(self):
         if self.mode_state == IDLE:
             self.cascade.reset()
+            self.z_state, self.t_z, self.t_z_retry = Z_ALT, self.now(), 0.0
             self.tracker.reset()
             self.mode_state = ACTIVE
             self.last = self.now()
@@ -166,7 +238,11 @@ class Controller(Node):
                 self.get_logger().info(self.tracker.summary())
         self.mode_state = IDLE
         self.sp = None
-        self.pub.publish(Rpty())   # all 0: release, firmware centres the sticks and holds altitude
+        # all 0: release. In altitude hold the firmware centres the sticks and holds altitude; in
+        # direct z magisros reverts to ALTHOLD with centred sticks in the same frame
+        self.pub.publish(Rpty())
+        self.z_state = Z_ALT
+        self.cascade.z_direct = False
 
     def tick(self):
         if self.mode_state != ACTIVE:
@@ -184,8 +260,10 @@ class Controller(Node):
             self.get_logger().info("cmd_vel timeout: holding position", throttle_duration_sec=2.0)
         dt = min(max(t - self.last, 1e-3), 0.1)
         self.last = t
+        self.z_update(t)
         out = self.cascade.update(self.state, self.sp, dt)
-        self.pub.publish(Rpty(roll=out.roll, pitch=out.pitch, throttle=out.throttle, yaw=out.yaw))
+        throttle = CENTRE if self.z_state == Z_SWITCHING else out.throttle   # bridge during the switch
+        self.pub.publish(Rpty(roll=out.roll, pitch=out.pitch, throttle=throttle, yaw=out.yaw))
         self.track(out, dt, t)
 
     def track(self, out, dt, t):

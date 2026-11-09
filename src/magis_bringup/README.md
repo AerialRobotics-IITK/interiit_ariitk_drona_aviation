@@ -104,6 +104,7 @@ make sim 4 DRIFT=0         # ideal drones that hover exactly in place (default: 
 make sim 4 HW=src/my_pluto.yaml   MODEL=my_quad   WORLD=magis_empty
 make sim 4 SPAWN="-1.5,0.4;-0.3,-1.5;0.5,1.5;1.5,-0.6"   # drones at these x,y instead of the grid
 make formation             # formation from random starts (magis_formation): asks shape, number, x,y
+                           # options: GUI=false  PLOT=swarm|drone|both|none  Z=direct|althold (who flies the height)
 ```
 
 Each drone runs its own copy of the firmware. They spawn on a grid (or at `SPAWN`) around the centre of the
@@ -466,6 +467,9 @@ position error ──P──► velocity setpoint ──PI──► acceleration
 yaw error ──P──► turn rate ──► yaw = 1500 − 375·ω
 height error ──P──► climb rate ──► throttle = 1500 ± max(50, 430·|v_z|)   (1500 when |v_z| is tiny)
 ```
+
+This keeps the firmware altitude hold (a climb-rate request). `magis_control` can also fly the height
+itself in manual throttle, which removes the 3-level limit: see `src/magis_control` (`z_mode: direct`).
 
 Clamp tilt to about 12° to stay in the linear part. Send at 20–50 Hz from a timer.
 

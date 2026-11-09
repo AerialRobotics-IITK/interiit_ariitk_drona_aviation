@@ -75,6 +75,21 @@ class Params:
     throttle_deadband: float = 42.0       # us: the smallest throttle step; the firmware ignores <= 40
     z_hold_deadband: float = 0.005        # m/s: below this the throttle stick is centred (altitude hold)
     z_pulse_period: float = 0.1           # s: climb rates below the smallest step are pulsed (0 = off)
+    # z_mode 'direct': the firmware runs in manual throttle (ANGLE, altitude hold off) and this
+    # controller flies z itself: vertical velocity PI -> acceleration -> throttle stick (the motor
+    # power: rcCommand = 1100 + 0.9 (stick - 1000)), closed on odom like x / y. 'althold': the
+    # throttle stick is a climb-rate request to the firmware altitude hold (the settings above).
+    z_mode: str = "althold"
+    hover_stick: float = 1500.0           # us, manual-throttle stick that hovers level (feedforward)
+    stick_zero_thrust: float = 1000.0     # us, stick of ~zero thrust (tilt compensation scales from it)
+    stick_per_mps2_z: float = 50.0        # us per m/s^2 of vertical acceleration (~(hover - zero) / g)
+    vel_kp_z: float = 3.0                 # 1/s, vertical velocity error -> acceleration
+    vel_ki_z: float = 1.5                 # 1/s^2, integrator trims hover throttle, battery, ground effect
+    vel_i_max_z: float = 3.0              # m/s^2, integrator clamp
+    max_accel_z: float = 3.0              # m/s^2, commanded vertical acceleration cap
+    z_stick_min: float = 1300.0           # us, direct mode stick range: never near idle in the air,
+    z_stick_max: float = 1800.0           # never a full-power climb
+    z_stick_slew: float = 800.0           # us/s, throttle stick rate limit (no steps)
 
 
 @dataclass
@@ -122,9 +137,12 @@ class Cascade:
         self._prev_v = None
         self._d = [0.0, 0.0]
         self._path = None             # velocity mode: integrated commanded position
+        self.z_direct = False         # set by the node once the firmware is in manual throttle
         self._z_slot = None           # throttle pulses: time into the current slot (None = new slot now)
         self._z_err = 0.0             # m: climb wanted but not yet flown (sigma-delta accumulator)
         self._z_dir = 0               # -1 / 0 / +1: smallest step down / centred / up in this slot
+        self._iz = 0.0                # direct z: velocity integrator (m/s^2)
+        self._zstick = None           # direct z: last throttle stick (slew limit), None = not started
 
     def tilt_to_stick_us(self, deg: float) -> float:
         """Signed tilt (deg) -> signed stick offset (us) through the measured map (or linear)."""
@@ -214,6 +232,38 @@ class Cascade:
         self._z_slot += dt
         return stick(CENTRE + self._z_dir * step) if self._z_dir else CENTRE
 
+    def _tilt_cos(self, st: State) -> float:
+        """cos of the measured tilt, floored at max_tilt + 5 deg (bounded tilt compensation)."""
+        floor = math.cos(math.radians(min(self.p.max_tilt_deg + 5.0, 45.0)))
+        return max(math.cos(st.roll) * math.cos(st.pitch), floor)
+
+    def start_direct(self, st: State, stick_now: float = CENTRE) -> None:
+        """Begin direct z from the stick the firmware sees now (bumpless): the integrator is set so
+        the first output is stick_now at the current tilt."""
+        p = self.p
+        k = max(p.stick_per_mps2_z, 1e-6)
+        self._iz = clamp(((stick_now - p.stick_zero_thrust) * self._tilt_cos(st)
+                          - (p.hover_stick - p.stick_zero_thrust)) / k, -p.vel_i_max_z, p.vel_i_max_z)
+        self._zstick = float(stick_now)
+
+    def velocity_to_throttle_direct(self, st: State, vz_sp: float, dt: float) -> int:
+        """Direct z: vertical velocity PI (conditional integration) -> acceleration -> thrust stick,
+        hover feedforward, divided by cos(tilt) so leaning does not sink the drone, clamped and
+        slew limited."""
+        p = self.p
+        if self._zstick is None:
+            self.start_direct(st)
+        ez = vz_sp - st.vel[2]
+        az = p.vel_kp_z * ez + self._iz
+        if abs(az) <= p.max_accel_z or ez * az < 0.0:
+            self._iz = clamp(self._iz + p.vel_ki_z * ez * dt, -p.vel_i_max_z, p.vel_i_max_z)
+        az = clamp(az, -p.max_accel_z, p.max_accel_z)
+        u = p.stick_zero_thrust + (p.hover_stick - p.stick_zero_thrust + p.stick_per_mps2_z * az) / self._tilt_cos(st)
+        u = clamp(u, p.z_stick_min, p.z_stick_max)
+        step = p.z_stick_slew * dt
+        self._zstick += clamp(u - self._zstick, -step, step)
+        return stick(self._zstick)
+
     def yaw_rate_to_stick(self, w: float) -> int:
         return stick(CENTRE - self.p.stick_per_rad_s * clamp(w, -self.p.max_yaw_rate, self.p.max_yaw_rate))
 
@@ -244,7 +294,8 @@ class Cascade:
         roll, pitch = self.accel_to_attitude(accel, st.yaw)
         return Output(roll=stick(CENTRE + self.tilt_to_stick_us(roll)),
                       pitch=stick(CENTRE + self.tilt_to_stick_us(pitch)),
-                      throttle=self.climb_to_throttle(vel_sp[2], dt),
+                      throttle=(self.velocity_to_throttle_direct(st, vel_sp[2], dt) if self.z_direct
+                                else self.climb_to_throttle(vel_sp[2], dt)),
                       yaw=self.yaw_rate_to_stick(w),
                       vel_sp=vel_sp, accel_sp=accel, roll_deg=roll, pitch_deg=pitch)
 

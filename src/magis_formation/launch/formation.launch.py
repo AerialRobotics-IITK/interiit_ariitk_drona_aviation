@@ -50,9 +50,11 @@ def _spawn(context):
     if arg("controllers").lower() == "true":
         for n in names:
             # the formation sends world-frame (ENU) velocities: force velocity_frame whatever the yaml says
+            ctrl = dict(yaml_params(ctrl_yaml), use_sim_time=sim, velocity_frame="world")
+            if arg("z_mode"):
+                ctrl["z_mode"] = arg("z_mode")
             actions.append(Node(package="magis_control", executable="controller", name="controller", namespace=n,
-                                output="screen", parameters=[dict(yaml_params(ctrl_yaml), use_sim_time=sim,
-                                                                  velocity_frame="world")]))
+                                output="screen", parameters=[ctrl]))
             if plot in ("drone", "both"):
                 actions.append(Node(package="magis_control", executable="error_plot", name="error_plot",
                                     namespace=n, output="screen", parameters=[{"use_sim_time": sim}]))
@@ -82,6 +84,9 @@ def generate_launch_description():
             DeclareLaunchArgument("error_plot", default_value="swarm",
                                   description="swarm: one window, formation command vs every drone | "
                                               "drone: one magis_control window per drone | both | none"),
+            DeclareLaunchArgument("z_mode", default_value="",
+                                  description="controllers' z: althold (firmware altitude hold) | direct "
+                                              "(magis_control flies z); empty = magis_control default.yaml"),
             DeclareLaunchArgument("config", default_value="", description="formation parameter YAML")]
     args += [DeclareLaunchArgument(k, default_value="") for k in
              ("formation", "centre_x", "centre_y", "theta", "h", "speed", "accel", "W_max")]

@@ -32,12 +32,15 @@ outline, every drone's flown trail, where it is now with its safety circle (d_sa
 overlap are too close) and its formation reference; the title gives the closest pair and how many
 drones are in a slot. On Ctrl+C the per-drone table is printed (not on `make stop`).
 `make formation PLOT=drone` gives the per-drone `magis_control` windows instead, `PLOT=both` both,
-`PLOT=none` no window (launch argument `error_plot`).
+`PLOT=none` no window (launch argument `error_plot`). `Z=direct` (default in simulation) lets
+`magis_control` fly the height, `Z=althold` leaves it to the firmware altitude hold (launch argument
+`z_mode`; real drones: `formation.launch.py` uses the `magis_control` default, `althold`).
 
 ![Formation tracking window, 4 drones into a circle](docs/tracking_window.png)
 
-x and y (red, green) stay within ±2 cm; z (blue) is the noisy axis: the firmware altitude hold, see
-[magis_control result 4](../magis_control/README.md#4-height-hold-in-formation-throttle-step-and-pulses).
+With `Z=direct` (the simulation default) `magis_control` flies the height itself and z (blue) is as
+flat as x and y: z error RMS 0.3 cm against 2.7 cm with the firmware altitude hold (`Z=althold`),
+see [magis_control result 5](../magis_control/README.md#5-direct-z-vs-firmware-altitude-hold-in-formation).
 Without questions:
 
 ```bash

@@ -47,3 +47,24 @@
     z_pulse_period: 0.1        # s, climb rates below the smallest step (42/430 = 0.098 m/s) are pulsed:
                                # each slot is +step, -step or centre so the average climb is the command
                                # (0 = off: any rate below the step jumps to the full step, as before)
+
+    # z_mode: althold = the throttle stick is a climb-rate request to the firmware altitude hold
+    # (above) | direct = after take-off the firmware is switched to manual throttle (magisros
+    # set_mode ANGLE) and this controller flies z: vertical velocity PI -> acceleration -> throttle
+    # stick = motor power, closed on odom like x / y. Released / idle / dead controller: magisros
+    # reverts to ALTHOLD with centred sticks (holds altitude). Simulation default: direct
+    # (formation_sim.launch.py); real drones: althold until it is tested there.
+    z_mode: althold
+    z_direct_min_alt: 0.4      # m, switch to direct only above this (odom z) ...
+    z_direct_delay: 1.5        # s, ... and this long after the controller became active
+    z_direct_retry: 5.0        # s, wait before asking again after a refusal / revert
+    hover_stick: 1500.0        # us, manual-throttle stick that hovers (feedforward, integrator trims)
+    stick_zero_thrust: 1000.0  # us, stick of ~zero thrust (tilt compensation scales from it)
+    stick_per_mps2_z: 50.0     # us per m/s^2 of vertical acceleration (~ (hover - zero) / g)
+    vel_kp_z: 3.0              # 1/s, vertical velocity error -> acceleration
+    vel_ki_z: 1.5              # 1/s^2
+    vel_i_max_z: 3.0           # m/s^2, integrator clamp
+    max_accel_z: 3.0           # m/s^2, commanded vertical acceleration cap
+    z_stick_min: 1300.0        # us, stick range in direct mode: never near idle in the air,
+    z_stick_max: 1800.0        # never a full-power climb
+    z_stick_slew: 800.0        # us/s, throttle stick rate limit
