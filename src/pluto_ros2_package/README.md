@@ -99,7 +99,7 @@ ros2_ws/
 ## Prerequisites
 
 - Ubuntu 20.04 or newer
-- ROS 2 installed and sourced (Foxy or newer; this workspace uses Jazzy)
+- ROS 2 installed and sourced (Foxy or newer; this workspace's image uses Humble on Ubuntu 22.04)
 - Python 3
 - `pynput` for keyboard input
 - Pluto drone powered on, **without the camera module**
@@ -119,6 +119,14 @@ pip3 install pynput
 ```
 
 ---
+
+## In the magis workspace
+
+This package is vendored here from [DronaAviation/pluto_ros2_package](https://github.com/DronaAviation/pluto_ros2_package) and built by
+`make build` inside the ROS 2 Humble image of the workspace (Ubuntu 22.04, Python 3.10, `pynput` is installed in the image; the
+keyboard teleop is started as described below, or with `make dev`). It is not modified: `colcon test` reports 6 style failures here
+(copyright headers, flake8, `package.xml` formatting) that are upstream's and say nothing about behaviour. The simulation and the camera
+odometry (`make sim_with_camera`) feed the same `/droneK/...` topics; see [`../magis_bringup`](../magis_bringup/README.md).
 
 ## Installation
 

@@ -2,7 +2,8 @@
 
 MAVROS-like ROS 2 interface to MagisV2 / Pluto flight controllers over MSP. The
 same node drives a real Pluto (`tcp://192.168.4.1:23`) or MagisV2 SITL
-(`tcp://127.0.0.1:5761+10N`).
+(`tcp://127.0.0.1:5761+10N`). It runs on ROS 2 Humble (Ubuntu 22.04): a parameter declared as a decimal
+refuses a whole number there, so write `-p rpty_timeout:=1.0`, not `:=1`.
 
 ```bash
 ros2 launch magisros magisros.launch.py fcu_url:=tcp://192.168.4.1:23
@@ -27,11 +28,17 @@ ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"   # kill swit
 ```
 
 Arming is a safety switch: `take_off` is refused unless the drone was armed with `arm`.
-`take_off` only lifts the drone off the ground (`liftoff_height`, 0.25 m, firmware altitude hold).
-It records the pose from `/droneK/odom` when called (refused without fresh odom, `odom_timeout`
-0.3 s) and, at lift-off, publishes one `/droneK/cmd_pos` (x, y, yaw as recorded, z = start z +
-`altitude`). The [magis_control](../magis_control) controller must be running: it climbs the
-rest of the way and holds x/y/z/yaw, so the drone does not drift. Launch it in a new terminal
+`take_off` records the pose from `/droneK/odom` when called (refused without fresh odom, `odom_timeout`
+0.3 s) and **at once** publishes `/droneK/cmd_pos` (x, y, yaw as recorded, z = start z + `altitude`). The
+[magis_control](../magis_control) controller therefore holds the take-off point from the first moment: while the take-off lifts the
+drone off the ground (`liftoff_height`, 0.25 m, firmware altitude hold: **the throttle only**), the roll, pitch and yaw sticks come
+from the controller, so the drone goes straight up instead of drifting during the lift-off. At `liftoff_height` the controller
+also takes the throttle, climbs the rest of the way and holds x/y/z/yaw (the same `cmd_pos` is sent once more). Measured in the
+simulator (a drifting drone, take-offs to 1 m, Gazebo truth): the largest distance from the start x, y on the way up is **43-60 mm**
+(5 take-offs, odometry from Gazebo) and 44 mm with the overhead camera's odometry; with the old sequence (controller engaged only
+after the lift-off) it was **40-137 mm**. `takeoff_climb_rate` (0.2 or 0.4 m/s) made no difference. What is left is the disturbance
+of the simulated drone (accelerometer bias, motor mismatch, which grows with the extra thrust of the climb) that the controller's
+integrator has to learn: stiffer controller gains halve it on Gazebo's odometry, but ring with the camera's (see magis_control). Launch it in a new terminal
 before calling `take_off` (`ros2 launch magis_control control.launch.py namespace:=drone1
 use_sim_time:=true`, without `use_sim_time` on a real drone) and leave it running. Without a
 controller the drone just hovers at lift-off height (a warning is logged).
@@ -59,7 +66,7 @@ One node serves every drone and publishes, per drone `<name>`:
 | `source` | Input (default `input_topic`) | Use |
 |---|---|---|
 | `gazebo` | `nav_msgs/Odometry` `/{name}/gz/odom` | sim (Gazebo ground truth) |
-| `pose` | `geometry_msgs/PoseStamped` `/vrpn_mocap/{name}/pose` | OptiTrack / Vicon (vrpn_mocap, mocap4r2, ...); velocity by differencing + low-pass (`velocity_lpf_hz`) |
+| `pose` | `geometry_msgs/PoseStamped` `/vrpn_mocap/{name}/pose` | OptiTrack / Vicon (vrpn_mocap, mocap4r2, ...); velocity by differencing + low-pass (`velocity_lpf_hz`). Also the overhead camera: `magis_apriltag` publishes `/{name}/tag_pose` and runs this with `input_topic:=/{name}/tag_pose velocity_lpf_hz:=5` |
 | `odom` | `nav_msgs/Odometry` `/{name}/odom_in` | any other estimator (UWB, VIO), re-framed |
 
 ```bash
@@ -69,6 +76,10 @@ ros2 run magisros magis_mocap --ros-args -p drones:="[drone1, drone2]" -p source
 
 Define the mocap rigid bodies with x forward, y left, z up and the origin at the drone
 centre, and a z-up (ENU) mocap world. Use `/<name>/odom` as your controllers' feedback.
+
+With the overhead camera ([`magis_apriltag`](../magis_apriltag/README.md)) the launch files run this node with
+`source:=pose input_topic:=/{name}/tag_pose velocity_lpf_hz:=5` (`tag_bridge` publishes the tag-derived body pose), and `source:=gazebo` is
+only used by `make sim_without_cam`, for testing.
 
 ## rpty: roll, pitch, throttle, yaw
 
@@ -118,6 +129,7 @@ ros2 topic pub -r 10 /drone1/rpty magisros_msgs/msg/Rpty "{roll: 1500, pitch: 15
 The default plugins are `sys_status, imu, altitude, battery, rc_io, command`. `pluto_compat`
 (`drone_command`) is **not** loaded by default; add it with `plugin_allowlist` to use
 `drone_command` or the keyboard teleop. Choose plugins with the `plugin_allowlist` parameter. From `magis_bringup` that's
-`make sim N PLUGINS=a,b,...` / `make real PLUGINS=...` (launch argument `plugins:=`).
+`make sim_without_cam N PLUGINS=a,b,...` / `make sim_with_camera N PLUGINS=...` / `make real PLUGINS=...` (launch argument `plugins:=`).
 
-Python 3.8 (Foxy); no Foxy-specific APIs.
+Python 3.10 (ROS 2 Humble, Ubuntu 22.04); no Humble-specific APIs. All parameters are declared with the
+type of their default, as Humble requires.
