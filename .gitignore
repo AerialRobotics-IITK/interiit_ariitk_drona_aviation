@@ -4,9 +4,3 @@
 /log/
 __pycache__/
 *.pyc
-.pytest_cache/
-
-# local debug artifacts
-frames_*.gv
-frames_*.pdf
-rosgraph.png

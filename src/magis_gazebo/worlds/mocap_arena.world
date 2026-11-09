@@ -129,11 +129,8 @@
           <geometry><box><size>0.04 0.5 0.004</size></box></geometry>
           <material><ambient>0.1 0.8 0.1 1</ambient><diffuse>0.1 0.8 0.1 1</diffuse></material>
         </visual>
-        <!-- the z axis post stands beside the origin (the red and green bars still meet exactly at it): a drone spawned
-             at the origin (1, 7 or 9 drones) would otherwise be skewered by it, and the post would cover its AprilTag
-             from the overhead camera -->
         <visual name="axis_z">
-          <pose>-0.15 -0.15 0.25 0 0 0</pose>
+          <pose>0 0 0.25 0 0 0</pose>
           <geometry><box><size>0.02 0.02 0.5</size></box></geometry>
           <material><ambient>0.1 0.3 0.9 1</ambient><diffuse>0.1 0.3 0.9 1</diffuse></material>
         </visual>
