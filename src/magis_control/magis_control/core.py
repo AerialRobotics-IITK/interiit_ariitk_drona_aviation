@@ -44,7 +44,7 @@ class Params:
     pos_kp_z: float = 1.0
     max_vel_xy: float = 1.0
     max_vel_z: float = 0.4
-    vel_kp_xy: float = 2.0
+    vel_kp_xy: float = 2.0      # a stiffer set (3.0 / 1.5 / 1.0) is better on Gazebo odometry but RINGS on the camera odometry: README
     vel_ki_xy: float = 0.5
     vel_kd_xy: float = 0.0
     vel_d_lpf_hz: float = 5.0
@@ -99,6 +99,7 @@ class Cascade:
         self.reset()
 
     def reset(self):
+        self._z_hold = None          # altitude held in velocity mode while no climb is commanded
         self._i = [0.0, 0.0]
         self._a = [0.0, 0.0]
         self._prev_v = None
@@ -112,6 +113,19 @@ class Cascade:
         vx, vy = limit_norm((vx, vy), p.max_vel_xy)
         vz = clamp(p.pos_kp_z * (sp.pos[2] - st.pos[2]), -p.max_vel_z, p.max_vel_z)
         return (vx, vy, vz)
+
+    def velocity_mode_climb(self, st: State, vz_cmd: float) -> float:
+        """Climb rate set point of the velocity mode. A commanded climb (or descent) is passed on. With none commanded
+        the altitude where it started is HELD with the odometry z (the same P loop as in position mode): leaving the
+        throttle centred lets the firmware's altitude hold alone fight the lift that is lost when the drone tilts to
+        accelerate, and it sags (10 cm at 0.25 m/s measured in the simulator)."""
+        p = self.p
+        if abs(vz_cmd) < p.z_hold_deadband:
+            if self._z_hold is None:
+                self._z_hold = st.pos[2]
+            return clamp(p.pos_kp_z * (self._z_hold - st.pos[2]), -p.max_vel_z, p.max_vel_z)
+        self._z_hold = None
+        return clamp(vz_cmd, -p.max_vel_z, p.max_vel_z)
 
     def velocity_to_accel(self, st: State, vel_sp, dt: float) -> Tuple[float, float]:
         p = self.p
@@ -166,9 +180,10 @@ class Cascade:
         p = self.p
         if sp.mode == "velocity":
             vx, vy = limit_norm((sp.vel[0], sp.vel[1]), p.max_vel_xy)
-            vel_sp = (vx, vy, clamp(sp.vel[2], -p.max_vel_z, p.max_vel_z))
+            vel_sp = (vx, vy, self.velocity_mode_climb(st, sp.vel[2]))
             w = sp.yaw_rate
         else:
+            self._z_hold = None
             vel_sp = self.position_to_velocity(st, sp)
             w = p.yaw_kp * wrap_pi(sp.yaw - st.yaw)
         accel = self.velocity_to_accel(st, vel_sp, dt)

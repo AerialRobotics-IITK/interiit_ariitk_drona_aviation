@@ -1,7 +1,7 @@
 # MagisV2 SITL + Gazebo + ROS 2 Plan
 
 Software-in-the-loop (SITL) build of MagisV2 that runs on a Linux host and flies
-simulated Pluto drones in **Gazebo Classic 11**, controlled from **ROS 2 Foxy**,
+simulated Pluto drones in **Gazebo Classic 11**, controlled from **ROS 2 Foxy** (*update: the workspace now runs on ROS 2 **Humble**, Ubuntu 22.04, one Docker image with Isaac ROS 3.2 for the overhead-camera odometry; the plan below is kept as it was written*),
 including multi-drone swarms. The structure follows the ArduPilot ecosystem
 (SITL + `ardupilot_gazebo` + MAVROS). See also
 [`../Gazebo-Simulation.md`](../Gazebo-Simulation.md) for the sensor/actuator analysis.

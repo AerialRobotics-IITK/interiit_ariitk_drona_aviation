@@ -110,3 +110,27 @@ def test_accel_slew_limited():
     st = State((0, 0, 1), (0, 0, 0), 0.0)
     out = c.update(st, Setpoint(mode="velocity", vel=(1, 0, 0)), 0.02)
     assert math.hypot(*out.accel_sp) <= c.p.max_accel_slew * 0.02 + 1e-9
+
+
+def test_velocity_mode_holds_altitude_without_a_climb_command():
+    c = Cascade()
+    sp = Setpoint(mode="velocity", vel=(0.3, 0.0, 0.0))
+    first = c.update(State((0.0, 0.0, 1.00), (0.3, 0.0, 0.0), 0.0), sp, 0.02)       # the altitude to hold is taken here: 1.00 m
+    assert first.throttle == CENTRE
+    low = c.update(State((0.1, 0.0, 0.90), (0.3, 0.0, 0.0), 0.0), sp, 0.02)         # sagged 10 cm: climb
+    high = c.update(State((0.2, 0.0, 1.10), (0.3, 0.0, 0.0), 0.0), sp, 0.02)        # 10 cm too high: descend
+    assert low.throttle > CENTRE + 40 and high.throttle < CENTRE - 40
+    assert abs(low.vel_sp[2] - 0.1) < 1e-9 and abs(high.vel_sp[2] + 0.1) < 1e-9     # P loop: kp_z * error
+    # a commanded climb is passed on, and the hold altitude is re-taken where it ends
+    up = c.update(State((0.3, 0.0, 1.0), (0.3, 0.0, 0.0), 0.0), Setpoint(mode="velocity", vel=(0.3, 0.0, 0.2)), 0.02)
+    assert abs(up.vel_sp[2] - 0.2) < 1e-9
+    again = c.update(State((0.4, 0.0, 1.30), (0.3, 0.0, 0.0), 0.0), sp, 0.02)
+    assert again.throttle == CENTRE                                                 # holds 1.30 now, not the old 1.00
+    c.update(State((0.4, 0.0, 1.30), (0.0, 0.0, 0.0), 0.0), Setpoint(mode="position", pos=(0.4, 0.0, 1.3)), 0.02)
+    assert c._z_hold is None                                                        # position mode owns z again
+
+
+def test_velocity_mode_climb_is_limited():
+    c = Cascade()
+    out = c.update(State((0, 0, 1.0), (0, 0, 0), 0.0), Setpoint(mode="velocity", vel=(0.0, 0.0, 5.0)), 0.02)
+    assert out.vel_sp[2] == c.p.max_vel_z                                           # the climb rate cap still applies
