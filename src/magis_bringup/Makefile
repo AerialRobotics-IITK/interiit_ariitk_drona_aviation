@@ -220,6 +220,11 @@ docker:
 build: ws-check
 	$(DOCKER_RUN) $(IMAGE) bash -c '\
 		make -s -C $(FW) TARGET=SITL BUILD_DIR=$(FW_HUMBLE_BUILD) -j$$(nproc) && \
+		py=$$(python3 -c "import sys; print(\"python%d.%d\" % sys.version_info[:2])") && \
+		if grep -rhoE --include=CMakeCache.txt "python3\.[0-9]+" build 2>/dev/null | grep -qvFx "$$py"; then \
+			echo "build/ was made with another Python than $$py (old Foxy/host build): cleaning build install log"; \
+			rm -rf build install log; \
+		fi && \
 		colcon build --symlink-install --base-paths $(COLCON_PATHS) --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo'
 
 # FOR TESTING: Gazebo + N drones, odometry = Gazebo ground truth only (magis_mocap source:=gazebo publishes
