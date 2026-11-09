@@ -12,7 +12,7 @@ RealSense D435i that watches an AprilTag on every drone**, through **Isaac ROS 3
 
 ```bash
 git clone git@github.com:AerialRobotics-IITK/interiit_ariitk_drona_aviation.git ~/magis_ws
-cd ~/magis_ws
+cd ~/interiit_ariitk_drona_aviation
 make docker && make build     # once (needs only Docker; the camera part also needs the NVIDIA GPU in Docker:
                               # checklist of what to do yourself: src/magis_bringup/README.md, section 2)
 make sim_without_cam 4        # terminal 1: Gazebo + 4 drones (1..10), Gazebo ground truth as odometry (no GPU needed)
