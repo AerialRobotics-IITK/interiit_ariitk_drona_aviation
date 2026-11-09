@@ -112,8 +112,10 @@ def apply_hardware(sdf_xml, hw, drift):
     return ET.tostring(root, encoding="unicode")
 
 
-def render(model, instance, namespace, hardware_file=None, drift=True):
-    """Return (sdf_xml, hardware_dict_used) for one drone."""
+def render(model, instance, namespace, hardware_file=None, drift=True, tag=None):
+    """Return (sdf_xml, hardware_dict_used) for one drone.
+
+    tag: None = the profile's apriltag.enabled, True / False to force the AprilTag on top on / off."""
     model_dir = os.path.join(get_package_share_directory("magis_gazebo"), "models", model)
     xacro_file = os.path.join(model_dir, "model.sdf.xacro")
     if not os.path.isfile(xacro_file):
@@ -124,11 +126,17 @@ def render(model, instance, namespace, hardware_file=None, drift=True):
     hw_drift = drift and bool(hw.get("drift", {}).get("enabled", True))
     if hw_drift:
         hw["drift"] = resolve_drift(hw, 9002 + 10 * instance)
+    at = hw.get("apriltag") or {}
+    tag_on = bool(at.get("enabled", True)) if tag is None else bool(tag)
+    tag_id = at.get("id")
     sdf = xacro.process_file(xacro_file, mappings={
         "instance": str(instance), "namespace": namespace,
         "mass": str(hw["airframe"]["mass"]), "thrust_max": str(hw["airframe"]["thrust_max"]),
-        "drift": "1" if hw_drift else "0"}).toxml()
-    return apply_hardware(sdf, hw, hw_drift), dict(hw, drift_enabled=hw_drift, hardware_file=hw_file)
+        "drift": "1" if hw_drift else "0",
+        "tag": "1" if tag_on else "0", "tag_id": str(-1 if tag_id is None else int(tag_id)),
+        "tag_size": str(at.get("size", 0.12))}).toxml()
+    return apply_hardware(sdf, hw, hw_drift), dict(hw, drift_enabled=hw_drift, hardware_file=hw_file,
+                                                   apriltag_on=tag_on)
 
 
 def main():
@@ -138,10 +146,12 @@ def main():
     ap.add_argument("--model", default="magis_x2", help="folder in magis_gazebo/models")
     ap.add_argument("--hardware", help="hardware profile YAML (default <model>/hardware.yaml)")
     ap.add_argument("--no-drift", action="store_true", help="ideal drone: no sensor errors, no wind")
+    ap.add_argument("--no-tag", action="store_true", help="leave the AprilTag off the drone's top (default: hardware.yaml apriltag.enabled)")
     ap.add_argument("-o", "--output", help="SDF file to write (default: stdout)")
     ap.add_argument("--json", action="store_true", help="print the values used as JSON (on stderr if SDF goes to stdout)")
     args = ap.parse_args()
-    sdf, hw = render(args.model, args.instance, args.namespace, args.hardware, not args.no_drift)
+    sdf, hw = render(args.model, args.instance, args.namespace, args.hardware, not args.no_drift,
+                     False if args.no_tag else None)
     if args.output:
         with open(args.output, "w") as f:
             f.write(sdf)

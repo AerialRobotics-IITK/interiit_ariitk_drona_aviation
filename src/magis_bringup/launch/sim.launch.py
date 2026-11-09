@@ -12,6 +12,15 @@ Drone i (0-based) is /drone<i+1>:
   magisros in namespace /drone<i+1>  (/drone<i+1>/magisros/state, cmd/arming, ...)
   magis_mocap (source gazebo): /drone<i+1>/odom, /drone<i+1>/pose, TF world -> drone<i+1>/base_link
 <run_dir>/swarm.yaml lists every drone's spawn position and ports.
+
+odom_source:=gazebo (make sim_without_cam, the default; for testing): magis_mocap publishes Gazebo's ground truth as
+/drone<k>/odom, /drone<k>/pose and TF. No camera, no AprilTag, no Isaac ROS node is started.
+
+odom_source:=apriltag (make sim_with_camera): no Gazebo ground truth as odometry. A simulated Intel
+RealSense D435i hangs overhead (camera_height, default 4 m, looking down), every drone carries a
+tag36h11 tag (id = drone number), and the Isaac ROS AprilTag pipeline of magis_apriltag turns the
+camera images into /drone<k>/odom. Ground truth stays on /drone<k>/gz/odom for comparison
+(error_monitor logs the difference). Needs the NVIDIA GPU (Isaac ROS).
 """
 import importlib.util
 import math
@@ -29,8 +38,53 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
+def _camera_actions(context, count, tag_size):
+    """The overhead D435i camera model (spawned in Gazebo) + the Isaac ROS AprilTag pipeline."""
+    import xacro
+    from magis_apriltag import camera_config as cc
+    share = get_package_share_directory("magis_apriltag")
+    run_dir = os.path.expanduser(LaunchConfiguration("run_dir").perform(context))
+    width, height, fps = cc.parse_resolution(LaunchConfiguration("camera_res").perform(context))
+    fps = fps or 30
+    k = cc.intrinsics(LaunchConfiguration("camera_intrinsics").perform(context) or
+                      os.path.join(share, "config", "d435i.yaml"), width, height)
+    xy = LaunchConfiguration("camera_xy").perform(context).split()
+    xyz, rpy = cc.camera_pose(os.path.join(share, "config", "camera.yaml"),
+                              float(LaunchConfiguration("camera_height").perform(context)),
+                              [float(v) for v in xy] if len(xy) == 2 else None,
+                              yaw=float(LaunchConfiguration("camera_yaw").perform(context))
+                              if LaunchConfiguration("camera_yaw").perform(context) else None)
+    sdf = xacro.process_file(
+        os.path.join(get_package_share_directory("magis_gazebo"), "models", "overhead_camera", "model.sdf.xacro"),
+        mappings={"name": "ceiling_cam", "width": str(width), "height": str(height),
+                  "hfov": str(cc.hfov(k["fx"], width)), "fx": str(k["fx"]), "fy": str(k["fy"]),
+                  "cx": str(k["cx"]), "cy": str(k["cy"]), "fps": str(fps)}).toxml()
+    sdf_path = os.path.join(run_dir, "ceiling_cam.sdf")
+    with open(sdf_path, "w") as f:
+        f.write(sdf)
+    print("[magis_bringup] overhead D435i %dx%d@%d (fx %.1f) at xyz %s, looking down; tag size %.3f m"
+          % (width, height, fps, k["fx"], [round(v, 3) for v in xyz], tag_size))
+    spawner = Node(package="gazebo_ros", executable="spawn_entity.py", name="spawn_ceiling_cam", output="log",
+                   arguments=["-entity", "ceiling_cam", "-file", sdf_path, "-timeout", "120",
+                              "-x", str(xyz[0]), "-y", str(xyz[1]), "-z", str(xyz[2]),
+                              "-R", str(rpy[0]), "-P", str(rpy[1]), "-Y", str(rpy[2])])
+    pipeline = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(share, "launch", "apriltag.launch.py")),
+        launch_arguments={"source": "sim", "use_sim_time": "true", "count": str(count),
+                          "detector": LaunchConfiguration("detector").perform(context),
+                          "backends": LaunchConfiguration("isaac_backends").perform(context),
+                          "cam_pose": " ".join(str(v) for v in xyz + rpy),
+                          "resolution": "%dx%dx%d" % (width, height, fps), "tag_size": str(tag_size)}.items())
+    monitor = Node(package="magis_apriltag", executable="error_monitor", name="error_monitor", output="screen",
+                   parameters=[{"count": count, "use_sim_time": True}])
+    return [spawner, pipeline, monitor]
+
+
 def _drones(context):
     count = int(LaunchConfiguration("count").perform(context))
+    odom_source = LaunchConfiguration("odom_source").perform(context).lower()
+    if odom_source not in ("gazebo", "apriltag"):
+        raise RuntimeError("odom_source must be gazebo or apriltag, got '%s'" % odom_source)
     spacing = float(LaunchConfiguration("spacing").perform(context))
     run_dir = os.path.expanduser(LaunchConfiguration("run_dir").perform(context))
     sitl_bin = LaunchConfiguration("sitl_bin").perform(context)
@@ -51,13 +105,15 @@ def _drones(context):
         raise RuntimeError("count must be 1..%d (got %d); tested range is 1-10, raise max_count to go beyond"
                            % (max_count, count))
 
+    tag_size = 0.12
     actions = []
     manifest = {"world_frame": "world", "count": count, "spacing": spacing, "drift": drift, "drones": []}
     for i, (x, y) in enumerate(grid(count, spacing)):
         name = "drone%d" % (i + 1)
         inst_dir = os.path.join(run_dir, "I%d" % i)
         os.makedirs(inst_dir, exist_ok=True)
-        sdf, hw = render(model, i, name, hw_file, drift)
+        sdf, hw = render(model, i, name, hw_file, drift, True if odom_source == "apriltag" else None)
+        tag_size = float((hw.get("apriltag") or {}).get("size", 0.12))
         hw_drift = hw["drift_enabled"]
         if hw_drift:
             d = hw["drift"]
@@ -93,8 +149,11 @@ def _drones(context):
                                    "msp": "tcp://127.0.0.1:%d" % (5761 + 10 * i), "physics_udp": 9002 + 10 * i})
         print("[magis_bringup] %s: spawn (%.1f, %.1f)  MSP tcp://127.0.0.1:%d  physics udp 9002+10*%d" % (
             name, x, y, 5761 + 10 * i, i))
-    actions.append(Node(package="magisros", executable="magis_mocap", name="magis_mocap", output="screen",
-                        parameters=[{"count": count, "source": "gazebo", "use_sim_time": True}]))
+    if odom_source == "gazebo":
+        actions.append(Node(package="magisros", executable="magis_mocap", name="magis_mocap", output="screen",
+                            parameters=[{"count": count, "source": "gazebo", "use_sim_time": True}]))
+    else:
+        actions += _camera_actions(context, count, tag_size)
     with open(os.path.join(run_dir, "swarm.yaml"), "w") as f:
         yaml.safe_dump(manifest, f, sort_keys=False)
     # spawn after gzserver is up
@@ -153,6 +212,20 @@ def generate_launch_description():
                               description="hardware profile YAML (default <model>/hardware.yaml)"),
         DeclareLaunchArgument("drift", default_value="true",
                               description="drift model: sensor bias/noise, motor mismatch, wind (false = ideal drones)"),
+        DeclareLaunchArgument("odom_source", default_value="gazebo",
+                              description="gazebo = Gazebo ground truth as odometry (no camera, no Isaac); "
+                                          "apriltag = simulated overhead D435i + Isaac ROS AprilTag (needs the GPU)"),
+        DeclareLaunchArgument("camera_height", default_value="4.0",
+                              description="odom_source:=apriltag: height of the overhead camera above the world, m"),
+        DeclareLaunchArgument("camera_xy", default_value="", description="odom_source:=apriltag: 'x y' of the camera (default 0 0)"),
+        DeclareLaunchArgument("camera_yaw", default_value="", description="odom_source:=apriltag: rad, turn the camera about the vertical (default 0: image up = world +x)"),
+        DeclareLaunchArgument("detector", default_value="isaac",
+                              description="odom_source:=apriltag: isaac (Isaac ROS, GPU) | cpu (OpenCV fallback, no GPU)"),
+        DeclareLaunchArgument("isaac_backends", default_value="CPU", description="odom_source:=apriltag, detector:=isaac: Isaac AprilTag backend (VPI): CUDA | CPU"),
+        DeclareLaunchArgument("camera_res", default_value="1280x720x30",
+                              description="odom_source:=apriltag: D435i colour stream WxHxFPS (1280x720x30, 640x480x30)"),
+        DeclareLaunchArgument("camera_intrinsics", default_value="",
+                              description="odom_source:=apriltag: D435i intrinsics YAML (default magis_apriltag/config/d435i.yaml; make camera-dump writes your unit's)"),
         DeclareLaunchArgument("plugins", default_value="",
                               description="magisros plugins, comma separated (empty = default set, without pluto_compat: add it to use drone_command)"),
         OpaqueFunction(function=_world),

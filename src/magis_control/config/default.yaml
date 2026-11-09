@@ -13,7 +13,7 @@ controller:
     max_vel_xy: 1.0            # m/s, cap of the velocity setpoint (both modes)
     max_vel_z: 0.4             # m/s
     # velocity PID (inner loop) -> acceleration
-    vel_kp_xy: 2.0
+    vel_kp_xy: 2.0             # stiffer (3.0 / 1.5 / 1.0): better with 100 Hz odometry, rings with the camera's 22 Hz: see README
     vel_ki_xy: 0.5
     vel_kd_xy: 0.0
     vel_d_lpf_hz: 5.0
