@@ -49,6 +49,34 @@ make formation SHAPE=line SPAWN="-1.0,-1.2;1.0,-1.2;-1.0,1.2;1.0,1.2"        # G
 
 Start positions must be at least 0.40 m apart (0.35 m safety distance + 0.05 m planner buffer).
 
+## Result: 4-drone line on the 54 g model
+
+`make formation SHAPE=line SPAWN="-1.0,-1.2;1.0,-1.2;-1.0,1.2;1.0,1.2" GUI=false Z=direct`, stopped with
+Ctrl+C after the formation was complete. Pluto 1.2 CAD hardware (54 g, `hardware.yaml`), default
+`magis_control` gains, Gazebo drift on. Formation command minus drone (`swarm_plot` table), from
+take-off to the end of the run, including the final hover:
+
+| Drone | Position error RMS / max | Velocity error RMS / max |
+|---|---|---|
+| drone1 | 1.9 / 4.0 cm | 0.022 / 0.055 m/s |
+| drone2 | 1.4 / 3.8 cm | 0.018 / 0.036 m/s |
+| drone3 | 1.7 / 4.5 cm | 0.021 / 0.052 m/s |
+| drone4 | 1.5 / 3.7 cm | 0.018 / 0.042 m/s |
+
+The formation completed with the drones 0.9, 1.9, 1.5 and 1.3 cm from their slots (drones 1 to 4), in
+two waves of 10.8 s and 9.6 s (longest moves 1.44 m and 1.27 m). One run, so differences between drones
+are within noise.
+
+The `magis_control` log of each drone shows a larger figure (position RMS about 0.10 to 0.12 m, max
+about 0.8 m). That one counts the climb from the ground at take-off, where the reference is already at
+1 m, so it is not the formation tracking error.
+
+Why this is far below the step-test error in the
+[magis_control results](../magis_control/README.md#6-pluto-12-cad-hardware-54-g-and-the-gain-sweep): the
+formation reference is a minimum-jerk trajectory (peak about 0.25 m/s and 0.07 m/s², far below the
+drone's 3.6 m/s² limit), and the tracker closes the position error. A step test commands full speed
+instantly, which no drone can follow.
+
 ## Real drones
 
 ```bash
