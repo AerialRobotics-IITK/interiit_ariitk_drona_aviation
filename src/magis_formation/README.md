@@ -77,6 +77,58 @@ formation reference is a minimum-jerk trajectory (peak about 0.25 m/s and 0.07 m
 drone's 3.6 m/s² limit), and the tracker closes the position error. A step test commands full speed
 instantly, which no drone can follow.
 
+## Gain tuning for formation tracking (4-drone line, 54 g model)
+
+Same run as above (4 drones, line, `Z=direct`, Gazebo drift on, stopped 10 s after `FORMATION COMPLETE`), flown
+repeatedly with different `magis_control` velocity gains and formation tracker gains. The number is the
+`swarm_plot` position error RMS averaged over the 4 drones (formation command minus drone, from take-off to the
+end of the hover). All 28 runs are in
+[`docs/results/formation_gain_sweep.csv`](docs/results/formation_gain_sweep.csv).
+
+| Setting | Position error RMS | Max (worst drone) | Velocity error RMS |
+|---|---|---|---|
+| **Defaults** (`vel_kp_xy` 3, `vel_ki_xy` 1, tracker `kp` 1), 3 runs | 1.73 / 1.75 / 1.75 cm | 4.5 – 5.1 cm | 2.07 cm/s |
+| `vel_kp_xy` 2 | 2.25 cm | 5.9 cm | 2.72 cm/s |
+| `vel_kp_xy` 5 | 1.35 cm | 5.6 cm | 1.43 cm/s |
+| `vel_ki_xy` 0 | 2.72 cm | 6.5 cm | 2.95 cm/s |
+| `vel_ki_xy` 2.5 | 1.40 cm | 5.4 cm | 1.75 cm/s |
+| `vel_kd_xy` 0.3 / 0.8 | 1.98 / 2.22 cm | 5.8 / 6.1 cm | 2.20 / 2.50 cm/s |
+| `drag_ff_xy` 0.94 | 1.78 cm | 5.8 cm | 2.00 cm/s |
+| tracker `kp` 2 / 3 | 1.18 / 1.03 cm | 5.9 / 5.7 cm | 2.25 / 2.70 cm/s |
+| `vel_kp_xy` 5, `vel_ki_xy` 2.5, tracker `kp` 2, 3 runs | 0.80 / 0.77 / 0.75 cm | 3.9 – 5.1 cm | 1.4 cm/s |
+| `vel_kp_xy` 5, `vel_ki_xy` 2.5, tracker `kp` 2.5, 3 runs | 0.67 / 0.70 / 0.67 cm | 4.1 – 4.3 cm | 1.5 cm/s |
+| **`vel_kp_xy` 6, `vel_ki_xy` 4, tracker `kp` 2.5**, 3 runs | **0.60 / 0.63 / 0.60 cm** | **3.9 – 4.3 cm** | **1.3 cm/s** |
+
+The best setting cuts the position error RMS from 1.74 cm to 0.61 cm (65 % lower) and the velocity error
+RMS from 2.07 to 1.30 cm/s. The three runs of the default agree within 0.02 cm, so differences above about
+0.05 cm are real.
+
+- **Proportional and integral gains:** raising `vel_kp_xy` and `vel_ki_xy` together helps most. Lowering either
+  hurts (`vel_ki_xy` 0 is the worst run, 2.72 cm).
+- **Derivative gain:** any `vel_kd_xy` is worse (the acceleration estimate is noisy), so keep it at 0.
+- **Tracker `kp`:** a higher value lowers the position error further, but above about 2.5 it raises the
+  velocity error and the worst-case spike (tracker `kp` 3 alone: 11 cm/s max).
+- **`drag_ff_xy`:** no effect at formation speeds (0.25 m/s).
+- **Max error:** the worst-case position error only drops from about 4.5–5 to about 4 cm. The RMS gain is
+  mostly the hover and the slow moves.
+- **Not changed in the defaults.** These values are tuned for the 0.25 m/s formation moves in simulation. In the
+  [3 m/s and 1 m/s step tests](../magis_control/README.md#6-pluto-12-cad-hardware-54-g-and-the-gain-sweep)
+  `vel_kp_xy` 6 with `vel_ki_xy` 3 was worse than the defaults, so `default.yaml` and `formation.yaml` keep
+  `vel_kp_xy` 3, `vel_ki_xy` 1 and `kp` 1. They are not tested on a real Pluto.
+
+To fly the best setting, pass the gains on the launch line (the `make formation` shortcut does not take them):
+
+```bash
+ros2 launch magis_formation formation_sim.launch.py formation:=line gui:=false \
+    spawn:="-1.0,-1.2;1.0,-1.2;-1.0,1.2;1.0,1.2" \
+    ctrl_params:=vel_kp_xy=6.0,vel_ki_xy=4.0 form_params:=kp=2.5
+```
+
+`ctrl_params` overrides any `magis_control` parameter of every drone and `form_params` any formation parameter,
+both as `name=value,name=value`. They are also accepted by `formation.launch.py`.
+One run in the sweep (`vel_ki_xy` 4 with tracker `kp` 2) failed at start-up (take-off refused: no fresh odom)
+and was repeated, the repeat is the row in the table.
+
 ## Real drones
 
 ```bash

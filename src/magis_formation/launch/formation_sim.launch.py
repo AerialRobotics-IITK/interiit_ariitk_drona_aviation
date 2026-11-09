@@ -32,6 +32,7 @@ def _spawn(context):
         IncludeLaunchDescription(PythonLaunchDescriptionSource(form), launch_arguments={
             "count": str(count), "formation": arg("formation"), "use_sim_time": "true",
             "auto_start": arg("auto_start"), "error_plot": arg("error_plot"), "z_mode": arg("z_mode"),
+            "ctrl_params": arg("ctrl_params"), "form_params": arg("form_params"),
         }.items()),
     ]
 
@@ -48,5 +49,7 @@ def generate_launch_description():
                               description="direct: magis_control flies z (manual throttle) | althold"),
         DeclareLaunchArgument("error_plot", default_value="swarm",
                               description="swarm | drone | both | none (see formation.launch.py)"),
+        DeclareLaunchArgument("ctrl_params", default_value="", description="magis_control overrides, 'k=v,k=v'"),
+        DeclareLaunchArgument("form_params", default_value="", description="formation overrides, 'k=v,k=v'"),
         OpaqueFunction(function=_spawn),
     ])

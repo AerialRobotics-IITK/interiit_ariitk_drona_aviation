@@ -34,6 +34,16 @@ def yaml_params(path):
     return {}
 
 
+def parse_kv(text):
+    """'a=1,b=2.5' -> {'a': 1.0, 'b': 2.5} (parameter overrides given on the command line)."""
+    out = {}
+    for item in text.replace(";", ",").split(","):
+        if item.strip():
+            key, _, val = item.partition("=")
+            out[key.strip()] = float(val)
+    return out
+
+
 def _spawn(context):
     arg = lambda n: LaunchConfiguration(n).perform(context)   # noqa: E731
     count = int(arg("count"))
@@ -53,6 +63,7 @@ def _spawn(context):
             ctrl = dict(yaml_params(ctrl_yaml), use_sim_time=sim, velocity_frame="world")
             if arg("z_mode"):
                 ctrl["z_mode"] = arg("z_mode")
+            ctrl.update(parse_kv(arg("ctrl_params")))      # e.g. vel_kp_xy=4,vel_ki_xy=2
             actions.append(Node(package="magis_control", executable="controller", name="controller", namespace=n,
                                 output="screen", parameters=[ctrl]))
             if plot in ("drone", "both"):
@@ -65,6 +76,7 @@ def _spawn(context):
         v = arg(key)
         if v != "":
             over[key] = v if key == "formation" else (int(v) if key == "W_max" else float(v))
+    over.update(parse_kv(arg("form_params")))               # e.g. kp=1.5 (the formation tracker)
     if plot in ("swarm", "both"):   # same yaml + overrides as formation_node: it draws the same slots
         actions.append(Node(package="magis_formation", executable="swarm_plot", name="swarm_plot",
                             output="screen", parameters=[dict(yaml_params(form_yaml), **over)]))
@@ -87,6 +99,11 @@ def generate_launch_description():
             DeclareLaunchArgument("z_mode", default_value="",
                                   description="controllers' z: althold (firmware altitude hold) | direct "
                                               "(magis_control flies z); empty = magis_control default.yaml"),
+            DeclareLaunchArgument("ctrl_params", default_value="",
+                                  description="magis_control overrides for every drone, 'k=v,k=v' "
+                                              "(e.g. vel_kp_xy=4,vel_ki_xy=2)"),
+            DeclareLaunchArgument("form_params", default_value="",
+                                  description="formation parameter overrides, 'k=v,k=v' (e.g. kp=1.5)"),
             DeclareLaunchArgument("config", default_value="", description="formation parameter YAML")]
     args += [DeclareLaunchArgument(k, default_value="") for k in
              ("formation", "centre_x", "centre_y", "theta", "h", "speed", "accel", "W_max")]

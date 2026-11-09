@@ -307,6 +307,9 @@ setting below, position error RMS in m, mean of the four legs, and the settle er
 - `drag_ff_xy` 0.94 (0.85 × 0.060 / 0.054, refitted to the lighter drone) cut the 3 m/s settle error
   from 1.00 to 0.65 m but is inside the noise at 1 m/s, so the default stays at 0.85.
 
+In formation flight (0.25 m/s moves) higher velocity gains do help: `vel_kp_xy` 6, `vel_ki_xy` 4 and tracker
+`kp` 2.5 cut the 4-drone line error from 1.74 to 0.61 cm RMS, see
+[the formation gain sweep](../magis_formation/README.md#gain-tuning-for-formation-tracking-4-drone-line-54-g-model).
 The formation error is much smaller because its reference is a smooth trajectory, see
 [magis_formation](../magis_formation/README.md#result-4-drone-line-on-the-54-g-model).
 

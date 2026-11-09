@@ -1,0 +1,29 @@
+run,magis_control_params,formation_params,pos_err_rms_cm_mean_of_4_drones,pos_err_max_cm_worst_drone,vel_err_rms_cm_s_mean_of_4_drones,vel_err_max_cm_s_worst_drone
+base1,defaults,defaults,1.75,4.50,2.07,5.80
+base2,defaults,defaults,1.73,4.50,2.07,5.90
+base3,defaults,defaults,1.75,5.10,2.07,5.60
+kp2,vel_kp_xy=2.0,defaults,2.25,5.90,2.72,6.60
+kp5,vel_kp_xy=5.0,defaults,1.35,5.60,1.43,4.80
+ki0,vel_ki_xy=0.0,defaults,2.72,6.50,2.95,7.50
+ki25,vel_ki_xy=2.5,defaults,1.40,5.40,1.75,5.00
+kd03,vel_kd_xy=0.3,defaults,1.98,5.80,2.20,5.40
+kd08,vel_kd_xy=0.8,defaults,2.22,6.10,2.50,6.80
+drag094,drag_ff_xy=0.94,defaults,1.78,5.80,2.00,5.50
+tk2,defaults,kp=2.0,1.18,5.90,2.25,7.70
+tk3,defaults,kp=3.0,1.03,5.70,2.70,11.10
+c1_kp5_ki25,vel_kp_xy=5.0 vel_ki_xy=2.5,defaults,1.23,5.80,1.23,5.20
+c2_kp5_ki25_tk2,vel_kp_xy=5.0 vel_ki_xy=2.5,kp=2.0,0.80,5.10,1.43,6.40
+c3_kp5_ki25_tk3,vel_kp_xy=5.0 vel_ki_xy=2.5,kp=3.0,0.83,5.60,1.80,8.10
+c4_kp6_ki3_tk2,vel_kp_xy=6.0 vel_ki_xy=3.0,kp=2.0,0.83,5.70,1.23,6.80
+c5_kp4_ki25_tk2,vel_kp_xy=4.0 vel_ki_xy=2.5,kp=2.0,0.95,5.80,1.65,7.00
+c2_r2,vel_kp_xy=5.0 vel_ki_xy=2.5,kp=2.0,0.77,3.90,1.40,5.70
+c2_r3,vel_kp_xy=5.0 vel_ki_xy=2.5,kp=2.0,0.75,4.00,1.38,6.50
+c4_r2,vel_kp_xy=6.0 vel_ki_xy=3.0,kp=2.0,0.70,4.20,1.23,6.10
+c6_retry,vel_kp_xy=5.0 vel_ki_xy=4.0,kp=2.0,0.73,4.20,1.38,5.50
+c7_tk25,vel_kp_xy=5.0 vel_ki_xy=2.5,kp=2.5,0.67,4.20,1.52,6.10
+c7_r2,vel_kp_xy=5.0 vel_ki_xy=2.5,kp=2.5,0.70,4.10,1.50,6.10
+c7_r3,vel_kp_xy=5.0 vel_ki_xy=2.5,kp=2.5,0.67,4.30,1.52,6.70
+c8_kp6_ki3_tk25,vel_kp_xy=6.0 vel_ki_xy=3.0,kp=2.5,0.65,4.30,1.35,7.20
+c9_kp6_ki4_tk25,vel_kp_xy=6.0 vel_ki_xy=4.0,kp=2.5,0.60,4.30,1.27,6.50
+c9_r2,vel_kp_xy=6.0 vel_ki_xy=4.0,kp=2.5,0.63,3.90,1.32,6.50
+c9_r3,vel_kp_xy=6.0 vel_ki_xy=4.0,kp=2.5,0.60,4.20,1.30,6.00
