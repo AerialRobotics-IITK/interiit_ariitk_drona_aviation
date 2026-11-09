@@ -20,5 +20,7 @@ setup(
     maintainer_email="vbhav.iitk@gmail.com",
     description="Position and velocity setpoint controller for MagisV2 / Pluto drones",
     license="GPL-3.0-or-later",
-    entry_points={"console_scripts": ["controller = magis_control.node:main"]},
+    entry_points={"console_scripts": ["controller = magis_control.node:main",
+                                      "error_plot = magis_control.error_plot:main",
+                                      "vel_steps = magis_control.vel_steps:main"]},
 )
