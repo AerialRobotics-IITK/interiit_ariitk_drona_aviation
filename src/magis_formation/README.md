@@ -23,6 +23,16 @@ drone1 start x,y (m): -1.0,-1.2
 ```
 
 Gazebo opens, the drones take off together to 1 m and form the shape. Ctrl+C (or `make stop`) ends it.
+
+**Tracking window.** At the first lift-off a window opens with a separate block for every drone:
+what `magis_formation` commands (reference position `cmd_ref`, velocity `cmd_vel`) minus what the drone
+really does under `magis_control` (odom), as position error x, y, z above velocity error x, y, z, with
+RMS / max in each block's title. On the right a top view of the whole formation: target slots and
+outline, every drone's flown trail, where it is now with its safety circle (d_safe / 2: circles that
+overlap are too close) and its formation reference; the title gives the closest pair and how many
+drones are in a slot. On Ctrl+C the per-drone table is printed (not on `make stop`).
+`make formation PLOT=drone` gives the per-drone `magis_control` windows instead, `PLOT=both` both,
+`PLOT=none` no window (launch argument `error_plot`).
 Without questions:
 
 ```bash
@@ -87,7 +97,8 @@ drones one by one (firmware LAND, no x/y hold yet).
 | `magis_formation/trajectory.py` | minimum-jerk motion, synchronised waves, freeze ramp | no |
 | `magis_formation/tracker.py` | cmd_vel: feedforward + P, speed caps, acceleration (slew) limit, yaw | no |
 | `magis_formation/safety.py` | blocked paths, pair gap, off-path, lag, geofence | no |
-| `magis_formation/node.py` | ROS I/O and the mission (plan, take off, fly, re-plan, land) | yes |
+| `magis_formation/node.py` | ROS I/O and the mission (plan, take off, fly, re-plan, land); publishes `cmd_vel` + `cmd_ref` | yes |
+| `magis_formation/swarm_plot.py` | tracking window: formation command vs every drone (from `controller/tracking`) | yes |
 | `src/formation_planner.cpp`, `src/plan_cli.cpp` | the planner and its text interface | — |
 | `launch/formation.launch.py` | controllers + formation node (real drones or a running sim) | — |
 | `launch/formation_sim.launch.py` | Gazebo with the given starts + the above | — |

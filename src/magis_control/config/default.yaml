@@ -1,6 +1,8 @@
 # Defaults for magis_control (also the built-in defaults of the node).
 # Velocity loop tuned in Gazebo with a 3 m/s step test (vel_steps); check on a real Pluto (issue #4).
-controller:
+# Key /**/controller: matches the controller in any namespace (/drone1/controller, ...). A plain
+# 'controller:' matches only a controller without namespace, so this file was silently ignored.
+/**/controller:
   ros__parameters:
     rate: 50.0                 # Hz, control loop
     velocity_frame: world      # frame of cmd_vel linear: world (ENU) | body (FLU, yaw-rotated)
@@ -39,5 +41,9 @@ controller:
     max_yaw_rate: 1.0          # rad/s
     stick_per_rad_s: 375.0     # us per rad/s of turn rate
     stick_per_mps_z: 430.0     # us per m/s of climb
-    throttle_deadband: 50.0    # us, firmware ignores +-40 around 1500
-    z_hold_deadband: 0.03      # m/s, below this the throttle stick is centred (altitude hold)
+    throttle_deadband: 42.0    # us, smallest throttle step: the firmware ignores <= 40 (alt_hold_deadband)
+                               # and flies (stick - 1500) / 4 cm/s, so 42 us = 10 cm/s (50 us was 12)
+    z_hold_deadband: 0.005     # m/s, below this the throttle stick is centred (altitude hold)
+    z_pulse_period: 0.1        # s, climb rates below the smallest step (42/430 = 0.098 m/s) are pulsed:
+                               # each slot is +step, -step or centre so the average climb is the command
+                               # (0 = off: any rate below the step jumps to the full step, as before)

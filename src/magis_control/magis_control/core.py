@@ -12,7 +12,7 @@ roll + = right side down = flies right, yaw + = clockwise, throttle + = climb.
 """
 import math
 from dataclasses import dataclass, field
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 G = 9.80665
 CENTRE = 1500
@@ -72,8 +72,9 @@ class Params:
     max_yaw_rate: float = 1.0
     stick_per_rad_s: float = 375.0
     stick_per_mps_z: float = 430.0
-    throttle_deadband: float = 50.0
-    z_hold_deadband: float = 0.03
+    throttle_deadband: float = 42.0       # us: the smallest throttle step; the firmware ignores <= 40
+    z_hold_deadband: float = 0.005        # m/s: below this the throttle stick is centred (altitude hold)
+    z_pulse_period: float = 0.1           # s: climb rates below the smallest step are pulsed (0 = off)
 
 
 @dataclass
@@ -121,6 +122,9 @@ class Cascade:
         self._prev_v = None
         self._d = [0.0, 0.0]
         self._path = None             # velocity mode: integrated commanded position
+        self._z_slot = None           # throttle pulses: time into the current slot (None = new slot now)
+        self._z_err = 0.0             # m: climb wanted but not yet flown (sigma-delta accumulator)
+        self._z_dir = 0               # -1 / 0 / +1: smallest step down / centred / up in this slot
 
     def tilt_to_stick_us(self, deg: float) -> float:
         """Signed tilt (deg) -> signed stick offset (us) through the measured map (or linear)."""
@@ -183,12 +187,32 @@ class Cascade:
         roll = clamp(-math.degrees(math.atan2(a_left, G)), -m, m)          # + = right down = right
         return roll, pitch
 
-    def climb_to_throttle(self, vz: float) -> int:
+    def climb_to_throttle(self, vz: float, dt: float = 0.0) -> int:
+        """Climb rate (m/s) -> throttle stick (us). The firmware altitude hold ignores sticks within
+        +-40 us of centre, so the smallest climb it can be asked for is v_min = throttle_deadband /
+        stick_per_mps_z (~0.1 m/s). Faster climbs map linearly. Slower ones (the small corrections a
+        position loop sends while hovering) are pulse modulated: every z_pulse_period s the stick is
+        set to the smallest step up, down or centre, chosen so the average climb equals vz (first
+        order sigma-delta). Without it a 0.03 m/s request became a 0.1 m/s jump: bursts and limit
+        cycles in z. z_pulse_period = 0 (or dt = 0): the old jump to the smallest step."""
         p = self.p
+        step = p.throttle_deadband
+        v_min = step / p.stick_per_mps_z
         if abs(vz) < p.z_hold_deadband:
+            self._z_slot, self._z_err, self._z_dir = None, 0.0, 0
             return CENTRE
-        mag = max(p.throttle_deadband, p.stick_per_mps_z * abs(vz))
-        return stick(CENTRE + math.copysign(mag, vz))
+        if abs(vz) >= v_min or p.z_pulse_period <= 0.0 or dt <= 0.0:
+            self._z_slot, self._z_err, self._z_dir = None, 0.0, 0
+            return stick(CENTRE + math.copysign(max(step, p.stick_per_mps_z * abs(vz)), vz))
+        T = p.z_pulse_period
+        if self._z_slot is None or self._z_slot >= T - 1e-9:     # start of a slot: decide it
+            self._z_slot = 0.0
+            self._z_err += vz * T                                 # climb wanted during this slot
+            self._z_dir = 1 if self._z_err >= 0.5 * v_min * T else -1 if self._z_err <= -0.5 * v_min * T else 0
+            self._z_err -= self._z_dir * v_min * T                # minus what the slot will fly
+            self._z_err = clamp(self._z_err, -v_min * T, v_min * T)
+        self._z_slot += dt
+        return stick(CENTRE + self._z_dir * step) if self._z_dir else CENTRE
 
     def yaw_rate_to_stick(self, w: float) -> int:
         return stick(CENTRE - self.p.stick_per_rad_s * clamp(w, -self.p.max_yaw_rate, self.p.max_yaw_rate))
@@ -220,7 +244,7 @@ class Cascade:
         roll, pitch = self.accel_to_attitude(accel, st.yaw)
         return Output(roll=stick(CENTRE + self.tilt_to_stick_us(roll)),
                       pitch=stick(CENTRE + self.tilt_to_stick_us(pitch)),
-                      throttle=self.climb_to_throttle(vel_sp[2]),
+                      throttle=self.climb_to_throttle(vel_sp[2], dt),
                       yaw=self.yaw_rate_to_stick(w),
                       vel_sp=vel_sp, accel_sp=accel, roll_deg=roll, pitch_deg=pitch)
 
@@ -337,7 +361,8 @@ class Tracker:
                      vel = the position loop's velocity setpoint (Output.vel_sp)
       velocity mode: vel = the cmd_vel you gave, yaw rate likewise; pos and yaw are that velocity
                      integrated from where the drone was when velocity mode started, i.e. where
-                     it would be had it tracked the command perfectly
+                     it would be had it tracked the command perfectly; or, when the sender
+                     also publishes cmd_ref (magis_formation does), its position and yaw
       both:          acc xy = the acceleration the controller expects the drone to achieve:
                      its setpoint (Output.accel_sp, i.e. the tilt) minus the drag it models,
                      drag_ff * measured velocity (with drag_ff = 0: the setpoint itself),
@@ -359,8 +384,15 @@ class Tracker:
         self.stats = {k: ErrorStats() for k in ("pos", "vel", "acc", "yaw")}
         self.last = None
 
-    def update(self, st: State, sp: Setpoint, out: Output, acc_meas: Vec3, dt: float) -> Tracking:
-        if sp.mode == "velocity":
+    def update(self, st: State, sp: Setpoint, out: Output, acc_meas: Vec3, dt: float,
+               ref: Optional[Tuple[Vec3, float]] = None) -> Tracking:
+        """ref: in velocity mode, the (position, yaw) the cmd_vel sender is steering toward
+        (cmd_ref topic). When given it replaces the integrated reference, so velocity commands
+        the controller deliberately does not act on (z / yaw deadbands) do not read as error."""
+        if sp.mode == "velocity" and ref is not None:
+            self._pos_ref, self._yaw_ref = tuple(ref[0]), ref[1]
+            vel_ref = tuple(sp.vel)
+        elif sp.mode == "velocity":
             if self._mode != "velocity":
                 self._pos_ref, self._yaw_ref = st.pos, st.yaw
             else:

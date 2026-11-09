@@ -3,6 +3,10 @@
 Inputs  (relative names, /droneK/...):
   cmd_vel   geometry_msgs/Twist  linear = velocity setpoint (m/s), angular.z = yaw rate (rad/s)
   cmd_pos   geometry_msgs/Twist  linear = position setpoint (m, world ENU), angular.z = yaw (rad)
+  cmd_ref   geometry_msgs/Twist  optional, with cmd_vel: linear = the position (m, world ENU) and
+                                 angular.z = the yaw (rad) the cmd_vel sender steers toward. Used only
+                                 as the tracking-error reference (not for control); while fresh it
+                                 replaces the integrated cmd_vel (magis_formation publishes it)
   odom      nav_msgs/Odometry    feedback (magis_mocap: world pose and velocity)
   magisros/state                 armed flag
 The most recent of cmd_vel / cmd_pos selects the mode.
@@ -60,12 +64,15 @@ class Controller(Node):
         self.armed = False
         self.sp = None
         self.t_sp = None
+        self.ref = None              # cmd_ref: ((x, y, z), yaw), tracking reference in velocity mode
+        self.t_ref = None
         self.mode_state = IDLE
 
         self.pub = self.create_publisher(Rpty, "rpty", 10)
         self.create_subscription(Odometry, "odom", self.on_odom, 10)
         self.create_subscription(Twist, "cmd_vel", self.on_cmd_vel, 10)
         self.create_subscription(Twist, "cmd_pos", self.on_cmd_pos, 10)
+        self.create_subscription(Twist, "cmd_ref", self.on_cmd_ref, 10)
         self.create_subscription(FcuState, "magisros/state", self.on_state, 10)
         self.create_service(Trigger, "controller/release", self.on_release)
         if self.publish_tracking:
@@ -119,6 +126,12 @@ class Controller(Node):
         self.sp = Setpoint(mode="position", pos=vals[:3], yaw=vals[3])
         self.t_sp = self.now()
         self.activate()
+
+    def on_cmd_ref(self, m: Twist):
+        vals = (m.linear.x, m.linear.y, m.linear.z, m.angular.z)
+        if all(math.isfinite(x) for x in vals):
+            self.ref = (vals[:3], vals[3])
+            self.t_ref = self.now()
 
     def accept(self):
         """Setpoints need fresh odometry and an armed drone, else they are ignored (with a hint)."""
@@ -176,7 +189,8 @@ class Controller(Node):
         self.track(out, dt, t)
 
     def track(self, out, dt, t):
-        tr = self.tracker.update(self.state, self.sp, out, self.accel_est.accel, dt)
+        ref = self.ref if self.t_ref is not None and t - self.t_ref <= self.sp_timeout else None
+        tr = self.tracker.update(self.state, self.sp, out, self.accel_est.accel, dt, ref)
         if self.publish_tracking:
             stamp = self.get_clock().now().to_msg()
             for name, v in (("reference/position", tr.pos_ref), ("reference/velocity", tr.vel_ref),

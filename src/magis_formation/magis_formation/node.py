@@ -2,7 +2,8 @@
 
 One node for the whole swarm (centralised). Per drone /droneK it reads odom and magisros/state,
 calls arm / take_off / land / controller/release, and streams cmd_vel (world frame) to the drone's
-magis_control controller:
+magis_control controller, plus cmd_ref (the reference position and yaw that cmd_vel steers toward,
+used by magis_control only for its tracking-error topics and plots):
 
     planner.py (C++ plan) -> trajectory.py (min-jerk, synchronised waves) -> tracker.py (cmd_vel)
                                          safety.py (pre-move re-check, freeze, geofence)
@@ -57,6 +58,7 @@ class Drone:
         self.tracker = VelocityTracker(tracker_params)
         self._clock = node.get_clock()
         self.pub = node.create_publisher(Twist, "/%s/cmd_vel" % name, 10)
+        self.ref_pub = node.create_publisher(Twist, "/%s/cmd_ref" % name, 10)
         node.create_subscription(Odometry, "/%s/odom" % name, self._on_odom, 10, callback_group=group)
         node.create_subscription(State, "/%s/magisros/state" % name, self._on_state, 10, callback_group=group)
         self.arm = node.create_client(SetBool, "/%s/arm" % name, callback_group=group)
@@ -73,7 +75,13 @@ class Drone:
     def _on_state(self, m):
         self.state = m
 
-    def send(self, vx, vy, vz, wz):
+    def send(self, vx, vy, vz, wz, ref=None, yaw_ref=0.0):
+        """cmd_vel (world frame) to magis_control; ref (x, y, z) + yaw_ref also go out on cmd_ref."""
+        if ref is not None:
+            r = Twist()
+            r.linear.x, r.linear.y, r.linear.z = (float(v) for v in ref)
+            r.angular.z = float(yaw_ref)
+            self.ref_pub.publish(r)
         m = Twist()
         m.linear.x, m.linear.y, m.linear.z, m.angular.z = vx, vy, vz, wz
         self.pub.publish(m)
@@ -231,7 +239,7 @@ class Formation(Node):
                 if d.mode != AIR or d.pos is None:
                     continue
                 ref, ff = refs.get(i, (d.hold, (0.0, 0.0, 0.0)))
-                d.send(*d.tracker.update(d.pos, d.yaw, ref, ff, self.yaw_ref, dt))
+                d.send(*d.tracker.update(d.pos, d.yaw, ref, ff, self.yaw_ref, dt), ref=ref, yaw_ref=self.yaw_ref)
 
     def _emergency(self, i, why):
         d = self.drones[i]
