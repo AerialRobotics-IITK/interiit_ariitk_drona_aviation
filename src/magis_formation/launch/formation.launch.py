@@ -38,6 +38,11 @@ def _spawn(context):
             over[key] = v if key == "formation" else (int(v) if key == "W_max" else float(v))
     actions.append(Node(package="magis_formation", executable="formation_node", name="formation", output="screen",
                         parameters=[form_yaml, over]))
+    if arg("record").lower() == "true":          # desired vs actual -> results/<time>/ (report + plots on Ctrl+C)
+        actions.append(Node(package="magis_formation", executable="trajectory_recorder", name="trajectory_recorder",
+                            output="screen", sigterm_timeout="30", parameters=[{
+                                "use_sim_time": sim, "drones": names,
+                                "actual_topic": arg("actual_topic") or ("gz/odom" if sim else "odom")}]))
     return actions
 
 
@@ -49,7 +54,11 @@ def generate_launch_description():
                                   description="true: all take off at once, false: one by one"),
             DeclareLaunchArgument("controllers", default_value="true",
                                   description="also start one magis_control controller per drone"),
-            DeclareLaunchArgument("config", default_value="", description="formation parameter YAML")]
+            DeclareLaunchArgument("config", default_value="", description="formation parameter YAML"),
+            DeclareLaunchArgument("record", default_value="false",
+                                  description="true: record desired vs actual trajectory (trajectory_recorder)"),
+            DeclareLaunchArgument("actual_topic", default_value="",
+                                  description="actual trajectory topic under /<drone>/ (default gz/odom in sim)")]
     args += [DeclareLaunchArgument(k, default_value="") for k in
              ("formation", "centre_x", "centre_y", "theta", "h", "speed", "accel", "W_max")]
     return LaunchDescription(args + [OpaqueFunction(function=_spawn)])

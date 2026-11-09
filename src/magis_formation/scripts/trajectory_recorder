@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Desired vs actual trajectory recorder (magis_formation.recorder)."""
+from magis_formation.recorder import main
+
+if __name__ == "__main__":
+    main()

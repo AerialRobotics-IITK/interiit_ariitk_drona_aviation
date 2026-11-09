@@ -31,7 +31,7 @@ def _spawn(context):
         }.items()),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(form), launch_arguments={
             "count": str(count), "formation": arg("formation"), "use_sim_time": "true",
-            "auto_start": arg("auto_start"),
+            "auto_start": arg("auto_start"), "record": arg("record"),
         }.items()),
     ]
 
@@ -44,5 +44,7 @@ def generate_launch_description():
         DeclareLaunchArgument("world", default_value="mocap_arena"),
         DeclareLaunchArgument("drift", default_value="true"),
         DeclareLaunchArgument("auto_start", default_value="true"),
+        DeclareLaunchArgument("record", default_value="true",
+                              description="record desired vs Gazebo trajectory to results/<time>/"),
         OpaqueFunction(function=_spawn),
     ])
