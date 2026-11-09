@@ -29,12 +29,19 @@ height, altitude layers 0.30 m apart only as a last resort, smooth minimum-jerk 
 # simulation: you give the start x,y of every drone
 make formation                                                    # asks shape, number, start x,y
 make formation SHAPE=line SPAWN="-1.0,-1.2;1.0,-1.2;-1.0,1.2;1.0,1.2"  # same, no questions
+make formation Z=althold PLOT=both GUI=false   # Z: direct (default) / althold, PLOT: swarm|drone|both|none
 
 # real drones: the start positions come from mocap odometry (/droneK/odom)
 make real FCU=...                                                 # terminal 1
 ros2 launch magis_formation formation.launch.py count:=4 formation:=circle   # terminal 2 (make dev)
 ros2 service call /formation/start std_srvs/srv/Trigger           # terminal 3 (make dev)
 ```
+
+At the first lift-off a tracking window opens: for every drone the position and velocity error
+between what the formation commands and what the drone does, and a top view of the whole formation
+(`PLOT=drone|both|none` for the per-drone `magis_control` windows, both, or none).
+In simulation `magis_control` also flies the height itself (`Z=direct`, manual throttle; `Z=althold`
+leaves it to the firmware altitude hold): z error 0.3 cm RMS instead of 2.7 cm.
 
 Details, parameters and the safety rules: [src/magis_formation/README.md](src/magis_formation/README.md).
 

@@ -53,6 +53,9 @@ class RcIoPlugin(Plugin):
         if self.rpty is None:
             return
         timeout = float(self.node.get_parameter("rpty_timeout").value)
+        if self.node.manual_in_flight:       # manual throttle: a stale throttle must not be held
+            manual = float(self.node.get_parameter("manual_throttle_timeout").value)
+            timeout = min(timeout, manual) if timeout > 0.0 else manual
         if timeout > 0.0 and time.monotonic() - self.rpty_time > timeout:
             self.rpty = None
             self.node.release_sticks("rpty")
