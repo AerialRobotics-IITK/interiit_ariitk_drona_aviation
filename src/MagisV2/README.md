@@ -253,15 +253,6 @@ MagisV2/
 
 ---
 
-## Simulation (SITL) in the magis workspace
-
-The same source also builds as **SITL** for the PC (`make TARGET=SITL`): the firmware runs as a process, with emulated sensors, motors
-and serial, and talks to Gazebo through the ArduPilot JSON physics protocol. In the `magis_ws` workspace this is automatic:
-`make build` compiles it inside the ROS 2 Humble image into `Build/humble/SITL/magis_sitl`, and `make sim_without_cam N` /
-`make sim_with_camera N` start one instance per drone (MSP on TCP `5761 + 10 i`). With the camera, each drone also carries an AprilTag
-and flies on the odometry measured by an overhead RealSense D435i. See the workspace README and `src/magis_bringup/README.md`. The firmware
-itself is unchanged by any of this.
-
 ## Interactive Codebase Explorer
 
 A pre-built knowledge graph of the entire codebase is included in [`graphify-out/`](graphify-out/):

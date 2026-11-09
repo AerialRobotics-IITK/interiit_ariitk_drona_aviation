@@ -2,10 +2,8 @@
 
   arm       std_srvs/SetBool           data true = arm, false = disarm (kill switch, always obeyed)
   take_off  magisros_msgs/TakeOff      altitude m above the take-off point; refused unless armed.
-                                       Publishes a cmd_pos at the take-off point AT ONCE: the magis_control
-                                       controller holds x, y and yaw from the first moment (the drone goes
-                                       straight up), while the take-off lifts it off (liftoff_height, the
-                                       throttle only); then the controller climbs the rest of the way and
+                                       Lifts off (liftoff_height), then publishes one cmd_pos for the
+                                       magis_control controller, which climbs the rest of the way and
                                        holds x/y/z/yaw. The controller must be running.
   land      std_srvs/SetBool           data true = firmware LAND (descends, touches down, disarms)
 
