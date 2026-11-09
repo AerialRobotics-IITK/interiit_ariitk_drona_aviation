@@ -25,16 +25,7 @@
        in alt hold). 0 = ideal drone that hovers in place. -->
   <xacro:arg name="drift" default="1"/>
 
-  <!-- AprilTag on top (tag36h11), the target of the overhead camera. tag_id < 0: drone number.
-       The plate is the tag plus a 2 cell white margin (12 cells for the 8 black-bordered ones). -->
-  <xacro:arg name="tag" default="1"/>
-  <xacro:arg name="tag_id" default="-1"/>
-  <xacro:arg name="tag_size" default="0.12"/>
-
   <xacro:property name="instance" value="$(arg instance)"/>
-  <xacro:property name="tag_on" value="$(arg tag)"/>
-  <xacro:property name="tag_num" value="${int('$(arg tag_id)') if int('$(arg tag_id)') >= 0 else instance + 1}"/>
-  <xacro:property name="tag_plate" value="${float('$(arg tag_size)') * 12.0 / 8.0}"/>
   <!-- Pluto 1.2: 130 mm wheelbase (motor to motor, diagonal) -> 46 mm per axis; 160 x 160 mm over the guards -->
   <xacro:property name="arm" value="0.046"/>
   <!-- visual meshes (from pluto_swarm_sim/pluto_gazebo/models/pluto_x), placed relative to the link
@@ -109,23 +100,6 @@
         <geometry><box><size>0.045 0.02 0.008</size></box></geometry>
         <material><ambient>0.7 0.05 0.05 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material>
       </visual>
-      <!-- AprilTag (tag36h11) on the shell, 2 mm above its top (z = 0.030). Upright when the nose
-           (+x) is the top of the tag. See hardware.yaml (apriltag) and magis_apriltag. -->
-      <xacro:if value="${int(tag_on) == 1}">
-        <visual name="apriltag">
-          <!-- yaw +90 deg: Gazebo maps the texture onto a plane turned 90 deg from "top edge = +x" (measured
-               with the overhead camera against ground truth) -->
-          <pose>0 0 0.032 0 0 ${pi / 2}</pose>
-          <geometry><plane><normal>0 0 1</normal><size>${tag_plate} ${tag_plate}</size></plane></geometry>
-          <material>
-            <script>
-              <uri>model://magis_x2/materials/scripts</uri>
-              <uri>model://magis_x2/materials/textures</uri>
-              <name>Magis/Tag36h11_${tag_num}</name>
-            </script>
-          </material>
-        </visual>
-      </xacro:if>
       <!-- front props red, rear props blue, so heading is visible -->
       <xacro:rotor_visuals name="rear_right"  x="${-arm}" y="${-arm}" sx="-1" sy="-1" prop_rgba="0.1 0.3 0.9 1" ch="0" dir="1"/>
       <xacro:rotor_visuals name="front_right" x="${arm}"  y="${-arm}" sx="1"  sy="-1" prop_rgba="0.9 0.1 0.1 1" ch="1" dir="-1"/>
