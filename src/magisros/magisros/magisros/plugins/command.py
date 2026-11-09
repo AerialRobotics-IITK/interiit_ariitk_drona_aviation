@@ -19,7 +19,7 @@ from std_srvs.srv import SetBool
 
 from magisros_msgs.srv import CommandBool, CommandTOL, SetMode, TakeOff
 
-from ..rc import AUX2_DEV_OFF, AUX2_DEV_ON, AUX3_ALTHOLD, AUX3_MANUAL
+from ..rc import AUX2_DEV_OFF, AUX2_DEV_ON, AUX3_MANUAL
 from .base import Plugin
 
 
@@ -71,14 +71,15 @@ class CommandPlugin(Plugin):
     def _set_mode(self, req, res):
         mode = req.mode.upper()
         if mode == "ALTHOLD":
-            self.node.set_aux(2, AUX3_ALTHOLD)
+            self.node.request_althold()
         elif mode == "ANGLE":
-            # In ANGLE the throttle comes only from rc/override (low without one). Switching in
-            # flight cuts the motors to idle: the drone falls, and re-entering ALTHOLD after
-            # the impact surged it up several metres in SITL. Only allow it on the ground.
+            # In ANGLE the throttle stick is the motor power. On the ground (disarmed) it is just
+            # set. In flight it is allowed only while a stick source (rpty) already sends a
+            # throttle, and only as long as it keeps sending one: without it magisros goes back
+            # to ALTHOLD with centred sticks (holds). Without that rule the motors dropped to idle,
+            # the drone fell, and re-entering ALTHOLD after the impact surged it up in SITL.
             if self.node.armed or self.node.arm_enabled:
-                res.success = False
-                res.message = "ANGLE (manual throttle) can only be set while disarmed: land first"
+                res.success, res.message = self.node.request_manual_throttle()
                 return res
             self.node.set_aux(2, AUX3_MANUAL)     # throttle then comes from rc/override
         elif mode == "DEV_ON":

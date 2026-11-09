@@ -23,6 +23,26 @@ drone1 start x,y (m): -1.0,-1.2
 ```
 
 Gazebo opens, the drones take off together to 1 m and form the shape. Ctrl+C (or `make stop`) ends it.
+
+**Tracking window.** At the first lift-off a window opens with a separate block for every drone:
+what `magis_formation` commands (reference position `cmd_ref`, velocity `cmd_vel`) minus what the drone
+really does under `magis_control` (odom), as position error x, y, z above velocity error x, y, z, with
+RMS / max in each block's title. On the right a top view of the whole formation: target slots and
+outline, every drone's flown trail, where it is now with its safety circle (d_safe / 2: circles that
+overlap are too close) and its formation reference; the title gives the closest pair and how many
+drones are in a slot. On Ctrl+C the per-drone table is printed (not on `make stop`).
+`make formation PLOT=drone` gives the per-drone `magis_control` windows instead, `PLOT=both` both,
+`PLOT=none` no window (launch argument `error_plot`). `Z=direct` (default in simulation) lets
+`magis_control` fly the height, `Z=althold` leaves it to the firmware altitude hold (launch argument
+`z_mode`; real drones: `formation.launch.py` uses the `magis_control` default, `althold`).
+
+![Formation tracking window, 4 drones into a circle](docs/tracking_window.png)
+
+With `Z=direct` (the simulation default) `magis_control` flies the height itself and z (blue) is as
+flat as x and y: z error RMS 0.3 cm against 2.7 cm with the firmware altitude hold (`Z=althold`),
+see [magis_control result 5](../magis_control/README.md#5-direct-z-vs-firmware-altitude-hold-in-formation).
+(Measured with the earlier position-tracking executor; the velocity-setpoint executor sends vz = 0 while
+moving, so z is held at zero climb rate rather than at a height until the drone settles on `cmd_pos`.)
 Without questions:
 
 ```bash
@@ -51,12 +71,13 @@ drones one by one (firmware LAND, no x/y hold yet).
 ```
  /droneK/odom ─┐                                                     ┌─► /droneK/cmd_vel (moving: ideal velocity)
  FCU state ────┤   formation_node (one for the whole swarm)          ├─► /droneK/cmd_pos (holding / arriving)
-               ▼                                                     │        ─► magis_control ─► rpty
-   formation.py ─► planner.py ─► scheduler.py ─► trajectory.py ──────┘
-   slots            plan_cli       who may start   min-jerk profile:
-   (circle/line)    (C++)          now (per drone) velocity setpoint, no error term
-                        ▲
-                    safety.py: re-check before each start, freeze, geofence, odom loss
+               ▼                                                     ├─► /droneK/cmd_ref (reference x,y,z,yaw:
+   formation.py ─► planner.py ─► scheduler.py ─► trajectory.py ──────┤    error reference only, not control)
+   slots            plan_cli       who may start   min-jerk profile:  │        ─► magis_control ─► rpty
+   (circle/line)    (C++)          now (per drone) velocity setpoint, │                │
+                        ▲                          no error term      └─► /droneK/formation/reference
+                    safety.py: re-check before each start,                 (trajectory_recorder)
+                    freeze, geofence, odom loss          /droneK/controller/tracking ─► swarm_plot window
 ```
 
 1. **Slots** (`formation.py`): circle of radius 0.40 / (2·sin(π/N)) or a line along x, neighbours
@@ -93,7 +114,8 @@ drones one by one (firmware LAND, no x/y hold yet).
 | `magis_formation/scheduler.py` | per-drone start order: waits for the drones it clashes with to arrive | no |
 | `magis_formation/trajectory.py` | minimum-jerk motion (the velocity setpoints), freeze ramp | no |
 | `magis_formation/safety.py` | blocked paths, pair gap, off-path, lag, geofence | no |
-| `magis_formation/node.py` | ROS I/O and the mission (plan, take off, fly, re-plan, land) | yes |
+| `magis_formation/node.py` | ROS I/O and the mission (plan, take off, schedule, fly, re-plan, land); publishes `cmd_vel` (moving), `cmd_pos` (holding), `cmd_ref`, `formation/reference` | yes |
+| `magis_formation/swarm_plot.py` | tracking window: formation command vs every drone (from `controller/tracking`) | yes |
 | `src/formation_planner.cpp`, `src/plan_cli.cpp` | the planner and its text interface | — |
 | `launch/formation.launch.py` | controllers + formation node (real drones or a running sim) | — |
 | `launch/formation_sim.launch.py` | Gazebo with the given starts + the above | — |

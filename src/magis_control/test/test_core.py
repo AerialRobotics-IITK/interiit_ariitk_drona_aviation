@@ -29,6 +29,33 @@ def test_yaw_rotation():
     assert pitch > 0 and abs(roll) < 1e-6
 
 
+def test_small_climb_rates_are_pulsed():
+    """Below the smallest step (42 us = 0.098 m/s) the stick pulses: the average climb equals the
+    command, each pulse lasts a whole slot (0.1 s), and nothing else than centre / +-42 us is sent."""
+    c = Cascade()
+    v_min = 42.0 / 430.0
+    for vz in (0.03, -0.03, 0.06, 0.01, -0.08):
+        c.reset()
+        sticks = [c.climb_to_throttle(vz, 0.02) for _ in range(2500)]           # 50 s at 50 Hz
+        assert set(sticks) <= {CENTRE, CENTRE + 42, CENTRE - 42}
+        mean = sum((s - CENTRE) / 42.0 * v_min for s in sticks) / len(sticks)
+        assert abs(mean - vz) < 0.002, (vz, mean)
+        runs, k = [], 0                                                          # pulse lengths
+        while k < len(sticks):
+            j = k
+            while j < len(sticks) and sticks[j] == sticks[k]:
+                j += 1
+            if sticks[k] != CENTRE:
+                runs.append(j - k)
+            k = j
+        assert runs and min(runs) >= 5                                           # >= 0.1 s each
+    c.reset()
+    assert c.climb_to_throttle(0.002, 0.02) == CENTRE                           # below z_hold_deadband
+    assert c.climb_to_throttle(0.2, 0.02) == CENTRE + 86                        # fast: linear as before
+    off = Cascade(Params(z_pulse_period=0.0))
+    assert off.climb_to_throttle(0.03, 0.02) == CENTRE + 42                     # pulses off: old jump
+
+
 def test_tilt_clamp_and_sticks():
     c = Cascade(Params(max_tilt_deg=10.0))
     roll, pitch = c.accel_to_attitude((50.0, 0.0), 0.0)
@@ -43,7 +70,7 @@ def test_throttle_and_yaw_sticks():
     c = Cascade()
     assert c.climb_to_throttle(0.0) == CENTRE
     assert c.climb_to_throttle(0.2) == CENTRE + 86
-    assert c.climb_to_throttle(0.05) == CENTRE + 50           # deadband floor
+    assert c.climb_to_throttle(0.05) == CENTRE + 42           # no dt: jumps to the smallest step
     assert c.climb_to_throttle(-0.2) == CENTRE - 86
     assert c.yaw_rate_to_stick(0.5) < CENTRE                  # ccw positive -> stick below centre
     for v in (-9, 9):
@@ -145,6 +172,20 @@ def test_tracker_velocity_mode_integrates_reference():
     assert abs(r.pos_err[0] - 0.5) < 1e-9 and r.vel_err == (0.5, 0.0, 0.0)   # drone did not move
 
 
+def test_tracker_velocity_mode_external_reference():
+    """cmd_ref replaces the integrated reference: a tiny cmd_vel the controller ignores (deadband)
+    does not accumulate into a position / yaw error; when cmd_ref stops, integration resumes from it."""
+    tr = Tracker()
+    sp = Setpoint(mode="velocity", vel=(0.0, 0.0, -0.01), yaw_rate=0.004)
+    st = State((0.28, 0.0, 1.0), (0.0, 0.0, 0.0), 0.0)
+    ref = ((0.283, 0.0, 1.0), 0.0)
+    for _ in range(5000):                                     # 100 s of hold corrections
+        r = tr.update(st, sp, Output(), (0.0, 0.0, 0.0), 0.02, ref)
+    assert abs(r.pos_err[0] - 0.003) < 1e-9 and r.pos_err[2] == 0.0 and r.yaw_err == 0.0
+    r = tr.update(st, Setpoint(mode="velocity", vel=(0.5, 0.0, 0.0)), Output(), (0.0, 0.0, 0.0), 0.02)
+    assert abs(r.pos_ref[0] - (0.283 + 0.01)) < 1e-9          # continues from the last cmd_ref
+
+
 def test_tracking_error_closed_loop():
     """Point mass flying a velocity step: errors are large at first and converge."""
     c, tr, est = Cascade(), Tracker(), AccelEstimator()
@@ -229,3 +270,59 @@ def test_tracker_acc_reference_net_of_drag():
     st = State((0, 0, 1), (2.5, 0.0, 0.0), 0.0)
     r = tr.update(st, Setpoint(mode="velocity", vel=(2.5, 0, 0)), Output(accel_sp=(2.0, 0.0)), (0, 0, 0), 0.02)
     assert abs(r.acc_ref[0]) < 1e-12 and abs(r.acc_err[0]) < 1e-12       # steady cruise: no accel error
+
+
+def _vertical_sim(c, vz_sp, seconds, hover_true=1540.0, tilt=0.0, z0=1.0, vz0=0.0):
+    """Point mass in z: thrust ~ (stick - 1000) / (hover_true - 1000) * g, along the tilted body z.
+    hover_true differs from the controller's hover_stick (1500), so the integrator must find it."""
+    z, vz, out = z0, vz0, []
+    for _ in range(int(seconds / 0.02)):
+        st = State((0.0, 0.0, z), (0.0, 0.0, vz), 0.0, tilt, 0.0)
+        u = c.velocity_to_throttle_direct(st, vz_sp, 0.02)
+        az = G * (u - 1000.0) / (hover_true - 1000.0) * math.cos(tilt) - G
+        vz += az * 0.02
+        z += vz * 0.02
+        out.append((z, vz, u))
+    return out
+
+
+def test_direct_z_finds_hover_and_tracks_climb():
+    c = Cascade(Params(z_mode="direct"))
+    hold = _vertical_sim(c, 0.0, 15.0)
+    assert abs(hold[-1][1]) < 0.01                             # holds: vz -> 0
+    assert abs(hold[-1][2] - 1540) <= 2                        # integrator found the real hover stick
+    climb = _vertical_sim(c, 0.3, 6.0, z0=hold[-1][0])
+    assert abs(climb[-1][1] - 0.3) < 0.02                      # tracks 0.3 m/s
+    assert all(1300 <= u <= 1800 for _, _, u in hold + climb)  # stick range respected
+
+
+def test_direct_z_tilt_compensation_and_slew():
+    c = Cascade(Params(z_mode="direct"))
+    tilted = _vertical_sim(c, 0.0, 15.0, tilt=math.radians(15.0))
+    assert abs(tilted[-1][1]) < 0.01                           # leaning 15 deg does not sink it
+    c2 = Cascade(Params(z_mode="direct"))
+    st = State((0, 0, 1.0), (0, 0, 0.0), 0.0)
+    c2.start_direct(st, 1500)
+    us = [c2.velocity_to_throttle_direct(st, 0.4, 0.02) for _ in range(5)]
+    assert us[0] <= 1500 + 800 * 0.02 + 1                      # slew: at most 16 us per 20 ms tick
+    assert all(b - a <= 17 for a, b in zip([1500] + us, us))
+
+
+def test_direct_z_bumpless_start():
+    c = Cascade(Params(z_mode="direct", hover_stick=1450.0))
+    st = State((0, 0, 1.0), (0, 0, 0.0), 0.0, math.radians(10.0), 0.0)
+    c.start_direct(st, 1500)                                   # firmware currently sees 1500
+    assert abs(c.velocity_to_throttle_direct(st, 0.0, 0.02) - 1500) <= 1
+    c.reset()
+    assert c.z_direct is False and c._zstick is None
+
+
+def test_update_uses_direct_z_only_when_switched():
+    c = Cascade(Params(z_mode="direct"))
+    st = State((0, 0, 1.0), (0, 0, 0.0), 0.0)
+    sp = Setpoint(mode="velocity", vel=(0.0, 0.0, 0.03))
+    assert c.update(st, sp, 0.02).throttle in (CENTRE, CENTRE + 42)   # althold stick until switched
+    c.z_direct = True
+    c.start_direct(st, CENTRE)
+    u = c.update(st, sp, 0.02).throttle
+    assert CENTRE <= u <= CENTRE + 17                          # direct: small, slew-limited change

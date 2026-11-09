@@ -2,7 +2,8 @@
 
 One node for the whole swarm (centralised). Per drone /droneK it reads odom and magisros/state,
 calls arm / take_off / land / controller/release, and gives the drone's magis_control controller
-SETPOINTS only (this node closes no position loop):
+SETPOINTS only (this node closes no position loop), plus cmd_ref (the reference position and yaw,
+used by magis_control only for its tracking-error topics and plots, never for control):
 
     moving:            cmd_vel = the ideal velocity of the min-jerk profile (no error term)
     holding/arriving:  cmd_pos = the point to hold (start, slot); the controller's position mode holds it
@@ -64,6 +65,8 @@ class Drone:
         self._clock = node.get_clock()
         self.pub = node.create_publisher(Twist, "/%s/cmd_vel" % name, 10)
         self.pos_pub = node.create_publisher(Twist, "/%s/cmd_pos" % name, 10)
+        # reference position + yaw for magis_control's tracking error / swarm_plot (not used for control)
+        self.cmd_ref_pub = node.create_publisher(Twist, "/%s/cmd_ref" % name, 10)
         # desired trajectory (ideal position + the velocity setpoint sent), for trajectory_recorder / plots
         self.ref_pub = node.create_publisher(Odometry, "/%s/formation/reference" % name, 10)
         node.create_subscription(Odometry, "/%s/odom" % name, self._on_odom, 10, callback_group=group)
@@ -82,9 +85,10 @@ class Drone:
     def _on_state(self, m):
         self.state = m
 
-    def publish_reference(self, stamp, ref, ff, moving):
-        """Desired position (pose) and feed-forward velocity (twist); child_frame_id 'wave' while this
-        drone is part of the wave being flown, 'hold' while it holds a point."""
+    def publish_reference(self, stamp, ref, ff, moving, yaw_ref=0.0):
+        """Desired position and velocity: /droneK/formation/reference (Odometry: pose = position,
+        twist = velocity setpoint, child_frame_id 'wave' while moving / 'hold') for the recorder, and
+        /droneK/cmd_ref (Twist: linear = position, angular.z = yaw) for magis_control's tracking error."""
         m = Odometry()
         m.header.stamp = stamp
         m.header.frame_id = "world"
@@ -94,6 +98,10 @@ class Drone:
         v.x, v.y, v.z = (float(c) for c in ff)
         m.pose.pose.orientation.w = 1.0
         self.ref_pub.publish(m)
+        r = Twist()
+        r.linear.x, r.linear.y, r.linear.z = (float(c) for c in ref)
+        r.angular.z = float(yaw_ref)
+        self.cmd_ref_pub.publish(r)
 
     def send_velocity(self, v, wz=0.0):
         """Velocity setpoint (world frame) for magis_control's velocity mode."""
@@ -269,10 +277,10 @@ class Formation(Node):
                 if d.motion is not None:
                     ref, v = d.motion.sample()
                     d.send_velocity(v, 0.0)            # the ideal velocity, nothing else
-                    d.publish_reference(stamp, ref, v, True)
+                    d.publish_reference(stamp, ref, v, True, self.yaw_ref)
                 else:
                     d.send_position(d.hold, self.yaw_ref)
-                    d.publish_reference(stamp, d.hold, (0.0, 0.0, 0.0), False)
+                    d.publish_reference(stamp, d.hold, (0.0, 0.0, 0.0), False, self.yaw_ref)
 
     def _emergency(self, i, why):
         d = self.drones[i]
