@@ -103,7 +103,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	--network host --ipc host \
 	$(if $(filter 1,$(GPU)),--gpus all,) \
 	-e DISPLAY=$(DISPLAY) -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
-	--device /dev/dri \
+	$(if $(wildcard /dev/dri),--device /dev/dri,) \
 	$(if $(filter 1,$(GPU)),-e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia,) \
 	--user $$(id -u):$$(id -g) -e HOME=/home/magis \
 	-e ROS_DOMAIN_ID=$(ROS_DOMAIN_ID) \
