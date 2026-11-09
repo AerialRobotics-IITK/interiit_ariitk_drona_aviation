@@ -4,16 +4,19 @@ Simulate Pluto drones in Gazebo running the **real MagisV2 flight firmware** (so
 the loop), and fly them from **ROS 2** with roll, pitch, yaw and throttle (`drone_command`).
 Real Plutos expose **the same ROS topics** as the simulated ones, so your code keeps working
 on hardware. This repo gives you the building blocks for each drone (model, firmware, ROS
-bridge, odometry): `make sim N` starts 1 to 10 of them, or your own swarm manager starts
+bridge, odometry): `make sim_without_cam N` / `make sim_with_camera N` start 1 to 10 of them, or your own swarm manager starts
 them itself (section 4).
 
 ```
  your ROS 2 node ──► /droneK/magisros/...  ──► magisros ──MSP──► MagisV2 firmware
         ▲                                                         (SITL in Gazebo, or a real Pluto)
-        └──────────── /droneK/odom ◄── magis_mocap ◄── Gazebo ground truth, or your mocap system
+        └──────────── /droneK/odom ◄── magis_mocap ◄── Gazebo ground truth,
+                                                       or an overhead RealSense D435i + AprilTag + Isaac ROS (magis_apriltag),
+                                                       or your mocap system
 ```
 
-Everything runs in Docker (ROS 2 Foxy + Gazebo 11), so the only thing you install is Docker.
+Everything runs in ONE Docker image (ROS 2 Humble + Gazebo 11 + Isaac ROS 3.2), so the only thing you
+install is Docker (and, for the camera / Isaac ROS part only, `nvidia-container-toolkit`).
 
 ---
 
@@ -28,17 +31,90 @@ Everything runs in Docker (ROS 2 Foxy + Gazebo 11), so the only thing you instal
 
 Check Docker: `docker run --rm hello-world`.
 
+### Software versions (inside the image)
+
+One image, everything pinned to what Isaac ROS 3.2 requires (it is built for Ubuntu 22.04, ROS 2 Humble and CUDA 12.6):
+
+| | Version |
+|---|---|
+| OS | Ubuntu 22.04.5 LTS (`nvidia/cuda:12.6.3-devel-ubuntu22.04`; `ubuntu:22.04` with `WITH_ISAAC=0`) |
+| ROS 2 | **Humble** (desktop, `ros-humble-*` from packages.ros.org), RMW `rmw_fastrtps_cpp`, Python 3.10, GCC 11, CMake 3.22 |
+| Gazebo | **Gazebo Classic 11.10.2** with `gazebo_ros_pkgs` 3.9.0 (the Gazebo that ships with Humble; the `MagisPlugin` is a Classic plugin) |
+| Isaac ROS | **3.2.5** (`isaac_ros_apriltag` 3.2.5, `isaac_ros_image_proc` 3.2.10, NITROS 3.2.5), VPI 3.2.4 (`libnvvpi3`), CUDA 12.6 |
+| Camera driver | `realsense2_camera` 4.58.4 on librealsense 2.58.4 (colour only, IMU off) |
+| Detector fallback | OpenCV 4.5.4 (`DETECTOR=cpu`) |
+| Host | Docker Engine 27.2 or newer; for Isaac ROS an NVIDIA driver with CUDA 12.6 support (560 or newer) and `nvidia-container-toolkit` |
+
+Gazebo Classic reached end of life in January 2025; it is still the Gazebo packaged for Humble, and moving to Gazebo Sim
+would mean porting the plugins, so it was kept on purpose.
+
 ## 2. Set up (once)
 
 ```bash
 git clone git@github.com:AerialRobotics-IITK/interiit_ariitk_drona_aviation.git ~/magis_ws     # or rubikscube05/magis_ws
 cd ~/magis_ws
-make docker      # build the image magis-sim:foxy (10-15 min the first time)
+make docker      # build the image magis-sim:humble (ROS 2 Humble, Gazebo, Isaac ROS 3.2, RealSense: 20-40 min and ~15 GB the first time)
+                 # make docker WITH_ISAAC=0  builds a ~3 GB image without CUDA / Isaac / RealSense (sim_without_cam only)
 make build       # build the ROS packages and the SITL firmware inside the image
 ```
 
+### Things you need to do yourself (checklist)
+
+`make docker && make build` is all you need for `make sim_without_cam`. The camera features (`make sim_with_camera`,
+`make apriltag`, `make real ODOM=apriltag`) need more, and a few of these steps need `sudo` on the host, which no script
+here does for you. Tick them in order:
+
+**A. On the PC (once)**
+
+- [ ] **Docker Engine 27.2 or newer**, your user in the `docker` group (`docker run --rm hello-world` works without `sudo`).
+- [ ] **NVIDIA driver 560 or newer** (CUDA 12.6): `nvidia-smi` prints your GPU. *Only for Isaac ROS.*
+- [ ] **GPU inside Docker**: install `nvidia-container-toolkit`, then
+  ```bash
+  sudo apt install nvidia-container-toolkit
+  sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+  docker run --rm --gpus all magis-sim:humble nvidia-smi        # after make docker: must show your GPU
+  ```
+  Without this, `make sim_with_camera` and `make apriltag` stop with this very instruction. Not ready yet?
+  `DETECTOR=cpu` (e.g. `make sim_with_camera 4 DETECTOR=cpu`) runs the same chain with an OpenCV detector instead of
+  Isaac ROS: slower and less precise, but it works on any PC.
+- [ ] `make docker` (the full image, ~17 GB, 20-40 min), then `make build`. No GPU or camera at all? `make docker WITH_ISAAC=0`
+  builds the small simulation-only image.
+- [ ] **A private ROS domain on a shared network.** If other people on your network run this project (the lab LAN),
+  their `/drone1/...` topics mix with yours and you will see odometry of drones that are not yours. Isolate yourself:
+  `make sim_with_camera 4 ROS_DOMAIN_ID=41` and `make dev ROS_DOMAIN_ID=41` (use the same number in every terminal).
+
+**B. The real camera (Intel RealSense D435i)**
+
+- [ ] **udev rules on the host**, so the container can open the camera (librealsense repo, `config/99-realsense-libusb.rules`):
+  ```bash
+  sudo curl -fsSL https://raw.githubusercontent.com/IntelRealSense/librealsense/master/config/99-realsense-libusb.rules \
+       -o /etc/udev/rules.d/99-realsense-libusb.rules
+  sudo udevadm control --reload-rules && sudo udevadm trigger
+  ```
+- [ ] **USB 3 port and a USB 3 cable.** Plug it in and check `lsusb | grep 8086` (the D435i shows as `8086:0b3a`).
+- [ ] **Mount it overhead**, looking straight down, about 4 m above the arena (the default; any height with `CAM_HEIGHT=...`),
+  where it sees every drone for the whole flight (coverage: [the camera README](../magis_apriltag/README.md#2-the-simulation-make-sim_with_camera)).
+- [ ] `make apriltag` with a tag in view: it must print where the tag is. This is the bench test, no drones needed.
+- [ ] *Optional:* `make camera-dump` (with `make apriltag` running) copies your camera's factory intrinsics into the simulation.
+
+**C. The drones**
+
+- [ ] **Print tag36h11 tags, ids 1..N** (tag *k* = drone *k*): black square exactly **12 cm** (from a camera 4 m up it is
+  28 px wide; the Isaac detector finds nothing at 8 cm), matte white paper with a **white margin of at least 1 cell, 2 cells (`size / 4` = 3 cm) better** (with too little, bright floor lines merge with it). Tape each **flat on the shell, top edge towards the nose**.
+  If you use another size set `TAG_SIZE=...` (and `apriltag.size` in `hardware.yaml` for the simulation).
+- [ ] *Optional, for real positions:* your **camera calibration file** (`xyz`, `rpy` of the camera in the world) at
+  `~/.magis/sitl/camera_calibration.yaml`, or `CALIB=path/to/file.yaml`. Without it the camera is assumed
+  `CAM_HEIGHT` above the world origin, looking straight down ([format](../magis_apriltag/README.md#4-camera-pose-your-calibration-file)).
+
+**D. Check that it all works**
+
+- [ ] `make test` (unit tests) and `make sim_without_cam 2` (Gazebo, odometry from Gazebo for testing).
+- [ ] `make sim_with_camera 2` (add `DETECTOR=cpu` if the GPU is not ready): the log prints `error_monitor` lines, the
+  camera odometry against Gazebo's truth.
+- [ ] Real drones: `make real FCU=tcp://192.168.1.101:23 ODOM=apriltag`, then fly with the sequence in the main README.
+
 The repo is the whole workspace: `src/MagisV2` (firmware, SITL), `src/magis_gazebo`,
-`src/magisros`, `src/magis_bringup` and `src/pluto_ros2_package`, all in this one repo.
+`src/magisros`, `src/magis_control`, `src/magis_apriltag`, `src/magis_bringup` and `src/pluto_ros2_package`, all in this one repo.
 
 All commands below are run from `~/magis_ws`. `make help` lists them all.
 
@@ -46,25 +122,27 @@ All commands below are run from `~/magis_ws`. `make help` lists them all.
 
 ```
 magis_ws/                          the repo = a colcon workspace
-├── Makefile -> src/magis_bringup/Makefile     make sim, make real, make dev, make docker, make fw, ...
+├── Makefile -> src/magis_bringup/Makefile     make sim_without_cam, make sim_with_camera, make real, make apriltag, make dev, make docker, make fw, ...
 ├── README.md                      short overview
 └── src/
-    ├── magis_bringup/             make sim, Docker image, Makefile, docs   ← start here
+    ├── magis_bringup/             make sim_*, Docker image, Makefile, docs   ← start here
     │   ├── README.md              this guide
     │   ├── docs/DESIGN.md         system design and data flow
-    │   ├── launch/sim.launch.py   make sim: Gazebo + N × (SITL + magisros) + magis_mocap
-    │   ├── launch/real.launch.py  make real: N × magisros on real Plutos + magis_mocap
-    │   ├── docker/                Dockerfile (ROS 2 Foxy + Gazebo 11), entrypoint
+    │   ├── launch/sim.launch.py   make sim_*: Gazebo + N × (SITL + magisros) + odometry (Gazebo truth, or overhead camera + AprilTag)
+    │   ├── launch/real.launch.py  make real: N × magisros on real Plutos + odometry (mocap, or overhead D435i + AprilTag)
+    │   ├── docker/                Dockerfile (ROS 2 Humble + Gazebo 11 + Isaac ROS 3.2 + RealSense), entrypoint
     │   └── Makefile
     ├── magis_gazebo/              Gazebo side
     │   ├── src/MagisPlugin.cc     the plugin: motors → forces, state → SITL
     │   ├── include/magis_gazebo/MagisPlugin.hh
     │   ├── models/README.md       how to make or change a model
-    │   ├── models/magis_x2/       Pluto 1.2 model (model.sdf.xacro, meshes/,
-    │   │                          hardware.yaml = airframe + drift profile to edit)
+    │   ├── models/magis_x2/       Pluto 1.2 model (model.sdf.xacro, meshes/, materials/ = AprilTag textures,
+    │   │                          hardware.yaml = airframe + drift + AprilTag profile to edit)
+    │   ├── models/overhead_camera/  the simulated RealSense D435i, fixed overhead (make sim_with_camera)
     │   ├── worlds/                mocap_arena, magis_empty, model_preview
     │   ├── scripts/render_model.py    one drone's SDF from a model + hardware profile
     │   ├── scripts/preview_model.sh   make preview
+    │   ├── scripts/make_tag_textures.py   the AprilTag textures and materials of the drone model
     │   └── docs/PHYSICS.md        the physics and sensor maths
     ├── magisros/
     │   ├── magisros/              ROS 2 ⇄ MSP bridge (Python package)
@@ -73,6 +151,13 @@ magis_ws/                          the repo = a colcon workspace
     │   │   │                      pluto_compat (drone_command, plutonode style)
     │   │   └── launch/magisros.launch.py   one drone
     │   └── magisros_msgs/         State, RCIn, OverrideRCIn, Altitude; CommandBool, CommandTOL, SetMode
+    ├── magis_control/             position / velocity controller: cmd_pos, cmd_vel -> rpty sticks; unit tests, docs/ (example test report)
+    ├── magis_apriltag/            overhead D435i + Isaac ROS AprilTag -> /droneK/odom, evaluation and tests
+    │   ├── launch/apriltag.launch.py   camera (real or Gazebo) + Isaac pipeline + tag_bridge + magis_mocap
+    │   ├── magis_apriltag/        tag_bridge, cpu_detector + tag_detect (OpenCV fallback), core (pose math), camera_config,
+    │   │                          evaluation + eval_run / eval_record / eval_flight / eval_controller (make eval, make test-controller)
+    │   ├── config/                camera.yaml (camera pose), d435i.yaml (intrinsics, datasheet), tags.yaml
+    │   └── docs/eval_example/     an example evaluation report (tables and graphs)
     ├── MagisV2/                   the flight firmware (branch feature/sitl)
     │   ├── src/main/              firmware source (same code for the drone and SITL)
     │   │   ├── sitl/              SITL main loop, JSON physics link, config seeding
@@ -88,21 +173,50 @@ Created when you run things (not in git):
 | Path | What |
 |---|---|
 | `build/`, `install/`, `log/` | colcon build output (`make build`; `make clean-ws` removes them) |
-| `src/MagisV2/Build/foxy/SITL/magis_sitl` | the SITL firmware built for the container |
+| `src/MagisV2/Build/humble/SITL/magis_sitl` | the SITL firmware built for the container |
 | `src/MagisV2/Build/PRIMUS_X2_v1/*.hex` | firmware for the real drone (`make fw`) |
-| `~/.magis/sitl/I<n>/` | per-drone SITL settings (`eeprom.bin`) and rendered model (`make sim`) |
-| `~/.magis/sitl/swarm.yaml` | `make sim`: each drone's spawn position, ports, airframe and drift values |
+| `~/.magis/sitl/I<n>/` | per-drone SITL settings (`eeprom.bin`) and rendered model (`make sim_*`) |
+| `~/.magis/sitl/swarm.yaml` | `make sim_*`: each drone's spawn position, ports, airframe and drift values |
+| `~/.magis/sitl/camera_calibration.yaml` | optional, yours: the calibrated pose of the overhead camera (`xyz`, `rpy`), used by `make apriltag` and `make real ODOM=apriltag` when it exists ([format](../magis_apriltag/README.md#4-camera-pose-your-calibration-file)) |
+| `~/.magis/sitl/ceiling_cam.sdf` | `make sim_with_camera`: the rendered overhead camera model |
 
 ## 4. Run a simulation
 
-### `make sim`
+### `make sim_without_cam` and `make sim_with_camera`
+
+Two ways to start the same simulation. They differ only in where `/droneK/odom` comes from:
+
+| | `make sim_without_cam N` (`make sim N` is the same) | `make sim_with_camera N` (or `sim_with_cam`) |
+|---|---|---|
+| Odometry | **Gazebo ground truth only**, published as `/droneK/odom`, `/droneK/pose` and TF `world -> droneK/base_link` (100 Hz, exact: no noise, no delay). For testing: a real drone never has this | an overhead simulated **RealSense D435i** watches an **AprilTag on every drone**; the **Isaac ROS** AprilTag detector and `magis_apriltag` turn that into `/droneK/odom` |
+| Isaac ROS / camera / GPU | **not used at all**: no camera, no tags, no AprilTag nodes are even started; no GPU needed | used, needs the NVIDIA GPU in Docker |
+| Gazebo ground truth | `/droneK/odom` | still on `/droneK/gz/odom`; `error_monitor` logs the camera's error against it |
+| Use it for | controller work, fast and exact | testing what the real overhead-camera setup will do: latency, noise, tags lost out of view |
 
 ```bash
-make sim 4                 # Gazebo window + 4 drones   (any number 1..10, default 1)
-make sim 10 GUI=false      # 10 drones, no window
-make sim 4 DRIFT=0         # ideal drones that hover exactly in place (default: they drift, see below)
-make sim 4 HW=src/my_pluto.yaml   MODEL=my_quad   WORLD=magis_empty
+make sim_without_cam 4                 # Gazebo window + 4 drones   (any number 1..10, default 1)
+make sim_without_cam 10 GUI=false      # 10 drones, no window
+make sim_without_cam 4 DRIFT=0         # ideal drones that hover exactly in place (default: they drift, see below)
+make sim_without_cam 4 HW=src/my_pluto.yaml   MODEL=my_quad   WORLD=magis_empty
+
+make sim_with_camera 4                 # 4 drones + overhead D435i 4 m above the arena centre (default)
+make sim_with_camera 4 CAM_HEIGHT=3.0  # camera height in metres, your choice
+make sim_with_camera 4 CAM_RES=640x480x30   # D435i colour mode (default 1280x720x30)
+make sim_with_camera 2 CAM_XY="1.0 0.5"     # camera over (x, y) instead of the world origin
+make sim_with_camera 10 CAM_YAW=1.5708  # turn the camera: long image side along world x (10 drones fit)
 ```
+
+With the camera, every drone model carries a tag36h11 tag on top (`hardware.yaml`, `apriltag:`: id = drone
+number, black square 12 cm). **The camera must see every drone.** The D435i colour camera sees 69° x 42°
+(16:9), so at a drone flying `d` metres below the camera the view is `1.39 d` wide and `0.78 d` high: with the
+default camera at 4 m and the drones at 1 m (`d` = 3 m) that is **4.2 x 2.3 m**, wide side along world **y**
+(`CAM_YAW=1.5708` turns it along x). The spawn grid is 1 m apart and spreads along x first, so the default
+covers 4 drones comfortably; with `CAM_YAW=1.5708` even 10 fit (the outer tags near the edge of the view).
+Higher also sees more, but each tag then has fewer pixels. The camera
+never sees past the net or the room: the 640x480 mode has a narrower view (about 55°). A drone that leaves the
+view loses its odometry, and `magis_control` then releases the sticks (`odom_timeout`). The simulated camera
+uses the D435i's nominal intrinsics (`src/magis_apriltag/config/d435i.yaml`); `make camera-dump` (real camera
+running) puts YOUR unit's factory calibration there. Details: [`magis_apriltag`](../magis_apriltag/README.md).
 
 Each drone runs its own copy of the firmware. They spawn on a grid around the centre of the
 8 × 8 m "mocap arena" (red axis = +X, green = +Y, 1 m grid), drone *K* in `/droneK`.
@@ -111,7 +225,7 @@ Stop with Ctrl-C or `make stop`. Then, in another terminal, `make dev` and fly (
 
 ### The pieces (for your own swarm manager)
 
-`make sim` starts these processes; your own swarm manager can start them itself instead.
+`make sim_without_cam` starts these processes; your own swarm manager can start them itself instead.
 A simulated drone is four processes plus one shared Gazebo. Drone *K* uses instance
 `i = K − 1`, and every port follows from `i`:
 
@@ -129,7 +243,7 @@ Worlds are in `$(ros2 pkg prefix magis_gazebo)/share/magis_gazebo/worlds/`: `moc
 (8 × 8 m, origin at the centre, red = +X, green = +Y, 1 m grid) and `magis_empty.world`.
 `$MAGIS_SITL_BIN` is set in every container (the SITL that `make build` built).
 
-The same thing without `make sim`, for N drones, tested with 2 (`make dev`, then save as a
+The same thing without `make sim_without_cam`, for N drones, tested with 2 (`make dev`, then save as a
 script and run it):
 
 ```bash
@@ -166,6 +280,21 @@ ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"   # kill swit
 ros2 launch plutoserver drone_comb.launch.py      # Pluto keyboard teleop for drone1 (section 5)
 ```
 
+#### With the overhead camera (odometry from AprilTags)
+
+For `make sim_with_camera` the same pieces are started, with two differences: the drone models carry their tag (`render_model.py` does that by
+default, `--no-tag` leaves it off) and the odometry node is not the Gazebo one. Instead, once for all drones:
+
+| Piece | Command (in a `make dev` shell) | Talks on |
+|---|---|---|
+| the overhead camera's SDF | `xacro $(ros2 pkg prefix magis_gazebo)/share/magis_gazebo/models/overhead_camera/model.sdf.xacro > ceiling_cam.sdf` (defaults: 1280x720, 30 fps, D435i intrinsics) | |
+| spawn it, 4 m up, looking down | `ros2 run gazebo_ros spawn_entity.py -entity ceiling_cam -file ceiling_cam.sdf -x 0 -y 0 -z 4 -P 1.5707963` | `/ceiling_cam/color/{image_raw,camera_info}` |
+| detector, bridge and odometry | `ros2 launch magis_apriltag apriltag.launch.py source:=sim use_sim_time:=true count:=N cam_pose:="0 0 4 0 1.5707963 0" tag_size:=0.12` (`detector:=cpu` without the GPU) | `/tag_detections`, `/droneK/tag_pose`, `/droneK/odom`, `/droneK/pose`, TF |
+
+Do not start the `magis_mocap` of the table above in this case: `apriltag.launch.py` starts its own (`source:=pose`, fed by the tags).
+Ground truth stays on `/droneK/gz/odom`; `ros2 run magis_apriltag error_monitor --ros-args -p count:=N -p use_sim_time:=true` prints the
+camera's error against it, and section 9 and `make eval` / `make check` do the same with tables and graphs.
+
 Rules for a swarm manager:
 - **Unique instance per drone:** `i` sets the physics and MSP ports.
 - **Spawn spacing:** at least about 0.3 m apart; the guards are 16 cm across.
@@ -178,7 +307,7 @@ Rules for a swarm manager:
 
 ### With or without the Gazebo window
 
-`make sim 4` opens the window; `make sim 4 GUI=false` runs headless (faster, works over SSH).
+`make sim_without_cam 4` opens the window; `make sim_without_cam 4 GUI=false` runs headless (faster, works over SSH).
 The physics, firmware and ROS topics are identical either way. The window only *shows* the
 world (`gzclient`); the simulation itself is `gzserver`. You can open the window on a running
 headless simulation at any time: `make run CMD="gzclient"`.
@@ -200,7 +329,7 @@ mismatch, and wind with gusts, so each wanders in its own direction while holdin
 Your controller has to correct this, closing the loop on `/droneK/odom` (Gazebo truth in
 sim, mocap on the real drone). magisros never feeds `/droneK/odom` into the firmware.
 
-With `make sim`: `DRIFT=0` (ideal drones), `HW=my_pluto.yaml` (your profile), `MODEL=my_quad`.
+With `make sim_*`: `DRIFT=0` (ideal drones), `HW=my_pluto.yaml` (your profile), `MODEL=my_quad`.
 For your own swarm manager, `render_model.py` decides each drone's errors:
 
 ```bash
@@ -273,7 +402,7 @@ that stays running. The first messages of a brand-new publisher (e.g. a one-off
 > **`drone_command` is off by default.** The `pluto_compat` plugin (the `plutonode` interface) is no
 > longer in the default plugin set: fly with the `arm`, `take_off` and `land` services and the
 > `rpty` topic. To use `drone_command` or the keyboard teleop below, start with
-> `make sim 1 PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` (or `make real PLUGINS=...`).
+> `make sim_without_cam 1 PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` (or `make real PLUGINS=...`).
 > `ros2 run magisros plutonode` always includes it.
 
 ### Arm, take off, move, land
@@ -589,6 +718,22 @@ ros2 run magisros magis_mocap --ros-args -p count:=3 -p source:=pose -p input_to
 
 Then run your node or the Pluto teleop exactly as in simulation.
 
+### Odometry from the overhead camera instead of mocap
+
+```bash
+make apriltag TAGS=2                     # bench test first, no drones: the real D435i + Isaac ROS; prints where tag 1 and tag 2 are
+make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 ODOM=apriltag CAM_HEIGHT=4.0
+```
+
+`ODOM=apriltag` replaces the mocap bridge by the camera pipeline of [`magis_apriltag`](../magis_apriltag/README.md): the RealSense driver (colour
+stream only), the Isaac ROS AprilTag detector, `tag_bridge` (tag pose to drone pose) and `magis_mocap` (`/droneK/odom`, `/droneK/pose`, TF). Drone
+*K* is the *K*-th address of `FCU` and must carry tag36h11 tag *K* (12 cm black square, flat on the shell, nose up). Prerequisites: the D435i on a
+USB 3 port with the udev rules installed on the host, mounted overhead looking down where it sees all drones, NVIDIA GPU in Docker (or `DETECTOR=cpu`);
+the checklist is in section 2. Options: `CAM_HEIGHT`, `CAM_XY`, `CAM_YAW`, `CALIB` (your camera calibration file: `xyz`, `rpy`), `CAM_RES`, `CAM_SERIAL`,
+`TAG_SIZE`, `DETECTOR`, `ISAAC_BACKENDS`; the same by hand is `ros2 launch magis_apriltag apriltag.launch.py source:=realsense count:=N ...`.
+Then, in a `make dev` shell, start `magis_control` (without `use_sim_time`), arm and fly as in simulation. The controller releases the sticks
+when the camera has not seen a drone's tag for 0.3 s: keep the drones inside the camera's view.
+
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
 land (`/droneK/land`) or disarm ready. The kill switch is `/droneK/arm false`: it works at any
 time, also in the air, and stops the motors. Arming is an explicit step: nothing takes off
@@ -599,9 +744,25 @@ Rx_ESP mode (see section 12).
 ## 9. Tests
 
 ```bash
+make check                 # EVERYTHING, headless, one verdict: unit tests + controller test + camera pose test (below)
+make test                  # unit tests of magis_apriltag and magis_control, in the container (seconds)
+make test-controller       # closed-loop test of cmd_pos / cmd_vel on the real firmware in Gazebo, headless
+make eval 2 DETECTOR=cpu   # the camera pose estimation against Gazebo's truth, headless (section "Evaluation" of magis_apriltag)
 make sitl-test             # firmware + built-in physics: arm, climb, alt hold; no Docker or Gazebo
 make preview [MODEL=...]   # render a drone model to ~/.magis/sitl/preview/{iso,top,side}.jpg
 ```
+
+**`make check`** runs, one after the other and even if one fails, (1) the unit tests, (2) `make test-controller`: one drone, odometry
+from Gazebo, flown through position steps (x, y, diagonal, z, yaw, yaw across ±π), velocity commands (speed, sideways drift, altitude,
+braking when the command stops) and the safety behaviours (setpoints ignored while disarmed, stick limit, release, land), judged on Gazebo's
+truth with limits for rise time, overshoot, settling and steady-state error, (3) `make eval` with acceptance limits: two drones fly
+laps on the CAMERA odometry (Isaac ROS with the GPU, else `DETECTOR=cpu`), and the camera's horizontal / z / yaw error, update rate
+and gaps must stay inside limits. Everything runs with `GUI=false`. The exit code is the verdict; the reports (tables, graphs) are in
+`~/.magis/sitl/eval/check-<time>-controller/` and `...-camera/`. `make test-controller CAMERA=1` flies the controller test on the
+camera odometry instead, `CONTROL_ARGS="max_tilt_deg:=8.0 vel_ki_xy:=1.0"` tries other gains, `DRIFT=0` removes the simulated drift.
+
+`colcon test` (all packages) has 6 failures, all lint of the vendored upstream `pluto_ros2_package` (missing copyright headers,
+flake8 style, `package.xml` formatting); none in our packages, and none concern behaviour. They are left as upstream wrote them.
 
 Before the swarm layer was taken out, the same pieces were validated with 1 to 10 drones per
 simulation: real-time factor 0.99–1.00, and every drone took off, held 1 m and landed (see
@@ -611,18 +772,27 @@ the issue tracker, issue #1).
 
 | Command | Does |
 |---|---|
-| `make sim [N] [GUI=false] [WORLD=...] [DRIFT=0] [HW=...] [MODEL=...]` | Gazebo + N = 1..10 drones |
-| `make real [FCU=url1,url2,...] [MOCAP=false]` | real Plutos: magisros per drone + mocap odometry |
+| `make sim_without_cam [N] [GUI=false] [WORLD=...] [DRIFT=0] [HW=...] [MODEL=...]` | Gazebo + N = 1..10 drones, Gazebo ground truth as odometry (no camera, no Isaac, no GPU). `make sim` is the same |
+| `make sim_with_camera [N] [CAM_HEIGHT=4.0] [CAM_RES=1280x720x30] [CAM_XY="x y"]` | the same + overhead D435i + AprilTags + Isaac ROS (GPU). Also `make sim_with_cam` |
+| `make real [FCU=url1,url2,...] [MOCAP=false] [ODOM=apriltag CAM_HEIGHT=4.0]` | real Plutos: magisros per drone + odometry from mocap (default) or the overhead D435i + AprilTag |
+| `make apriltag [TAGS=1] [CAM_HEIGHT=4.0] [CAM_RES=...] [CAM_SERIAL=...]` | the REAL D435i + Isaac AprilTag, no drones: prints each tag's world position, `/droneK/odom`, TF |
+| `make camera-dump` | with `make apriltag` running: save the D435i factory calibration for the simulated camera |
+| `make eval [N] [DETECTOR=cpu] [CAM_HEIGHT=4.0] [EVAL_LAPS=2] [EVAL_AMPL=0.35] [EVAL_ALT=1.0]` | **evaluation**: N drones fly laps on the camera odometry in Gazebo, recorded against Gazebo's ground truth; metrics and graphs in `~/.magis/sitl/eval/<time>/` ([details](../magis_apriltag/README.md#9-evaluation-camera-odometry-against-gazebo-ground-truth)) |
+| `make eval-record [N] [DURATION=60]` | record the camera odometry and Gazebo's truth of a RUNNING `make sim_with_camera` (you fly it) |
+| `make eval-report [EVAL_RUN=dir]` | (re)make the metrics and graphs of a recorded run (default: the newest) |
+| `make test` | unit tests (`magis_apriltag`, `magis_control`) in the container |
+| `make test-controller [CAMERA=1] [CONTROL_ARGS="..."] [DRIFT=0]` | closed-loop test of the cmd_pos / cmd_vel controller on the real firmware, headless: PASS/FAIL table + graph in `~/.magis/sitl/eval/controller-<time>/` |
+| `make check [CHECK_DRONES=2] [CHECK_DETECTOR=cpu]` | everything headless: unit tests + controller test + camera pose test, one verdict (exit code) |
 | `make dev` | ROS 2 shell (open as many as you like); `cb` rebuilds your workspace |
 | `make run CMD="..."` | run one command in the container |
 | `make stop` | stop all magis containers |
-| `make docker`, `make build`, `make clean-ws` | image, build, clean build |
+| `make docker [WITH_ISAAC=0]`, `make build`, `make clean-ws` | image (WITH_ISAAC=0: sim-only, no CUDA / Isaac), build, clean build |
 | `make preview [MODEL=magis_x2]` | render a model (visual check) |
 | `make fw [BOARD=PRIMUS_X2_v1]`, `make flash`, `make st-flash` | build and flash the real firmware |
 | `make sitl`, `make sitl-test`, `make sim-lite [N]` | firmware simulation on the host, no Docker |
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
-`DRIFT=0|1` (default 1), `HW` (hardware profile YAML), `MODEL` (model folder, default magis_x2),
+`DRIFT=0|1` (default 1), `WITH_ISAAC=0|1` (image: include Isaac ROS + RealSense, default 1), `CAM_HEIGHT` (m, default 4.0), `CAM_RES` (default 1280x720x30), `CAM_XY`, `CAM_SERIAL`, `TAG_SIZE` (m, 0.08), `TAGS` (count for `make apriltag`), `EVAL_LAPS` / `EVAL_AMPL` / `EVAL_ALT` / `EVAL_NAME` / `EVAL_RUN` / `DURATION` / `EVAL_CHECK` (evaluation), `CAMERA` / `CONTROL_ARGS` (controller test), `CHECK_DRONES` / `CHECK_DETECTOR` (`make check`), `ODOM` (`mocap`|`apriltag` for `make real`), `CALIB` (camera pose file), `HW` (hardware profile YAML), `MODEL` (model folder, default magis_x2),
 `FCU` (tcp://192.168.4.1:23), `MOCAP` (true), `PLUGINS` (magisros plugins, comma separated; empty = the default set, which has no `pluto_compat`, so `drone_command` is off: use `PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` for it).
 
 ## 11. Your own ROS packages
@@ -635,14 +805,16 @@ written against the interface in section 7 runs unchanged on real drones.
 
 | Problem | Fix |
 |---|---|
-| `image magis-sim:foxy missing` | `make docker` |
-| `drone count must be 1..10` | use a number from 1 to 10: `make sim 4` |
+| `image magis-sim:humble missing` | `make docker` |
+| `drone count must be 1..10` | use a number from 1 to 10: `make sim_without_cam 4` |
 | `ros2 topic pub ...` fails with `ValueError: Empty module name` | the message type is empty: a shell variable like `$P` isn't set in this terminal. Write the type out: `custom_msgs/msg/PlutoMsg` |
 | No Gazebo window / `cannot open display` | run from the desktop session; `xhost +local:` |
-| Slow or black window, GL errors | `GPU=0 make sim 4` (or `GPU=0 make dev`), or install `nvidia-container-toolkit` |
+| Slow or black window, GL errors | `GPU=0 make sim_without_cam 4` (or `GPU=0 make dev`), or install `nvidia-container-toolkit` |
+| `make sim_with_camera` / `make apriltag`: "needs the NVIDIA GPU in Docker" | Isaac ROS runs on CUDA. Install `nvidia-container-toolkit`, `sudo nvidia-ctk runtime configure --runtime=docker`, restart Docker, check `docker run --rm --gpus all magis-sim:humble nvidia-smi`. Without a GPU use `make sim_without_cam` |
+| `make sim_with_camera`: drones fly but `/droneK/odom` is silent | the camera does not see the tag: look at `ros2 topic echo /tag_detections`, raise `CAM_HEIGHT` or move the drones into view. More in the [magis_apriltag README](../magis_apriltag/README.md#troubleshooting) |
 | `port ... already in use` | an old SITL or Gazebo is still running: `make stop` |
 | `spawn_entity.py`: "Service /spawn_entity unavailable" | Gazebo isn't up yet, or is busy spawning others: wait for `gzserver`, spawn one at a time or pass `-timeout 120` |
-| Drones behave strangely, or move without commands | another ROS 2 system on the same network and domain is publishing to `/droneK/...`. Isolate yours: `ROS_DOMAIN_ID=21 make sim 4` and `ROS_DOMAIN_ID=21 make dev` |
+| Drones behave strangely, or move without commands | another ROS 2 system on the same network and domain is publishing to `/droneK/...`. Isolate yours: `ROS_DOMAIN_ID=21 make sim_without_cam 4` and `ROS_DOMAIN_ID=21 make dev` |
 | `ros2 topic list` in `make dev` shows no drones | same `ROS_DOMAIN_ID` in every terminal? sim fully started? |
 | A drone won't arm | `ros2 topic echo /droneK/magisros/state`; delete `~/.magis/sitl/I<K-1>/` to reset its saved settings. The `/droneK/arm` message says why (`FCU not ready to arm: ...`) |
 | `take_off` refused: `not armed, call /droneK/arm first` | arm first: `ros2 service call /droneK/arm std_srvs/srv/SetBool "{data: true}"`. This also applies to `command_type: 1` and to the old `cmd/takeoff` |
@@ -665,14 +837,14 @@ In-depth docs:
 | `MagisV2` (`TARGET=SITL`) | ArduPilot SITL | the flight firmware, built for your PC as well as the drone |
 | `magis_gazebo` | `ardupilot_gazebo` | Gazebo plugin (motors, sensors, lockstep), Pluto model, worlds |
 | `magisros` | MAVROS | ROS 2 ⇄ MSP bridge (`magisros`) and the odometry bridge (`magis_mocap`) |
-| `magis_bringup` (this repo) | `ardupilot_gz` | `make sim`, `make real` (launch files), Docker image, Makefile, user guide, design docs |
+| `magis_bringup` (this repo) | `ardupilot_gz` | `make sim_*`, `make real` (launch files), Docker image, Makefile, user guide, design docs |
 | `pluto_ros2_package` | | existing Pluto teleop, works through magisros |
 
 Per drone *K* (instance *K−1*): firmware MSP on `tcp://127.0.0.1:5761+10(K−1)`, physics on
 UDP `9002+10(K−1)`, saved settings in `~/.magis/sitl/I<K−1>/`.
 
 Notes:
-- The containers use host networking and run as your user. ROS discovery works between `make sim`, `make real`, all `make dev` shells and the host.
+- The containers use host networking and run as your user. ROS discovery works between `make sim_*`, `make real`, `make apriltag`, all `make dev` shells and the host.
 - The simulated drone hovers at mid-stick (about 1500 µs) on purpose. MagisV2's altitude hold
   assumes it, so a real Pluto that hovers well above mid-stick (heavy payload, weak battery) will sag
   after each stick release.
