@@ -36,6 +36,10 @@ ros2 launch magis_formation formation.launch.py count:=4 formation:=circle   # t
 ros2 service call /formation/start std_srvs/srv/Trigger           # terminal 3 (make dev)
 ```
 
+At the first lift-off a tracking window opens: for every drone the position and velocity error
+between what the formation commands and what the drone does, and a top view of the whole formation
+(`PLOT=drone|both|none` for the per-drone `magis_control` windows, both, or none).
+
 Details, parameters and the safety rules: [src/magis_formation/README.md](src/magis_formation/README.md).
 
 ## Fly a drone: arm, take off, rpty, land

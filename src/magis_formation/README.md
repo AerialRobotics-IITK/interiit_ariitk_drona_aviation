@@ -33,6 +33,11 @@ overlap are too close) and its formation reference; the title gives the closest 
 drones are in a slot. On Ctrl+C the per-drone table is printed (not on `make stop`).
 `make formation PLOT=drone` gives the per-drone `magis_control` windows instead, `PLOT=both` both,
 `PLOT=none` no window (launch argument `error_plot`).
+
+![Formation tracking window, 4 drones into a circle](docs/tracking_window.png)
+
+x and y (red, green) stay within ±2 cm; z (blue) is the noisy axis: the firmware altitude hold, see
+[magis_control result 4](../magis_control/README.md#4-height-hold-in-formation-throttle-step-and-pulses).
 Without questions:
 
 ```bash
@@ -60,13 +65,14 @@ drones one by one (firmware LAND, no x/y hold yet).
 
 ```
  /droneK/odom ─┐                                                     ┌─► /droneK/cmd_vel ─► magis_control ─► rpty
- FCU state ────┤   formation_node (one for the whole swarm)          │    (one controller per drone)
-               ▼                                                     │
-   formation.py ─► planner.py ─► trajectory.py ─► tracker.py ────────┘
-   slots            plan_cli       min-jerk,        cmd_vel = feedforward + kp·error,
-   (circle/line)    (C++)          synced waves     slew limited
-                        ▲
-                    safety.py: re-check before each wave, freeze, geofence, odom loss
+ FCU state ────┤   formation_node (one for the whole swarm)          ├─► /droneK/cmd_ref    (one controller per drone)
+               ▼                                                     │   (reference x,y,z,yaw:      │
+   formation.py ─► planner.py ─► trajectory.py ─► tracker.py ────────┘    error reference only)     │
+   slots            plan_cli       min-jerk,        cmd_vel = feedforward + kp·error,               │
+   (circle/line)    (C++)          synced waves     slew limited                                    │
+                        ▲                                          /droneK/controller/tracking ◄────┘
+                    safety.py: re-check before each wave,                     │
+                    freeze, geofence, odom loss                swarm_plot ◄───┘  tracking window
 ```
 
 1. **Slots** (`formation.py`): circle of radius 0.40 / (2·sin(π/N)) or a line along x, neighbours
