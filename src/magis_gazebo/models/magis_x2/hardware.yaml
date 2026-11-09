@@ -38,18 +38,6 @@ drift:
     gust: 0.05                 # m/s sigma of gusts (Ornstein-Uhlenbeck)
     gust_tau: 4.0              # s, gust correlation time
 
-# AprilTag on top of the drone: what the overhead camera (magis_apriltag) tracks. A flat plate
-# 2 mm above the shell, readable from above, its top edge towards the drone's nose (+x). On a
-# real Pluto print the same tag (tag36h11, id = drone number) and tape it flat on the shell, nose
-# up, the black square exactly `size` metres wide, on WHITE paper with a margin of at least 2 cells (size / 4: 3 cm for 12 cm)
-# all round (the simulated plate has exactly that): with less, bright lines on the floor merge with the margin and the
-# detector loses a tag that is only ~20 pixels wide.
-# Visual only in the simulation (the few grams of the paper tag are not simulated).
-apriltag:
-  enabled: true
-  size: 0.12                   # m, edge of the BLACK square (the Isaac AprilTag `size` parameter)
-  id: null                     # null = drone number (drone1 -> id 1, ...); needs a texture, ids 0..9 ship
-
 # Optional per-drone overrides (same keys as above; only what differs). Example:
 drones: {}
 #  drone2:
