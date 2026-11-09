@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Formation tracking window: magis_formation command vs every drone (magis_formation.swarm_plot)."""
+from magis_formation.swarm_plot import main
+
+if __name__ == "__main__":
+    main()

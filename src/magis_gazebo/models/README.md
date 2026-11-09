@@ -36,6 +36,7 @@ make sim_without_cam 4 HW=src/my_pluto.yaml   # or, from your own swarm manager:
 ros2 run magis_gazebo render_model.py --instance 0 --namespace drone1 --hardware src/my_pluto.yaml -o drone1.sdf
 ```
 
+(The shipped `hardware.yaml` is the Pluto 1.2 CAD model: 0.054 kg, `thrust_max` 0.53 N.)
 Keep `thrust_max ≈ mass × 9.81`, so the drone hovers at about 1500 µs: MagisV2's altitude
 hold needs mid-stick hover (PHYSICS.md §4.1).
 

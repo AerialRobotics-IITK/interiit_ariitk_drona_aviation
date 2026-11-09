@@ -11,7 +11,7 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
   thrust/drag at the motor positions, and after the step replies with the
   vehicle state (body FRD, world NED). IMU comes from the rigid-body state
   (deterministic, no sensor-thread timing).
-- `models/magis_x2/model.sdf.xacro`: Pluto 1.2 (60 g, 130 mm wheelbase -> motors at
+- `models/magis_x2/model.sdf.xacro`: Pluto 1.2 (54 g from the CAD model, set in `models/magis_x2/hardware.yaml`; 130 mm wheelbase -> motors at
   ±46 mm, 160 mm over the guards). One rigid body for physics; meshes (body, shell,
   motors, props, guards) from `pluto_swarm_sim/pluto_gazebo/models/pluto_x` for the look.
   Front props red, rear blue. Rotors in MagisV2 mixer order.
@@ -52,7 +52,7 @@ applied along the body z axis with `AddLinkForce` (link frame).
   <fdm_addr>127.0.0.1</fdm_addr>
   <fdm_port_in>9002</fdm_port_in>            <!-- 9002 + 10 * instance -->
   <lock_step>1</lock_step>
-  <thrust_max>0.59</thrust_max>              <!-- N per rotor; hover ~1500 us -->
+  <thrust_max>0.53</thrust_max>              <!-- N per rotor (= mass * g); hover ~1500 us -->
   <control channel="0"><position>-0.046 -0.046 0</position><direction>1</direction></control>
   ...
 </plugin>

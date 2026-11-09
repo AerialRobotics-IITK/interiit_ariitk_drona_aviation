@@ -1,0 +1,61 @@
+# magis_formation defaults (formation_makin.md). Simulation values: MEASURE D, e_* and dz_safe on the
+# real Plutos (section 3.1) and set the arena geofence before flying real drones.
+/**:
+  ros__parameters:
+    drones: [drone1, drone2, drone3, drone4]
+    # formation: circle or line, centred on (centre_x, centre_y) at height h. Neighbouring drones are
+    # always 0.40 m apart (fixed, formation.SPACING): circle radius = 0.40 / (2 sin(pi/N)), line along x.
+    formation: circle
+    centre_x: 0.0
+    centre_y: 0.0
+    theta: 0.0             # rad, formation heading (drones all keep yaw below)
+    h: 1.0                 # m, take-off AND formation height: drones take off to h and form at h
+
+    # planner (formation_making/ C++, section 3): d_safe = D + min_gap, dz_layer = dz_safe + 2 e_z
+    D: 0.20                # m, prop tip to prop tip (magis_x2 model estimate)
+    min_gap: 0.15          # m, required body gap
+    e_loc: 0.02
+    e_track: 0.06
+    e_drift: 0.05
+    e_z: 0.05
+    tol_goal: 0.10         # m, "arrived" radius
+    dz_safe: 0.10          # m, vertical gap counted as 'separated'. Layer spacing = dz_safe + 2 e_z + 2 ds = 0.30 m
+                           # (L2 altitude layering, used only when no single-height plan exists). Check downwash!
+    z_min: 0.5
+    z_max: 2.3
+    K_max: 30              # Murty candidates
+    alpha: 0.3             # allowed extra assignment cost
+    W_max: 10              # max drones moving together in one wave (1 = strictly one at a time); the planner
+                           # only groups drones whose paths stay >= d_safe apart in any timing
+    ds: 0.05               # m, path sampling step of the clearance checks
+    park_spots: 12         # L3 parking ring
+    park_radius: 2.0       # m, around the formation centre
+
+    # execution (section 13)
+    speed: 0.25            # m/s, peak speed of a move (v_carrot)
+    # smooth trajectory (trajectory.py): minimum-jerk moves, all drones of a wave synchronised
+    accel: 0.25            # m/s^2, peak acceleration of a move (with speed it sets each move's duration)
+    freeze_ramp: 0.6       # s, a frozen carrot slows to a stop over this time (and speeds up again)
+    # velocity tracker (tracker.py): cmd_vel = feedforward + kp * position error, then limited
+    kp: 1.0                # 1/s, position error -> velocity
+    vmax_xy: 0.5           # m/s, cmd_vel caps
+    vmax_z: 0.3
+    a_max: 0.6             # m/s^2, max change rate of the horizontal cmd_vel (no velocity steps)
+    a_max_z: 0.4           # m/s^2, same for vertical
+    yaw: 0.0               # rad, every drone holds this heading
+    yaw_kp: 1.0            # 1/s
+    max_yaw_rate: 0.5      # rad/s
+    yaw_acc: 1.0           # rad/s^2
+    max_lead: 0.4          # m, carrot waits when a mover is farther behind
+    t_settle: 1.0          # s inside tol_goal before the next wave
+    tol_path: 0.30         # m, off-path freeze
+    d_stop: 0.0            # m, pair-gap freeze (0 = 0.8 d_safe)
+    t_lost: 0.3            # s without odom -> that drone lands
+    t_freeze_max: 5.0      # s frozen -> re-plan
+    max_replans: 3
+    geofence: [-3.0, 3.0, -3.0, 3.0]   # xmin, xmax, ymin, ymax (m)
+    auto_start: false      # false: wait for  ros2 service call /formation/start std_srvs/srv/Trigger
+    land_at_end: false
+    takeoff_timeout: 30.0
+    takeoff_together: true # all drones take off at once (false: one by one)
+    rate: 20.0             # Hz, cmd_vel stream

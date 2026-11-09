@@ -39,7 +39,7 @@ from rclpy.node import Node
 
 from . import msp
 from .fcu import FcuLink
-from .rc import AUX1_NEUTRAL, AUX2_DEV_OFF, AUX3_ALTHOLD, AUX4_ARMED, AUX4_DISARMED, NEUTRAL, THROTTLE_LOW
+from .rc import AUX1_NEUTRAL, AUX2_DEV_OFF, AUX3_ALTHOLD, AUX3_MANUAL, AUX4_ARMED, AUX4_DISARMED, NEUTRAL, THROTTLE_LOW
 from .plugins import PLUGINS
 
 # flight states (derived from FCU telemetry plus the node's own phase)
@@ -66,6 +66,9 @@ class MagisRosNode(Node):
         self.declare_parameter("plugin_allowlist", list(default_plugins or DEFAULT_PLUGINS))
         self.declare_parameter("rc_rate", 50.0)
         self.declare_parameter("rc_override_timeout", 0.5)
+        # manual throttle in flight (set_mode ANGLE while flying, used by magis_control z_mode direct):
+        # an rpty throttle older than this reverts to ALTHOLD (sticks centred: hold, not fall)
+        self.declare_parameter("manual_throttle_timeout", 0.5)
         self.declare_parameter("frame_id", "base_link")
         # pluto_ros2_package compatibility (plugin pluto_compat)
         self.declare_parameter("pluto_latch", True)     # hold the last drone_command, like plutonode
@@ -102,6 +105,7 @@ class MagisRosNode(Node):
         self._sticks = {}             # source -> (t, [roll, pitch, throttle, yaw])
         self._full = None             # (t, [8 channels]) from pluto_compat
         self._force_low_until = 0.0   # arming: hold throttle low
+        self._manual_in_flight = False  # ANGLE entered in flight with a live throttle source (see request_manual_throttle)
         self.last_rc = [NEUTRAL, NEUTRAL, THROTTLE_LOW, NEUTRAL] + self.aux
         self.odom = None              # (t_monotonic, x, y, z, yaw) from `odom` (world ENU), for the take-off hand-off
         self._log_lock = threading.Lock()     # guards the two log bookkeeping members below only
@@ -160,6 +164,37 @@ class MagisRosNode(Node):
             return
         with self.state_lock:
             self.aux[index] = value
+
+    def request_manual_throttle(self):
+        """Altitude hold off in flight (ANGLE, the throttle stick is the motor power), for a
+        controller that flies z itself. Only while flying and while a stick source is already
+        sending a throttle, so the mode and the throttle change in the same RC frame. Kept only as
+        long as that throttle keeps coming (see _assemble_rc_locked, manual_throttle_timeout)."""
+        with self.state_lock:
+            now = time.monotonic()
+            if not (self.fcu.connected and self.armed and self.arm_enabled):
+                return False, "not armed"
+            if self._state_locked() != FLYING:
+                return False, "only while flying (not on the ground, not during take-off / landing)"
+            if self._full and (self.pluto_latch or now - self._full[0] < self.rc_timeout):
+                return False, "a drone_command owns the mode switches"
+            fresh = [(t, s) for t, s in self._sticks.values() if now - t < self.rc_timeout]
+            if not fresh or max(fresh)[1][2] is None:      # the newest source wins, as in compute_rc
+                return False, "no throttle source: send rpty with a throttle first"
+            self.aux[2] = AUX3_MANUAL
+            self._manual_in_flight = True
+        self.get_logger().info("[%s] manual throttle in flight: the rpty throttle is now the motor power" % self.tag)
+        return True, "manual throttle (ANGLE) in flight"
+
+    def request_althold(self):
+        with self.state_lock:
+            self.aux[2] = AUX3_ALTHOLD
+            self._manual_in_flight = False
+        return True, "ALTHOLD"
+
+    @property
+    def manual_in_flight(self):
+        return self._manual_in_flight
 
     def force_throttle_low(self, seconds):
         with self.state_lock:
@@ -518,6 +553,8 @@ class MagisRosNode(Node):
     def request_land(self, value=True, source="service"):
         """land true: the firmware LAND command (descends, touches down, disarms)."""
         op = "land"
+        if self._manual_in_flight:
+            self.request_althold()           # the firmware LAND needs altitude hold
         with self.state_lock:
             if not self.fcu.connected:
                 return self._result(source, op, False, "FCU not connected")

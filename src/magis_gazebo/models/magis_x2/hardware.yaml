@@ -9,9 +9,9 @@
 # render_model.py --no-drift switches the whole drift section off (ideal drone, no wind).
 
 airframe:
-  mass: 0.060                  # kg, with battery
-  inertia: [4.5e-5, 4.5e-5, 9.0e-5]   # kg m^2: ixx, iyy, izz
-  thrust_max: 0.59             # N per motor at full command (hover ~1500 us at mass * g / 4 per motor)
+  mass: 0.054                  # kg, weighed (pluto_1_2 CAD model)
+  inertia: [6.43e-5, 6.61e-5, 1.241e-4]   # kg m^2: ixx, iyy, izz (pluto_1_2 CAD)
+  thrust_max: 0.53             # N per motor at full command (= mass * g: hover at ~1500 us)
   torque_per_thrust: 0.01      # m, yaw reaction torque / thrust
   motor_time_constant: 0.03    # s, motor spin-up lag
   linear_drag: 0.05            # N per m/s (sets speed vs tilt: v = m g tan(tilt) / linear_drag)

@@ -594,6 +594,9 @@ yaw error ──P──► turn rate ──► yaw = 1500 − 375·ω
 height error ──P──► climb rate ──► throttle = 1500 ± max(50, 430·|v_z|)   (1500 when |v_z| is tiny)
 ```
 
+This keeps the firmware altitude hold (a climb-rate request). `magis_control` can also fly the height
+itself in manual throttle, which removes the 3-level limit: see `src/magis_control` (`z_mode: direct`).
+
 Clamp tilt to about 12° to stay in the linear part. Send at 20–50 Hz from a timer.
 
 ### Skeleton

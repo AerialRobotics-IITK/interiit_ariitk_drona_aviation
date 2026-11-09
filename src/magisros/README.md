@@ -114,8 +114,13 @@ ros2 topic pub -r 10 /drone1/rpty magisros_msgs/msg/Rpty "{roll: 1500, pitch: 15
   to hold. `drone_command` `command_type: 1` calls the same function. The firmware's own MSP
   take-off command is never sent. A `drone_command` held from before take-off resumes after
   the climb.
-- Modes: `set_mode` ALTHOLD, ANGLE (manual throttle from `rc/override`; refused while armed),
-  DEV_ON / DEV_OFF.
+- Modes: `set_mode` ALTHOLD, ANGLE (manual throttle: the throttle stick is the motor power),
+  DEV_ON / DEV_OFF. ANGLE on the ground is just set (throttle from `rc/override`). **In flight**
+  ANGLE is allowed only while flying and while a stick source (`rpty`) is already sending a
+  throttle (used by `magis_control` `z_mode: direct`), and only as long as it keeps sending one:
+  when the throttle is released, `rpty` stops for `manual_throttle_timeout` (0.5 s), the drone
+  disarms or `land` is called, magisros switches back to ALTHOLD with centred sticks in the same
+  RC frame, so the drone holds altitude instead of dropping to idle throttle.
 - Land: the firmware's LAND command (`land` service or `command_type: 2`). When the FCU
   disarms on its own (land, failsafe, crash), or the FCU link drops, the arm latch is
   cleared and the ARM channel released, including in a held `drone_command`, so the firmware
