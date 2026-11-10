@@ -16,6 +16,13 @@ airframe:
   motor_time_constant: 0.03    # s, motor spin-up lag
   linear_drag: 0.05            # N per m/s (sets speed vs tilt: v = m g tan(tilt) / linear_drag)
 
+# ArUco marker plate on the shell for camera tracking (magis_aruco). make sim_aruco switches it on.
+aruco:
+  enabled: false
+  size: 0.05                   # m, black-border side (3 / 4 / 5 cm tested in external_tracking_ekf/report.md)
+  id: null                     # null = the drone number (drone1 -> id 1)
+  yaw: -1.5707963              # rad, yaw of the texture plane: Gazebo puts the texture 90 deg off, this puts the marker top edge on the nose
+
 drift:
   enabled: true
   seed: null                   # null = per drone (UDP port); integer = same random draw for every drone

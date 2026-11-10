@@ -24,6 +24,14 @@
   <!-- drift model: sensor bias/noise, motor mismatch, wind (what makes a real Pluto drift
        in alt hold). 0 = ideal drone that hovers in place. -->
   <xacro:arg name="drift" default="1"/>
+  <!-- ArUco marker for camera tracking (magis_aruco): off by default. marker_id -1 = the drone number,
+       marker_size = black-border side [m], marker_yaw = yaw of the plane that makes the marker's top edge
+       point to the nose (Gazebo maps the texture onto the plane 90 deg off; -pi/2 undoes it, verified by
+       `make sim_aruco_check` against the ground-truth yaw). -->
+  <xacro:arg name="marker" default="0"/>
+  <xacro:arg name="marker_id" default="-1"/>
+  <xacro:arg name="marker_size" default="0.05"/>
+  <xacro:arg name="marker_yaw" default="-1.5707963"/>
 
   <xacro:property name="instance" value="$(arg instance)"/>
   <!-- Pluto 1.2: 130 mm wheelbase (motor to motor, diagonal) -> 46 mm per axis; 160 x 160 mm over the guards -->
@@ -100,6 +108,21 @@
         <geometry><box><size>0.045 0.02 0.008</size></box></geometry>
         <material><ambient>0.7 0.05 0.05 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material>
       </visual>
+      <xacro:if value="$(arg marker)">
+        <!-- marker plate: marker plus a one-cell white quiet zone (8/6 of the marker), unlit, 32 mm above the
+             body origin (cap top is at 30 mm). Marker top edge toward the nose. -->
+        <visual name="aruco_marker">
+          <pose>0 0 0.032 0 0 $(arg marker_yaw)</pose>
+          <geometry><plane><normal>0 0 1</normal><size>${$(arg marker_size) * 8 / 6} ${$(arg marker_size) * 8 / 6}</size></plane></geometry>
+          <material>
+            <script>
+              <uri>model://magis_x2/materials/scripts</uri>
+              <uri>model://magis_x2/materials/textures</uri>
+              <name>Magis/Aruco4x4_$(arg marker_id)</name>
+            </script>
+          </material>
+        </visual>
+      </xacro:if>
       <!-- front props red, rear props blue, so heading is visible -->
       <xacro:rotor_visuals name="rear_right"  x="${-arm}" y="${-arm}" sx="-1" sy="-1" prop_rgba="0.1 0.3 0.9 1" ch="0" dir="1"/>
       <xacro:rotor_visuals name="front_right" x="${arm}"  y="${-arm}" sx="1"  sy="-1" prop_rgba="0.9 0.1 0.1 1" ch="1" dir="-1"/>

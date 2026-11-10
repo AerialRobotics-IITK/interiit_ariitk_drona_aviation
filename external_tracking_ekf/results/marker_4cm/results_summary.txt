@@ -1,0 +1,85 @@
+layout=wall angle=65.0deg seed=7 duration=90.0s
+room b=5.0 w=5.0 h=4.0; marker=0.04 m; sigma_px=0.5
+
+coverage wall / floor_center  angle= 58.0  >=1 cam 0.659  both 0.010
+coverage wall / nominal       angle= 50.2  >=1 cam 0.502  both 0.005
+coverage wall / optimal       angle= 65.0  >=1 cam 0.800  both 0.009
+coverage ceiling / nadir      angle=  0.0  >=1 cam 0.811  both 0.016
+coverage ceiling / optimal    angle= -4.0  >=1 cam 0.794  both 0.084
+
+TIGHT+X (corners + extrinsics)
+  availability   0.89076
+  rt_rmse_comp   0.04987
+  rt_rmse_naive  0.05935
+  pos_rmse       0.03802
+  pos_axis_rmse  [0.01554 0.01708 0.0302 ]
+  pos_p95        0.07374
+  pos_max        0.13326
+  vel_rmse       0.14989
+  rp_rmse_deg    1.90958
+  yaw_rmse_deg   1.41212
+  nees           5.28231
+  nis_norm       0.60272
+  reject_rate    0.0071
+  reinit         5
+TIGHT (corner reprojection)
+  availability   0.86762
+  rt_rmse_comp   0.04876
+  rt_rmse_naive  0.05765
+  pos_rmse       0.03785
+  pos_axis_rmse  [0.01743 0.01612 0.02947]
+  pos_p95        0.06796
+  pos_max        0.12586
+  vel_rmse       0.13744
+  rp_rmse_deg    1.76281
+  yaw_rmse_deg   1.3005
+  nees           105.07036
+  nis_norm       0.37416
+  reject_rate    0.0626
+  reinit         5
+LOOSE-J (PnP + Jacobian R)
+  availability   0.53064
+  rt_rmse_comp   0.10587
+  rt_rmse_naive  0.08103
+  pos_rmse       0.06893
+  pos_axis_rmse  [0.02867 0.03161 0.05413]
+  pos_p95        0.13706
+  pos_max        0.32462
+  vel_rmse       0.31101
+  rp_rmse_deg    2.91538
+  yaw_rmse_deg   1.64099
+  nees           33.14261
+  nis_norm       0.57645
+  reject_rate    0.01503
+  reinit         5
+LOOSE-F (PnP + fixed R)
+  availability   0.76264
+  rt_rmse_comp   0.3636
+  rt_rmse_naive  0.21758
+  pos_rmse       0.21262
+  pos_axis_rmse  [0.08287 0.10025 0.1682 ]
+  pos_p95        0.45575
+  pos_max        1.33682
+  vel_rmse       1.20964
+  rp_rmse_deg    11.20859
+  yaw_rmse_deg   5.51504
+  nees           26.5677
+  nis_norm       1.54972
+  reject_rate    0.39165
+  reinit         24
+
+Ablation (TIGHT+X)
+  baseline                         pos_rmse 0.0380  p95 0.0737  rt_rmse 0.0499  avail 0.891  nees 5.28
+  no rolling-shutter row stamp     pos_rmse 0.0388  p95 0.0742  rt_rmse 0.0502  avail 0.888  nees 6.35
+  auto exposure (20 ms)            pos_rmse 0.0681  p95 0.1466  rt_rmse 0.0842  avail 0.327  nees 8.47
+  corner noise 1.0 px              pos_rmse 0.0804  p95 0.1616  rt_rmse 0.1016  avail 0.874  nees 19.51
+  extrinsic error 0.5°             pos_rmse 0.0470  p95 0.0837  rt_rmse 0.0573  avail 0.891  nees 12.98
+  latency 200 ms                   pos_rmse 0.0380  p95 0.0737  rt_rmse 0.0662  avail 0.891  nees 5.28
+  2x faster flight                 pos_rmse 0.0630  p95 0.1281  rt_rmse 0.0783  avail 0.843  nees 7.56
+  no lever arm in model            pos_rmse 0.0512  p95 0.0943  rt_rmse 0.0635  avail 0.892  nees 19.64
+
+Monte-Carlo pos RMSE [m] per run
+  tight_x      0.0391 0.0470 0.0450 0.0460 0.0397 0.0435
+  tight        0.0533 0.0456 0.0495 0.0454 0.0491 0.0466
+  loose_jac    0.0736 0.0719 0.0765 0.0668 0.0673 0.0769
+  loose_fixed  0.1796 0.1837 0.1992 0.1759 0.2026 0.1956

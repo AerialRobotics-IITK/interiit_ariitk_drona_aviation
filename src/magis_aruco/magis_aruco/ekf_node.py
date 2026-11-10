@@ -1,0 +1,190 @@
+"""EKF node: marker detections of all cameras -> /droneK/odom_in (nav_msgs/Odometry).
+
+Marker id k is drone k (one TIGHT+X filter each). Detections are held `reorder_s` and fused in
+stamp order, late ones are dropped and counted. Odometry is published only while the filter is
+`tracking` (gated): when tracking is lost the consumer's odom timeout fires, as designed.
+
+  /camK/markers (MarkerDetections)  ->  /droneK/odom_in, /droneK/aruco_ekf/diag
+"""
+import math
+import time
+
+import numpy as np
+import rclpy
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
+from tf2_ros import StaticTransformBroadcaster
+from geometry_msgs.msg import TransformStamped
+
+from magis_aruco_msgs.msg import MarkerDetections
+
+from .ekf_core import Ekf, EkfConfig
+from .geometry import CameraModel, load_cameras, quat_from_R
+from .nodes_common import DETECTION_QOS, stamp_to_sec, sec_to_stamp
+
+EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_jerk", "sigma_angacc", "r_px", "r_px_x",
+              "reinit_after", "coast_time", "reacquire_after", "coast_tau", "min_updates_to_track",
+              "max_track_sigma", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window"]
+
+
+class EkfNode(Node):
+    def __init__(self):
+        super().__init__("aruco_ekf")
+        defaults = EkfConfig()
+        for k in EKF_FIELDS:
+            self.declare_parameter(k, getattr(defaults, k))
+        self.declare_parameter("drones", [1])
+        self.declare_parameter("cameras_file", "")
+        self.declare_parameter("reorder_s", 0.020)
+        self.declare_parameter("output_rate", 100.0)
+        self.declare_parameter("latency_compensation", True)
+        self.declare_parameter("max_prediction_s", 0.3)
+        self.declare_parameter("publish_camera_tf", True)
+
+        cfg = EkfConfig(**{k: type(getattr(defaults, k))(self.get_parameter(k).value) for k in EKF_FIELDS})
+        spec = load_cameras(self.get_parameter("cameras_file").value)["cameras"]
+        self.cam_index = {c["index"]: i for i, c in enumerate(spec)}      # camera_index -> filter slot
+        self.cams = [CameraModel(c["K"], c["R_wc"], c["c"], c["name"]) for c in spec]
+        self.drones = [int(d) for d in self.get_parameter("drones").value]
+        self.filters = {d: Ekf(cfg, self.cams) for d in self.drones}
+        self.reorder = float(self.get_parameter("reorder_s").value)
+        self.predict_fwd = bool(self.get_parameter("latency_compensation").value)
+        self.max_pred = float(self.get_parameter("max_prediction_s").value)
+        self.buffer = []                  # (stamp, arrival, camera_index, {id: corners})
+        self.stats = {d: dict(pub=0, late=0, was_tracking=False) for d in self.drones}
+        self.n_late = 0
+        self.n_msgs = 0
+
+        self.odom_pub = {d: self.create_publisher(Odometry, "/drone%d/odom_in" % d, 10) for d in self.drones}
+        self.diag_pub = {d: self.create_publisher(DiagnosticArray, "/drone%d/aruco_ekf/diag" % d, 10)
+                         for d in self.drones}
+        for c in spec:
+            self.create_subscription(MarkerDetections, "/cam%d/markers" % c["index"], self._on_detections,
+                                     DETECTION_QOS)
+        self.create_timer(0.005, self._drain)
+        self.create_timer(1.0 / float(self.get_parameter("output_rate").value), self._publish)
+        self.create_timer(1.0, self._diagnostics)
+        if self.get_parameter("publish_camera_tf").value:
+            self.static_tf = StaticTransformBroadcaster(self)
+            self._camera_tf(spec)
+        self.get_logger().info("drones %s, cameras %s, marker %.0f mm, latency compensation %s" % (
+            self.drones, [c["name"] for c in spec], 1e3 * cfg.marker_size, self.predict_fwd))
+
+    def _camera_tf(self, spec):
+        msgs = []
+        for c in spec:
+            t = TransformStamped()
+            t.header.frame_id, t.child_frame_id = "world", "cam%d_optical" % c["index"]
+            t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = [float(v) for v in c["c"]]
+            q = quat_from_R(c["R_wc"])
+            (t.transform.rotation.x, t.transform.rotation.y, t.transform.rotation.z, t.transform.rotation.w) = q
+            msgs.append(t)
+        self.static_tf.sendTransform(msgs)
+
+    def _now(self):
+        return stamp_to_sec(self.get_clock().now().to_msg())
+
+    # ---- input ---------------------------------------------------------------------
+    def _on_detections(self, msg):
+        if msg.camera_index not in self.cam_index:
+            return
+        self.n_msgs += 1
+        found = {m.id: np.array(m.corners, dtype=float).reshape(4, 2) for m in msg.markers if m.id in self.filters}
+        self.buffer.append((stamp_to_sec(msg.header.stamp), time.monotonic(), msg.camera_index, found))
+
+    def _drain(self):
+        """Fuse detections older than reorder_s, in stamp order."""
+        if not self.buffer:
+            return
+        now = time.monotonic()
+        ready = sorted((b for b in self.buffer if now - b[1] >= self.reorder), key=lambda b: b[0])
+        if not ready:
+            return
+        self.buffer = [b for b in self.buffer if now - b[1] < self.reorder]
+        for stamp, _, cam, found in ready:
+            slot = self.cam_index[cam]
+            for d, f in self.filters.items():
+                if f.initialised() and stamp < f.t - 1e-6:
+                    self.n_late += 1
+                    self.stats[d]["late"] += 1
+                    continue
+                f.step(stamp, slot, found.get(d))
+
+    # ---- output --------------------------------------------------------------------
+    def _publish(self):
+        now = self._now()
+        for d, f in self.filters.items():
+            tr = f.tracking()
+            st = self.stats[d]
+            if tr != st["was_tracking"]:
+                st["was_tracking"] = tr
+                self.get_logger().info("drone%d: %s" % (d, "tracking" if tr else "tracking lost (no odom_in)"))
+            if not tr:
+                continue
+            target = f.t + min(max(now - f.t, 0.0), self.max_pred) if self.predict_fwd else f.t
+            o = f.output(target)
+            msg = Odometry()
+            sec_to_stamp(msg.header.stamp, now if self.predict_fwd else f.t)
+            msg.header.frame_id = "world"
+            msg.child_frame_id = "drone%d/base_link" % d
+            p, v, R = o["p"], o["v"], o["R"]
+            msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z = [float(x) for x in p]
+            q = quat_from_R(R)
+            (msg.pose.pose.orientation.x, msg.pose.pose.orientation.y, msg.pose.pose.orientation.z,
+             msg.pose.pose.orientation.w) = q
+            msg.twist.twist.linear.x, msg.twist.twist.linear.y, msg.twist.twist.linear.z = [float(x) for x in v]
+            msg.twist.twist.angular.z = float(o["yaw_rate"])
+            cov = [0.0] * 36
+            for i in range(3):
+                for j in range(3):
+                    cov[6 * i + j] = float(o["cov_p"][i, j])
+            cov[35] = o["var_yaw"]
+            cov[21] = cov[28] = 1e-2        # roll / pitch: from the acceleration, not measured
+            msg.pose.covariance = cov
+            self.odom_pub[d].publish(msg)
+            st["pub"] += 1
+
+    def _diagnostics(self):
+        for d, f in self.filters.items():
+            arr = DiagnosticArray()
+            arr.header.stamp = self.get_clock().now().to_msg()
+            s = DiagnosticStatus()
+            s.name = "drone%d aruco_ekf" % d
+            s.hardware_id = "drone%d" % d
+            tr = f.tracking()
+            s.level = DiagnosticStatus.OK if tr else DiagnosticStatus.WARN
+            s.message = "tracking" if tr else "not tracking"
+            kv = {"tracking": tr, "updates": f.n_upd, "rejected": f.n_rej, "reinits": f.n_reinit,
+                  "late_dropped": self.stats[d]["late"], "published": self.stats[d]["pub"]}
+            if f.initialised():
+                kv["pos_sigma_m"] = "%.4f" % math.sqrt(np.linalg.eigvalsh(f.P[0:3, 0:3]).max())
+                kv["nis_last"] = "%.1f" % (f.last_nis or 0.0)
+                cb = f.corner_bias_px()
+                if cb is not None:
+                    kv["corner_bias_px"] = "%.3f +- %.3f" % cb
+                for i, deg in enumerate(f.camera_corrections_deg()):
+                    kv["cam%d_correction_deg" % (i + 1)] = "%.3f" % deg
+                    if deg > 0.5:
+                        s.level, s.message = DiagnosticStatus.WARN, "camera %d moved: correction %.2f deg" % (i + 1, deg)
+            s.values = [KeyValue(key=str(k), value=str(v)) for k, v in kv.items()]
+            arr.status.append(s)
+            self.diag_pub[d].publish(arr)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = EkfNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

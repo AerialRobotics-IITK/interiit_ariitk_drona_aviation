@@ -1,0 +1,15 @@
+# Gazebo cameras: C920x model (magis_gazebo/models/c920_camera), CEILING layout of external_tracking_ekf/report.md
+# section 10: two cameras on the ceiling 0.5 m either side of the room centre, looking straight down (tilted 5 deg
+# outward), long image axis along x. A 5 cm marker is >= 17 px everywhere on the floor and the range is only 4 m,
+# so every drone can start from the floor (the wall layout of cameras_sim_wall.yaml could not).
+# world = ENU, origin at the room floor centre. `make sim_aruco CAM_TILT=...` rewrites nadir_tilt_deg.
+intrinsics:
+  width: 1920
+  height: 1080
+  hfov_deg: 70.4            # fx = 960 / tan(35.2 deg) = 1360 px
+  cx: 959.5                 # Gazebo renders symmetric about the image centre: (w-1)/2 in OpenCV pixel coordinates
+  cy: 539.5                 # (its camera_info says (w+1)/2, which is 1 px off)
+cameras:
+  # nadir_tilt_deg: angle from straight down toward tilt_toward (world x, y); up_hint: image "up" side (right = forward x up_hint)
+  - {index: 1, name: cam1, position: [0.0, -0.5, 4.0], nadir_tilt_deg: 5.0, tilt_toward: [0.0, -1.0], up_hint: [0.0, 1.0, 0.0]}
+  - {index: 2, name: cam2, position: [0.0,  0.5, 4.0], nadir_tilt_deg: 5.0, tilt_toward: [0.0,  1.0], up_hint: [0.0, 1.0, 0.0]}

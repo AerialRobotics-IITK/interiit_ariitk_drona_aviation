@@ -1,0 +1,301 @@
+"""TIGHT+X EKF of external_tracking_ekf/ekf_sim.py, ported without ROS (and without the other
+three filters). Numerically identical to ekf_sim.EKF(mode="tight_x"): test/test_ekf_core.py
+replays one measurement stream through both.
+
+State  x = [p(3), v(3), a(3), yaw, yaw_rate]  (world, ENU)  + dtheta_cam(3) per camera.
+Roll / pitch are not states: R_wb = attitude_from_acc(a, yaw). The measurement is the 8 corner
+pixels of one camera, h(x) projects the marker corners (body frame) through
+Exp(dtheta_cam) * R_wc.
+
+Optional extra state (EkfConfig.estimate_corner_bias, default OFF = identical to ekf_sim): the CORNER BIAS g [px], the
+amount by which the detector's marker edges come out too short (blur, anti-aliasing: the corners sit g / sqrt(2) inside
+along the diagonals). A camera sees depth only through the marker's apparent size, so g is a depth error of
+Z^2 g / (f S) (6 cm at 3 m for g = 0.25 px); it is the same in both cameras, so it is observable only when BOTH see the
+marker, from different directions. g is therefore only updated while both cameras are fresh ("stereo"), and held otherwise.
+"""
+import math
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .geometry import (R_BM, attitude_from_acc, marker_corners_body, marker_corners_marker,
+                       rpy_from_R, wrap)
+
+NX = 11
+IP, IV, IACC, IYAW, IR = slice(0, 3), slice(3, 6), slice(6, 9), 9, 10
+CHI2_999_8DOF = 26.124
+
+
+def iext(ci):
+    return slice(NX + 3 * ci, NX + 3 * ci + 3)
+
+
+@dataclass
+class EkfConfig:
+    """Same names and defaults as ekf_sim.Config."""
+    marker_size: float = 0.05
+    marker_dz: float = 0.032
+    calib_rot_deg: float = 0.2
+    sigma_jerk: float = 4.0
+    sigma_angacc: float = 3.0
+    r_px: float = 0.8          # only used for the PnP initial covariance
+    r_px_x: float = 0.6
+    reinit_after: int = 15
+    coast_time: float = 0.3
+    reacquire_after: float = 1.0
+    coast_tau: float = 0.7
+    min_updates_to_track: int = 3
+    max_track_sigma: float = 0.10
+    # shared corner-bias state (see the module doc)
+    estimate_corner_bias: bool = False
+    corner_bias_sigma0: float = 0.3      # prior sigma of the residual bias [px] (after corner_grow_px compensation)
+    corner_bias_walk: float = 0.01       # random walk [px / sqrt(s)]
+    stereo_window: float = 0.15          # both cameras updated within this long = stereo [s]
+
+
+def numerical_jac(f, x, eps=1e-6):
+    f0 = f(x)
+    J = np.zeros((f0.size, x.size))
+    for i in range(x.size):
+        dx = np.zeros_like(x)
+        dx[i] = eps
+        J[:, i] = (f(x + dx) - f(x - dx)) / (2 * eps)
+    return J
+
+
+def solve_pnp_generic(obj, img, K, flags):
+    """cv2.solvePnPGeneric; OpenCV 4.2 (ROS Foxy) needs the reprojection-error output allocated."""
+    err = np.zeros((0, 1), dtype=np.float64)
+    out = cv2.solvePnPGeneric(obj, img, K, None, flags=flags, reprojectionError=err)
+    return out[0], out[1], out[2], out[3] if len(out) > 3 else None
+
+
+def pnp_world(cfg, cam, uv):
+    """Marker pose from one camera -> ([x, y, z, yaw], 4x4 covariance), or None.
+    IPPE returns both planar solutions: keep the one whose marker normal is closest to world-up."""
+    cm = marker_corners_marker(cfg.marker_size)
+    n, rvecs, tvecs, errs = solve_pnp_generic(cm, uv.reshape(4, 1, 2), cam.K, cv2.SOLVEPNP_IPPE_SQUARE)
+    if not n:
+        return None
+    errs = np.asarray(errs, dtype=float).ravel() if errs is not None and len(errs) else np.zeros(n)
+    best_i, best_tilt = 0, None
+    for i in range(n):
+        R_cm, _ = cv2.Rodrigues(rvecs[i])
+        up = (cam.R_wc @ R_cm)[:, 2]
+        tilt = math.acos(np.clip(up[2], -1, 1))
+        if errs[i] > 3 * errs.min() + 1.0:
+            continue
+        if best_tilt is None or tilt < best_tilt:
+            best_i, best_tilt = i, tilt
+    x6 = np.r_[np.asarray(rvecs[best_i]).ravel(), np.asarray(tvecs[best_i]).ravel()]
+    o_b = np.array([0.0, 0.0, cfg.marker_dz])
+
+    def to_world(x6):
+        R_cm, _ = cv2.Rodrigues(x6[:3])
+        R_cb = R_cm @ R_BM.T
+        t_cb = x6[3:] - R_cb @ o_b
+        R_wb = cam.R_wc @ R_cb
+        return np.r_[cam.R_wc @ t_cb + cam.c, rpy_from_R(R_wb)]
+
+    sel = [0, 1, 2, 5]
+    z = to_world(x6)[sel]
+
+    def proj(x6):
+        R_cm, _ = cv2.Rodrigues(x6[:3])
+        pc = cm @ R_cm.T + x6[3:]
+        return (pc[:, :2] / pc[:, 2:3] * cam.K[0, 0] + cam.K[:2, 2]).ravel()
+
+    J = numerical_jac(proj, x6)
+    try:
+        S6 = cfg.r_px ** 2 * np.linalg.inv(J.T @ J)
+    except np.linalg.LinAlgError:
+        return None
+    G = numerical_jac(lambda x: to_world(x), x6)[sel]
+    R = G @ S6 @ G.T + np.diag([1e-6] * 4)
+    return z, R
+
+
+class Ekf:
+    """One drone. `cams` are CameraModel objects with the CALIBRATED poses (the filter estimates
+    a small rotation correction on top)."""
+
+    def __init__(self, cfg, cams):
+        self.cfg, self.cams = cfg, list(cams)
+        self.ig = NX + 3 * len(self.cams) if cfg.estimate_corner_bias else None     # index of the corner-bias state
+        self.nx = NX + 3 * len(self.cams) + (1 if self.ig is not None else 0)
+        self.t_cam = [-1e9] * len(self.cams)          # last accepted update per camera
+        self.cb = marker_corners_body(cfg.marker_size, cfg.marker_dz)
+        self.x = None
+        self.P = None
+        self.t = None
+        self.rejects = 0
+        self.t_good = None
+        self.n_since_init = 0
+        self.last_nis = None
+        self.n_reinit = 0
+        self.n_upd = 0
+        self.n_rej = 0
+
+    # ---- lifecycle --------------------------------------------------------
+    def initialised(self):
+        return self.x is not None
+
+    def init_from(self, t, ci, uv):
+        res = pnp_world(self.cfg, self.cams[ci], uv)
+        if res is None:
+            return
+        z, Rz = res
+        old_x, old_P = self.x, self.P
+        self.n_reinit += old_x is not None
+        self.x = np.zeros(self.nx)
+        self.x[IP], self.x[IYAW] = z[:3], z[3]
+        P = np.diag([0.10 ** 2] * 3 + [1.0 ** 2] * 3 + [2.0 ** 2] * 3 + [math.radians(10) ** 2, 1.0 ** 2])
+        P[:3, :3] = 4.0 * Rz[:3, :3] + np.eye(3) * 0.03 ** 2
+        P[IYAW, IYAW] = 4.0 * Rz[3, 3] + math.radians(3) ** 2
+        self.P = np.zeros((self.nx, self.nx))
+        self.P[:NX, :NX] = P
+        self.n_since_init = 0
+        if old_x is None:
+            self.P[NX:, NX:] = np.eye(self.nx - NX) * max(math.radians(self.cfg.calib_rot_deg), 1e-4) ** 2
+            if self.ig is not None:
+                self.P[self.ig, self.ig] = self.cfg.corner_bias_sigma0 ** 2
+        else:
+            self.x[NX:] = old_x[NX:]
+            self.P[NX:, NX:] = old_P[NX:, NX:]
+        self.t = t
+        self.t_good = t
+        self.rejects = 0
+
+    def tracking(self):
+        """Publishable: a recent accepted update, a few updates since (re)init, confident position."""
+        if not self.initialised() or self.t - self.t_good > self.cfg.coast_time:
+            return False
+        if self.n_since_init < self.cfg.min_updates_to_track:
+            return False
+        return math.sqrt(np.linalg.eigvalsh(self.P[IP, IP]).max()) <= self.cfg.max_track_sigma
+
+    def recent_update(self):
+        return self.initialised() and self.t - self.t_good <= self.cfg.coast_time
+
+    def rotation(self, x=None):
+        x = self.x if x is None else x
+        return attitude_from_acc(x[IACC], x[IYAW])
+
+    # ---- predict ----------------------------------------------------------
+    def predict(self, t):
+        dt = t - self.t
+        if dt <= 0:
+            return
+        F = np.eye(self.nx)
+        F[IP, IV] = np.eye(3) * dt
+        F[IP, IACC] = np.eye(3) * dt ** 2 / 2
+        F[IV, IACC] = np.eye(3) * dt
+        F[IYAW, IR] = dt
+        qj = np.array([[dt ** 5 / 20, dt ** 4 / 8, dt ** 3 / 6], [dt ** 4 / 8, dt ** 3 / 3, dt ** 2 / 2],
+                       [dt ** 3 / 6, dt ** 2 / 2, dt]])
+        Q = np.zeros((self.nx, self.nx))
+        Q[NX:, NX:] = np.eye(self.nx - NX) * (math.radians(0.01) ** 2) * dt
+        if self.ig is not None:
+            Q[self.ig, self.ig] = self.cfg.corner_bias_walk ** 2 * dt
+        for k in range(3):
+            idx = [k, k + 3, k + 6]
+            Q[np.ix_(idx, idx)] = qj * self.cfg.sigma_jerk ** 2
+        Q[np.ix_([IYAW, IR], [IYAW, IR])] = np.array([[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]]) * \
+            self.cfg.sigma_angacc ** 2
+        if not self.recent_update():
+            # coasting: decay v, a and yaw rate toward zero instead of flying out of the room
+            d = math.exp(-dt / self.cfg.coast_tau)
+            F[IP, IV] = np.eye(3) * self.cfg.coast_tau * (1 - d)
+            F[IP, IACC] = 0
+            F[IV, IV] = np.eye(3) * d
+            F[IV, IACC] = 0
+            F[IACC, IACC] = np.eye(3) * d
+            F[IYAW, IR] = self.cfg.coast_tau * (1 - d)
+            F[IR, IR] = d
+        self.x = F @ self.x
+        self.x[IYAW] = wrap(self.x[IYAW])
+        self.P = F @ self.P @ F.T + Q
+        self.t = t
+
+    # ---- measurement ------------------------------------------------------
+    def h_corners(self, x, ci):
+        cam = self.cams[ci]
+        pw = x[IP] + self.cb @ self.rotation(x).T
+        dR, _ = cv2.Rodrigues(x[iext(ci)])
+        pc = (pw - cam.c) @ (dR @ cam.R_wc)
+        uv = pc[:, :2] / pc[:, 2:3] * cam.K[0, 0] + cam.K[:2, 2]
+        if self.ig is not None:                       # the detector's corners sit g / sqrt(2) inside, along the diagonals
+            d = uv - uv.mean(axis=0)
+            uv = uv - d / np.linalg.norm(d, axis=1, keepdims=True) * (x[self.ig] / math.sqrt(2.0))
+        return uv.ravel()
+
+    def _kalman(self, y, H, R, hold_bias=False):
+        S = H @ self.P @ H.T + R
+        Si = np.linalg.inv(S)
+        d2 = float(y @ Si @ y)
+        accepted = d2 <= CHI2_999_8DOF
+        self.last_nis = d2
+        if not accepted:
+            return False
+        K = self.P @ H.T @ Si
+        if hold_bias and self.ig is not None:
+            K[self.ig, :] = 0.0                       # a single camera cannot tell the bias from the depth
+        self.x = self.x + K @ y
+        self.x[IYAW] = wrap(self.x[IYAW])
+        I_KH = np.eye(self.nx) - K @ H
+        self.P = I_KH @ self.P @ I_KH.T + K @ R @ K.T
+        return True
+
+    def update(self, t, ci, uv):
+        z = uv.ravel()
+        hx = self.h_corners(self.x, ci)
+        H = numerical_jac(lambda x: self.h_corners(x, ci), self.x)
+        R = np.eye(8) * self.cfg.r_px_x ** 2
+        stereo = any(t - self.t_cam[j] <= self.cfg.stereo_window for j in range(len(self.cams)) if j != ci)
+        ok = self._kalman(z - hx, H, R, hold_bias=not stereo)
+        if ok:
+            self.t_cam[ci] = t
+        self.n_upd += ok
+        self.n_rej += not ok
+        self.rejects = 0 if ok else self.rejects + 1
+        if ok:
+            self.t_good = t
+            self.n_since_init += 1
+        if self.rejects >= self.cfg.reinit_after:
+            self.init_from(t, ci, uv)
+
+    def step(self, t, ci, uv=None):
+        """One camera frame at stamp t (uv = (4,2) corners or None for 'camera alive, no detection')."""
+        if not self.initialised():
+            if uv is not None:
+                self.init_from(t, ci, uv)
+            return
+        self.predict(t)
+        if uv is not None:
+            if t - self.t_good > self.cfg.reacquire_after:
+                self.init_from(t, ci, uv)
+            else:
+                self.update(t, ci, uv)
+
+    # ---- output -----------------------------------------------------------
+    def output(self, t_out):
+        """Estimate predicted forward to t_out (the filter state is not touched):
+        dict(p, v, a, yaw, yaw_rate, R, cov_p (3x3), var_yaw)."""
+        L = max(0.0, t_out - self.t)
+        p = self.x[IP] + self.x[IV] * L + 0.5 * self.x[IACC] * L ** 2
+        v = self.x[IV] + self.x[IACC] * L
+        a = self.x[IACC]
+        yaw = float(wrap(self.x[IYAW] + self.x[IR] * L))
+        return dict(p=p, v=v, a=a, yaw=yaw, yaw_rate=float(self.x[IR]), R=attitude_from_acc(a, yaw),
+                    cov_p=self.P[IP, IP] + np.eye(3) * 0.0, var_yaw=float(self.P[IYAW, IYAW]),
+                    age=max(0.0, t_out - self.t_good))
+
+    def corner_bias_px(self):
+        """(estimate, sigma) of the shared corner bias [px], or None when it is not estimated."""
+        if self.ig is None or not self.initialised():
+            return None
+        return float(self.x[self.ig]), math.sqrt(max(float(self.P[self.ig, self.ig]), 0.0))
+
+    def camera_corrections_deg(self):
+        return [np.degrees(np.linalg.norm(self.x[iext(i)])) for i in range(len(self.cams))]
