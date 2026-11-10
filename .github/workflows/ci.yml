@@ -1,0 +1,29 @@
+name: CI
+
+# Required checks for merging into main: the Docker image, the colcon + SITL build, the unit tests.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # sim-only image (no CUDA / Isaac / RealSense): fits a hosted runner
+      - name: make docker
+        run: make docker WITH_ISAAC=0
+
+      - name: make build
+        run: make build
+
+      - name: make test
+        run: make test

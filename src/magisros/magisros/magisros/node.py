@@ -21,10 +21,11 @@ Safety interlock (arming is a hard switch):
   * take-off, land and arm share one state machine: request_arm, request_takeoff,
     request_land. The firmware's own MSP take-off command is never sent.
 
-Take-off hand-off: take_off only lifts the drone off the ground (liftoff_height, ALTHOLD climb).
-The pose from `odom` is recorded when the service is called; when lift-off is reached one
-`cmd_pos` (x0, y0, z0 + altitude, yaw0) is published for the magis_control controller, which
-climbs the rest of the way and holds the position, so the drone does not drift.
+Take-off hand-off: take_off publishes a cmd_pos at the take-off point (x0, y0, z0 + altitude, yaw0) at once, so the
+magis_control controller holds x, y and yaw from the first moment and the drone goes straight up; it then lifts the drone off the
+ground (liftoff_height, ALTHOLD climb, the throttle only: roll, pitch and yaw come from the controller).
+The pose from `odom` is recorded when the service is called. When the lift-off height is reached the controller also takes
+the throttle: it climbs the rest of the way and holds the position, so the drone does not drift.
 """
 import math
 import threading
@@ -221,14 +222,17 @@ class MagisRosNode(Node):
                 self.get_logger().warn("[%s] drone_command stream stopped: keeping its mode switches, sticks centred (holding)" % self.tag)
         fresh = [(t, s) for t, s in self._sticks.values() if now - t < self.rc_timeout]
         roll, pitch, throttle, yaw = max(fresh)[1] if fresh else [NEUTRAL, NEUTRAL, None, NEUTRAL]
-        if self._manual_in_flight and (throttle is None or not self.armed or not latch):
-            # manual throttle in flight lost its throttle source (released, timed out, controller
-            # idle or dead) or the drone disarmed: back to altitude hold in this very frame, sticks
-            # centred = hold altitude. Never fall back to the manual-mode default (low throttle).
-            self._manual_in_flight = False
-            self.aux[2] = AUX3_ALTHOLD
-            aux = self.aux
-            self.warn_throttled("manual_revert", "manual throttle: no throttle source -> ALTHOLD, holding altitude")
+        tk = self._sticks.get("takeoff")
+        if tk is not None and now - tk[0] < self.rc_timeout:
+            # Lift-off: the take-off owns the THROTTLE (firmware altitude climb) but roll, pitch and yaw come from whoever else
+            # is steering (the magis_control position controller, started by take_off with a cmd_pos at the take-off point), so the
+            # drone is held over its start point from the first moment and goes straight up. Without this the newest source
+            # wins entirely and the lift-off's centred sticks throw the controller's corrections away.
+            others = [(t, s) for k, (t, s) in self._sticks.items() if k != "takeoff" and now - t < self.rc_timeout]
+            roll, pitch, throttle, yaw = tk[1]
+            if others:
+                o = max(others)[1]
+                roll, pitch, yaw = o[0], o[1], o[3]
         althold = aux[2] >= 1300
         if throttle is None:
             throttle = NEUTRAL if (latch and althold and self.armed) else THROTTLE_LOW
@@ -499,12 +503,25 @@ class MagisRosNode(Node):
             self._motion_gen += 1
             gen = self._motion_gen
         threading.Thread(target=self._climb_to, args=(target, rate, gen, hold), name="takeoff_climb", daemon=True).start()
-        return self._result(source, op, True, "lifting off, then cmd_pos to z=%.2f m" % hold[2])
+        return self._result(source, op, True, "lifting off with the controller holding x, y and yaw, climbing to z=%.2f m" % hold[2])
+
+    def _publish_hold(self, hold):
+        """cmd_pos (x0, y0, z0 + altitude, yaw0) for the magis_control controller (world frame, z from odom)."""
+        msg = Twist()
+        msg.linear.x, msg.linear.y, msg.linear.z, msg.angular.z = hold
+        self.cmd_pos_pub.publish(msg)
 
     def _climb_to(self, target, rate, gen, hold):
         stick = int(1500 + 400 * max(0.15, min(rate, 1.2)))     # (rc-1500)/4 cm/s
         end = time.monotonic() + 10.0       # lift-off only, not the full climb
         reached = False
+        # The controller holds the take-off point from the FIRST moment of the lift-off (x, y and yaw sticks come from it, see
+        # _assemble_rc_locked; the throttle is the lift-off climb). Started only after the lift-off, it would begin cold, with the
+        # drone already drifting, and pull it back 10 cm or more.
+        if self.cmd_pos_pub.get_subscription_count() == 0:
+            self.get_logger().warn("[%s] take-off: nobody listens to cmd_pos (is the magis_control controller running?), "
+                                   "the drone will drift during lift-off and only hover at lift-off height" % self.tag)
+        self._publish_hold(hold)
         while time.monotonic() < end:
             with self.state_lock:
                 if gen != self._motion_gen or not self.armed or not self.arm_enabled:
@@ -527,13 +544,9 @@ class MagisRosNode(Node):
             self.get_logger().warn("[%s] take-off: lift-off timeout at %.2f m, no cmd_pos sent, holding altitude" % (
                 self.tag, alt or 0.0))
             return
-        # hand over to the controller: one cmd_pos (held by the controller), published outside state_lock
-        msg = Twist()
-        msg.linear.x, msg.linear.y, msg.linear.z, msg.angular.z = hold
-        if self.cmd_pos_pub.get_subscription_count() == 0:
-            self.get_logger().warn("[%s] take-off: nobody listens to cmd_pos (is the magis_control controller running?), "
-                                   "hovering at lift-off height" % self.tag)
-        self.cmd_pos_pub.publish(msg)
+        # hand over the throttle to the controller: it has held x, y and yaw since the start of the lift-off; the same cmd_pos
+        # once more (a controller started late still gets it), published outside state_lock
+        self._publish_hold(hold)
         self.get_logger().info("[%s] take-off: lift-off done at %.2f m, cmd_pos x=%.2f y=%.2f z=%.2f yaw=%.2f" % (
             self.tag, alt or 0.0, hold[0], hold[1], hold[2], hold[3]))
 

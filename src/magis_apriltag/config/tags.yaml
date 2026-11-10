@@ -1,0 +1,13 @@
+# AprilTag on the drones. Defaults of the tag_bridge; the launch files can override them.
+#
+# family   tag36h11 (the only family the Isaac CUDA detector supports)
+# size     edge of the BLACK square in metres: must match the printed / simulated tag.
+#          The simulation reads the size from magis_gazebo/models/magis_x2/hardware.yaml (apriltag.size).
+# ids      tag k is drone k (k = 1..10): print tag36h11 ids 1..10.
+# size 12 cm: Isaac ROS does not detect an 8 cm tag from a camera 4 m up (19 px); 12 cm is 28 px.
+# offset   the tag centre in the drone body frame (FLU): the tag sits 32 mm above the
+#          body origin on the model; measure it on a real Pluto.
+tag_family: tag36h11
+tag_size: 0.12
+first_tag_id: 1
+tag_offset: [0.0, 0.0, 0.032]

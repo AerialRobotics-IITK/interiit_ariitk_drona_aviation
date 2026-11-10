@@ -1,0 +1,26 @@
+# Intel RealSense D435i, COLOUR camera: intrinsics used by the SIMULATED overhead camera.
+#
+# On the real camera nothing here is used: the driver publishes the calibration stored in the
+# device (camera_info) and the AprilTag pipeline reads that.
+#
+# Datasheet (Intel RealSense D400 Series Product Family Datasheet, document 337029-009, Table 3-16):
+#   OmniVision OV2740, 1920 x 1080 active pixels (16:9), f/2.0, focal length 1.88 mm, fixed focus,
+#   rolling shutter, field of view 69.4 deg (H) x 42.5 deg (V) x 77 deg (D), distortion <= 1.5 %.
+# The 16:9 modes below follow from that field of view: fx = fy = (width / 2) / tan(69.4 deg / 2), principal point at
+# the centre. Check:  fx(1280x720) = 640 / tan(34.7 deg) = 924.3,  fy = 360 / tan(21.25 deg) = 925.
+# The simulated camera is an ideal pinhole (no distortion, global shutter); the real one has up to 1.5 % distortion,
+# which the Rectify node removes with the device's own calibration.
+#
+# 640x480 (4:3) and 424x240 (1.767:1) are NOT pinned down by the datasheet's 16:9 field of view. The value below assumes the 4:3 image keeps the full 42.5 deg
+# vertical field of view (fx = 924.3 x 480 / 720 = 616.2): an estimate. Measure yours: make camera-dump.
+#
+# To use YOUR unit's factory calibration in the simulation:  make camera-dump
+# (camera plugged in and running) overwrites the matching mode below with the device's values.
+camera: D435i colour
+modes:
+  "1920x1080": {fx: 1386.5, fy: 1386.5, cx: 960.0, cy: 540.0}
+  "1280x720":  {fx: 924.3, fy: 924.3, cx: 640.0, cy: 360.0}
+  "960x540":   {fx: 693.2, fy: 693.2, cx: 480.0, cy: 270.0}
+  "640x360":   {fx: 462.2, fy: 462.2, cx: 320.0, cy: 180.0}
+  "424x240":   {fx: 306.2, fy: 306.2, cx: 212.0, cy: 120.0}     # 1.767:1, not exactly 16:9: estimate from the HFOV
+  "640x480":   {fx: 616.2, fy: 616.2, cx: 320.0, cy: 240.0}     # estimate, see above
