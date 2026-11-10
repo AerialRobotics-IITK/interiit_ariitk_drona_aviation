@@ -1,0 +1,15 @@
+Orientation study, detection limit 16.2 px, marker 50 mm
+coverage wall, 65 deg down (previous)       floor detect>=12 px: seen 100% by both  14%
+coverage wall, 65 deg down (previous)       1 m   detect>=12 px: seen 100% by both  33%
+coverage wall, 65 deg down (previous)       floor detect>=16 px: seen  39% by both   0%
+coverage wall, 65 deg down (previous)       1 m   detect>=16 px: seen  78% by both   0%
+coverage ceiling, nadir +5 deg out (new)    floor detect>=12 px: seen 100% by both  33%
+coverage ceiling, nadir +5 deg out (new)    1 m   detect>=12 px: seen  90% by both  14%
+coverage ceiling, nadir +5 deg out (new)    floor detect>=16 px: seen 100% by both  33%
+coverage ceiling, nadir +5 deg out (new)    1 m   detect>=16 px: seen  90% by both  14%
+stationary wall, 65 deg down (previous)       floor     tracked>=90% at  37% of positions, median bias 22.9 mm scatter 39.4 mm
+stationary wall, 65 deg down (previous)       hover 1 m tracked>=90% at  86% of positions, median bias 17.3 mm scatter 24.7 mm
+stationary ceiling, nadir +5 deg out (new)    floor     tracked>=90% at 100% of positions, median bias 18.6 mm scatter 34.8 mm
+stationary ceiling, nadir +5 deg out (new)    hover 1 m tracked>=90% at  71% of positions, median bias 16.0 mm scatter 20.5 mm
+moving wall, 65 deg down (previous)       availability 76.5% RMSE 38.8 mm p95 74.0 mm real-time 48.2 mm
+moving ceiling, nadir +5 deg out (new)    availability 82.0% RMSE 29.1 mm p95 56.0 mm real-time 44.7 mm

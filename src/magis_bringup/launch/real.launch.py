@@ -10,11 +10,19 @@ Drone k (1-based, in the order of fcu_urls) is /drone<k>:
 Name the mocap rigid bodies drone1, drone2, ... (or set mocap_topic) with x forward,
 y left, z up, origin at the drone centre, and the mocap world frame ENU (z up).
 
+cameras:=true also starts the two C920x cameras (magis_aruco aruco_cameras.launch.py: /camK/image_raw/compressed,
+/camK/camera_info). The ArUco detection + EKF is a separate process (make aruco) that publishes /droneK/odom_in;
+use  mocap_source:=odom  to feed it to the drones as /droneK/odom.
+
 For more than one Pluto put them in WiFi station mode on one router (each gets its own
 IP; MSP is on TCP port 23). A single Pluto in AP mode is tcp://192.168.4.1:23.
 """
+import os
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
 
@@ -38,6 +46,16 @@ def _drones(context):
             params["input_topic"] = topic
         actions.append(Node(package="magisros", executable="magis_mocap", name="magis_mocap", output="screen",
                             parameters=[params]))
+    if LC("cameras").perform(context).lower() == "true":
+        share = get_package_share_directory("magis_aruco")
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(share, "launch", "aruco_cameras.launch.py")),
+            launch_arguments={"cam1_device": LC("cam1_device").perform(context),
+                              "cam2_device": LC("cam2_device").perform(context),
+                              "strict": LC("cam_strict").perform(context),
+                              "width": LC("cam_width").perform(context),
+                              "height": LC("cam_height").perform(context),
+                              "fps": LC("cam_fps").perform(context)}.items()))
     return actions
 
 
@@ -50,5 +68,12 @@ def generate_launch_description():
         DeclareLaunchArgument("mocap_source", default_value="pose", description="pose (PoseStamped) or odom"),
         DeclareLaunchArgument("mocap_topic", default_value="",
                               description="input template, default /vrpn_mocap/{name}/pose"),
+        DeclareLaunchArgument("cameras", default_value="false", description="also start the two C920x cameras (magis_aruco)"),
+        DeclareLaunchArgument("cam1_device", default_value="/dev/cam1"),
+        DeclareLaunchArgument("cam2_device", default_value="/dev/cam2", description="none = one camera only"),
+        DeclareLaunchArgument("cam_strict", default_value="true", description="cameras: refuse a wrong mode / UVC control"),
+        DeclareLaunchArgument("cam_width", default_value="1920"),
+        DeclareLaunchArgument("cam_height", default_value="1080"),
+        DeclareLaunchArgument("cam_fps", default_value="30"),
         OpaqueFunction(function=_drones),
     ])

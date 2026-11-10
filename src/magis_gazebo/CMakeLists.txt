@@ -29,7 +29,8 @@ target_compile_options(MagisPropVisual PRIVATE -Wall -Wextra)
 
 install(TARGETS MagisPlugin MagisPropVisual LIBRARY DESTINATION lib)
 install(DIRECTORY models worlds DESTINATION share/${PROJECT_NAME})
-install(PROGRAMS scripts/preview_model.sh scripts/render_model.py DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/preview_model.sh scripts/render_model.py scripts/make_aruco_textures.py
+        DESTINATION lib/${PROJECT_NAME})
 
 if(ament_cmake_FOUND)
   ament_environment_hooks("${CMAKE_CURRENT_SOURCE_DIR}/env-hooks/${PROJECT_NAME}.dsv.in")
