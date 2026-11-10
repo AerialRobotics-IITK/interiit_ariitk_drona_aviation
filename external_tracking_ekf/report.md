@@ -625,3 +625,55 @@ config cannot disagree (a unit test compares `cameras_sim.yaml` with `ekf_sim`'s
 `position [0, ∓0.5, 4]`, edit to the tape-measured values. In Gazebo the corner compensation (`corner_grow_px`) is
 now 0.25 px (0.5 px was tuned for the wall geometry), reference markers for the extrinsic tool moved to (±2, ±0.35),
 where both cameras see them, and the flight check keeps its drones inside the covered area.
+
+## 11. Depth (z) accuracy: camera spacing and the corner-bias state
+
+**Problem.** In Gazebo the camera odometry was worst in z (RMSE 15.5 mm against 5 to 8 mm in x and y), with a z bias that changed
+with altitude (+16 mm on the ground, −4 mm in flight), and with real cameras it would be worse: a camera sees depth only through
+the marker's apparent size, and a detector that returns edges `g` px too short gives a depth error `Z² g / (f S)`: 0.25 px at
+3 m is 6 cm. `corner_grow_px` (one fixed pixel value, tuned in Gazebo, 0 for real cameras) cannot be right at every range.
+
+**Analysis** (`placement_study.py`: single-frame Cramér-Rao bound of x, y, z, yaw and the unknown bias `g`, same visibility rules as
+`ekf_sim.py`). The bias is common to both cameras, so only triangulation separates it from the true depth. With both cameras seeing the
+marker σz is about 3 mm at the room centre; with one camera 70 to 130 mm. What counts is the share of the flight volume seen by both:
+
+| layout (cameras on the ceiling, 4 m) | floor seen | air seen (±1.5 m) | seen by both | σz bound (mean / p95) |
+|---|---|---|---|---|
+| default: y = ∓0.5 m, 5° outward | 100 % | 100 % | 22 % | 59 / 112 mm |
+| `wide`: y = ∓1.0 m, 6° inward | 100 % | 100 % | 33 % | 48 / 107 mm |
+| y = ∓1.0, 10° inward (more overlap, less coverage) | 100 % | 94 % | 50 % | 33 / 102 mm |
+
+A differential-evolution search over position, height, tilt, heading and roll found nothing better that keeps the whole floor and air
+volume in view: the 70° × 43° field of view is the limit, so two cameras can only trade coverage against overlap.
+
+**EKF option.** `ekf_core.Ekf` has an optional extra state, the shared corner bias `g` (`estimate_corner_bias`, launch `corner_bias:=true`;
+corners `g/√2` inside along the diagonals). It is updated only while both cameras are fresh (`stereo_window` 0.15 s) and held otherwise.
+Off (default) it is bit-identical to `ekf_sim.py` (the replay test requires 1e-9). Offline, true bias 0.5 px, no compensation: z RMSE
+75 mm without it, 29 mm with it on the wide layout, 50 mm on the default layout (too little overlap to learn quickly).
+
+**Gazebo, `make sim_aruco_check`** (position RMSE, z RMSE per drone, all PASS unless noted):
+
+| 2 drones | z | position |
+|---|---|---|
+| default layout, `corner_grow_px` 0.25 (the previous state) | 15.4 / 15.7 mm | 19.1 / 20.0 mm |
+| `wide` layout, same settings | **11.4 / 11.0 mm** | **14.7 / 13.3 mm** |
+| `wide`, EKF bias state on | 14.7 / 11.5 mm (on the floor: bias +8..12 mm instead of +34) | 17.8 / 13.3 mm |
+| `wide`, `corner_grow_px` 0 and bias state on | 15.6 / 14.6 mm | 18.4 / 16.4 mm |
+| default layout, `corner_grow_px` 0, no bias state | 38.7 / 38.6 mm (bias −36 mm) | 41.5 / 41.1 mm |
+| default layout, `corner_grow_px` 0, bias state on | 24.9 / 36.6 mm | 27.5 / 39.0 mm |
+
+| 4 drones (the spread-out pattern: each drone shifted ±1.2 m in x) | position RMSE per drone |
+|---|---|
+| default layout, bias state off (the default) | 27 / 21 / 23 mm (drones 2, 3, 4), PASS |
+| default layout, bias state on | 57 / 48 / 62 mm, z bias −40 mm: **FAIL** (it learned a wrong bias where the overlap is rare) |
+| `wide`, bias state on | drones 1, 2: 43 / 45 mm (z bias +31..+37 mm), drones 3, 4: 24 / 19 mm, PASS |
+
+**Conclusions.** (1) The **default stays the previous layout and the bias state stays off**: both are the only combination that passes
+2 and 4 drones. (2) `CAM_LAYOUT=wide` is −27 % error for drones that stay near the centre (2 drones) but worse for drones that
+leave the overlap (4 drones, shifted in x): use it for a small swarm in the middle of the room. (3) The EKF bias state is a tool, not a default: it
+needs plenty of stereo. (4) What really fixes z on real cameras is to **measure the bias**: `calibration/calibrate_environment.py` (test marker on
+the ChArUco sheet) gives `corner_grow_px`; put it in the detector. The wide 4-drone runs with the bias state off and the final defaults
+were started but not finished before the user stopped further simulation; only the numbers above were measured.
+
+**Changes.** `cameras_sim_wide.yaml`, `cameras_real_wide.yaml`, `CAM_LAYOUT=wide`; `ekf_core.py` (opt-in state), `ekf_node.py`, `ekf.yaml`, launch argument
+`corner_bias:=true|false`; `placement_study.py`; `src/magis_aruco/test/test_corner_bias.py`. `ekf_sim.py` is unchanged.

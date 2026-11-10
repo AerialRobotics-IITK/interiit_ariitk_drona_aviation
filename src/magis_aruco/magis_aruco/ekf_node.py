@@ -26,7 +26,7 @@ from .nodes_common import DETECTION_QOS, stamp_to_sec, sec_to_stamp
 
 EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_jerk", "sigma_angacc", "r_px", "r_px_x",
               "reinit_after", "coast_time", "reacquire_after", "coast_tau", "min_updates_to_track",
-              "max_track_sigma"]
+              "max_track_sigma", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window"]
 
 
 class EkfNode(Node):
@@ -161,6 +161,9 @@ class EkfNode(Node):
             if f.initialised():
                 kv["pos_sigma_m"] = "%.4f" % math.sqrt(np.linalg.eigvalsh(f.P[0:3, 0:3]).max())
                 kv["nis_last"] = "%.1f" % (f.last_nis or 0.0)
+                cb = f.corner_bias_px()
+                if cb is not None:
+                    kv["corner_bias_px"] = "%.3f +- %.3f" % cb
                 for i, deg in enumerate(f.camera_corrections_deg()):
                     kv["cam%d_correction_deg" % (i + 1)] = "%.3f" % deg
                     if deg > 0.5:

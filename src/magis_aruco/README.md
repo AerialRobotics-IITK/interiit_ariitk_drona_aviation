@@ -31,7 +31,7 @@ The design, the simulation behind the numbers and the reasoning are in
 | Camera intrinsics (checkerboard) | `make aruco_calib CAM=1` |
 | Unit tests | `make test` |
 
-Variables: `MARKER_CM` (5), `CAM_LAYOUT` (`ceiling` | `wall`), `CAM_TILT` (degrees; ceiling 5 from straight down, wall 65 down), `CAM_FPS` (30), `ODOM` (aruco | gazebo),
+Variables: `MARKER_CM` (5), `CAM_LAYOUT` (`ceiling` | `wide` | `wall`), `CAM_TILT` (degrees; ceiling 5 from straight down, wall 65 down), `CAM_FPS` (30), `ODOM` (aruco | gazebo),
 `SPAWN` (`0,0`, centre of the take-off grid), `CAM1` / `CAM2` (`/dev/cam1`, `/dev/cam2`), `CAMERAS`
 (`auto` | `true` | `false`), `MOCAP_SOURCE`, `GUI=false`.
 
@@ -114,8 +114,9 @@ make aruco 2                                                     # terminal 2: d
 
 1. *Stable names.* Edit the serial numbers in [`udev/99-c920.rules`](udev/99-c920.rules), copy it to
    `/etc/udev/rules.d/`, reload (instructions inside), so the cameras are `/dev/cam1` / `/dev/cam2`.
-2. *Intrinsics*, per camera, with the focus locked: `make aruco_calib CAM=1` (checkerboard of 9 × 6 inner
-   corners, 25 mm squares; move it through the whole image; press CALIBRATE, SAVE, then Ctrl-C). The result
+2. *Intrinsics*, per camera, with the focus locked: `python3 -I calibration/calibrate_intrinsics.py --camera 1 --install`
+   (chessboard 10 × 7 squares, 25 mm, from `calibration/generate_chessboard.py`; see [`calibration/README.md`](../../calibration/README.md),
+   which also measures the camera poses and the corner bias with a ChArUco board). The result
    goes to `~/.magis/cameras/cam1_c920.yaml`. Aim for a reprojection error of 0.3 px or less. Without it
    the nominal C920x (fx = 1360 px) is used and a warning appears.
 3. *Where the cameras are*: mount them on the ceiling 0.5 m either side of the room centre, looking straight down,
@@ -158,6 +159,12 @@ their own: `ekf_core` reproduces `external_tracking_ekf/ekf_sim.py` to 1e-9 on t
 
 ## Things to know
 
+* **Depth (z) accuracy.** The camera sees depth through the marker's apparent size, so a detector that loses 0.1 px of edge costs
+  about 25 mm of z at 3 m, and only a second camera looking from a clearly different direction can tell that bias from the true
+  depth. Two opt-in tools (report section 11): `CAM_LAYOUT=wide` (cameras 2 m apart, tilted 6° inward: more of the room seen by
+  both) and `corner_bias:=true` (the EKF learns the residual bias while both cameras see the marker). **Do not switch the EKF
+  state on with the default layout**: the stereo overlap is too small and it can learn a wrong value (Gazebo, 4 drones: z bias −40 mm,
+  check FAILED). Measure the bias instead with `calibration/calibrate_environment.py` and set `corner_grow_px`.
 * **Corner bias.** At 15 to 20 px per marker an ArUco detector returns corners that are about 0.3 to 0.5 px
   too far inside (the marker looks smaller). That is 3 % in range, about 10 cm in depth at 3.5 m. In Gazebo
   it is measured with the static drone on the floor against the Gazebo pose and compensated:

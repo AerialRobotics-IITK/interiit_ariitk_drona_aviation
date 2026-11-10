@@ -20,3 +20,9 @@
     coast_tau: 0.7
     min_updates_to_track: 3
     max_track_sigma: 0.10
+    # OPT-IN shared corner-bias state (see ekf_core.py). It learns the residual detector bias only when BOTH cameras see the marker;
+    # where stereo is rare it can learn a wrong value (Gazebo, 4 drones, previous layout: -40 mm z bias, check FAILS): use it with CAM_LAYOUT=wide.
+    estimate_corner_bias: false
+    corner_bias_sigma0: 0.3  # px, prior sigma of the bias left after corner_grow_px
+    corner_bias_walk: 0.01   # px / sqrt(s)
+    stereo_window: 0.15      # s, both cameras fresh within this long = stereo

@@ -114,7 +114,7 @@ help:
 	@echo "  make test                    unit tests (magis_control, magis_aruco) in the container"
 	@echo ""
 	@echo "ArUco camera tracking, simulation (two Gazebo C920x, 5 x 5 x 4 m room, marker on every drone)"
-	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [CAM_LAYOUT=ceiling|wall] [CAM_TILT=5] [ODOM=aruco|gazebo] [GUI=false]"
+	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [CAM_LAYOUT=ceiling|wide|wall] [CAM_TILT=5] [ODOM=aruco|gazebo] [GUI=false]"
 	@echo "                               like make sim, plus cameras + detection + EKF + comparison with Gazebo"
 	@echo "                               ODOM=aruco (default): /droneK/odom comes from the cameras;"
 	@echo "                               ODOM=gazebo: drones fly on Gazebo truth, cameras run in shadow"
