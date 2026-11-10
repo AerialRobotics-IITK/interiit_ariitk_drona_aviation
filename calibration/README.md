@@ -1,5 +1,7 @@
 # calibration: the two cameras and the room
 
+**Doing it for real: [SETUP.md](SETUP.md)** (`calibrate_both.py` = chessboard lenses of both cameras, `locate_cameras.py` = camera positions from the ChArUco board).
+
 Everything to calibrate the two Logitech C920 / C920x of `magis_aruco` lives in this folder, apart from the ROS packages.
 Plain Python + OpenCV, no ROS, no Docker; it runs on the host (OpenCV 4.2 ... 5.x all work; on a machine with several
 Python installs use `python3 -I script.py` to get the system OpenCV).
