@@ -338,6 +338,20 @@ default gains, 60 s from the formation taking over.
 
 ![4-drone line, tracking error](docs/results/formation_line/formation_errors.png)
 
+**Circle** (`-1.5,-1.0; 0,-1.6; 1.5,-1.0; 0,1.6`, radius 0.283 m), RMS / max:
+
+| Drone | Position error (cm) | Velocity error (cm/s) |
+|---|---|---|
+| drone1 | 1.67 / 3.99 | 2.04 / 4.54 |
+| drone2 | 1.35 / 3.79 | 1.78 / 3.80 |
+| drone3 | 1.79 / 5.49 | 2.11 / 6.36 |
+| drone4 | 1.29 / 3.69 | 1.69 / 4.34 |
+
+![4-drone circle, tracking error](docs/results/formation_circle/formation_errors.png)
+
+Both shapes give 1.3 to 1.9 cm position RMS, with max errors under 5.5 cm. One run each, so
+differences between drones and between shapes are within noise.
+
 ## Direct z: magis_control flies the height
 
 ```
