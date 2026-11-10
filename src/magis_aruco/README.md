@@ -161,10 +161,10 @@ their own: `ekf_core` reproduces `external_tracking_ekf/ekf_sim.py` to 1e-9 on t
 
 * **Depth (z) accuracy.** The camera sees depth through the marker's apparent size, so a detector that loses 0.1 px of edge costs
   about 25 mm of z at 3 m, and only a second camera looking from a clearly different direction can tell that bias from the true
-  depth. Two opt-in tools (report section 11): `CAM_LAYOUT=wide` (cameras 2 m apart, tilted 6° inward: more of the room seen by
-  both) and `corner_bias:=true` (the EKF learns the residual bias while both cameras see the marker). **Do not switch the EKF
-  state on with the default layout**: the stereo overlap is too small and it can learn a wrong value (Gazebo, 4 drones: z bias −40 mm,
-  check FAILED). Measure the bias instead with `calibration/calibrate_environment.py` and set `corner_grow_px`.
+  depth. `CAM_LAYOUT=wide` (cameras 2 m apart, tilted 6° inward, more of the room seen by both) was the best layout in Gazebo: z RMSE
+  11 to 12 mm with 2 and with 4 drones vs 15 to 28 mm for the default (report section 11); it is opt-in, not the default.
+  The EKF's `corner_bias:=true` state is also opt-in and **best left off**: on the default layout it failed the 4-drone check
+  (z bias −40 mm) and on `wide` it made z worse. Measure the bias with `calibration/calibrate_environment.py` and set `corner_grow_px`.
 * **Corner bias.** At 15 to 20 px per marker an ArUco detector returns corners that are about 0.3 to 0.5 px
   too far inside (the marker looks smaller). That is 3 % in range, about 10 cm in depth at 3.5 m. In Gazebo
   it is measured with the static drone on the floor against the Gazebo pose and compensated:
