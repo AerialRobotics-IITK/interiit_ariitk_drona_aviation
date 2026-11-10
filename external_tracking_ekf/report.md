@@ -662,18 +662,21 @@ Off (default) it is bit-identical to `ekf_sim.py` (the replay test requires 1e-9
 | default layout, `corner_grow_px` 0, no bias state | 38.7 / 38.6 mm (bias −36 mm) | 41.5 / 41.1 mm |
 | default layout, `corner_grow_px` 0, bias state on | 24.9 / 36.6 mm | 27.5 / 39.0 mm |
 
-| 4 drones (the spread-out pattern: each drone shifted ±1.2 m in x) | position RMSE per drone |
+| 4 drones (the spread-out pattern: each drone shifted ±1.2 m in x) | position RMSE (z RMSE), drones 2 / 3 / 4 |
 |---|---|
-| default layout, bias state off (the default) | 27 / 21 / 23 mm (drones 2, 3, 4), PASS |
+| default layout, bias state off (the default) | 29.7 / 23.7 / 30.8 mm (28.5 / 22.0 / 27.2), PASS (an earlier run: 27 / 21 / 23 mm) |
 | default layout, bias state on | 57 / 48 / 62 mm, z bias −40 mm: **FAIL** (it learned a wrong bias where the overlap is rare) |
-| `wide`, bias state on | drones 1, 2: 43 / 45 mm (z bias +31..+37 mm), drones 3, 4: 24 / 19 mm, PASS |
+| **`wide`, bias state off** | **21.5 / 18.6 / 15.6 mm (11.2 / 12.1 / 12.1), PASS** |
+| `wide`, bias state on | 42.2 / 28.9 / 20.1 mm (39.9 / 25.3 / 16.1), PASS but worse |
 
-**Conclusions.** (1) The **default stays the previous layout and the bias state stays off**: both are the only combination that passes
-2 and 4 drones. (2) `CAM_LAYOUT=wide` is −27 % error for drones that stay near the centre (2 drones) but worse for drones that
-leave the overlap (4 drones, shifted in x): use it for a small swarm in the middle of the room. (3) The EKF bias state is a tool, not a default: it
-needs plenty of stereo. (4) What really fixes z on real cameras is to **measure the bias**: `calibration/calibrate_environment.py` (test marker on
-the ChArUco sheet) gives `corner_grow_px`; put it in the detector. The wide 4-drone runs with the bias state off and the final defaults
-were started but not finished before the user stopped further simulation; only the numbers above were measured.
+(Drone 1's line was not extracted from these logs.)
+
+**Conclusions.** (1) `CAM_LAYOUT=wide` with the bias state **off** is the best combination measured: z RMSE about 11 to 12 mm at 2 and at 4
+drones, against 15 to 28 mm for the default layout. It is not the default only because that is a decision for the user; to make it the
+default copy `cameras_*_wide.yaml` over `cameras_*.yaml` and set `CEIL_FRAC` 0.3, `CAM_ANGLE` "-6" in `ekf_sim.py`. (2) The EKF bias state is
+opt-in and **should stay off**: on the default layout it fails the 4-drone check, on `wide` it makes z worse (it needs much more stereo
+than two cameras give). (3) What fixes z on real cameras is to **measure the bias**: `calibration/calibrate_environment.py` (test marker
+on the ChArUco sheet) gives `corner_grow_px` for the detector.
 
 **Changes.** `cameras_sim_wide.yaml`, `cameras_real_wide.yaml`, `CAM_LAYOUT=wide`; `ekf_core.py` (opt-in state), `ekf_node.py`, `ekf.yaml`, launch argument
 `corner_bias:=true|false`; `placement_study.py`; `src/magis_aruco/test/test_corner_bias.py`. `ekf_sim.py` is unchanged.
