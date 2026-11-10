@@ -1,0 +1,56 @@
+/home/tanmay/drona/interiit_ariitk_drona_aviation/external_tracking_ekf/ekf_sim.py:1071: UserWarning: First parameter to grid() is false, but line properties are supplied. The grid will be enabled.
+  ax.grid(grid, color=GRID, lw=0.8)
+Marker DICT_4X4_50: 5.0 cm, 6 cells across, min detectable edge 12.0 px
+Room b=5.0 w=5.0 h=4.0 m | 1920x1080 HFOV 70° VFOV 43.3° | fx=1361px | marker 5 cm | σ_px 0.5
+
+Layout study - share of flight volume where a level marker is detectable:
+  wall / floor_center  angle  58.0 deg   >=1 cam  78.4%   both  21.3%  (centre FOV blind above z=2.16 m)
+  wall / nominal       angle  50.2 deg   >=1 cam  60.7%   both  18.5%  (centre FOV blind above z=2.64 m)
+  wall / optimal       angle  65.0 deg   >=1 cam  90.2%   both  16.4%  (centre FOV blind above z=1.64 m)
+  ceiling / nadir      angle   0.0 deg   >=1 cam  81.1%   both   1.6%
+  ceiling / optimal    angle -28.0 deg   >=1 cam  70.4%   both  33.3%
+
+Simulating layout 'wall', angle 65.0° (optimal), seed 7
+Frames: 5401   detections: 3384 (62.7%)
+
+filter                        avail  pos RMSE       x       y       z     p95     max  vel RMSE  r/p RMSE  yaw RMSE  NEES(3)  NIS/dof gate rej
+TIGHT+X (corners + extrinsics)  98.6%    25.6mm  10.7mm  11.2mm  20.5mm  52.7mm   105mm  0.111m/s    1.68°     1.09°     3.77     0.60     0.6%
+TIGHT (corner reprojection)   98.3%    35.0mm  18.4mm  14.1mm  26.2mm  62.8mm   122mm  0.125m/s    1.79°     1.18°   142.79     0.39    25.8%
+LOOSE-J (PnP + Jacobian R)    95.7%    48.5mm  23.8mm  20.2mm  37.2mm 100.1mm   229mm  0.245m/s    3.60°     1.78°    46.72     0.97    13.7%
+LOOSE-F (PnP + fixed R)       96.1%   125.6mm  50.5mm  60.0mm  98.1mm 256.8mm  1094mm  0.810m/s    8.09°     2.81°    13.84     1.49    26.6%
+  (statistics over 'tracking' samples after the first 2 s; consistent filter: NEES ~ 3, NIS/dof ~ 1)
+  TIGHT+X while 0 camera(s) can see the marker ( 1.5% of time): pos RMSE 27.9 mm
+  TIGHT+X while 1 camera(s) can see the marker (65.2% of time): pos RMSE 30.3 mm
+  TIGHT+X while 2 camera(s) can see the marker (33.4% of time): pos RMSE 11.3 mm
+  cam1 extrinsic rotation error: true 0.081°, after online correction 0.089°
+  cam2 extrinsic rotation error: true 0.286°, after online correction 0.060°
+
+Real-time output (latency 100 ms + 20 ms re-order buffer), TIGHT+X:
+  stale estimate published as 'now': RMSE 53.4 mm
+  predicted forward to 'now'       : RMSE 35.7 mm
+  motion blur over 5 ms exposure: median 0.65 px, p95 1.02 px
+
+Ablation (TIGHT+X, one change at a time, same seed):
+  baseline                         pos RMSE   25.6 mm   p95   52.7 mm   real-time RMSE   35.7 mm   avail  98.6%   NEES   3.77
+  no rolling-shutter row stamp     pos RMSE   26.1 mm   p95   52.8 mm   real-time RMSE   35.8 mm   avail  98.6%   NEES   4.63
+  auto exposure (20 ms)            pos RMSE   46.7 mm   p95   99.3 mm   real-time RMSE   65.7 mm   avail  52.3%   NEES   3.84
+  corner noise 1.0 px              pos RMSE   57.0 mm   p95  120.9 mm   real-time RMSE   75.2 mm   avail  98.6%   NEES  10.38
+  extrinsic error 0.5°             pos RMSE   28.0 mm   p95   54.6 mm   real-time RMSE   37.3 mm   avail  98.6%   NEES   6.53
+  latency 200 ms                   pos RMSE   25.6 mm   p95   52.7 mm   real-time RMSE   50.7 mm   avail  98.6%   NEES   3.77
+  2x faster flight                 pos RMSE   27.1 mm   p95   55.6 mm   real-time RMSE   40.4 mm   avail  97.6%   NEES   4.80
+  no lever arm in model            pos RMSE   37.5 mm   p95   67.6 mm   real-time RMSE   47.8 mm   avail  98.6%   NEES  17.86
+
+Monte-Carlo: 6 runs (new noise + new calibration error each run)
+  run 1/6: tight_x 24.6mm  tight 59.5mm  loose_jac 69.0mm  loose_fixed 122.5mm
+  run 2/6: tight_x 28.5mm  tight 30.2mm  loose_jac 46.5mm  loose_fixed 128.3mm
+  run 3/6: tight_x 26.1mm  tight 40.8mm  loose_jac 58.6mm  loose_fixed 124.3mm
+  run 4/6: tight_x 29.9mm  tight 41.3mm  loose_jac 51.9mm  loose_fixed 155.7mm
+  run 5/6: tight_x 24.6mm  tight 38.0mm  loose_jac 53.4mm  loose_fixed 111.4mm
+  run 6/6: tight_x 28.9mm  tight 44.5mm  loose_jac 60.2mm  loose_fixed 129.8mm
+  TIGHT+X (corners + extrinsics) pos RMSE   27.1 ±   2.1 mm   NEES    6.04
+  TIGHT (corner reprojection)  pos RMSE   42.4 ±   8.9 mm   NEES  324.13
+  LOOSE-J (PnP + Jacobian R)   pos RMSE   56.6 ±   7.1 mm   NEES  112.40
+  LOOSE-F (PnP + fixed R)      pos RMSE  128.7 ±  13.5 mm   NEES   14.92
+
+Summary written to results/marker_5cm/results_summary.txt
+Plots: results/marker_5cm/fig_errors.png, results/marker_5cm/fig_velocity.png, results/marker_5cm/fig_consistency.png, results/marker_5cm/fig_error_stats.png, results/marker_5cm/fig_extrinsics.png, results/marker_5cm/fig_trajectory.png, results/marker_5cm/fig_coverage.png, results/marker_5cm/fig_crlb.png, results/marker_5cm/fig_latency.png, results/marker_5cm/fig_ablation.png, results/marker_5cm/fig_montecarlo.png

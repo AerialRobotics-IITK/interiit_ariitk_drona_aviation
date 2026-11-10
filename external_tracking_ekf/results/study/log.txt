@@ -1,0 +1,43 @@
+Design study: markers [0.03, 0.04, 0.05] m x 3 layouts x 3 seeds, 60 s flights, filters TIGHT+X and LOOSE-J
+  3 cm  wall (brief)            70.0°  cov  33/  0%  seed 7: TIGHT+X avail  19.8% RMSE   58.7 mm | LOOSE-J RMSE   84.0 mm
+  3 cm  wall (brief)            70.0°  cov  33/  0%  seed 107: TIGHT+X avail  19.9% RMSE   52.0 mm | LOOSE-J RMSE   98.1 mm
+  3 cm  wall (brief)            70.0°  cov  33/  0%  seed 207: TIGHT+X avail  19.8% RMSE   50.2 mm | LOOSE-J RMSE   86.5 mm
+  3 cm  ceiling, long axis x    -3.0°  cov  55/  1%  seed 7: TIGHT+X avail  69.2% RMSE   48.8 mm | LOOSE-J RMSE   76.7 mm
+  3 cm  ceiling, long axis x    -3.0°  cov  55/  1%  seed 107: TIGHT+X avail  69.5% RMSE   44.5 mm | LOOSE-J RMSE   83.6 mm
+  3 cm  ceiling, long axis x    -3.0°  cov  55/  1%  seed 207: TIGHT+X avail  69.5% RMSE   46.1 mm | LOOSE-J RMSE   77.0 mm
+  3 cm  ceiling, long axis y   -11.0°  cov  34/  8%  seed 7: TIGHT+X avail  36.7% RMSE   47.3 mm | LOOSE-J RMSE   55.9 mm
+  3 cm  ceiling, long axis y   -11.0°  cov  34/  8%  seed 107: TIGHT+X avail  36.5% RMSE   42.5 mm | LOOSE-J RMSE   88.9 mm
+  3 cm  ceiling, long axis y   -11.0°  cov  34/  8%  seed 207: TIGHT+X avail  36.7% RMSE   40.7 mm | LOOSE-J RMSE   64.6 mm
+  4 cm  wall (brief)            65.0°  cov  80/  1%  seed 7: TIGHT+X avail  94.1% RMSE   36.8 mm | LOOSE-J RMSE   64.0 mm
+  4 cm  wall (brief)            65.0°  cov  80/  1%  seed 107: TIGHT+X avail  94.4% RMSE   40.9 mm | LOOSE-J RMSE   77.0 mm
+  4 cm  wall (brief)            65.0°  cov  80/  1%  seed 207: TIGHT+X avail  93.9% RMSE   36.2 mm | LOOSE-J RMSE   63.7 mm
+  4 cm  ceiling, long axis x    -4.0°  cov  79/  8%  seed 7: TIGHT+X avail  77.8% RMSE   35.8 mm | LOOSE-J RMSE   60.6 mm
+  4 cm  ceiling, long axis x    -4.0°  cov  79/  8%  seed 107: TIGHT+X avail  77.7% RMSE   37.1 mm | LOOSE-J RMSE   68.7 mm
+  4 cm  ceiling, long axis x    -4.0°  cov  79/  8%  seed 207: TIGHT+X avail  77.9% RMSE   39.9 mm | LOOSE-J RMSE   66.1 mm
+  4 cm  ceiling, long axis y   -10.0°  cov  52/ 33%  seed 7: TIGHT+X avail  45.3% RMSE   20.1 mm | LOOSE-J RMSE   19.7 mm
+  4 cm  ceiling, long axis y   -10.0°  cov  52/ 33%  seed 107: TIGHT+X avail  45.3% RMSE   18.7 mm | LOOSE-J RMSE   82.1 mm
+  4 cm  ceiling, long axis y   -10.0°  cov  52/ 33%  seed 207: TIGHT+X avail  45.2% RMSE   17.4 mm | LOOSE-J RMSE   17.1 mm
+  5 cm  wall (brief)            65.0°  cov  90/ 16%  seed 7: TIGHT+X avail  97.9% RMSE   24.9 mm | LOOSE-J RMSE   46.5 mm
+  5 cm  wall (brief)            65.0°  cov  90/ 16%  seed 107: TIGHT+X avail  98.0% RMSE   28.5 mm | LOOSE-J RMSE   66.6 mm
+  5 cm  wall (brief)            65.0°  cov  90/ 16%  seed 207: TIGHT+X avail  98.0% RMSE   26.1 mm | LOOSE-J RMSE   48.7 mm
+  5 cm  ceiling, long axis x   -28.0°  cov  70/ 33%  seed 7: TIGHT+X avail  95.4% RMSE   25.5 mm | LOOSE-J RMSE   38.9 mm
+  5 cm  ceiling, long axis x   -28.0°  cov  70/ 33%  seed 107: TIGHT+X avail  95.3% RMSE   24.0 mm | LOOSE-J RMSE   65.4 mm
+  5 cm  ceiling, long axis x   -28.0°  cov  70/ 33%  seed 207: TIGHT+X avail  95.5% RMSE   26.4 mm | LOOSE-J RMSE   41.1 mm
+  5 cm  ceiling, long axis y   -18.0°  cov  56/ 44%  seed 7: TIGHT+X avail  48.2% RMSE   21.7 mm | LOOSE-J RMSE   20.6 mm
+  5 cm  ceiling, long axis y   -18.0°  cov  56/ 44%  seed 107: TIGHT+X avail  48.2% RMSE   21.5 mm | LOOSE-J RMSE   63.9 mm
+  5 cm  ceiling, long axis y   -18.0°  cov  56/ 44%  seed 207: TIGHT+X avail  48.3% RMSE   20.8 mm | LOOSE-J RMSE   21.3 mm
+
+Study table written to results/study/study_results.csv
+
+marker layout                    cov>=1   cov=2     avail   TIGHT+X RMSE  TIGHT+X p95   LOOSE-J RMSE
+    3cm wall (brief)                 33%      0%     19.8%        53.6 mm      97.8 mm        89.5 mm
+    3cm ceiling, long axis x         55%      1%     69.4%        46.5 mm      88.6 mm        79.1 mm
+    3cm ceiling, long axis y         34%      8%     36.6%        43.5 mm      90.0 mm        69.8 mm
+    4cm wall (brief)                 80%      1%     94.1%        37.9 mm      71.6 mm        68.3 mm
+    4cm ceiling, long axis x         79%      8%     77.8%        37.6 mm      76.6 mm        65.1 mm
+    4cm ceiling, long axis y         52%     33%     45.3%        18.7 mm      28.8 mm        39.6 mm
+    5cm wall (brief)                 90%     16%     98.0%        26.5 mm      51.9 mm        53.9 mm
+    5cm ceiling, long axis x         70%     33%     95.4%        25.3 mm      56.4 mm        48.5 mm
+    5cm ceiling, long axis y         56%     44%     48.2%        21.3 mm      40.4 mm        35.2 mm
+Plot: results/study/fig_study.png
+Plot: results/study/fig_detect_sensitivity.png

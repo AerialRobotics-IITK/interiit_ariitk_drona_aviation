@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<!--
+  Logitech C920x as a Gazebo camera (magis_aruco, wall layout of external_tracking_ekf/report.md).
+
+    xacro model.sdf.xacro name:=cam1 > cam1.sdf
+    ros2 run gazebo_ros spawn_entity.py -entity cam1 -file cam1.sdf -x 0 -y -2.5 -z 4 -P 1.134 -Y 1.5708
+      (-P > 0 pitches the optical axis DOWN, -Y = heading, 90 deg = facing +y)
+
+  Publishes /<name>/image_raw (sensor_msgs/Image, mono8) and /<name>/camera_info. No lens distortion.
+  The C920x sensor is 1920x1080 at 30 fps, HFOV 70.4 deg (fx = 1360 px). Width, height and rate are
+  xacro args so a slow machine can lower them (marker pixels scale with the width).
+-->
+<sdf version="1.6" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="name" default="cam1"/>
+  <xacro:arg name="width" default="1920"/>
+  <xacro:arg name="height" default="1080"/>
+  <xacro:arg name="fps" default="30"/>
+  <xacro:arg name="hfov" default="1.22871"/>   <!-- 70.4 deg -->
+  <model name="$(arg name)">
+    <static>true</static>
+    <link name="link">
+      <!-- body: x forward (optical axis), y left, z up -->
+      <visual name="body">
+        <geometry><box><size>0.03 0.095 0.03</size></box></geometry>
+        <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.05 0.05 0.05 1</diffuse></material>
+      </visual>
+      <sensor name="camera" type="camera">
+        <always_on>1</always_on>
+        <visualize>false</visualize>
+        <update_rate>$(arg fps)</update_rate>
+        <camera>
+          <horizontal_fov>$(arg hfov)</horizontal_fov>
+          <image>
+            <width>$(arg width)</width>
+            <height>$(arg height)</height>
+            <format>L8</format>
+          </image>
+          <clip><near>0.2</near><far>30</far></clip>
+          <noise><type>gaussian</type><mean>0.0</mean><stddev>0.004</stddev></noise>
+        </camera>
+        <plugin name="$(arg name)_driver" filename="libgazebo_ros_camera.so">
+          <!-- topics: /<camera_name>/image_raw, /<camera_name>/camera_info -->
+          <ros><namespace>/</namespace></ros>
+          <camera_name>$(arg name)</camera_name>
+          <frame_name>$(arg name)_optical</frame_name>
+          <hack_baseline>0</hack_baseline>
+        </plugin>
+      </sensor>
+    </link>
+  </model>
+</sdf>

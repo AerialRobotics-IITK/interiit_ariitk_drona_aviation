@@ -1,0 +1,14 @@
+board:
+  kind: chessboard
+  cols: 10
+  rows: 7
+  square_mm: 25.0
+paper:
+  name: A4
+  width_mm: 297.0
+  height_mm: 210.0
+  dpi: 300
+origin_on_sheet_mm:
+  x: 23.5
+  y: 8.0
+note: print at 100 %; measure the squares and pass --square-mm if they differ

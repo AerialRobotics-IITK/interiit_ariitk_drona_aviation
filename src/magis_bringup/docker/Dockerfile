@@ -19,6 +19,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # keyboard teleop of pluto_ros2_package (plutoserver keyCommand) uses pynput (X11 backend)
 RUN pip3 install --no-cache-dir pynput
 
+# ArUco camera tracking (magis_aruco): v4l2-ctl for the C920x UVC controls, checkerboard calibrator.
+# OpenCV 4.2 with the aruco module is already in the image: do NOT pip-install opencv-contrib-python (it shadows the
+# system cv2 that cv_bridge links against).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        v4l-utils \
+        ros-foxy-camera-calibration \
+    && rm -rf /var/lib/apt/lists/*
+
 # Non-root user matching the host user, so files in the mounted workspace keep
 # the right owner.
 ARG USERNAME=magis
