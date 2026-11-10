@@ -13,6 +13,7 @@ make sim 4                    # terminal 1: Gazebo + 4 drones (1..10)
 make dev                      # terminal 2: ROS 2 shell: arm, take off, fly with /droneK/rpty, land (below)
 make dev                      # terminal 3: the position controller (magis_control), before take off (below)
 make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23   # real Plutos: same ROS topics
+make sim_aruco 2              # the same simulation with two cameras: /droneK/odom from ArUco markers (below)
 ```
 
 **Full guide: [src/magis_bringup/README.md](src/magis_bringup/README.md)**: setup, the ROS
@@ -107,11 +108,29 @@ Notes:
   Its `rc_aux4: 1500` can no longer arm; use the `arm` service.
 - Details of every topic, service and parameter: [src/magisros/README.md](src/magisros/README.md).
 
+## Odometry from cameras (ArUco)
+
+Besides Gazebo truth (`make sim`) and a mocap system (`make real`), `/droneK/odom` can come from
+two cameras that look at an ArUco marker on every drone. The simulation (two Gazebo cameras in a
+5 × 5 × 4 m room) and the real setup (two Logitech C920x) run the same detector and EKF.
+
+| | Simulation | Real drones |
+|---|---|---|
+| Without cameras | `make sim 4` | `make real FCU=...` with `CAMERAS=false` (mocap) |
+| With cameras | `make sim_aruco 2` (cameras, markers, detection and EKF together) | `make real FCU=...` starts the cameras, `make aruco 2` starts the detection |
+| Check against Gazebo | `make sim_aruco_check` prints the error against Gazebo's pose and PASS / FAIL | `make aruco_selftest` (no hardware) |
+
+`make sim_aruco` prints the position and yaw error of the camera odometry against Gazebo's pose every
+10 s: with four drones flying on it the position RMSE is about 21 mm. Guide, camera setup and details:
+**[src/magis_aruco/README.md](src/magis_aruco/README.md)**; the design and its simulation:
+[external_tracking_ekf/report.md](external_tracking_ekf/report.md).
+
 | Folder | What |
 |---|---|
 | [`src/MagisV2`](src/MagisV2) | MagisV2 flight firmware (branch `feature/sitl`): builds for the Pluto and as SITL for your PC |
 | [`src/magis_gazebo`](src/magis_gazebo) | Gazebo plugin, Pluto 1.2 model + hardware profile, worlds, `render_model.py` |
 | [`src/magisros`](src/magisros) | ROS 2 ⇄ MSP bridge (pluto_ros2_package `plutonode` compatible), mocap odometry bridge |
 | [`src/magis_control`](src/magis_control) | Position / velocity setpoint controller: `Twist` in, `rpty` sticks out |
+| [`src/magis_aruco`](src/magis_aruco), [`magis_aruco_msgs`](src/magis_aruco_msgs) | Odometry from two cameras (Gazebo or two C920x): ArUco detection + EKF |
 | [`src/magis_bringup`](src/magis_bringup) | `make sim`, `make real`, Docker image, Makefile, user guide, design docs |
 | [`src/pluto_ros2_package`](src/pluto_ros2_package) | Pluto teleop and messages (`custom_msgs`, `plutodrone`, `plutoserver`), from DronaAviation/pluto_ros2_package |

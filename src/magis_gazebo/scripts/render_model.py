@@ -13,6 +13,7 @@ What it does (the building block for your own swarm manager):
      measured in the profile, and writes every value explicitly into the SDF: inertial,
      MagisPlugin airframe parameters, drift, per-motor thrust_scale
   4. writes the SDF (-o) and prints the drone's drift values; --json prints them as JSON
+  5. optional ArUco marker plate on top (hardware.yaml `aruco:` section, or --marker SIZE_M)
 
 Spawn the result with:  ros2 run gazebo_ros spawn_entity.py -entity drone1 -file drone1.sdf -x 0 -y 0 -z 0.02
 """
@@ -112,8 +113,15 @@ def apply_hardware(sdf_xml, hw, drift):
     return ET.tostring(root, encoding="unicode")
 
 
-def render(model, instance, namespace, hardware_file=None, drift=True):
-    """Return (sdf_xml, hardware_dict_used) for one drone."""
+def drone_number(namespace, instance):
+    digits = "".join(ch for ch in namespace if ch.isdigit())
+    return int(digits) if digits else instance + 1
+
+
+def render(model, instance, namespace, hardware_file=None, drift=True, aruco=None):
+    """Return (sdf_xml, hardware_dict_used) for one drone.
+
+    aruco: None (use hardware.yaml's `aruco:` section) or a dict {enabled, size, id, yaw} overriding it."""
     model_dir = os.path.join(get_package_share_directory("magis_gazebo"), "models", model)
     xacro_file = os.path.join(model_dir, "model.sdf.xacro")
     if not os.path.isfile(xacro_file):
@@ -124,10 +132,18 @@ def render(model, instance, namespace, hardware_file=None, drift=True):
     hw_drift = drift and bool(hw.get("drift", {}).get("enabled", True))
     if hw_drift:
         hw["drift"] = resolve_drift(hw, 9002 + 10 * instance)
-    sdf = xacro.process_file(xacro_file, mappings={
+    ar = dict(hw.get("aruco") or {})
+    ar.update(aruco or {})
+    hw["aruco"] = ar
+    marker_id = ar.get("id")
+    mappings = {
         "instance": str(instance), "namespace": namespace,
         "mass": str(hw["airframe"]["mass"]), "thrust_max": str(hw["airframe"]["thrust_max"]),
-        "drift": "1" if hw_drift else "0"}).toxml()
+        "drift": "1" if hw_drift else "0"}
+    if ar.get("enabled"):
+        mappings.update(marker="1", marker_size=str(ar.get("size", 0.05)), marker_yaw=str(ar.get("yaw", 0.0)),
+                        marker_id=str(drone_number(namespace, instance) if marker_id is None else int(marker_id)))
+    sdf = xacro.process_file(xacro_file, mappings=mappings).toxml()
     return apply_hardware(sdf, hw, hw_drift), dict(hw, drift_enabled=hw_drift, hardware_file=hw_file)
 
 
@@ -138,10 +154,12 @@ def main():
     ap.add_argument("--model", default="magis_x2", help="folder in magis_gazebo/models")
     ap.add_argument("--hardware", help="hardware profile YAML (default <model>/hardware.yaml)")
     ap.add_argument("--no-drift", action="store_true", help="ideal drone: no sensor errors, no wind")
+    ap.add_argument("--marker", type=float, metavar="SIZE_M", help="put the ArUco marker (black-border side in m) on the drone, id = drone number")
     ap.add_argument("-o", "--output", help="SDF file to write (default: stdout)")
     ap.add_argument("--json", action="store_true", help="print the values used as JSON (on stderr if SDF goes to stdout)")
     args = ap.parse_args()
-    sdf, hw = render(args.model, args.instance, args.namespace, args.hardware, not args.no_drift)
+    aruco = {"enabled": True, "size": args.marker} if args.marker else None
+    sdf, hw = render(args.model, args.instance, args.namespace, args.hardware, not args.no_drift, aruco)
     if args.output:
         with open(args.output, "w") as f:
             f.write(sdf)

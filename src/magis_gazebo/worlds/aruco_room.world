@@ -1,0 +1,106 @@
+<?xml version="1.0"?>
+<!--
+  ArUco camera room for MagisV2 SITL (make sim_aruco): 5 x 5 x 4 m, the room of external_tracking_ekf/report.md.
+
+  World frame = mocap frame: ENU, origin at the centre of the room floor, x along the 5 m breadth,
+  y from the cam1 wall (y = -2.5) to the cam2 wall (y = +2.5), z up. The cameras (c920_camera) are spawned by
+  sim.launch.py (cameras:=true) on the ceiling, 0.5 m either side of the centre, looking down. Four 15 cm floor reference markers
+  (ids 40..43) at (+-2, +-0.35), where both ceiling cameras see them, are for aruco_extrinsics. No ceiling (the cameras hang below it).
+  The walls are visual only: keep the drones 0.5 m from them.
+
+  1 kHz physics: one step per SITL lockstep frame.
+-->
+<sdf version="1.6">
+  <world name="magis_aruco_room">
+    <physics name="1ms" type="ode">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>1000</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.80665</gravity>
+
+    <include><uri>model://sun</uri></include>
+    <include><uri>model://ground_plane</uri></include>
+
+    <model name="aruco_room">
+      <static>true</static>
+      <link name="visuals">
+        <visual name="floor">
+          <pose>0 0 0.0005 0 0 0</pose>
+          <geometry><box><size>5 5 0.001</size></box></geometry>
+          <material><ambient>0.55 0.57 0.6 1</ambient><diffuse>0.55 0.57 0.6 1</diffuse></material>
+        </visual>
+        <visual name="wall_north">
+          <pose>0 2.525 2 0 0 0</pose>
+          <geometry><box><size>5.1 0.05 4</size></box></geometry>
+          <material><ambient>0.82 0.84 0.86 1</ambient><diffuse>0.82 0.84 0.86 1</diffuse></material>
+        </visual>
+        <visual name="wall_south">
+          <pose>0 -2.525 2 0 0 0</pose>
+          <geometry><box><size>5.1 0.05 4</size></box></geometry>
+          <material><ambient>0.82 0.84 0.86 1</ambient><diffuse>0.82 0.84 0.86 1</diffuse></material>
+        </visual>
+        <visual name="wall_east">
+          <pose>2.525 0 2 0 0 0</pose>
+          <geometry><box><size>0.05 5.1 4</size></box></geometry>
+          <material><ambient>0.78 0.8 0.82 1</ambient><diffuse>0.78 0.8 0.82 1</diffuse></material>
+        </visual>
+        <visual name="wall_west">
+          <pose>-2.525 0 2 0 0 0</pose>
+          <geometry><box><size>0.05 5.1 4</size></box></geometry>
+          <material><ambient>0.78 0.8 0.82 1</ambient><diffuse>0.78 0.8 0.82 1</diffuse></material>
+        </visual>
+        <visual name="axis_x">
+          <pose>0.25 0 0.003 0 0 0</pose>
+          <geometry><box><size>0.5 0.04 0.004</size></box></geometry>
+          <material><ambient>0.9 0.1 0.1 1</ambient><diffuse>0.9 0.1 0.1 1</diffuse></material>
+        </visual>
+        <visual name="axis_y">
+          <pose>0 0.25 0.003 0 0 0</pose>
+          <geometry><box><size>0.04 0.5 0.004</size></box></geometry>
+          <material><ambient>0.1 0.8 0.1 1</ambient><diffuse>0.1 0.8 0.1 1</diffuse></material>
+        </visual>
+        <visual name="ref_marker_40">
+          <pose>-2 -0.35 0.002 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.2 0.2</size></plane></geometry>
+          <material><script>
+            <uri>model://magis_x2/materials/scripts</uri><uri>model://magis_x2/materials/textures</uri>
+            <name>Magis/Aruco4x4_40</name></script></material>
+        </visual>
+        <visual name="ref_marker_41">
+          <pose>2 -0.35 0.002 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.2 0.2</size></plane></geometry>
+          <material><script>
+            <uri>model://magis_x2/materials/scripts</uri><uri>model://magis_x2/materials/textures</uri>
+            <name>Magis/Aruco4x4_41</name></script></material>
+        </visual>
+        <visual name="ref_marker_42">
+          <pose>2 0.35 0.002 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.2 0.2</size></plane></geometry>
+          <material><script>
+            <uri>model://magis_x2/materials/scripts</uri><uri>model://magis_x2/materials/textures</uri>
+            <name>Magis/Aruco4x4_42</name></script></material>
+        </visual>
+        <visual name="ref_marker_43">
+          <pose>-2 0.35 0.002 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.2 0.2</size></plane></geometry>
+          <material><script>
+            <uri>model://magis_x2/materials/scripts</uri><uri>model://magis_x2/materials/textures</uri>
+            <name>Magis/Aruco4x4_43</name></script></material>
+        </visual>
+      </link>
+    </model>
+
+    <scene>
+      <ambient>0.8 0.8 0.8 1</ambient>
+      <background>0.75 0.8 0.85 1</background>
+      <shadows>false</shadows>
+    </scene>
+
+    <gui fullscreen="0">
+      <camera name="user_camera">
+        <pose>-4.5 -4.5 3.2 0 0.40 0.785</pose>
+      </camera>
+    </gui>
+  </world>
+</sdf>

@@ -1,0 +1,7 @@
+# Stable /dev/cam1 and /dev/cam2 for the two C920x, by serial number (so they never swap on re-plug).
+#   1. find the serials:   udevadm info -a -n /dev/video0 | grep -m1 'ATTRS{serial}'     (and /dev/video2, ...)
+#   2. put them below, copy to /etc/udev/rules.d/99-c920.rules, then:
+#        sudo udevadm control --reload && sudo udevadm trigger
+# index 0 of the two nodes a UVC camera exposes (video capture; index 1 is metadata).
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTRS{serial}=="REPLACE_WITH_SERIAL_OF_CAM1", ATTR{index}=="0", SYMLINK+="cam1", GROUP="video", MODE="0660"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTRS{serial}=="REPLACE_WITH_SERIAL_OF_CAM2", ATTR{index}=="0", SYMLINK+="cam2", GROUP="video", MODE="0660"

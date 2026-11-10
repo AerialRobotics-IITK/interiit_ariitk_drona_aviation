@@ -1,0 +1,10 @@
+# Floor reference markers for `make aruco_extrinsics` (DICT_4X4_50 ids 40..43, 15-20 cm, flat, matte).
+# position = marker centre in the world frame (ENU, origin at the room floor centre) SURVEYED with a tape,
+# size = black-border side (measure the print), yaw_deg = heading of the marker's top edge (0 = toward +y).
+# With the ceiling cameras (0.5 m either side of the centre) put them where BOTH cameras see them: |y| < 0.4 m.
+# These are the markers of the simulated aruco_room (15 cm at (+-2, +-0.35)): the sim can test the tool.
+markers:
+  40: {position: [-2.0, -0.35, 0.0], size: 0.15, yaw_deg: 0.0}
+  41: {position: [ 2.0, -0.35, 0.0], size: 0.15, yaw_deg: 0.0}
+  42: {position: [ 2.0,  0.35, 0.0], size: 0.15, yaw_deg: 0.0}
+  43: {position: [-2.0,  0.35, 0.0], size: 0.15, yaw_deg: 0.0}

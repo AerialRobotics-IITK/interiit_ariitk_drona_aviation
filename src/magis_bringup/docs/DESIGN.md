@@ -164,7 +164,7 @@ magisros polling rates: `MSP_ATTITUDE` and `MSP_RAW_IMU` 25 Hz, `MSP_ALTITUDE` 2
 flowchart LR
   G["Gazebo p3d plugin<br/>/droneK/gz/odom<br/>100 Hz"] --> MC["magis_mocap"]
   V["Mocap: vrpn_mocap<br/>/vrpn_mocap/droneK/pose"] --> MC
-  O["Other estimator<br/>/droneK/odom_in"] --> MC
+  O["Other estimator, e.g. magis_aruco (two cameras)<br/>/droneK/odom_in"] --> MC
   MC --> A["/droneK/odom<br/>world → droneK/base_link"]
   MC --> B["/droneK/pose"]
   MC --> C["TF world → droneK/base_link"]
@@ -177,6 +177,14 @@ flowchart LR
 - Pose in world.
 - Twist in the **world** frame. For a pose-only source it's estimated by differencing
   plus a low-pass filter (`velocity_lpf_hz`, default 15 Hz).
+
+**Camera odometry.** `magis_aruco` is such an "other estimator": two cameras (Gazebo cameras in
+`make sim_aruco`, two C920x on `make real`) look at an ArUco marker on every drone,
+`aruco_detector_node` turns each image into marker corner pixels (`/camK/markers`) and
+`aruco_ekf_node` fuses both cameras' corners into `/droneK/odom_in` (TIGHT+X EKF, output gated and
+predicted forward over the camera latency). `magis_mocap source:=odom` re-frames it, so controllers
+cannot tell it from Gazebo truth or mocap. In simulation `aruco_eval_node` compares `odom_in` with
+`/droneK/gz/odom`. See [`magis_aruco/README.md`](../../magis_aruco/README.md).
 
 Odometry does **not** go into the firmware. The firmware flies on its own IMU and baro,
 like a Pluto without position sensors. Position-level control (velocity setpoints,
@@ -414,6 +422,9 @@ from the host's.
 |---|---|
 | `make sitl-test` | firmware + `json_physics.py`: arm, climb, alt hold, attitude truth |
 | `make preview` | renders the model from three cameras to check the meshes and frames |
+| `make test` | unit tests: `magis_control` core, `magis_aruco` (geometry, detection on rendered images, `ekf_core` against `ekf_sim`) |
+| `make sim_aruco_check [N]` | Gazebo + cameras: N drones fly a pattern on camera odometry, error against Gazebo's pose, PASS / FAIL |
+| `make aruco_selftest` | real camera path (JPEG, detector, EKF) with rendered frames, no hardware, PASS / FAIL |
 
 What the flight tests found is a good guide to what can go wrong in a SITL. None of these
 were visible in hover-only tests:

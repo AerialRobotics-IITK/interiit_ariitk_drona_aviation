@@ -1,0 +1,78 @@
+"""ArUco detection + EKF: camera images -> /camK/markers -> /droneK/odom_in.
+
+  ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=2     # real C920x (make aruco)
+  ros2 launch magis_aruco aruco_detect.launch.py mode:=sim drones:=4      # Gazebo cameras (started by make sim_aruco)
+
+mode:=real  reads /camK/image_raw/compressed (aruco_cameras.launch.py / make real), wall clock
+mode:=sim   reads Gazebo /camK/image_raw, simulation time
+Feed the result to the drones with  magis_mocap source:=odom  (/droneK/odom_in -> /droneK/odom).
+"""
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.substitutions import LaunchConfiguration as LC
+from launch_ros.actions import Node
+
+
+def _nodes(context):
+    share = get_package_share_directory("magis_aruco")
+    mode = LC("mode").perform(context)
+    if mode not in ("sim", "real"):
+        raise RuntimeError("mode must be sim or real")
+    sim = mode == "sim"
+    layout = LC("cam_layout").perform(context)
+    if layout not in ("ceiling", "wall"):
+        raise RuntimeError("cam_layout must be ceiling or wall")
+    cams = LC("cameras_file").perform(context) or os.path.join(
+        share, "config", "cameras_%s%s.yaml" % (mode, "" if layout == "ceiling" else "_wall"))
+    cams = os.path.expanduser(cams)
+    if not os.path.isfile(cams):
+        raise RuntimeError("cameras file not found: %s" % cams)
+    drones = [int(d) for d in LC("drones").perform(context).split(",") if d.strip()]
+    if len(drones) == 1 and LC("drones").perform(context).strip().isdigit() and int(LC("drones").perform(context)) > 1:
+        drones = list(range(1, int(LC("drones").perform(context)) + 1))      # drones:=4 -> 1..4
+    det_yaml = os.path.join(share, "config", "detector.yaml")
+    ekf_yaml = os.path.join(share, "config", "ekf.yaml")
+    marker = LC("marker_size").perform(context)
+    base = {"use_sim_time": sim}
+    nodes = []
+    for idx in (1, 2):
+        params = dict(base, camera_index=idx, cameras_file=cams, compressed=not sim,
+                      inject_latency_s=float(LC("inject_latency_s").perform(context)),
+                      inject_sigma_px=float(LC("inject_sigma_px").perform(context)),
+                      roi_tracking=LC("roi_tracking").perform(context).lower() == "true",
+                      corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else 0.0)))
+        nodes.append(Node(package="magis_aruco", executable="aruco_detector_node", name="detector_cam%d" % idx,
+                          output="screen", parameters=[det_yaml, params]))
+    ekf_params = dict(base, drones=drones, cameras_file=cams)
+    if marker:
+        ekf_params["marker_size"] = float(marker)
+    # corner noise the EKF assumes [px]: 0.6 in the report's simulation (0.5 px detector noise); Gazebo's
+    # renderer gives about 1 px at the 15-20 px these markers have (measured against ground truth)
+    r_px_x = LC("r_px_x").perform(context)
+    if r_px_x or sim:
+        ekf_params["r_px_x"] = float(r_px_x or 1.0)
+    nodes.append(Node(package="magis_aruco", executable="aruco_ekf_node", name="aruco_ekf", output="screen",
+                      parameters=[ekf_yaml, ekf_params]))
+    print("[magis_aruco] %s: drones %s, cameras %s%s" % (mode, drones, cams, ", marker %s m" % marker if marker else ""))
+    return nodes
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument("mode", default_value="real", description="sim (Gazebo cameras) or real (C920x)"),
+        DeclareLaunchArgument("drones", default_value="1", description="N (1..N) or a comma list: marker ids = drone numbers"),
+        DeclareLaunchArgument("cam_layout", default_value="ceiling", description="ceiling (current) or wall (previous layout): which config/cameras_<mode>[_wall].yaml"),
+        DeclareLaunchArgument("cameras_file", default_value="", description="default config/cameras_<mode>[_wall].yaml"),
+        DeclareLaunchArgument("marker_size", default_value="", description="black-border side in m (default ekf.yaml 0.05)"),
+        DeclareLaunchArgument("inject_latency_s", default_value="0.0", description="sim: delay the detections"),
+        DeclareLaunchArgument("inject_sigma_px", default_value="0.0", description="sim: add corner pixel noise"),
+        DeclareLaunchArgument("roi_tracking", default_value="true",
+                              description="search near the last detection (full frame every 10th); false for aruco_extrinsics"),
+        DeclareLaunchArgument("r_px_x", default_value="", description="EKF corner noise [px] (default ekf.yaml 0.6; sim 1.0)"),
+        DeclareLaunchArgument("corner_grow_px", default_value="",
+                              description="grow every detected marker edge by this many px (default: sim 0.25 = Gazebo's rendering bias, real 0)"),
+        OpaqueFunction(function=_nodes),
+    ])
