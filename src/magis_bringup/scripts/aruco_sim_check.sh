@@ -26,6 +26,10 @@ cleanup() {
 trap cleanup EXIT
 
 DRONES=$(seq -s, 1 "$N")
+# RQT=1: one rqt_image_view per camera with the detections drawn (/camK/debug_image), needs a display
+if [ "${RQT:-0}" = 1 ]; then
+  for c in 1 2; do ros2 run rqt_image_view rqt_image_view /cam$c/debug_image > "$LOG/rqt$c.log" 2>&1 & pids+=($!); done
+fi
 echo "[check] starting the simulation: $N drone(s), odometry from: $ODOM  (log: $LOG/sim.log)"
 ros2 launch magis_bringup sim.launch.py count:="$N" gui:=false cameras:=true odom_source:="$ODOM" aruco_eval:=false "$@" \
   > "$LOG/sim.log" 2>&1 &
@@ -44,12 +48,12 @@ for k in $(seq 1 "$N"); do
   ros2 launch magis_control control.launch.py namespace:=drone$k use_sim_time:=true plot:=false > "$LOG/control$k.log" 2>&1 &
   pids+=($!)
 done
-python3 -u -m magis_aruco.eval_node --ros-args -p use_sim_time:=true -p drones:="[$DRONES]" -p report_period:=10.0 \
+python3 -u -m magis_aruco.eval_node --ros-args -p use_sim_time:=true -p drones:="[$DRONES]" -p report_period:=10.0 $EVAL_ARGS \
   -p out_dir:="$HOME/.magis/aruco_eval" > "$LOG/eval.log" 2>&1 &
 EVAL=$!
 sleep 5
 echo "[check] flying the pattern ..."
-ros2 run magis_aruco aruco_flight_check --ros-args -p use_sim_time:=true -p drones:="[$DRONES]"
+ros2 run magis_aruco aruco_flight_check --ros-args -p use_sim_time:=true -p drones:="[$DRONES]" $FLIGHT_ARGS
 FLIGHT=$?
 sleep 1
 kill -TERM "$EVAL" 2>/dev/null

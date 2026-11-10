@@ -27,6 +27,8 @@ class FlightCheck(Node):
         self.declare_parameter("ground_s", 8.0)     # stationary on the floor before arming (tracking on the ground is checked)
         self.declare_parameter("takeoff_z", 1.0)
         self.declare_parameter("lateral_scale", 1.0)
+        self.declare_parameter("drone_spacing", 0.8)   # m between drones in x (several drones: each flies the pattern shifted)
+        self.declare_parameter("z_scale", 1.0)      # waypoint heights = takeoff_z + (z - 1) * z_scale
         self.drones = [int(d) for d in self.get_parameter("drones").value]
         self.hold = float(self.get_parameter("hold_s").value)
         self.z0 = float(self.get_parameter("takeoff_z").value)
@@ -81,10 +83,12 @@ class FlightCheck(Node):
             if not r.success:
                 return False
         self.spin_for(8.0)
+        zs = float(self.get_parameter("z_scale").value)
         for k, (x, y, z) in enumerate(PATTERN):
+            z = self.z0 + (z - 1.0) * zs
             for n, d in enumerate(self.drones):
                 # several drones: shift each one's pattern so they do not collide (1 m grid spacing)
-                self.goto(d, self.scale * x * 0.5 + (n - (len(self.drones) - 1) / 2.0) * 0.8, self.scale * y * 0.5, z)
+                self.goto(d, self.scale * x * 0.5 + (n - (len(self.drones) - 1) / 2.0) * float(self.get_parameter("drone_spacing").value), self.scale * y * 0.5, z)
             self.get_logger().info("waypoint %d/%d: (%.1f, %.1f, %.1f)" % (k + 1, len(PATTERN), x, y, z))
             self.spin_for(self.hold)
         for d in self.drones:

@@ -33,6 +33,7 @@ RUN_DIR ?= $(HOME)/.magis/sitl
 ROS_DOMAIN_ID ?= 0
 # ArUco camera tracking (magis_aruco)
 MARKER_CM  ?= 5
+MARKER_DICT ?= 3x3
 CAM_FPS    ?= 30
 ODOM       ?= aruco
 ARUCO_WORLD ?= aruco_room
@@ -62,7 +63,7 @@ ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
     $(eval $(N):;@:)
   endif
 endif
-N := $(if $(N),$(N),1)
+N := $(if $(N),$(N),$(if $(filter sim_aruco,$(firstword $(MAKECMDGOALS))),4,1))
 ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
   ifneq ($(shell echo '$(N)' | grep -Eqx '[0-9]+' && [ $(N) -ge 1 ] && [ $(N) -le $(MAX_DRONES) ] && echo ok),ok)
     $(error drone count must be 1..$(MAX_DRONES), got '$(N)'  (e.g.  make $(firstword $(MAKECMDGOALS)) 4))
@@ -209,7 +210,7 @@ sim_aruco: ws-check
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) \
-		cameras:=true odom_source:=$(ODOM) marker_size:=$(MARKER_M) cam_fps:=$(CAM_FPS) cam_layout:=$(CAM_LAYOUT) $(if $(CAM_TILT),cam_tilt_deg:=$(CAM_TILT)) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
+		cameras:=true odom_source:=$(ODOM) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) cam_layout:=$(CAM_LAYOUT) $(if $(CAM_TILT),cam_tilt_deg:=$(CAM_TILT)) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
 # the same, headless and scripted: fly a pattern, compare camera positions with Gazebo's pose, PASS / FAIL
 sim_aruco_check: ws-check

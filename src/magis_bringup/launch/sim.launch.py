@@ -48,9 +48,9 @@ def _cameras(context, run_dir, count):
     from magis_aruco.geometry import gazebo_camera_rpy, load_cameras
     share = get_package_share_directory("magis_aruco")
     layout = LaunchConfiguration("cam_layout").perform(context)
-    if layout not in ("ceiling", "wall", "wide"):
+    if layout not in ("ceiling", "wall", "wide", "corner"):
         raise RuntimeError("cam_layout must be ceiling, wide or wall (got '%s')" % layout)
-    cfg = os.path.join(share, "config", {"ceiling": "cameras_sim.yaml", "wide": "cameras_sim_wide.yaml", "wall": "cameras_sim_wall.yaml"}[layout])
+    cfg = os.path.join(share, "config", {"ceiling": "cameras_sim.yaml", "wide": "cameras_sim_wide.yaml", "corner": "cameras_sim_corner.yaml", "wall": "cameras_sim_wall.yaml"}[layout])
     with open(cfg) as f:
         doc = yaml.safe_load(f)
     tilt = LaunchConfiguration("cam_tilt_deg").perform(context)      # ceiling: from straight down; wall: pitch down
@@ -83,6 +83,7 @@ def _cameras(context, run_dir, count):
     actions.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(aruco_launch), launch_arguments={
         "mode": "sim", "drones": ",".join(str(i + 1) for i in range(count)), "cameras_file": cfg_run,
         "marker_size": LaunchConfiguration("marker_size").perform(context),
+        "dictionary": "CUSTOM_3X3" if LaunchConfiguration("marker_dict").perform(context) == "3x3" else "DICT_4X4_50",
         "inject_latency_s": LaunchConfiguration("inject_latency_s").perform(context),
         "inject_sigma_px": LaunchConfiguration("inject_sigma_px").perform(context),
         "corner_grow_px": LaunchConfiguration("corner_grow_px").perform(context),
@@ -115,6 +116,8 @@ def _drones(context):
     if odom_source == "aruco" and not cameras:
         raise RuntimeError("odom_source:=aruco needs cameras:=true")
     aruco = {"enabled": True, "size": float(LaunchConfiguration("marker_size").perform(context))} if cameras else None
+    if aruco:
+        aruco["dict"] = LaunchConfiguration("marker_dict").perform(context)
     if aruco and LaunchConfiguration("marker_yaw").perform(context):
         aruco["yaw"] = float(LaunchConfiguration("marker_yaw").perform(context))      # else hardware.yaml
     print("[magis_bringup] model: %s, hardware profile: %s" % (model, hw_file or "<model>/hardware.yaml"))
@@ -240,6 +243,7 @@ def generate_launch_description():
                               description="gazebo = /droneK/odom is Gazebo ground truth (default); aruco = from the cameras "
                                           "(default with cameras:=true; gazebo then runs the cameras in shadow)"),
         DeclareLaunchArgument("marker_size", default_value="0.05", description="cameras: marker black-border side [m]"),
+        DeclareLaunchArgument("marker_dict", default_value="4x4", description="cameras: marker family, 4x4 (DICT_4X4_50) or 3x3 (custom, bigger cells)"),
         DeclareLaunchArgument("marker_yaw", default_value="", description="cameras: yaw of the marker texture plane [rad] (default hardware.yaml aruco.yaw)"),
         DeclareLaunchArgument("cam_layout", default_value="ceiling",
                               description="cameras: ceiling (current, config/cameras_sim.yaml) or wall (previous, cameras_sim_wall.yaml)"),

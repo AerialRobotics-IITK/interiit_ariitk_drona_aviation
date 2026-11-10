@@ -142,7 +142,8 @@ def render(model, instance, namespace, hardware_file=None, drift=True, aruco=Non
         "drift": "1" if hw_drift else "0"}
     if ar.get("enabled"):
         mappings.update(marker="1", marker_size=str(ar.get("size", 0.05)), marker_yaw=str(ar.get("yaw", 0.0)),
-                        marker_id=str(drone_number(namespace, instance) if marker_id is None else int(marker_id)))
+                        marker_id=str(drone_number(namespace, instance) if marker_id is None else int(marker_id)),
+                        marker_dict=str(ar.get("dict", "4x4")), marker_cells="5" if str(ar.get("dict", "4x4")) == "3x3" else "6")
     sdf = xacro.process_file(xacro_file, mappings=mappings).toxml()
     return apply_hardware(sdf, hw, hw_drift), dict(hw, drift_enabled=hw_drift, hardware_file=hw_file)
 

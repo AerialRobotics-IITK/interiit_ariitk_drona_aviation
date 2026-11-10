@@ -23,10 +23,10 @@ def _nodes(context):
         raise RuntimeError("mode must be sim or real")
     sim = mode == "sim"
     layout = LC("cam_layout").perform(context)
-    if layout not in ("ceiling", "wall", "wide"):
+    if layout not in ("ceiling", "wall", "wide", "corner"):
         raise RuntimeError("cam_layout must be ceiling, wide or wall")
     cams = LC("cameras_file").perform(context) or os.path.join(
-        share, "config", "cameras_%s%s.yaml" % (mode, {"ceiling": "", "wall": "_wall", "wide": "_wide"}[layout]))
+        share, "config", "cameras_%s%s.yaml" % (mode, {"ceiling": "", "wall": "_wall", "wide": "_wide", "corner": "_corner"}[layout]))
     cams = os.path.expanduser(cams)
     if not os.path.isfile(cams):
         raise RuntimeError("cameras file not found: %s" % cams)
@@ -36,13 +36,14 @@ def _nodes(context):
     det_yaml = os.path.join(share, "config", "detector.yaml")
     ekf_yaml = os.path.join(share, "config", "ekf.yaml")
     marker = LC("marker_size").perform(context)
-    base = {"use_sim_time": sim}
+    base = {"use_sim_time": sim, "use_camera_info": True, "camera_info_shift_px": -1.0 if sim else 0.0}
     nodes = []
     for idx in (1, 2):
         params = dict(base, camera_index=idx, cameras_file=cams, compressed=not sim,
                       inject_latency_s=float(LC("inject_latency_s").perform(context)),
                       inject_sigma_px=float(LC("inject_sigma_px").perform(context)),
                       roi_tracking=LC("roi_tracking").perform(context).lower() == "true",
+                      dictionary=LC("dictionary").perform(context) or "DICT_4X4_50",
                       corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else 0.0)))
         nodes.append(Node(package="magis_aruco", executable="aruco_detector_node", name="detector_cam%d" % idx,
                           output="screen", parameters=[det_yaml, params]))
@@ -69,6 +70,7 @@ def generate_launch_description():
         DeclareLaunchArgument("drones", default_value="1", description="N (1..N) or a comma list: marker ids = drone numbers"),
         DeclareLaunchArgument("cam_layout", default_value="ceiling", description="ceiling (current) or wall (previous layout): which config/cameras_<mode>[_wall].yaml"),
         DeclareLaunchArgument("cameras_file", default_value="", description="default config/cameras_<mode>[_wall].yaml"),
+        DeclareLaunchArgument("dictionary", default_value="", description="DICT_4X4_50 (default) or CUSTOM_3X3 (magis_aruco/marker_dict.py)"),
         DeclareLaunchArgument("marker_size", default_value="", description="black-border side in m (default ekf.yaml 0.05)"),
         DeclareLaunchArgument("inject_latency_s", default_value="0.0", description="sim: delay the detections"),
         DeclareLaunchArgument("inject_sigma_px", default_value="0.0", description="sim: add corner pixel noise"),
