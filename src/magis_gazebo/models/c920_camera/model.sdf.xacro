@@ -7,7 +7,7 @@
       (-P > 0 pitches the optical axis DOWN, -Y = heading, 90 deg = facing +y)
 
   Publishes /<name>/image_raw (sensor_msgs/Image, mono8) and /<name>/camera_info. No lens distortion.
-  The C920x sensor is 1920x1080 at 30 fps, HFOV 70.4 deg (fx = 1360 px). Width, height and rate are
+  The C920x sensor is 1920x1080 (sim and real), HFOV 70.4 deg. Width, height and rate are
   xacro args so a slow machine can lower them (marker pixels scale with the width).
 -->
 <sdf version="1.6" xmlns:xacro="http://www.ros.org/wiki/xacro">

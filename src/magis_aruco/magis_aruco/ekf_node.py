@@ -18,11 +18,13 @@ from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from tf2_ros import StaticTransformBroadcaster
 from geometry_msgs.msg import TransformStamped
 
+from sensor_msgs.msg import CameraInfo
+
 from magis_aruco_msgs.msg import MarkerDetections
 
 from .ekf_core import Ekf, EkfConfig
 from .geometry import CameraModel, load_cameras, quat_from_R
-from .nodes_common import DETECTION_QOS, stamp_to_sec, sec_to_stamp
+from .nodes_common import DETECTION_QOS, SENSOR_QOS, stamp_to_sec, sec_to_stamp
 
 EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_jerk", "sigma_angacc", "r_px", "r_px_x",
               "reinit_after", "coast_time", "reacquire_after", "coast_tau", "min_updates_to_track",
@@ -37,6 +39,8 @@ class EkfNode(Node):
             self.declare_parameter(k, getattr(defaults, k))
         self.declare_parameter("drones", [1])
         self.declare_parameter("cameras_file", "")
+        self.declare_parameter("use_camera_info", True)
+        self.declare_parameter("camera_info_shift_px", 0.0)
         self.declare_parameter("reorder_s", 0.020)
         self.declare_parameter("output_rate", 100.0)
         self.declare_parameter("latency_compensation", True)
@@ -63,6 +67,10 @@ class EkfNode(Node):
         for c in spec:
             self.create_subscription(MarkerDetections, "/cam%d/markers" % c["index"], self._on_detections,
                                      DETECTION_QOS)
+        if self.get_parameter("use_camera_info").value:
+            for c in spec:
+                self.create_subscription(CameraInfo, "/cam%d/camera_info" % c["index"],
+                                         lambda m, i=c["index"]: self._on_info(m, i), SENSOR_QOS)
         self.create_timer(0.005, self._drain)
         self.create_timer(1.0 / float(self.get_parameter("output_rate").value), self._publish)
         self.create_timer(1.0, self._diagnostics)
@@ -71,6 +79,20 @@ class EkfNode(Node):
             self._camera_tf(spec)
         self.get_logger().info("drones %s, cameras %s, marker %.0f mm, latency compensation %s" % (
             self.drones, [c["name"] for c in spec], 1e3 * cfg.marker_size, self.predict_fwd))
+
+    def _on_info(self, msg, index):
+        """Keep the camera model's K equal to what the detector undistorts / measures with (camera_info)."""
+        K = np.array(msg.k, dtype=float).reshape(3, 3)
+        if msg.width == 0 or K[0, 0] <= 0:
+            return
+        shift = float(self.get_parameter("camera_info_shift_px").value)
+        K[0, 2] += shift
+        K[1, 2] += shift
+        cam = self.cams[self.cam_index[index]]
+        if not np.allclose(K, cam.K):
+            self.get_logger().info("cam%d: K from camera_info fx %.1f cx %.1f cy %.1f (was fx %.1f)" % (
+                index, K[0, 0], K[0, 2], K[1, 2], cam.K[0, 0]))
+            cam.K = K
 
     def _camera_tf(self, spec):
         msgs = []

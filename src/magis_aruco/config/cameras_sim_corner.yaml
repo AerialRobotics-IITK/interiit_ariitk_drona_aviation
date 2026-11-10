@@ -1,0 +1,11 @@
+# CORNER layout: the two cameras in opposite roof corners (z = 2.9) of the 5 x 5 x 3 m room, aimed at the room centre.
+# Far (4-5 m) and seen from the side, a top-facing marker is small: ~31 % of the 4-drone flight volume reaches 10 px (5 cm marker, 1080p).
+intrinsics:
+  width: 1920
+  height: 1080
+  hfov_deg: 70.4            # fx = 960 / tan(35.2 deg) = 1360 px
+  cx: 959.5                 # Gazebo renders symmetric about the image centre: (w-1)/2 in OpenCV pixel coordinates
+  cy: 539.5                 # (its camera_info says (w+1)/2, which is 1 px off)
+cameras:
+  - {index: 1, name: cam1, position: [-2.4, -2.4, 2.9], forward: [2.4, 2.4, -2.1], up_hint: [0.0, 0.0, 1.0]}
+  - {index: 2, name: cam2, position: [ 2.4,  2.4, 2.9], forward: [-2.4, -2.4, -2.1], up_hint: [0.0, 0.0, 1.0]}
