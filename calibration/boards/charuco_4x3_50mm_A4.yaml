@@ -1,0 +1,27 @@
+board:
+  kind: charuco
+  cols: 4
+  rows: 3
+  square_mm: 50.0
+  marker_mm: 35.0
+  dictionary: DICT_5X5_250
+paper:
+  name: A4
+  width_mm: 297.0
+  height_mm: 210.0
+  dpi: 200
+origin_on_sheet_mm:
+  x: 8.0
+  y: 8.0
+frame: 'board frame: origin = top-left corner of the square grid, x right, y down
+  the print, z into the sheet'
+note: print at 100 %; measure the grid and pass --square-mm / --marker-mm if they
+  differ
+test_marker:
+  id: 1
+  dictionary: DICT_4X4_50
+  size_mm: 49.53
+  centre_mm:
+  - 233.76
+  - 30.77
+  note: same plane as the grid, printed upright (top edge toward the top of the sheet)

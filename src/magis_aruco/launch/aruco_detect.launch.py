@@ -23,10 +23,10 @@ def _nodes(context):
         raise RuntimeError("mode must be sim or real")
     sim = mode == "sim"
     layout = LC("cam_layout").perform(context)
-    if layout not in ("ceiling", "wall"):
-        raise RuntimeError("cam_layout must be ceiling or wall")
+    if layout not in ("ceiling", "wall", "wide"):
+        raise RuntimeError("cam_layout must be ceiling, wide or wall")
     cams = LC("cameras_file").perform(context) or os.path.join(
-        share, "config", "cameras_%s%s.yaml" % (mode, "" if layout == "ceiling" else "_wall"))
+        share, "config", "cameras_%s%s.yaml" % (mode, {"ceiling": "", "wall": "_wall", "wide": "_wide"}[layout]))
     cams = os.path.expanduser(cams)
     if not os.path.isfile(cams):
         raise RuntimeError("cameras file not found: %s" % cams)
@@ -54,6 +54,9 @@ def _nodes(context):
     r_px_x = LC("r_px_x").perform(context)
     if r_px_x or sim:
         ekf_params["r_px_x"] = float(r_px_x or 1.0)
+    corner_bias = LC("corner_bias").perform(context).lower()
+    if corner_bias:                              # default: ekf.yaml (estimate_corner_bias: true)
+        ekf_params["estimate_corner_bias"] = corner_bias == "true"
     nodes.append(Node(package="magis_aruco", executable="aruco_ekf_node", name="aruco_ekf", output="screen",
                       parameters=[ekf_yaml, ekf_params]))
     print("[magis_aruco] %s: drones %s, cameras %s%s" % (mode, drones, cams, ", marker %s m" % marker if marker else ""))
@@ -74,5 +77,7 @@ def generate_launch_description():
         DeclareLaunchArgument("r_px_x", default_value="", description="EKF corner noise [px] (default ekf.yaml 0.6; sim 1.0)"),
         DeclareLaunchArgument("corner_grow_px", default_value="",
                               description="grow every detected marker edge by this many px (default: sim 0.25 = Gazebo's rendering bias, real 0)"),
+        DeclareLaunchArgument("corner_bias", default_value="",
+                              description="true / false: the EKF estimates the residual detector corner bias (z accuracy); default ekf.yaml (on)"),
         OpaqueFunction(function=_nodes),
     ])

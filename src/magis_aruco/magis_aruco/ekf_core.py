@@ -6,6 +6,12 @@ State  x = [p(3), v(3), a(3), yaw, yaw_rate]  (world, ENU)  + dtheta_cam(3) per 
 Roll / pitch are not states: R_wb = attitude_from_acc(a, yaw). The measurement is the 8 corner
 pixels of one camera, h(x) projects the marker corners (body frame) through
 Exp(dtheta_cam) * R_wc.
+
+Optional extra state (EkfConfig.estimate_corner_bias, default OFF = identical to ekf_sim): the CORNER BIAS g [px], the
+amount by which the detector's marker edges come out too short (blur, anti-aliasing: the corners sit g / sqrt(2) inside
+along the diagonals). A camera sees depth only through the marker's apparent size, so g is a depth error of
+Z^2 g / (f S) (6 cm at 3 m for g = 0.25 px); it is the same in both cameras, so it is observable only when BOTH see the
+marker, from different directions. g is therefore only updated while both cameras are fresh ("stereo"), and held otherwise.
 """
 import math
 from dataclasses import dataclass
@@ -41,6 +47,11 @@ class EkfConfig:
     coast_tau: float = 0.7
     min_updates_to_track: int = 3
     max_track_sigma: float = 0.10
+    # shared corner-bias state (see the module doc)
+    estimate_corner_bias: bool = False
+    corner_bias_sigma0: float = 0.3      # prior sigma of the residual bias [px] (after corner_grow_px compensation)
+    corner_bias_walk: float = 0.01       # random walk [px / sqrt(s)]
+    stereo_window: float = 0.15          # both cameras updated within this long = stereo [s]
 
 
 def numerical_jac(f, x, eps=1e-6):
@@ -111,7 +122,9 @@ class Ekf:
 
     def __init__(self, cfg, cams):
         self.cfg, self.cams = cfg, list(cams)
-        self.nx = NX + 3 * len(self.cams)
+        self.ig = NX + 3 * len(self.cams) if cfg.estimate_corner_bias else None     # index of the corner-bias state
+        self.nx = NX + 3 * len(self.cams) + (1 if self.ig is not None else 0)
+        self.t_cam = [-1e9] * len(self.cams)          # last accepted update per camera
         self.cb = marker_corners_body(cfg.marker_size, cfg.marker_dz)
         self.x = None
         self.P = None
@@ -145,6 +158,8 @@ class Ekf:
         self.n_since_init = 0
         if old_x is None:
             self.P[NX:, NX:] = np.eye(self.nx - NX) * max(math.radians(self.cfg.calib_rot_deg), 1e-4) ** 2
+            if self.ig is not None:
+                self.P[self.ig, self.ig] = self.cfg.corner_bias_sigma0 ** 2
         else:
             self.x[NX:] = old_x[NX:]
             self.P[NX:, NX:] = old_P[NX:, NX:]
@@ -181,6 +196,8 @@ class Ekf:
                        [dt ** 3 / 6, dt ** 2 / 2, dt]])
         Q = np.zeros((self.nx, self.nx))
         Q[NX:, NX:] = np.eye(self.nx - NX) * (math.radians(0.01) ** 2) * dt
+        if self.ig is not None:
+            Q[self.ig, self.ig] = self.cfg.corner_bias_walk ** 2 * dt
         for k in range(3):
             idx = [k, k + 3, k + 6]
             Q[np.ix_(idx, idx)] = qj * self.cfg.sigma_jerk ** 2
@@ -207,9 +224,13 @@ class Ekf:
         pw = x[IP] + self.cb @ self.rotation(x).T
         dR, _ = cv2.Rodrigues(x[iext(ci)])
         pc = (pw - cam.c) @ (dR @ cam.R_wc)
-        return (pc[:, :2] / pc[:, 2:3] * cam.K[0, 0] + cam.K[:2, 2]).ravel()
+        uv = pc[:, :2] / pc[:, 2:3] * cam.K[0, 0] + cam.K[:2, 2]
+        if self.ig is not None:                       # the detector's corners sit g / sqrt(2) inside, along the diagonals
+            d = uv - uv.mean(axis=0)
+            uv = uv - d / np.linalg.norm(d, axis=1, keepdims=True) * (x[self.ig] / math.sqrt(2.0))
+        return uv.ravel()
 
-    def _kalman(self, y, H, R):
+    def _kalman(self, y, H, R, hold_bias=False):
         S = H @ self.P @ H.T + R
         Si = np.linalg.inv(S)
         d2 = float(y @ Si @ y)
@@ -218,6 +239,8 @@ class Ekf:
         if not accepted:
             return False
         K = self.P @ H.T @ Si
+        if hold_bias and self.ig is not None:
+            K[self.ig, :] = 0.0                       # a single camera cannot tell the bias from the depth
         self.x = self.x + K @ y
         self.x[IYAW] = wrap(self.x[IYAW])
         I_KH = np.eye(self.nx) - K @ H
@@ -229,7 +252,10 @@ class Ekf:
         hx = self.h_corners(self.x, ci)
         H = numerical_jac(lambda x: self.h_corners(x, ci), self.x)
         R = np.eye(8) * self.cfg.r_px_x ** 2
-        ok = self._kalman(z - hx, H, R)
+        stereo = any(t - self.t_cam[j] <= self.cfg.stereo_window for j in range(len(self.cams)) if j != ci)
+        ok = self._kalman(z - hx, H, R, hold_bias=not stereo)
+        if ok:
+            self.t_cam[ci] = t
         self.n_upd += ok
         self.n_rej += not ok
         self.rejects = 0 if ok else self.rejects + 1
@@ -264,6 +290,12 @@ class Ekf:
         return dict(p=p, v=v, a=a, yaw=yaw, yaw_rate=float(self.x[IR]), R=attitude_from_acc(a, yaw),
                     cov_p=self.P[IP, IP] + np.eye(3) * 0.0, var_yaw=float(self.P[IYAW, IYAW]),
                     age=max(0.0, t_out - self.t_good))
+
+    def corner_bias_px(self):
+        """(estimate, sigma) of the shared corner bias [px], or None when it is not estimated."""
+        if self.ig is None or not self.initialised():
+            return None
+        return float(self.x[self.ig]), math.sqrt(max(float(self.P[self.ig, self.ig]), 0.0))
 
     def camera_corrections_deg(self):
         return [np.degrees(np.linalg.norm(self.x[iext(i)])) for i in range(len(self.cams))]

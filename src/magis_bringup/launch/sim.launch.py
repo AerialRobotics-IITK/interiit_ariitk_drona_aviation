@@ -48,9 +48,9 @@ def _cameras(context, run_dir, count):
     from magis_aruco.geometry import gazebo_camera_rpy, load_cameras
     share = get_package_share_directory("magis_aruco")
     layout = LaunchConfiguration("cam_layout").perform(context)
-    if layout not in ("ceiling", "wall"):
-        raise RuntimeError("cam_layout must be ceiling or wall (got '%s')" % layout)
-    cfg = os.path.join(share, "config", "cameras_sim.yaml" if layout == "ceiling" else "cameras_sim_wall.yaml")
+    if layout not in ("ceiling", "wall", "wide"):
+        raise RuntimeError("cam_layout must be ceiling, wide or wall (got '%s')" % layout)
+    cfg = os.path.join(share, "config", {"ceiling": "cameras_sim.yaml", "wide": "cameras_sim_wide.yaml", "wall": "cameras_sim_wall.yaml"}[layout])
     with open(cfg) as f:
         doc = yaml.safe_load(f)
     tilt = LaunchConfiguration("cam_tilt_deg").perform(context)      # ceiling: from straight down; wall: pitch down
@@ -86,6 +86,7 @@ def _cameras(context, run_dir, count):
         "inject_latency_s": LaunchConfiguration("inject_latency_s").perform(context),
         "inject_sigma_px": LaunchConfiguration("inject_sigma_px").perform(context),
         "corner_grow_px": LaunchConfiguration("corner_grow_px").perform(context),
+        "corner_bias": LaunchConfiguration("corner_bias").perform(context),
         "r_px_x": LaunchConfiguration("r_px_x").perform(context)}.items()))
     if _true("aruco_eval", context):
         actions.append(Node(package="magis_aruco", executable="aruco_eval_node", name="aruco_eval", output="screen",
@@ -247,6 +248,7 @@ def generate_launch_description():
         DeclareLaunchArgument("aruco_eval", default_value="true", description="cameras: compare odom_in with Gazebo truth"),
         DeclareLaunchArgument("corner_grow_px", default_value="", description="cameras: detector corner bias compensation [px] (default: sim value of magis_aruco)"),
         DeclareLaunchArgument("r_px_x", default_value="", description="cameras: EKF corner noise [px] (default: sim value of magis_aruco)"),
+        DeclareLaunchArgument("corner_bias", default_value="", description="cameras: true / false = EKF estimates the residual corner bias (default: ekf.yaml)"),
         DeclareLaunchArgument("inject_latency_s", default_value="0.0", description="cameras: add detection latency [s]"),
         DeclareLaunchArgument("inject_sigma_px", default_value="0.0", description="cameras: add corner pixel noise [px]"),
         DeclareLaunchArgument("run_dir", default_value="~/.magis/sitl"),
