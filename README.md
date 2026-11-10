@@ -135,7 +135,7 @@ drone is tracked from where it stands (why: [report section 10](external_trackin
 
 | I want to | Do |
 |---|---|
-| Try the *wide* layout (cameras 2 m apart, 6° inward: better z in the centre, see below) | `make sim_aruco 2 CAM_LAYOUT=wide` (real: `make aruco CAM_LAYOUT=wide`) |
+| Try the *wide* layout (cameras 2 m apart, 6° inward: best z in Gazebo, 11-12 mm vs 15-28 mm, report section 11) | `make sim_aruco 2 CAM_LAYOUT=wide` (real: `make aruco CAM_LAYOUT=wide`) |
 | Use the previous wall layout in the simulation | `make sim_aruco 2 CAM_LAYOUT=wall` (real: `make aruco CAM_LAYOUT=wall`) |
 | Change the tilt in the simulation | `make sim_aruco 2 CAM_TILT=10` (ceiling: degrees from straight down; wall: degrees down) |
 | Move or turn the simulated cameras | edit [`src/magis_aruco/config/cameras_sim.yaml`](src/magis_aruco/config/cameras_sim.yaml), then `make build` |
@@ -164,7 +164,7 @@ around the centre in the air (the whole floor is covered).
 * [`calibration/`](calibration/README.md): boards (chessboard, ChArUco; A4 tiles for the bigger sizes), per-camera intrinsics, the ChArUco
   environment calibration (camera poses, marker size, the detector's corner bias) and a camera connection checker.
 * z is the weak axis (depth only through the marker's apparent size): the study, the options and the Gazebo numbers are in
-  [report section 11](external_tracking_ekf/report.md). Options: `CAM_LAYOUT=wide`, and `make aruco ARGS="corner_bias:=true"` (EKF learns the corner bias).
+  [report section 11](external_tracking_ekf/report.md). Option: `CAM_LAYOUT=wide`. (`corner_bias:=true` exists but is best left off.)
 
 ## Where is everything
 
