@@ -18,12 +18,12 @@ Camera-based (ArUco) indoor tracking of Pluto/Magis drones. Read the package REA
 ## Conventions / gotchas
 - World frame = ENU, origin at floor centre, z up. Drone K is namespace `/droneK`; odom `/droneK/odom`, camera odom `/droneK/odom_in`.
 - FINAL setup (competition allows ONE camera): room 3 x 3 x 3 m; one C920x flat on the roof centre (0,0,3.0) looking down (0.5 deg tilt:
-  exactly vertical is a Gazebo rpy gimbal lock), 1920x1080, hfov 70.4 (fx 1360.9), `/cam1/image_raw` + `/cam1/camera_info`;
+  exactly vertical is a Gazebo rpy gimbal lock), `/cam1/image_raw` + `/cam1/camera_info`; real camera = **w200** (only 1280x720 MJPG 30 fps, fixed focus), so the sim camera is 1280x720, hfov 70.4 (fx 907.3; the w200's true hfov comes from `make aruco_calib`). At 720p a 5 cm marker is only ~15 px on the floor start (3 m): drone 4 was never detected there (FAIL); **6 cm marker passes** (`MARKER_CM=6`, 100 % tracked, 11-22 mm). A C920x at 1920x1080 (fx 1360.9) passes with 5 cm;
   `config/cameras_sim.yaml` (sim) and `cameras_real.yaml` (nominal real). Detector and EKF take K from camera_info.
   Markers: 5 cm custom 3x3 dictionary (`magis_aruco/marker_dict.py`, `MARKER_DICT=3x3`; `4x4` also works), `MARKER_CM`.
   Footprint at h below the camera: x +-0.70 h, y +-0.40 h, so flight is at ~1.0 m (flight_check defaults: takeoff_z 1.0,
   drone_spacing 0.4, lateral_scale 0.65, z_scale 0.5). 4 drones: 100 % tracked, ~10 mm RMSE, 0.15 deg yaw.
-- Real world: `calibration/` (chessboard intrinsics -> `calibrate_roof.py`/`locate_roof_camera.py` with a ChArUco board lying on the floor
+- Real world: `calibration/` (`make aruco_calib` = ROS camera_calibration chessboard intrinsics, then `locate_roof_camera.py` with a ChArUco board lying on the floor
   -> `output/cameras_calibrated.yaml` = exact camera pose in ENU, which makes `/droneK/odom_in` metric ENU). See calibration/SETUP.md.
 - Check: `RQT=1` in the env of `aruco_sim_check.sh` opens rqt_image_view on `/camK/debug_image`.
 - `aruco_room.world` has no walls/floor markers; the yellow 3x3 m floor outline is a visual-only virtual boundary — keep drones inside.
