@@ -39,6 +39,8 @@ ODOM       ?= aruco
 ARUCO_WORLD ?= aruco_room
 SPAWN      ?= 0,0
 CAM1       ?= /dev/cam1
+CAM_W      ?= 1280
+CAM_H      ?= 720
 CAM2       ?= none
 CAMERAS    ?= auto
 MOCAP_SOURCE ?=
@@ -126,7 +128,7 @@ help:
 	@echo "                               + the C920x ($(CAM1)) when they exist (CAMERAS=auto)"
 	@echo "  make aruco [N] [MARKER_CM=$(MARKER_CM)]   ArUco detection + EKF on the cameras: /droneK/odom_in"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
-	@echo "  make aruco_calib             intrinsics of the camera (camera_calibration, checkerboard)"
+	@echo "  make aruco_calib             lens calibration with ROS camera_calibration (checkerboard, CAM1=/dev/videoN)"
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
 	@echo "  make run CMD=\"...\"           one command in a workspace container"
 	@echo "  make stop                    stop all magis containers"
@@ -197,7 +199,7 @@ real: ws-check
 		$(if $(filter true,$(CAMERAS_ON)),$(foreach d,$(CAM_DEVS),--device $(d))) $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) \
-		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=none mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
+		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam_width:=$(CAM_W) cam_height:=$(CAM_H) cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=none mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
 
 # ---- ArUco camera tracking (magis_aruco) ---------------------------------------------------
 MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100}')
@@ -243,17 +245,25 @@ aruco_extrinsics: ws-check
 		ros2 run magis_aruco aruco_extrinsics --ros-args -p cameras_file:=$(CAMERAS_FILE) -p reference_file:=$(REFS) \
 		-p out:=/home/magis/.magis/cameras/cameras_refined.yaml $(ARGS)'
 
-# intrinsics of one camera (CAM=1|2) with a checkerboard (inner corners 9x6, 25 mm squares): result -> $(CAM_DIR)/camK_c920.yaml
-CAM ?= 1
+# lens calibration of THE camera with the ROS 2 camera_calibration package (cameracalibrator): starts the camera node (raw images,
+# locked focus), opens the calibrator window; move the checkerboard until CALIBRATE lights up, press CALIBRATE, SAVE, then close it.
+# Chessboard: INNER corners CALIB_SIZE (10x7 squares = 9x6), square side CALIB_SQUARE in metres (25 mm, calibration/boards/).
+# Result -> $(CAM_DIR)/cam1_c920.yaml, which cameras_real.yaml (intrinsics_file) and calibration/locate_roof_camera.py read.
+CALIB_SIZE   ?= 9x6
+CALIB_SQUARE ?= 0.025
 aruco_calib: ws-check
-	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video $(foreach d,$(wildcard $(CAM$(CAM))),--device $(d)) $(IMAGE) bash -c '\
+	@test -e $(CAM1) || { echo "no camera at $(CAM1) (CAM1=/dev/videoN)"; exit 1; }
+	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video --device $(CAM1) $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM$(CAM)) cam2_device:=none publish_raw:=true strict:=false >/dev/null 2>&1 & \
+		ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM1) cam2_device:=none width:=$(CAM_W) height:=$(CAM_H) publish_raw:=true strict:=false >/dev/null 2>&1 & \
 		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
-		ros2 run camera_calibration cameracalibrator --size 9x6 --square 0.025 --no-service-check --ros-args -r image:=/cam1/image_raw; \
+		ros2 run camera_calibration cameracalibrator --size $(CALIB_SIZE) --square $(CALIB_SQUARE) --fix-aspect-ratio \
+			-c cam1 --no-service-check --ros-args -r image:=/cam1/image_raw; \
 		kill %1 2>/dev/null; \
-		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && cp ost.yaml /home/magis/.magis/cameras/cam$(CAM)_c920.yaml && \
-		echo "wrote $(CAM_DIR)/cam$(CAM)_c920.yaml (record the locked focus in it)"'
+		test -f /tmp/calibrationdata.tar.gz || { echo "no calibration saved (press SAVE in the window)"; exit 1; }; \
+		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && mkdir -p /home/magis/.magis/cameras && \
+		cp ost.yaml /home/magis/.magis/cameras/cam1_c920.yaml && \
+		echo "wrote $(CAM_DIR)/cam1_c920.yaml (reprojection error is in the calibrator terminal; keep the focus locked)"'
 
 # regenerate the marker textures + Ogre material (committed: only needed to change them)
 aruco_textures:

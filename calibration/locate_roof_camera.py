@@ -39,6 +39,8 @@ def main():
     ap.add_argument("--session", default="roof_" + cc.stamp())
     ap.add_argument("--board", default=BOARD)
     ap.add_argument("--device", help="e.g. /dev/video0 (default /dev/cam1 or the first Logitech)")
+    ap.add_argument("--width", type=int, default=1280, help="capture mode of the camera (w200: 1280x720)")
+    ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--frames", type=int, default=15)
     ap.add_argument("--focus", type=int, default=0, help="the locked focus used for the intrinsics")
     ap.add_argument("--cameras-file", default=env.DEFAULT_CAMERAS, help="nominal pose (start value, comparison)")
@@ -58,7 +60,7 @@ def main():
             yaw = float(ask("heading of the board's top edge [deg, 0 = +y, 90 = -x]", dyaw))
             cap = argparse.Namespace(board=a.board, out=a.out, session=a.session, station="p%d" % (n + 1), board_xy=xy,
                                      board_z=z, board_yaw=yaw, cameras=[1], device1=a.device, device2=None,
-                                     frames=a.frames, focus=a.focus, exposure=None, gain=None)
+                                     frames=a.frames, width=a.width, height=a.height, focus=a.focus, exposure=None, gain=None)
             env.capture(cap)
             n += 1
             if n >= 3 and ask("another placement? (y/n)", "y" if n < 4 else "n").lower() != "y":
