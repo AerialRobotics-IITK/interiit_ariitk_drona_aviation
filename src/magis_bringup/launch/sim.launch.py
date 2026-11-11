@@ -89,6 +89,25 @@ def _cameras(context, run_dir, count):
     return actions
 
 
+
+def _spawn_with_retry(name, sdf_path, x, y, tries=4):
+    """spawn_entity.py for one drone; if it exits with an error (the /spawn_entity service was not found in time, which
+    happens now and then with UDP discovery) start it again, up to `tries` times."""
+    spawner = Node(package="gazebo_ros", executable="spawn_entity.py", name="spawn_" + name, output="log",
+                   arguments=["-entity", name, "-file", sdf_path, "-timeout", "120",
+                              "-x", str(x), "-y", str(y), "-z", "0.02"])
+
+    def on_exit(event, ctx):
+        if not event.returncode:
+            return []
+        if tries <= 1:
+            return [LogInfo(msg="[magis_bringup] ERROR: spawning %s failed (exit %s); this drone is missing" % (
+                name, event.returncode))]
+        return [LogInfo(msg="[magis_bringup] spawning %s failed (exit %s): retrying" % (name, event.returncode))] + \
+            _spawn_with_retry(name, sdf_path, x, y, tries - 1)
+    return [spawner, RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=on_exit))]
+
+
 def _drones(context):
     count = int(LaunchConfiguration("count").perform(context))
     spacing = float(LaunchConfiguration("spacing").perform(context))
@@ -143,15 +162,7 @@ def _drones(context):
         # Gazebo spawns one model at a time (and pauses physics for each): stagger the
         # spawners and give them a long timeout, or the last ones of a big swarm can give up
         # waiting for /spawn_entity.
-        spawner = Node(package="gazebo_ros", executable="spawn_entity.py", name="spawn_" + name, output="log",
-                       arguments=["-entity", name, "-file", sdf_path, "-timeout", "120",
-                                  "-x", str(x), "-y", str(y), "-z", "0.02"])
-        actions.append(TimerAction(period=0.5 * i, actions=[spawner]))
-        actions.append(RegisterEventHandler(OnProcessExit(
-            target_action=spawner,
-            on_exit=lambda event, ctx, n=name: [LogInfo(msg="[magis_bringup] ERROR: spawning %s failed (exit %s); "
-                                                            "this drone is missing" % (n, event.returncode))]
-            if event.returncode else [])))
+        actions.append(TimerAction(period=0.5 * i, actions=_spawn_with_retry(name, sdf_path, x, y)))
         actions.append(ExecuteProcess(
             cmd=[sitl_bin, "-I", str(i), "--sim", "json", "--status", "0",
                  "--eeprom", os.path.join(inst_dir, "eeprom.bin")],
