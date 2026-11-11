@@ -38,7 +38,7 @@ def _nodes(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("cam1_device", default_value="/dev/cam1"),
-        DeclareLaunchArgument("cam2_device", default_value="/dev/cam2", description="none = one camera only"),
+        DeclareLaunchArgument("cam2_device", default_value="none", description="none = one camera only (the final setup)"),
         DeclareLaunchArgument("strict", default_value="true", description="refuse to start on a wrong mode / UVC control"),
         DeclareLaunchArgument("width", default_value="1920"),
         DeclareLaunchArgument("height", default_value="1080"),

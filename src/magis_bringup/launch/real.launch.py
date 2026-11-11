@@ -70,7 +70,7 @@ def generate_launch_description():
                               description="input template, default /vrpn_mocap/{name}/pose"),
         DeclareLaunchArgument("cameras", default_value="false", description="also start the two C920x cameras (magis_aruco)"),
         DeclareLaunchArgument("cam1_device", default_value="/dev/cam1"),
-        DeclareLaunchArgument("cam2_device", default_value="/dev/cam2", description="none = one camera only"),
+        DeclareLaunchArgument("cam2_device", default_value="none", description="none = one camera only (the final setup)"),
         DeclareLaunchArgument("cam_strict", default_value="true", description="cameras: refuse a wrong mode / UVC control"),
         DeclareLaunchArgument("cam_width", default_value="1920"),
         DeclareLaunchArgument("cam_height", default_value="1080"),

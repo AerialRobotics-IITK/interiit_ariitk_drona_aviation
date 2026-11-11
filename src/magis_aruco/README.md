@@ -5,8 +5,7 @@ marker (`DICT_4X4_50`, 5 cm) on top of each Pluto. An EKF fuses the marker corne
 cameras into `/droneK/odom_in`, which `magis_mocap source:=odom` turns into the `/droneK/odom` that
 `magis_control` and everything else already use. Nothing downstream changes.
 
-The design, the simulation behind the numbers and the reasoning are in
-[`external_tracking_ekf/report.md`](../../external_tracking_ekf/report.md); this page is how to run it.
+Results and graphs: [`evaluations/`](../../evaluations/README.md); this page is how to run it.
 
 ```
  camera_node (real)  ──► /camK/image_raw/compressed ─┐
@@ -89,8 +88,6 @@ grid and flying on their own camera odometry), against Gazebo's pose:
 | ceiling layout (default) | 4 | 20-23 mm | 11-19 / 11-14 / 34-40 mm | 0.4° | 98-100 % |
 | wall layout (`CAM_LAYOUT=wall`, previous) | 4 | 44-60 mm | 65-105 / 37-59 / 45-63 mm | 2.5° | 84-100 % on the floor |
 
-Graphs and the simulation study behind the choice: `external_tracking_ekf/results/orientation/` and report
-section 10.
 
 ### Real drones: `make real` and `make aruco`
 
@@ -155,7 +152,7 @@ Launch files: `aruco_detect.launch.py` (detectors + EKF, `mode:=sim|real`), `aru
 (the real cameras). Parameters: `config/ekf.yaml`, `config/detector.yaml`, `config/cameras_*.yaml`.
 
 Python modules without ROS (`detection.py`, `ekf_core.py`, `geometry.py`, `synthetic.py`) are tested on
-their own: `ekf_core` reproduces `external_tracking_ekf/ekf_sim.py` to 1e-9 on the same measurement stream.
+their own (`make test`).
 
 ## Things to know
 
