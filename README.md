@@ -133,7 +133,8 @@ about 1 m (the camera sees x ±0.7 h, y ±0.4 h at h below it). Markers: 5 cm, c
 | I want to | Do |
 |---|---|
 | Move or turn the simulated camera | edit [`src/magis_aruco/config/cameras_sim.yaml`](src/magis_aruco/config/cameras_sim.yaml), then `make build` |
-| Set where the real camera is | calibrate it: [`calibration/SETUP.md`](calibration/SETUP.md) (chessboard intrinsics, ChArUco board on the floor -> exact pose in ENU), or edit [`cameras_real.yaml`](src/magis_aruco/config/cameras_real.yaml) |
+| Calibrate the real camera lens | `make aruco_calib CAM1=/dev/video0` (ROS 2 `camera_calibration`, checkerboard; [`calibration/SETUP.md`](calibration/SETUP.md) step 2) |
+| Set where the real camera is | calibrate its pose: [`calibration/SETUP.md`](calibration/SETUP.md) step 3 (ChArUco board on the floor -> exact pose in ENU), or edit [`cameras_real.yaml`](src/magis_aruco/config/cameras_real.yaml) |
 | Refine the real pose from floor markers | `make aruco_extrinsics REFS=refs.yaml` (details in [src/magis_aruco/README.md](src/magis_aruco/README.md)) |
 
 A camera entry in `cameras_*.yaml` can say where it looks in three ways (the same file drives Gazebo, the EKF and the

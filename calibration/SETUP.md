@@ -19,12 +19,18 @@ Decide and mark it first: tape a cross at the floor centre and an arrow toward +
 Roof, centre of the room, lens facing down, long image side along x (cable toward +x or -x, either: the calibration finds the heading).
 Active USB cable. `python3 -I check_cameras.py` must list the Logitech; `--udev` prints the rule for `/dev/cam1`.
 
-## 2. Lens (chessboard) - before mounting is easiest
+## 2. Lens calibration: the ROS 2 `camera_calibration` package (chessboard)
 ```bash
-python3 -I calibrate_intrinsics.py --camera 1 --install        # -> ~/.magis/cameras/cam1_c920.yaml
+make aruco_calib CAM1=/dev/video0        # from the repo root; /dev/cam1 if the udev rule is installed
 ```
-Hold the chessboard 0.3-1 m away, flat, cover the image corners, tilt it up to 45°. Wanted: reprojection RMS <= 0.35 px, all `[ok]`.
-The focus is locked (`--focus`); never change it afterwards, and mount/fly with the same focus.
+This starts the camera node (raw 1920x1080 images, focus locked) and the stock `cameracalibrator` window
+(`ros2 run camera_calibration cameracalibrator --size 9x6 --square 0.025`, the printed 10 x 7-square chessboard, 25 mm).
+* Hold the chessboard 0.3-1 m from the camera, flat. Move it until the X / Y / Size / Skew bars are all green and **CALIBRATE** lights up.
+* Cover the image corners, vary distance, tilt the board up to 45°. Press **CALIBRATE** (wait), then **SAVE**; the terminal prints the
+  reprojection error (want <= 0.5 px). Close the window: the result is copied to `~/.magis/cameras/cam1_c920.yaml`, which
+  `cameras_real.yaml` (`intrinsics_file`) and step 3 read. Other board: `make aruco_calib CALIB_SIZE=8x6 CALIB_SQUARE=0.030`.
+* The focus is locked (`focus_absolute`); never change it afterwards and fly with the same focus.
+* No ROS / Docker? `python3 -I calibrate_intrinsics.py --camera 1 --install` does the same offline and writes the same file.
 
 ## 3. Camera pose (ChArUco board on the floor)
 ```bash
