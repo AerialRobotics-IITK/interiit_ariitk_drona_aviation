@@ -22,5 +22,6 @@ setup(
     license="GPL-3.0-or-later",
     entry_points={"console_scripts": ["controller = magis_control.node:main",
                                       "error_plot = magis_control.error_plot:main",
+                                      "formation_errors = magis_control.formation_errors:main",
                                       "vel_steps = magis_control.vel_steps:main"]},
 )

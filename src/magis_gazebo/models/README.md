@@ -4,11 +4,14 @@ A model is one folder here. `magis_x2` (Pluto 1.2) is the reference. Copy it to 
 
 ```
 models/
-└── magis_x2/
-    ├── model.config        name and description (Gazebo model database format)
-    ├── model.sdf.xacro     the model: body, collision, visuals, MagisPlugin, rotors, odometry
-    ├── hardware.yaml       numbers to tune: mass, inertia, thrust, drag, drift (sensor errors, wind)
-    └── meshes/             visual meshes (.dae / .stl): only for looks
+├── magis_x2/
+│   ├── model.config        name and description (Gazebo model database format)
+│   ├── model.sdf.xacro     the model: body, collision, visuals, MagisPlugin, rotors, odometry, AprilTag plate
+│   ├── hardware.yaml       numbers to tune: mass, inertia, thrust, drag, drift (sensor errors, wind), apriltag (size, id)
+│   ├── meshes/             visual meshes (.dae / .stl): only for looks
+│   └── materials/          the AprilTag textures (tag36h11 ids 0..9) and their OGRE materials (../scripts/make_tag_textures.py)
+└── overhead_camera/        the simulated Intel RealSense D435i, fixed overhead (not a drone): model.sdf.xacro with width, height, hfov,
+                            intrinsics and fps as arguments; spawned by sim.launch.py (make sim_with_camera)
 ```
 
 How a drone is made from it, with `render_model.py --model <folder>`:
@@ -29,10 +32,11 @@ model, only a hardware profile:
 ```bash
 cp src/magis_gazebo/models/magis_x2/hardware.yaml src/my_pluto.yaml   # keep it inside ~/magis_ws
 # edit mass, inertia, thrust_max, linear_drag, accel_bias, ...
-make sim 4 HW=src/my_pluto.yaml          # or, from your own swarm manager:
+make sim_without_cam 4 HW=src/my_pluto.yaml   # or, from your own swarm manager:
 ros2 run magis_gazebo render_model.py --instance 0 --namespace drone1 --hardware src/my_pluto.yaml -o drone1.sdf
 ```
 
+(The shipped `hardware.yaml` is the Pluto 1.2 CAD model: 0.054 kg, `thrust_max` 0.53 N.)
 Keep `thrust_max ≈ mass × 9.81`, so the drone hovers at about 1500 µs: MagisV2's altitude
 hold needs mid-stick hover (PHYSICS.md §4.1).
 

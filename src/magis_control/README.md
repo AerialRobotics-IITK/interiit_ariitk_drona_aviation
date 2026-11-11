@@ -2,7 +2,9 @@
 
 Position and velocity setpoint controller for MagisV2 / Pluto drones. You publish a `Twist`; it
 flies the drone by writing `/droneK/rpty` (via [magisros](../magisros)), closing the loop on
-`/droneK/odom` (Gazebo truth in simulation, mocap on hardware).
+`/droneK/odom` (Gazebo truth in `make sim_without_cam`, the overhead camera + AprilTags in `make sim_with_camera` and with
+`make real ODOM=apriltag`, mocap otherwise). With camera odometry (23-30 Hz) keep `odom_timeout` (0.3 s) in mind: a drone the
+camera does not see for that long gets its sticks released.
 
 ## Architecture
 
@@ -25,15 +27,10 @@ Differences from the textbook diagram, and why:
 
 - **Stops at sticks, not thrust and body rates.** The firmware has no attitude or thrust input;
   tilt maps to a stick value through the measured map (`stick_per_deg`).
-- **Vertical axis: two modes (`z_mode`).**
-  - `althold` (default in `config/default.yaml`, real drones): the throttle stick is a climb-rate
-    request to the firmware altitude hold, which closes its loop on its own barometer/accelerometer
-    estimate. The firmware ignores sticks within ±40 µs of centre and flies (stick − 1500) / 4 cm/s,
-    so the smallest climb is one step of `throttle_deadband` = 42 µs (10 cm/s); slower climbs are
-    pulsed (`z_pulse_period`), see [result 4](#4-height-hold-in-formation-throttle-step-and-pulses).
-  - `direct` (simulation default via `make formation`): after take-off this controller switches the
-    firmware to manual throttle and flies z itself, closed on odom like x / y, see
-    [Direct z](#direct-z-magis_control-flies-the-height) and [result 5](#5-direct-z-vs-firmware-altitude-hold-in-formation).
+- **Vertical axis rides the firmware altitude hold.** Climb rate maps to the throttle stick;
+  zero climb centres it and the firmware holds height. No z velocity PID. In **velocity mode** with no climb commanded the
+  altitude where the command started is additionally **held with the odometry z** (the same P loop as position mode): the firmware's hold
+  alone sagged 10 cm while the drone tilted to accelerate (found by the closed-loop test, see Status).
 - **Velocity setpoint is a first-class input**, not only the output of the position loop;
   the newest of `cmd_vel` / `cmd_pos` selects the mode.
 - **Anti-windup** (conditional integration), **D on the measurement** with a low-pass, a **jerk
@@ -49,7 +46,7 @@ Differences from the textbook diagram, and why:
 
 | Topic | Type | Meaning |
 |---|---|---|
-| `cmd_vel` (in) | `geometry_msgs/Twist` | `linear` = velocity setpoint m/s (`velocity_frame`: `world` ENU or `body` FLU), `angular.z` = yaw rate rad/s, CCW positive |
+| `cmd_vel` (in) | `geometry_msgs/Twist` | `linear` = velocity setpoint m/s (`velocity_frame`: `world` ENU or `body` FLU), `angular.z` = yaw rate rad/s, CCW positive. `linear.z` = climb rate; **with 0 (or below the 3 cm/s deadband) the altitude where the command started is held with the odometry z**, as in position mode (leaving the throttle centred let the firmware's altitude hold alone sag 10 cm at 0.25 m/s) |
 | `cmd_pos` (in) | `geometry_msgs/Twist` | `linear` = position setpoint m, world ENU, `angular.z` = absolute yaw rad (a Twist is used as requested; the fields are not rates here) |
 | `cmd_ref` (in, optional) | `geometry_msgs/Twist` | with `cmd_vel`: `linear` = the position m (world ENU), `angular.z` = the yaw rad the sender steers toward. Only the tracking-error reference, not used for control (`magis_formation` publishes it) |
 | `odom` (in) | `nav_msgs/Odometry` | feedback: world pose, world-frame twist (`magis_mocap`) |
@@ -129,6 +126,9 @@ with `ros2 bag record -e '/drone1/controller/.*' /drone1/odom` (Foxy: `ros2 bag 
 `publish_tracking: false` turns the topics off.
 
 ## Results (Gazebo, SITL firmware, current defaults)
+
+Results 1 to 5 were measured with the earlier 60 g model (inertia 4.5e-5 / 4.5e-5 / 9.0e-5 kg m²,
+`thrust_max` 0.59 N). [Result 6](#6-pluto-12-cad-hardware-54-g-and-the-gain-sweep) repeats the step test on the 54 g CAD model.
 
 All runs: one drone in `make sim`, take off to 1 m, then `vel_steps`. Errors are reference − measured
 (see [Tracking error](#tracking-error)), with |e| the norm over x, y, z.
@@ -269,6 +269,86 @@ Safety paths (same run, drones hovering at 1 m):
 The sag is the firmware altitude hold restarting its hover correction (it resets it when it is
 switched on).
 
+### 6. Pluto 1.2 CAD hardware (54 g) and the gain sweep
+
+`magis_gazebo/models/magis_x2/hardware.yaml` now holds the Pluto 1.2 CAD values: mass 0.054 kg,
+inertia 6.43e-5 / 6.61e-5 / 1.241e-4 kg m², `thrust_max` 0.53 N per motor (= mass × g, hover at about
+1500 µs). `linear_drag`, the motor lag and the drift model are unchanged.
+
+**3 m/s step** (`3,0,0,5; 0,3,0,5`, `max_vel_xy:=3.0`), one run each, position error RMS / max in m:
+
+| Leg | 60 g model | 54 g CAD model |
+|---|---|---|
+| x 3 m/s, 5 s | 2.31 / 2.58 | 2.34 / 2.60 |
+| y 3 m/s, 5 s | 2.79 / 3.08 | 3.02 / 3.26 |
+| settle, v = 0 | 1.44 / 2.95 | 1.79 / 3.19 |
+
+**Gain sweep on the CAD model.** Each run flies a closed square (+x, +y, −x, −y, one leg each) with the
+setting below, position error RMS in m, mean of the four legs, and the settle error after the last leg:
+
+| Setting | 3 m/s: mean / settle | 1 m/s: mean / settle |
+|---|---|---|
+| defaults (`drag_ff_xy` 0.85, `vel_kp_xy` 3, `vel_ki_xy` 1) | 2.46 / 1.00 | 0.40 / 0.33 (repeat run: 0.45 / 0.19) |
+| `drag_ff_xy` 0.94 | 2.43 / 0.65 | 0.41 / 0.20 |
+| + `vel_kp_xy` 4, `vel_ki_xy` 2 | 2.42 / 0.67 | 0.42 / 0.24 |
+| + `max_accel_slew` 40 | 2.59 / 1.11 (max 5.1) | not run |
+| + `vel_pos_kp` 0.5 | 2.46 / 0.76 | not run |
+| `vel_kp_xy` 6, `vel_ki_xy` 3 (with `drag_ff_xy` 0.94) | not run | 0.58 / 0.42 |
+
+- **No setting beats the defaults.** Repeating the default 1 m/s run moved single legs by up to 0.2 m,
+  so differences below about 0.1 m are noise. Higher gains (`vel_kp_xy` 6) are clearly worse.
+- **The step error is the acceleration lag, not the gains.** The reference jumps to full speed. The drone
+  reaches 3 m/s after about 2 s (mean acceleration about 1.9 m/s², cap 3.6 m/s² from the 20° tilt
+  limit), and with `vel_pos_kp: 0` that gap is never pulled back. The lag grows with v² (2.4 m at 3 m/s,
+  0.4 m at 1 m/s, 0.11 m at 0.5 m/s).
+- `drag_ff_xy` 0.94 (0.85 × 0.060 / 0.054, refitted to the lighter drone) cut the 3 m/s settle error
+  from 1.00 to 0.65 m but is inside the noise at 1 m/s, so the default stays at 0.85.
+
+In formation flight (0.25 m/s moves) higher velocity gains do help: `vel_kp_xy` 6, `vel_ki_xy` 4 and tracker
+`kp` 2.5 cut the 4-drone line error from 1.74 to 0.61 cm RMS, see
+[the formation gain sweep](../magis_formation/README.md#gain-tuning-for-formation-tracking-4-drone-line-54-g-model).
+The formation error is much smaller because its reference is a smooth trajectory, see
+[magis_formation](../magis_formation/README.md#result-4-drone-line-on-the-54-g-model).
+
+### 7. Formation error plots (4 drones, line and circle)
+
+`formation_errors` records `controller/tracking` of every drone from the moment the formation takes over
+from take-off and saves a CSV and a PNG (|position error| and |velocity error| of all drones, x/y/z position
+error per drone) with an RMS / max table. Error = formation reference minus drone. Headless, no display needed.
+
+```bash
+ros2 run magis_control formation_errors --ros-args -p drones:="[drone1, drone2, drone3, drone4]" \
+    -p out_dir:=/tmp/formation_errors -p title:="4-drone line" -p duration:=60.0 -p use_sim_time:=true
+```
+
+`duration` is seconds of formation flight (0 = until Ctrl+C). Simulation, 54 g model, `z_mode:=direct`, drift on,
+default gains, 60 s from the formation taking over.
+
+**Line** (`-1,-1.2; 1,-1.2; -1,1.2; 1,1.2`), RMS / max:
+
+| Drone | Position error (cm) | Velocity error (cm/s) |
+|---|---|---|
+| drone1 | 1.90 / 4.03 | 2.21 / 5.58 |
+| drone2 | 1.36 / 3.70 | 1.74 / 3.58 |
+| drone3 | 1.73 / 4.53 | 2.10 / 5.27 |
+| drone4 | 1.41 / 3.68 | 1.76 / 4.20 |
+
+![4-drone line, tracking error](docs/results/formation_line/formation_errors.png)
+
+**Circle** (`-1.5,-1.0; 0,-1.6; 1.5,-1.0; 0,1.6`, radius 0.283 m), RMS / max:
+
+| Drone | Position error (cm) | Velocity error (cm/s) |
+|---|---|---|
+| drone1 | 1.67 / 3.99 | 2.04 / 4.54 |
+| drone2 | 1.35 / 3.79 | 1.78 / 3.80 |
+| drone3 | 1.79 / 5.49 | 2.11 / 6.36 |
+| drone4 | 1.29 / 3.69 | 1.69 / 4.34 |
+
+![4-drone circle, tracking error](docs/results/formation_circle/formation_errors.png)
+
+Both shapes give 1.3 to 1.9 cm position RMS, with max errors under 5.5 cm. One run each, so
+differences between drones and between shapes are within noise.
+
 ## Direct z: magis_control flies the height
 
 ```
@@ -310,8 +390,8 @@ ros2 launch magis_control control.launch.py namespace:=drone1 use_sim_time:=true
 
 # 2. Back in your first make dev terminal:
 ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"
-# take_off lifts off, then publishes one cmd_pos (start x, y, yaw, z = start z + altitude): the
-# controller climbs the rest of the way and holds the position, so the drone does not drift
+# take_off publishes a cmd_pos at once (start x, y, yaw, z = start z + altitude): the controller holds the take-off point
+# from the first moment (the lift-off only drives the throttle), so the drone goes straight up, climbs and holds
 ros2 service call /drone1/take_off magisros_msgs/srv/TakeOff "{altitude: 1.0}"
 
 # go to x=1, y=0.5, z=1.2, yaw 0 (published once: position holds)
@@ -323,18 +403,58 @@ ros2 service call /drone1/land std_srvs/srv/SetBool "{data: true}"
 ```
 
 Release the controller (`controller/release`) before `land`, or the sticks may fight the landing.
-Parameters: `config/default.yaml` (launch accepts the common ones, e.g. `max_tilt_deg:=8.0`,
-`z_pulse_period:=0.0`).
+Parameters: `config/default.yaml` (launch accepts the common ones, e.g. `max_tilt_deg:=8.0`). On ROS 2 Humble a parameter declared as a
+decimal refuses a whole number: write `-p rate:=50.0` and `rate: 50.0` in YAML, not `50` (the launch file converts for you).
 
-The YAML key is `/**/controller:` so it matches the controller in any namespace, and the launch
-files merge the YAML and their overrides into one parameter set. Both matter on Foxy: a plain
-`controller:` key matches only a controller without namespace, and when a node gets a YAML with a
-wildcard entry plus a dict for its exact name, Foxy applies only the dict. Until this was fixed the
-file was silently ignored (its values equal the code defaults, so nothing changed in flight). After
-editing the YAML, rebuild (`make build`): the installed copy is what the launch files read.
+## Status and test results
 
-## Status
+Flown on the **real MagisV2 firmware in Gazebo** (software in the loop), headless, by an automatic closed-loop test; not yet flown on a
+real Pluto: the gains and stick maps are starting points to check there.
 
-Flown in Gazebo (SITL firmware) with the step test above; not yet flown on a Pluto. `drag_ff_xy` and
-the tilt map come from the simulation: measure both on hardware (issue #4).
-Tests: `python3 -m pytest src/magis_control/test` (no ROS needed).
+```bash
+make test-controller                                   # one drone, odometry from Gazebo (add CAMERA=1: from the overhead camera)
+make test-controller CONTROL_ARGS="vel_kp_xy:=3.0 pos_kp_xy:=1.5 vel_ki_xy:=1.0"   # any magis_control launch argument: try other gains
+make test-controller DRIFT=0                            # the same drone without the simulated sensor bias and wind
+make check                                             # this test + the unit tests + the camera pose test, one verdict
+python3 -m pytest src/magis_control/test               # unit tests of the control law (no ROS)
+```
+
+The test (`magis_apriltag/eval_controller.py`) flies, in this order: setpoints while NOT armed (must be ignored), arm and `take_off` (it must go
+**straight up**: largest distance from the start x, y), `cmd_pos` steps (+x, -x, +y, -y, a diagonal, z up and down, yaw up and down, yaw from
++3.0 to -3.0 rad across ±π), `cmd_vel` in x and in y with a stale-command stop, and finally `controller/release` and land. It judges, on
+Gazebo's **truth** (not the odometry the controller sees): rise time to 90 %, overshoot, settling time, steady-state error, sideways
+deviation, peak speed, braking, and the stick output. 74 checks; the limits are in `controller_report.py` (`THRESHOLDS`), report and graph
+(`controller_steps.png`) in `~/.magis/sitl/eval/controller-<time>/`.
+
+| Measured, default gains, drone drifting (accelerometer bias, wind), odometry from Gazebo | |
+|---|---|
+| take-off to 1 m | largest stray from the start x, y: **47 mm** (limit 80); before `take_off` started the controller at once: 98-137 mm |
+| position step 0.5 m (x, y, diagonal) | rise to 90 % in 1.8-2.1 s, overshoot 0-39 mm, peak speed 0.35-0.42 m/s |
+| settling (±4 cm) and steady error | 1.9-6.9 s, 0.3-36 mm: the velocity integrator takes a few seconds to cancel the drift (slow wander of a few cm) |
+| z steps ±0.3 m | rise 2.7-3.1 s, overshoot 20-38 mm, steady error ≤ 12 mm (z errors under 3 cm are ignored on purpose) |
+| yaw steps ±0.6 rad | rise 1.45 s, no overshoot; across ±π it turns the short way |
+| `cmd_vel` 0.25 m/s | speed within 15-43 mm/s of the command, sideways drift 10-18 cm, altitude change 31-49 mm |
+| `cmd_vel` stops (no message for 0.5 s) | brakes and holds: below 0.05 m/s after 1.1 s, 21-23 cm braking distance, 19-29 mm drift while holding |
+| safety | setpoints ignored while disarmed; stick tilt within its limit; `release` sets all sticks to 0; lands |
+| **same drone without drift** (`DRIFT=0`) | **73 of 73** (before the take-off check existed): overshoot ≤ 3.5 cm, steady error ≤ 1.3 cm, settles within 4.4 s |
+
+An example of what the test writes (a run of the default gains; full table: [docs/controller_report.md](docs/controller_report.md)):
+
+![cmd_pos and cmd_vel responses on the real firmware in Gazebo](docs/controller_steps.png)
+
+**What the tests found, and what was done about it**
+
+- *The drone drifted during take-off.* `take_off` climbed the first 0.25 m on the firmware's altitude hold with roll, pitch and yaw centred and
+  only then started this controller, cold (integrator at zero) and chasing a drone that was already moving: up to 137 mm of stray.
+  **Fixed in `magisros`**: `take_off` now publishes the `cmd_pos` at the take-off point at once, and while the lift-off owns the throttle the
+  roll, pitch and yaw sticks come from this controller (per-channel merge in `_assemble_rc_locked`, unit tested). Result above: 47 mm, and 44 mm
+  on the camera odometry.
+- *Altitude sagged 9-11 cm during `cmd_vel` runs.* In velocity mode a zero climb command only centred the throttle, so just the firmware's altitude
+  hold fought the lift lost while tilting; the odometry z was never used. **Fixed**: with no climb commanded the controller holds the altitude
+  where the command started, with the same P loop as position mode (`Cascade.velocity_mode_climb`, unit tests added). The sag is now 3-5 cm.
+- *Stiffer gains: good with Gazebo's odometry, bad with the camera's.* With `vel_kp_xy` 3.0, `pos_kp_xy` 1.5, `vel_ki_xy` 1.0 on Gazebo's 100 Hz odometry
+  every step metric improved (overshoot 61 -> 49 mm, steady error 41 -> 16 mm, settling 8.2 -> 3.4 s) and the take-off stray halved (52 -> 28 mm). On the
+  **camera** odometry (22 Hz, a velocity that is differenced and low-pass filtered, so it lags) the same gains **ring**: 6-8 slowly decaying swings of
+  15-30 cm after every waypoint, and a flight failed; a middle set (2.5 / 1.25 / 0.75) overshoots 142 mm (6 checks fail). The original gains pass all 74
+  checks on the camera odometry. **So the original gains stay the defaults.** With a fast, clean odometry (mocap) try the stiffer set with
+  `CONTROL_ARGS` and judge with this test; with the camera, tune on `make test-controller CAMERA=1`.

@@ -9,9 +9,9 @@
 # render_model.py --no-drift switches the whole drift section off (ideal drone, no wind).
 
 airframe:
-  mass: 0.060                  # kg, with battery
-  inertia: [4.5e-5, 4.5e-5, 9.0e-5]   # kg m^2: ixx, iyy, izz
-  thrust_max: 0.59             # N per motor at full command (hover ~1500 us at mass * g / 4 per motor)
+  mass: 0.054                  # kg, weighed (pluto_1_2 CAD model)
+  inertia: [6.43e-5, 6.61e-5, 1.241e-4]   # kg m^2: ixx, iyy, izz (pluto_1_2 CAD)
+  thrust_max: 0.53             # N per motor at full command (= mass * g: hover at ~1500 us)
   torque_per_thrust: 0.01      # m, yaw reaction torque / thrust
   motor_time_constant: 0.03    # s, motor spin-up lag
   linear_drag: 0.05            # N per m/s (sets speed vs tilt: v = m g tan(tilt) / linear_drag)
@@ -37,6 +37,18 @@ drift:
     mean_max: 0.05             # m/s
     gust: 0.05                 # m/s sigma of gusts (Ornstein-Uhlenbeck)
     gust_tau: 4.0              # s, gust correlation time
+
+# AprilTag on top of the drone: what the overhead camera (magis_apriltag) tracks. A flat plate
+# 2 mm above the shell, readable from above, its top edge towards the drone's nose (+x). On a
+# real Pluto print the same tag (tag36h11, id = drone number) and tape it flat on the shell, nose
+# up, the black square exactly `size` metres wide, on WHITE paper with a margin of at least 2 cells (size / 4: 3 cm for 12 cm)
+# all round (the simulated plate has exactly that): with less, bright lines on the floor merge with the margin and the
+# detector loses a tag that is only ~20 pixels wide.
+# Visual only in the simulation (the few grams of the paper tag are not simulated).
+apriltag:
+  enabled: true
+  size: 0.12                   # m, edge of the BLACK square (the Isaac AprilTag `size` parameter)
+  id: null                     # null = drone number (drone1 -> id 1, ...); needs a texture, ids 0..9 ship
 
 # Optional per-drone overrides (same keys as above; only what differs). Example:
 drones: {}

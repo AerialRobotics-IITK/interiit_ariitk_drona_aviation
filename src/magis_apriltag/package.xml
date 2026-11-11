@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>magis_apriltag</name>
+  <version>0.1.0</version>
+  <description>Overhead Intel RealSense D435i + Isaac ROS AprilTag: world-frame odometry for every drone (an AprilTag on each), in simulation and on real Plutos.</description>
+  <maintainer email="vbhav.iitk@gmail.com">rubikscube05</maintainer>
+  <license>GPL-3.0-or-later</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>python3-matplotlib</exec_depend>
+  <exec_depend>magis_control</exec_depend>
+  <exec_depend>magisros_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>magisros</exec_depend>
+  <!-- the Isaac ROS 3.2 + RealSense layers of the Docker image (make docker, WITH_ISAAC=1) -->
+  <exec_depend>isaac_ros_apriltag</exec_depend>
+  <exec_depend>isaac_ros_apriltag_interfaces</exec_depend>
+  <exec_depend>isaac_ros_image_proc</exec_depend>
+  <exec_depend>realsense2_camera</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

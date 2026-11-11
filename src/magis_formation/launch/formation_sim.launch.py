@@ -51,5 +51,7 @@ def generate_launch_description():
                               description="direct: magis_control flies z (manual throttle) | althold"),
         DeclareLaunchArgument("error_plot", default_value="swarm",
                               description="swarm | drone | both | none (see formation.launch.py)"),
+        DeclareLaunchArgument("ctrl_params", default_value="", description="magis_control overrides, 'k=v,k=v'"),
+        DeclareLaunchArgument("form_params", default_value="", description="formation overrides, 'k=v,k=v'"),
         OpaqueFunction(function=_spawn),
     ])
