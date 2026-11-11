@@ -8,6 +8,12 @@ height, tilt and heading in the room's ENU frame, so `/droneK/odom_in` is metric
 World frame: origin on the floor at the **room centre**, x east (along the long image side), y north (image up), z up.
 Decide and mark it first: tape a cross at the floor centre and an arrow toward +y.
 
+## The camera: w200 (or a C920x)
+The w200 (`/dev/video2`, usb 0620:0269) only offers MJPG 1280x720 @ 30 fps and has no focus control (fixed focus), so everything runs at 720p:
+`make aruco_calib CAM1=/dev/video2` (CAM_W=1280 CAM_H=720 are the defaults; a C920x: `CAM_W=1920 CAM_H=1080`). At 720p use the **6 cm** marker
+(`MARKER_CM=6`, A4 sheets in `boards/drone_markers_3x3_6cm_A4.pdf`): a 5 cm marker is only ~15 px at the floor and a drone on the floor is not seen
+(simulation: drone 4 never detected); 6 cm tracks all drones, 11-22 mm. Calibrate the lens first: the true field of view of the w200 is not known.
+
 ## What you need
 * Printed + glued flat on a rigid board (print at 100 %, check the 100 mm scale bar): `boards/chessboard_10x7_25mm_A4.pdf`
   and a ChArUco board. **Use A2** (`boards/charuco_7x5_70mm_A2.pdf`, tiled A4 pages in `*_tiles_A4.pdf`; 70 mm squares are 32 px
@@ -34,7 +40,7 @@ This starts the camera node (raw 1920x1080 images, focus locked) and the stock `
 
 ## 3. Camera pose (ChArUco board on the floor)
 ```bash
-python3 -I locate_roof_camera.py --square-mm <measured>        # asks for each placement, captures, solves
+python3 -I locate_roof_camera.py --square-mm <measured>      # --device /dev/video2; captures at 1280x720 (--width/--height)        # asks for each placement, captures, solves
 ```
 Placements (it proposes these, you type the **measured** values; keep the board flat, still, fully visible):
 1. board centre on the floor cross, top edge toward +y (heading 0), z = 0,

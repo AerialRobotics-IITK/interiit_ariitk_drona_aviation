@@ -39,6 +39,8 @@ ODOM       ?= aruco
 ARUCO_WORLD ?= aruco_room
 SPAWN      ?= 0,0
 CAM1       ?= /dev/cam1
+CAM_W      ?= 1280
+CAM_H      ?= 720
 CAM2       ?= none
 CAMERAS    ?= auto
 MOCAP_SOURCE ?=
@@ -197,7 +199,7 @@ real: ws-check
 		$(if $(filter true,$(CAMERAS_ON)),$(foreach d,$(CAM_DEVS),--device $(d))) $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) \
-		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=none mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
+		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam_width:=$(CAM_W) cam_height:=$(CAM_H) cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=none mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
 
 # ---- ArUco camera tracking (magis_aruco) ---------------------------------------------------
 MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100}')
@@ -253,7 +255,7 @@ aruco_calib: ws-check
 	@test -e $(CAM1) || { echo "no camera at $(CAM1) (CAM1=/dev/videoN)"; exit 1; }
 	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video --device $(CAM1) $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM1) cam2_device:=none publish_raw:=true strict:=false >/dev/null 2>&1 & \
+		ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM1) cam2_device:=none width:=$(CAM_W) height:=$(CAM_H) publish_raw:=true strict:=false >/dev/null 2>&1 & \
 		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
 		ros2 run camera_calibration cameracalibrator --size $(CALIB_SIZE) --square $(CALIB_SQUARE) --fix-aspect-ratio \
 			-c cam1 --no-service-check --ros-args -r image:=/cam1/image_raw; \
