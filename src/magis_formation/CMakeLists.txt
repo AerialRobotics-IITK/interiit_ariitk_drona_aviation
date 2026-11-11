@@ -18,7 +18,7 @@ target_link_libraries(plan_cli formation_planner)
 
 install(TARGETS plan_cli DESTINATION lib/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
-install(PROGRAMS scripts/formation_node scripts/swarm_plot DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/formation_node scripts/trajectory_recorder scripts/swarm_plot DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)

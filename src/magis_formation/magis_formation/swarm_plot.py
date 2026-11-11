@@ -112,6 +112,7 @@ class SwarmData:
         self.t0: Optional[float] = None
         self.t_last: Optional[float] = None
         self.drones: Dict[str, DroneTrace] = {n: DroneTrace() for n in self.names}
+        self.started = False         # the formation has taken over (first velocity-mode row, any drone)
 
     @property
     def any_flying(self) -> bool:
@@ -133,7 +134,12 @@ class SwarmData:
             if d.n_rows % 5 == 0:                                     # 50 Hz rows -> 10 Hz trail
                 d.trail.append(d.pos[:2])
             d.n_rows += 1
-            if row[_IDX["mode"]] != VELOCITY_MODE:                    # take-off on cmd_pos
+            # Position-mode rows before the formation starts are the take-off (cmd_pos from take_off): not
+            # counted. Once any drone flies a velocity profile, position-mode rows are magis_formation's own
+            # cmd_pos (waiting at the start, settling into the slot, holding the formation) and count.
+            if row[_IDX["mode"]] == VELOCITY_MODE:
+                self.started = True
+            elif not self.started:
                 return
             d.formation = True
             d.ref = tuple(row[i] for i in _REF_POS)

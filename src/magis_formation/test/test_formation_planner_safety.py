@@ -128,6 +128,7 @@ def test_freeze_reasons():
     assert "apart" in safety.freeze_reason({"a": (0.5, 0, 1), "b": (0.6, 0.1, 1)}, ["a"], paths, {"a": (0.6, 0, 1)}, S)
     assert "off its path" in safety.freeze_reason({"a": (0.5, 0.5, 1)}, ["a"], paths, {"a": (0.5, 0, 1)}, S)
     assert "behind" in safety.freeze_reason({"a": (0.1, 0, 1)}, ["a"], paths, {"a": (1.0, 0, 1)}, S)
+    assert safety.freeze_reason({"a": (0.1, 0, 1)}, ["a"], paths, None, S) == ""   # no carrot: no lag rule
     # two standing drones close together do not freeze a mover elsewhere
     assert safety.freeze_reason({"a": (0.5, 0, 1), "b": (3, 3, 1), "c": (3.1, 3, 1)}, ["a"], paths,
                                 {"a": (0.5, 0, 1)}, S) == ""

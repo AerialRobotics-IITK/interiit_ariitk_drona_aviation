@@ -31,23 +31,16 @@
     park_spots: 12         # L3 parking ring
     park_radius: 2.0       # m, around the formation centre
 
-    # execution (section 13)
-    speed: 0.25            # m/s, peak speed of a move (v_carrot)
-    # smooth trajectory (trajectory.py): minimum-jerk moves, all drones of a wave synchronised
+    # execution (section 13): this node sends SETPOINTS only. Moving: cmd_vel = the ideal velocity of the
+    # min-jerk profile (no position-error term). Holding / arriving: cmd_pos (magis_control holds the point).
+    speed: 0.25            # m/s, peak speed of a move
     accel: 0.25            # m/s^2, peak acceleration of a move (with speed it sets each move's duration)
-    freeze_ramp: 0.6       # s, a frozen carrot slows to a stop over this time (and speeds up again)
-    # velocity tracker (tracker.py): cmd_vel = feedforward + kp * position error, then limited
-    kp: 1.0                # 1/s, position error -> velocity
-    vmax_xy: 0.5           # m/s, cmd_vel caps
-    vmax_z: 0.3
-    a_max: 0.6             # m/s^2, max change rate of the horizontal cmd_vel (no velocity steps)
-    a_max_z: 0.4           # m/s^2, same for vertical
-    yaw: 0.0               # rad, every drone holds this heading
-    yaw_kp: 1.0            # 1/s
-    max_yaw_rate: 0.5      # rad/s
-    yaw_acc: 1.0           # rad/s^2
-    max_lead: 0.4          # m, carrot waits when a mover is farther behind
-    t_settle: 1.0          # s inside tol_goal before the next wave
+    freeze_ramp: 0.6       # s, a frozen move slows to a stop over this time (and speeds up again)
+    yaw: 0.0               # rad, every drone holds this heading (sent with cmd_pos; 0 yaw rate while moving)
+    # per-drone scheduling (scheduler.py): a drone whose path clashes with another starts only when that
+    # one has ARRIVED: inside tol_goal of its point for t_settle (checked on odom)
+    t_settle: 1.0          # s inside tol_goal
+    arrive_timeout: 15.0   # s after its profile ended without arriving -> re-plan
     tol_path: 0.30         # m, off-path freeze
     d_stop: 0.0            # m, pair-gap freeze (0 = 0.8 d_safe)
     t_lost: 0.3            # s without odom -> that drone lands
@@ -58,4 +51,4 @@
     land_at_end: false
     takeoff_timeout: 30.0
     takeoff_together: true # all drones take off at once (false: one by one)
-    rate: 20.0             # Hz, cmd_vel stream
+    rate: 60.0             # Hz, setpoint stream: the velocity profile is sampled every 1/60 s

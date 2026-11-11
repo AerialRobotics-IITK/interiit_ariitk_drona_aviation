@@ -51,7 +51,8 @@ def blocked(paths: Dict[str, Sequence[XYZ]], others: Dict[str, XYZ], s: SafetyPa
 
 def freeze_reason(positions: Dict[str, XYZ], movers: Iterable[str], paths: Dict[str, Sequence[XYZ]],
                   carrots: Dict[str, XYZ], s: SafetyParams) -> str:
-    """Section 13.3, every tick: '' = keep moving, else why the carrot must stop."""
+    """Section 13.3, every tick: '' = keep moving, else why the carrot must stop.
+    carrots=None skips the 'behind its carrot' check (velocity-setpoint mode has no carrot to catch up to)."""
     movers = set(movers)
     names = sorted(positions)
     for i, a in enumerate(names):
@@ -68,6 +69,8 @@ def freeze_reason(positions: Dict[str, XYZ], movers: Iterable[str], paths: Dict[
         off = dist_to_path(positions[d], paths[d])
         if off > s.tol_path:
             return "%s %.2f m off its path (> tol_path %.2f)" % (d, off, s.tol_path)
+        if carrots is None:
+            continue
         lag = math.dist(positions[d], carrots[d])
         if lag > s.max_lead:
             return "%s %.2f m behind its carrot" % (d, lag)

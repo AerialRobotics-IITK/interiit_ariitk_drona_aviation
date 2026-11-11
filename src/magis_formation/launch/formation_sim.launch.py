@@ -31,8 +31,8 @@ def _spawn(context):
         }.items()),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(form), launch_arguments={
             "count": str(count), "formation": arg("formation"), "use_sim_time": "true",
-            "auto_start": arg("auto_start"), "error_plot": arg("error_plot"), "z_mode": arg("z_mode"),
-            "ctrl_params": arg("ctrl_params"), "form_params": arg("form_params"),
+            "auto_start": arg("auto_start"), "record": arg("record"),
+            "error_plot": arg("error_plot"), "z_mode": arg("z_mode"),
         }.items()),
     ]
 
@@ -45,6 +45,8 @@ def generate_launch_description():
         DeclareLaunchArgument("world", default_value="mocap_arena"),
         DeclareLaunchArgument("drift", default_value="true"),
         DeclareLaunchArgument("auto_start", default_value="true"),
+        DeclareLaunchArgument("record", default_value="true",
+                              description="record desired vs Gazebo trajectory to results/<time>/"),
         DeclareLaunchArgument("z_mode", default_value="direct",
                               description="direct: magis_control flies z (manual throttle) | althold"),
         DeclareLaunchArgument("error_plot", default_value="swarm",

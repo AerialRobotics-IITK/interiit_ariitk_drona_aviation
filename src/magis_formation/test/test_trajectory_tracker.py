@@ -1,4 +1,4 @@
-"""trajectory.py (min-jerk, synchronised waves, freeze ramp) and tracker.py (smooth cmd_vel)."""
+"""trajectory.py: min-jerk, synchronised waves, freeze ramp, and the velocity setpoints it produces."""
 import math
 import os
 import sys
@@ -7,7 +7,6 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from magis_formation.tracker import TrackerParams, VelocityTracker, wrap_pi  # noqa: E402
 from magis_formation.trajectory import (PEAK_ACCEL, PEAK_SPEED, Progress, WaveTrajectory, direction_at,  # noqa: E402
                                         dist_to_path, duration, min_jerk, path_length, point_at)
 
@@ -68,41 +67,35 @@ def test_progress_freeze_ramps_down_and_up():
     assert pr.finished
 
 
-def test_tracker_slew_limits_the_command():
-    p = TrackerParams(a_max=0.6, a_max_z=0.4)
-    tr = VelocityTracker(p)
-    out = tr.update((0, 0, 1), 0.0, (5, 0, 3), (0, 0, 0), 0.0, 0.05)    # big error, from rest
-    assert math.hypot(out[0], out[1]) == pytest.approx(0.6 * 0.05)
-    assert out[2] == pytest.approx(0.4 * 0.05)
-    for _ in range(200):
-        out = tr.update((0, 0, 1), 0.0, (5, 0, 3), (0, 0, 0), 0.0, 0.05)
-    assert math.hypot(out[0], out[1]) == pytest.approx(p.vmax_xy) and out[2] == pytest.approx(p.vmax_z)
-
-
-def test_tracker_yaw_shortest_way_and_limited():
-    tr = VelocityTracker(TrackerParams())
-    for _ in range(100):
-        w = tr.update((0, 0, 1), math.radians(170), (0, 0, 1), (0, 0, 0), math.radians(-170), 0.05)[3]
-    assert w > 0 and w <= 0.5 + 1e-9                   # +20 deg the short way, capped
-    assert wrap_pi(3 * math.pi) == pytest.approx(math.pi) or wrap_pi(3 * math.pi) == pytest.approx(-math.pi)
-
-
-def test_tracker_follows_the_trajectory_on_a_point_mass():
-    """Velocity-controlled point mass (first-order lag 0.3 s, like magis_control's loop) flying a wave."""
-    w = WaveTrajectory({0: [(0, 0, 1), (1.5, 0.5, 1)]}, v_max=0.25, a_max=0.25)
-    pr, tr = Progress(w.T), VelocityTracker(TrackerParams())
-    pos, vel, dt = [0.0, 0.0, 1.0], [0.0, 0.0, 0.0], 0.05
-    worst, prev_cmd, max_jump = 0.0, (0, 0, 0), 0.0
-    for _ in range(int((w.T + 8) / dt)):
-        ref, ff = w.sample(0, pr.tau, pr.scale)
-        cmd = tr.update(tuple(pos), 0.0, ref, ff, 0.0, dt)
-        max_jump = max(max_jump, math.dist(cmd[:3], prev_cmd))
-        prev_cmd = cmd[:3]
+def _fly_velocity_setpoints(path, drift=(0.0, 0.0, 0.0), lag=0.3, dt=0.05):
+    """Point mass whose velocity follows the setpoint with a first-order lag (like magis_control's
+    velocity loop), plus a constant drift (wind). Only the ideal velocity is sent: no error term."""
+    w = WaveTrajectory({0: path}, v_max=0.25, a_max=0.25)
+    pr = Progress(w.T)
+    pos, vel = list(path[0]), [0.0, 0.0, 0.0]
+    worst, prev, max_jump = 0.0, (0.0, 0.0, 0.0), 0.0
+    for _ in range(int((w.T + 5) / dt)):
+        _, v_sp = w.sample(0, pr.tau, pr.scale)
+        max_jump = max(max_jump, math.dist(v_sp, prev))
+        prev = v_sp
         for k in range(3):
-            vel[k] += dt / 0.3 * (cmd[k] - vel[k])
-            pos[k] += vel[k] * dt
+            vel[k] += dt / lag * (v_sp[k] - vel[k])
+            pos[k] += (vel[k] + drift[k]) * dt
         worst = max(worst, dist_to_path(tuple(pos), w.paths[0]))
         pr.step(dt, go=True)
-    assert math.dist(pos, (1.5, 0.5, 1)) < 0.02        # arrives
-    assert worst < 0.03                                # on the line (incl. ~1 cm overshoot at the end)
-    assert max_jump <= 0.6 * dt + 1e-9                 # cmd_vel never jumps
+    return pos, worst, max_jump, w.T
+
+
+def test_velocity_setpoints_alone_reach_the_slot_without_disturbance():
+    pos, worst, max_jump, _ = _fly_velocity_setpoints([(0, 0, 1), (1.5, 0.5, 1)])
+    assert math.dist(pos, (1.5, 0.5, 1)) < 0.01        # the lag delays, it does not shorten the move
+    assert worst < 0.01
+    assert max_jump < 0.02                             # smooth setpoints: no velocity steps
+
+
+def test_velocity_setpoints_alone_drift_off_the_slot():
+    """Why the drone gets cmd_pos at its slot when the profile ends: with no error term a 2 cm/s
+    drift moves it 2 cm per second of flight, and nothing brings it back."""
+    pos, _, _, T = _fly_velocity_setpoints([(0, 0, 1), (1.5, 0.5, 1)], drift=(0.0, 0.02, 0.0))
+    assert math.dist(pos, (1.5, 0.5, 1)) == pytest.approx(0.02 * (T + 5), rel=0.05)
+    assert math.dist(pos, (1.5, 0.5, 1)) > 0.10        # outside tol_goal: would never "arrive"

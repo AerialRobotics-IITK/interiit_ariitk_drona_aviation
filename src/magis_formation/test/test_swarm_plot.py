@@ -27,6 +27,20 @@ def test_take_off_rows_open_but_do_not_count():
     assert snap["drone1"]["stats"].n == 0 and not snap["drone2"]["flying"]
 
 
+def test_position_mode_counts_once_the_formation_has_started():
+    """magis_formation sends cmd_pos while a drone waits, settles and holds: those rows count once any
+    drone has flown a velocity profile (before that, position mode is the take-off)."""
+    d = SwarmData(["drone1", "drone2"])
+    d.add_row("drone2", row(10.0, 0.0, (0, 0, 1), (0, 0, 0.9), (0, 0, 0), (0, 0, 0)))      # take-off: skipped
+    d.add_row("drone1", row(10.1, 1.0, (0.5, 0, 1), (0.5, 0, 1), (0.2, 0, 0), (0.2, 0, 0)))  # drone1 moves
+    d.add_row("drone2", row(10.2, 0.0, (0, 0, 1), (0.03, 0, 1), (0, 0, 0), (0, 0, 0)))    # drone2 waits on cmd_pos
+    d.add_row("drone1", row(10.3, 0.0, (1, 0, 1), (0.98, 0, 1), (0, 0, 0), (0, 0, 0)))    # drone1 settles on cmd_pos
+    s = d.snapshot()
+    assert s["drone2"]["formation"] and s["drone2"]["stats"].n == 1
+    assert math.isclose(s["drone2"]["stats"].max_pos, 0.03)
+    assert s["drone1"]["stats"].n == 2
+
+
 def test_errors_are_command_minus_drone():
     d = SwarmData(["drone1"])
     for k in range(100):
