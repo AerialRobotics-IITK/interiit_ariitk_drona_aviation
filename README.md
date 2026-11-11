@@ -121,50 +121,30 @@ two cameras that look at an ArUco marker on every drone. The simulation (two Gaz
 | Check against Gazebo | `make sim_aruco_check` prints the error against Gazebo's pose and PASS / FAIL | `make aruco_selftest` (no hardware) |
 
 `make sim_aruco` prints the position and yaw error of the camera odometry against Gazebo's pose every
-10 s: with four drones flying on it the position RMSE is about 21 mm. Guide, camera setup and details:
-**[src/magis_aruco/README.md](src/magis_aruco/README.md)**; the design and its simulation:
-[external_tracking_ekf/report.md](external_tracking_ekf/report.md).
+10 s: with four drones flying on it the position RMSE is about 10 mm. Guide, camera setup and details:
+**[src/magis_aruco/README.md](src/magis_aruco/README.md)**; evaluation results: [evaluations/](evaluations/README.md).
 
-### Camera orientation, and how to change it
+### The camera
 
-The cameras hang from the **ceiling**, 0.5 m either side of the room centre, looking **straight down** (tilted 5° outward,
-cam1 toward −y, cam2 toward +y), with the long side of the image along the room's x axis. World frame: ENU, origin at the
-centre of the floor, x along the 5 m breadth, y from cam1 to cam2, z up. This layout sees every spot of the floor, so every
-drone is tracked from where it stands (why: [report section 10](external_tracking_ekf/report.md)). The previous layout
-(wall cameras at the top centre of the two facing walls, 65° down) is still there.
+Competition setup: **one** camera, laid flat against the roof in the centre of the 3 x 3 x 3 m room, looking straight down
+(0.5° tilt), long image side along x. World frame: ENU, origin at the centre of the floor, x east, y north, z up. Drones fly at
+about 1 m (the camera sees x ±0.7 h, y ±0.4 h at h below it). Markers: 5 cm, custom 3x3 dictionary.
 
 | I want to | Do |
 |---|---|
-| Try the *wide* layout (cameras 2 m apart, 6° inward: best z in Gazebo, 11-12 mm vs 15-28 mm, report section 11) | `make sim_aruco 2 CAM_LAYOUT=wide` (real: `make aruco CAM_LAYOUT=wide`) |
-| Use the previous wall layout in the simulation | `make sim_aruco 2 CAM_LAYOUT=wall` (real: `make aruco CAM_LAYOUT=wall`) |
-| Change the tilt in the simulation | `make sim_aruco 2 CAM_TILT=10` (ceiling: degrees from straight down; wall: degrees down) |
-| Move or turn the simulated cameras | edit [`src/magis_aruco/config/cameras_sim.yaml`](src/magis_aruco/config/cameras_sim.yaml), then `make build` |
-| Set where the real cameras are | edit [`src/magis_aruco/config/cameras_real.yaml`](src/magis_aruco/config/cameras_real.yaml) (tape-measured `position`, inclinometer `nadir_tilt_deg`; then [`calibration/`](calibration/README.md) measures them), then `make build` |
-| Refine the real poses from floor markers | `make aruco_extrinsics REFS=refs.yaml` (details in [src/magis_aruco/README.md](src/magis_aruco/README.md)) |
-| Try an orientation in the model first | `cd external_tracking_ekf && python3 ekf_sim.py --layout ceiling --angle 5` (or `--layout wall --angle 65`; `--orient 1` compares both with graphs) |
+| Move or turn the simulated camera | edit [`src/magis_aruco/config/cameras_sim.yaml`](src/magis_aruco/config/cameras_sim.yaml), then `make build` |
+| Set where the real camera is | calibrate it: [`calibration/SETUP.md`](calibration/SETUP.md) (chessboard intrinsics, ChArUco board on the floor -> exact pose in ENU), or edit [`cameras_real.yaml`](src/magis_aruco/config/cameras_real.yaml) |
+| Refine the real pose from floor markers | `make aruco_extrinsics REFS=refs.yaml` (details in [src/magis_aruco/README.md](src/magis_aruco/README.md)) |
 
 A camera entry in `cameras_*.yaml` can say where it looks in three ways (the same file drives Gazebo, the EKF and the
-real cameras):
-
-```yaml
-cameras:
-  - {index: 1, name: cam1, position: [0.0, -1.0, 4.0],                 # metres, world frame
-     nadir_tilt_deg: 6.0, tilt_toward: [0.0, 1.0], up_hint: [0.0, 1.0, 0.0]}    # down, leaning toward +y (inward); image right = +x
-  # or  {position: [...], yaw_deg: 90.0, pitch_deg: 65.0}                      # wall style: heading (90 = +y) and pitch down
-  # or  {position: [...], forward: [0, 0.4, -0.9], up_hint: [0, 0, 1]}         # any optical-axis direction
-```
-
-`up_hint` is a vector that ends up on the image's "up" side (the image's right side is `forward × up_hint`): it decides
-which way the landscape image is turned. After changing orientation check it in simulation: `make sim_aruco_check 4` must
-PASS, and look at `/cam1/debug/compressed`. Keep the drones inside what the cameras cover: with this layout about ±1.7 m
-around the centre in the air (the whole floor is covered).
+real camera): `nadir_tilt_deg` + `tilt_toward`, `yaw_deg` + `pitch_deg`, or `forward` + `up_hint`; `up_hint` ends up on the image's
+"up" side. After changing it check in simulation: `make sim_aruco_check 4` must PASS.
 
 ### Calibration and depth (z) accuracy
 
 * [`calibration/`](calibration/README.md): boards (chessboard, ChArUco; A4 tiles for the bigger sizes), per-camera intrinsics, the ChArUco
   environment calibration (camera poses, marker size, the detector's corner bias) and a camera connection checker.
-* z is the weak axis (depth only through the marker's apparent size): the study, the options and the Gazebo numbers are in
-  [report section 11](external_tracking_ekf/report.md). Option: `CAM_LAYOUT=wide`. (`corner_bias:=true` exists but is best left off.)
+* z is the weak axis (depth only through the marker's apparent size); `corner_bias:=true` exists but is best left off.
 
 ## Where is everything
 
@@ -173,10 +153,7 @@ magis_ws/                               the repo = a colcon workspace (run make 
 ├── Makefile -> src/magis_bringup/Makefile    every command: make help
 ├── README.md                           this file
 ├── .github/workflows/ci.yml            CI: make docker, make build, make test
-├── external_tracking_ekf/              DESIGN STUDY of the camera tracking (not a ROS package)
-│   ├── report.md                       design report; section 9 = what was built, section 10 = camera orientation
-│   ├── ekf_sim.py                      offline simulation: coverage, filters, studies (--study, --orient, --mc)
-│   └── results/                        graphs: marker_3/4/5cm, study/, orientation/ (+ orientation/gazebo/)
+├── evaluations/                        simulation results: final run graphs, camera placement comparison
 └── src/
     ├── magis_bringup/                  START HERE: make targets, launch files, Docker, docs
     │   ├── README.md                   the full user guide
@@ -229,7 +206,7 @@ created when you run things (not in git):  build/ install/ log/            colco
 | Run the simulation without / with cameras | `make sim 4` / `make sim_aruco 2` |
 | Camera orientation and position | `src/magis_aruco/config/cameras_{sim,real}.yaml`, section above |
 | Real cameras: set up, calibrate, run | [src/magis_aruco/README.md](src/magis_aruco/README.md) |
-| How well does the tracking work (numbers, graphs) | `make sim_aruco_check`, `~/.magis/aruco_eval/`, [report section 10](external_tracking_ekf/report.md), `external_tracking_ekf/results/orientation/` |
+| How well does the tracking work (numbers, graphs) | `make sim_aruco_check`, `~/.magis/aruco_eval/`, [evaluations/](evaluations/README.md) |
 | Unit tests | `make test` (code in `src/*/test/`) |
 | Drone model, marker, camera model, worlds | `src/magis_gazebo/` |
 | Controller | `src/magis_control/` |

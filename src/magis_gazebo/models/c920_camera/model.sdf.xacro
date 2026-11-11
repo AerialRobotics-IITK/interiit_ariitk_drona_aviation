@@ -1,13 +1,13 @@
 <?xml version="1.0"?>
 <!--
-  Logitech C920x as a Gazebo camera (magis_aruco, wall layout of external_tracking_ekf/report.md).
+  Logitech C920x as a Gazebo camera (magis_aruco).
 
     xacro model.sdf.xacro name:=cam1 > cam1.sdf
     ros2 run gazebo_ros spawn_entity.py -entity cam1 -file cam1.sdf -x 0 -y -2.5 -z 4 -P 1.134 -Y 1.5708
       (-P > 0 pitches the optical axis DOWN, -Y = heading, 90 deg = facing +y)
 
   Publishes /<name>/image_raw (sensor_msgs/Image, mono8) and /<name>/camera_info. No lens distortion.
-  The C920x sensor is 1920x1080 at 30 fps, HFOV 70.4 deg (fx = 1360 px). Width, height and rate are
+  The C920x sensor is 1920x1080 (sim and real), HFOV 70.4 deg. Width, height and rate are
   xacro args so a slow machine can lower them (marker pixels scale with the width).
 -->
 <sdf version="1.6" xmlns:xacro="http://www.ros.org/wiki/xacro">

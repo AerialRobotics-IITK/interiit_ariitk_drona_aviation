@@ -237,3 +237,173 @@ material Magis/Aruco4x4_43
     }
   }
 }
+material Magis/Aruco3x3_1
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_01.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_2
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_02.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_3
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_03.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_4
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_04.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_5
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_05.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_6
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_06.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_7
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_07.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_8
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_08.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_9
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_09.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}
+material Magis/Aruco3x3_10
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_3x3_10.png
+        tex_address_mode clamp
+        filtering anisotropic
+        max_anisotropy 16
+      }
+    }
+  }
+}

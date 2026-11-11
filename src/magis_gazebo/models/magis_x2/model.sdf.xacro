@@ -32,6 +32,9 @@
   <xacro:arg name="marker_id" default="-1"/>
   <xacro:arg name="marker_size" default="0.05"/>
   <xacro:arg name="marker_yaw" default="-1.5707963"/>
+  <!-- marker_dict 4x4 (DICT_4X4_50, 6x6 cells with the border) or 3x3 (CUSTOM_3X3, 5x5 cells, magis_aruco/marker_dict.py) -->
+  <xacro:arg name="marker_dict" default="4x4"/>
+  <xacro:arg name="marker_cells" default="6"/>
 
   <xacro:property name="instance" value="$(arg instance)"/>
   <!-- Pluto 1.2: 130 mm wheelbase (motor to motor, diagonal) -> 46 mm per axis; 160 x 160 mm over the guards -->
@@ -113,12 +116,12 @@
              body origin (cap top is at 30 mm). Marker top edge toward the nose. -->
         <visual name="aruco_marker">
           <pose>0 0 0.032 0 0 $(arg marker_yaw)</pose>
-          <geometry><plane><normal>0 0 1</normal><size>${$(arg marker_size) * 8 / 6} ${$(arg marker_size) * 8 / 6}</size></plane></geometry>
+          <geometry><plane><normal>0 0 1</normal><size>${$(arg marker_size) * ($(arg marker_cells) + 2) / $(arg marker_cells)} ${$(arg marker_size) * ($(arg marker_cells) + 2) / $(arg marker_cells)}</size></plane></geometry>
           <material>
             <script>
               <uri>model://magis_x2/materials/scripts</uri>
               <uri>model://magis_x2/materials/textures</uri>
-              <name>Magis/Aruco4x4_$(arg marker_id)</name>
+              <name>Magis/Aruco$(arg marker_dict)_$(arg marker_id)</name>
             </script>
           </material>
         </visual>

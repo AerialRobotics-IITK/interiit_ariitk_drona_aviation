@@ -1,8 +1,0 @@
-sigma_px 0.70  sigma_g 0.30  max height 4.0
-ceiling_current                    floor 100%  air 100% (stereo  22%)  wide  79%  sigma_z  59.1 mm (known bias  50.7, p95 111.6)  sigma_xy 21.6 mm  3D  63.5 mm
-search_point                       floor 100%  air 100% (stereo  17%)  wide  85%  sigma_z  62.4 mm (known bias  53.4, p95 111.2)  sigma_xy 21.6 mm  3D  66.9 mm
-search_mirror_y                    floor 100%  air 100% (stereo  22%)  wide  79%  sigma_z  53.9 mm (known bias  46.2, p95 102.1)  sigma_xy 18.3 mm  3D  57.5 mm
-search_mirror_x                    floor 100%  air 100% (stereo  17%)  wide  82%  sigma_z  58.8 mm (known bias  50.3, p95 104.3)  sigma_xy 20.7 mm  3D  62.9 mm
-best: point [0.3798, 0.9244, 3.9986, 4.253, 188.54, 91.7613]
-cam1 at (+0.38, +0.92, 4.00) m, 4.3 deg from straight down toward heading -171 deg, image 'up' toward 92 deg
-cam2 at (-0.38, -0.92, 4.00) m, 4.3 deg from straight down toward heading 9 deg, image 'up' toward -88 deg
