@@ -1,18 +1,10 @@
-# Gazebo cameras: C920x model (magis_gazebo/models/c920_camera), CEILING layout of external_tracking_ekf/report.md
-# section 10: two cameras on the ceiling 0.5 m either side of the room centre, looking straight down (tilted 5 deg
-# outward), long image axis along x. A 5 cm marker is >= 17 px everywhere on the floor and the range is only 4 m,
-# so every drone can start from the floor (the wall layout of cameras_sim_wall.yaml could not).
-# world = ENU, origin at the room floor centre. `make sim_aruco CAM_TILT=...` rewrites nadir_tilt_deg.
+# THE camera (competition: one only), laid flat against the roof in the 3 x 3 x 3 m room centre (z = 3.0), looking down;
+# footprint at height h below it: x +-0.70 h, y +-0.40 h, so fly at ~1 m. Used with `make sim_aruco` (CAM_LAYOUT is gone).
 intrinsics:
   width: 1920
   height: 1080
-  hfov_deg: 70.4            # fx = 960 / tan(35.2 deg) = 1360 px
-  cx: 959.5                 # Gazebo renders symmetric about the image centre: (w-1)/2 in OpenCV pixel coordinates
-  cy: 539.5                 # (its camera_info says (w+1)/2, which is 1 px off)
+  hfov_deg: 70.4
+  cx: 959.5
+  cy: 539.5
 cameras:
-  # 5 x 5 x 3 m room, both cameras on the ceiling (z = 2.9) at y = -+1.2 looking across the middle and down (50 deg below the
-  # horizon), image "up" = world +y. Chosen by a coverage search over the flight volume of the 4-drone check
-  # (x +-1.1, y +-0.7, z 1.3..1.7): a 5 cm marker is >= 10 px (after foreshortening) at 88 % of it, 62 % by both cameras.
-  # A 5 x 5 x 3 m room as a whole cannot be covered by two 720p cameras (see report in the commit message / README).
-  - {index: 1, name: cam1, position: [0.0, -1.2, 2.9], forward: [0.0,  0.651, -0.759], up_hint: [0.0, 1.0, 0.0]}
-  - {index: 2, name: cam2, position: [0.0,  1.2, 2.9], forward: [0.0, -0.651, -0.759], up_hint: [0.0, 1.0, 0.0]}
+  - {index: 1, name: cam1, position: [0.0, 0.0, 3.0], forward: [0.0, 0.0087, -1.0], up_hint: [0.0, 1.0, 0.0]}

@@ -38,8 +38,6 @@ CAM_FPS    ?= 30
 ODOM       ?= aruco
 ARUCO_WORLD ?= aruco_room
 SPAWN      ?= 0,0
-CAM_LAYOUT ?= ceiling
-CAM_TILT   ?=
 CAM1       ?= /dev/cam1
 CAM2       ?= /dev/cam2
 CAMERAS    ?= auto
@@ -115,7 +113,7 @@ help:
 	@echo "  make test                    unit tests (magis_control, magis_aruco) in the container"
 	@echo ""
 	@echo "ArUco camera tracking, simulation (two Gazebo C920x, 5 x 5 x 4 m room, marker on every drone)"
-	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [CAM_LAYOUT=ceiling|wide|wall] [CAM_TILT=5] [ODOM=aruco|gazebo] [GUI=false]"
+	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [ODOM=aruco|gazebo] [GUI=false]"
 	@echo "                               like make sim, plus cameras + detection + EKF + comparison with Gazebo"
 	@echo "                               ODOM=aruco (default): /droneK/odom comes from the cameras;"
 	@echo "                               ODOM=gazebo: drones fly on Gazebo truth, cameras run in shadow"
@@ -204,26 +202,26 @@ real: ws-check
 # ---- ArUco camera tracking (magis_aruco) ---------------------------------------------------
 MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100}')
 
-# simulation with cameras: 5 x 5 x 4 m room, two C920x, marker on every drone, detection + EKF + comparison with Gazebo
+# simulation with cameras: 3 x 3 x 3 m room, ONE C920x on the roof, marker on every drone, detection + EKF + comparison with Gazebo
 sim_aruco: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) \
-		cameras:=true odom_source:=$(ODOM) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) cam_layout:=$(CAM_LAYOUT) $(if $(CAM_TILT),cam_tilt_deg:=$(CAM_TILT)) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
+		cameras:=true odom_source:=$(ODOM) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
 # the same, headless and scripted: fly a pattern, compare camera positions with Gazebo's pose, PASS / FAIL
 sim_aruco_check: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
-		$(WS)/src/magis_bringup/scripts/aruco_sim_check.sh $(N) $(ODOM) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) marker_size:=$(MARKER_M) cam_fps:=$(CAM_FPS) cam_layout:=$(CAM_LAYOUT) $(if $(CAM_TILT),cam_tilt_deg:=$(CAM_TILT)) $(ARGS)'
+		$(WS)/src/magis_bringup/scripts/aruco_sim_check.sh $(N) $(ODOM) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) marker_size:=$(MARKER_M) cam_fps:=$(CAM_FPS) $(ARGS)'
 
 # real cameras: ArUco detection + EKF -> /droneK/odom_in (the cameras are started by make real)
 aruco: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-aruco $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=$(N) cam_layout:=$(CAM_LAYOUT) marker_size:=$(MARKER_M) $(ARGS)'
+		ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=$(N) marker_size:=$(MARKER_M) $(ARGS)'
 
 # the real software path without hardware: fake cameras -> detector -> EKF -> compare with the truth, PASS / FAIL
 aruco_selftest: ws-check
