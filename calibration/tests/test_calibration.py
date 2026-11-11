@@ -233,7 +233,7 @@ class SolveArgs:
     def __init__(self, out, **kw):
         self.board = os.path.join(CAL, "boards", "charuco_8x6_85mm_A1.yaml")
         self.out, self.session = str(out), "room"
-        self.cameras_file = os.path.join(CAL, "..", "src", "magis_aruco", "config", "cameras_real.yaml")
+        self.cameras_file = os.path.join(HERE, "cameras_two.yaml")
         self.intrinsics_dir = [str(out)]
         self.square_mm = self.marker_mm = None
         self.marker_size = 0.05
@@ -337,9 +337,57 @@ def test_a4_board_with_raised_stations(tmp_path):
 def test_plan_runs(capsys):
     class A:
         board = os.path.join(CAL, "boards", "charuco_8x6_85mm_A1.yaml")
-        cameras_file = os.path.join(CAL, "..", "src", "magis_aruco", "config", "cameras_real.yaml")
+        cameras_file = os.path.join(HERE, "cameras_two.yaml")
         board_xy, board_yaw = [0.0, 0.0], 0.0
     lines = []
     env.plan(A, log=lines.append)
     text = "\n".join(lines)
     assert "cam1 sees 35/35 corners" in text and "cam2 sees 35/35 corners" in text
+
+
+# ---------------------------------------------------------------------------------------------------
+# the final setup: ONE camera flat on the roof of the 3 x 3 x 3 m room, A2 ChArUco board lying on the floor
+# ---------------------------------------------------------------------------------------------------
+ROOF_POS = np.array([0.012, -0.020, 2.985])
+ROOF_TILT, ROOF_TOWARD = 0.8, (0.6, 0.8)
+ROOF_STATIONS = [("p1", (0.0, 0.0), 0.0, 0.0), ("p2", (0.6, 0.4), 0.0, 30.0), ("p3", (-0.6, -0.4), 0.0, -35.0),
+                 ("p4", (0.0, 0.0), 1.0, 15.0)]
+
+
+@pytest.fixture(scope="module")
+def roof_session(tmp_path_factory):
+    out = tmp_path_factory.mktemp("roof")
+    stem = "charuco_7x5_70mm_A2"
+    sheet, meta = synth.load_sheet(stem)
+    board, _ = cc.load_board(os.path.join(CAL, "boards", stem + ".yaml"))
+    bw, bh = board.size_m
+    K, D = INTR_TRUE[1]
+    cc.write_intrinsics_yaml(str(out / "cam1_c920.yaml"), "cam1", K, D, SIZE)
+    t = math.radians(ROOF_TILT)
+    d = np.array(ROOF_TOWARD) / np.linalg.norm(ROOF_TOWARD)
+    R_wc = look_rotation([math.sin(t) * d[0], math.sin(t) * d[1], -math.cos(t)], (0, 1.0, 0))
+    for name, xy, z, yaw in ROOF_STATIONS:
+        sd = out / "sessions" / "roof" / name
+        (sd / "cam1").mkdir(parents=True)
+        R_wb, t_wb = physical_board_pose(bw, bh, xy, z, yaw)
+        R_cb, t_cb = synth.cam_from_world_pose(R_wc, ROOF_POS, R_wb, t_wb)
+        for i in range(4):
+            cv2.imwrite(str(sd / "cam1" / ("frame_%03d.png" % i)),
+                        synth.render_plane(sheet, meta, K, D, SIZE, R_cb, t_cb, seed=10 + i, blur=0.6))
+        with open(sd / "station.yaml", "w") as f:
+            yaml.safe_dump({"board_xy": list(xy), "board_z": z, "board_yaw_deg": yaw}, f)
+    return out, R_wc
+
+
+def test_roof_camera_pose_from_floor_board(roof_session):
+    """Camera 3 m up, looking (almost) straight down: position within 5 mm and orientation within 0.2 deg of the truth from
+    the floor placements plus the raised one, written to a yaml that magis_aruco loads."""
+    out, R_true = roof_session
+    a = SolveArgs(out, session="roof", board=os.path.join(CAL, "boards", "charuco_7x5_70mm_A2.yaml"))
+    r = env.solve(a, log=lambda *x: None)["results"][1]
+    assert np.linalg.norm(r["c"] - ROOF_POS) < 0.005, (r["c"], ROOF_POS)
+    assert env.angle_between_deg(r["R_wc"], R_true) < 0.2
+    assert r["rms"] < 0.5
+    from magis_aruco.geometry import load_cameras
+    cam = load_cameras(os.path.join(str(out), "cameras_calibrated.yaml"))["cameras"]
+    assert len(cam) == 1 and np.linalg.norm(cam[0]["c"] - r["c"]) < 1e-9

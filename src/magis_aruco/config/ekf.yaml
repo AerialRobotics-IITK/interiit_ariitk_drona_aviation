@@ -1,4 +1,4 @@
-# EKF parameters (names as ekf_sim.Config; see external_tracking_ekf/report.md section 3).
+# EKF parameters (names as ekf_core.EkfConfig).
 # One ekf_node serves every drone: marker id k <-> /droneK, one filter each.
 "/**":
   ros__parameters:

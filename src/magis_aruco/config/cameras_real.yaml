@@ -1,25 +1,17 @@
-# Real cameras: two Logitech C920x on the CEILING 0.5 m either side of the room centre, looking straight down
-# (tilted 5 deg outward), long image axis along x (landscape, the cable pointing along x). EDIT `position` to what you
-# measured (tape +- 1 cm) and `nadir_tilt_deg` to the inclinometer (+- 0.5 deg), then refine with
-# `make aruco_extrinsics`. Why this layout and not the wall one: external_tracking_ekf/report.md section 10.
-# The previous wall layout is in cameras_real_wall.yaml (`make aruco CAM_LAYOUT=wall`).
-# world = ENU, origin at the centre of the room floor, x along the breadth, y from cam1 to cam2.
-intrinsics:                 # nominal C920x; overridden per camera by intrinsics_file
+# REAL setup: ONE Logitech C920x laid flat against the roof of the 3 x 3 x 3 m room, in the centre, looking straight down,
+# long image axis along world x (landscape). world = ENU, origin at the centre of the room floor, x east/breadth, y north, z up.
+# The numbers below are only the NOMINAL start values: run calibration/locate_roof_camera.py (ChArUco board lying on the floor)
+# and it writes the measured position + full rotation to calibration/output/cameras_calibrated.yaml, which is what to use:
+#   make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml"
+intrinsics:                 # nominal C920x; overridden by intrinsics_file (chessboard calibration, locked focus)
   width: 1920
   height: 1080
   hfov_deg: 70.4
 cameras:
   - index: 1
     name: cam1
-    position: [0.0, -0.5, 4.0]
-    nadir_tilt_deg: 5.0         # from straight down, toward tilt_toward
-    tilt_toward: [0.0, -1.0]    # cam1 leans toward the -y wall
+    position: [0.0, 0.0, 3.0]
+    nadir_tilt_deg: 0.5         # from straight down, toward tilt_toward (0.5 deg avoids the exact-vertical singularity)
+    tilt_toward: [0.0, 1.0]
     up_hint: [0.0, 1.0, 0.0]    # image right = +x
     intrinsics_file: ~/.magis/cameras/cam1_c920.yaml     # camera_calibration output (locked focus)
-  - index: 2
-    name: cam2
-    position: [0.0, 0.5, 4.0]
-    nadir_tilt_deg: 5.0
-    tilt_toward: [0.0, 1.0]
-    up_hint: [0.0, 1.0, 0.0]
-    intrinsics_file: ~/.magis/cameras/cam2_c920.yaml
