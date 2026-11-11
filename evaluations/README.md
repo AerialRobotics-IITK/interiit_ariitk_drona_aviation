@@ -7,4 +7,3 @@
   lose drones at the edge of the view; the roof camera sees all of the flight area straight on.
 
 Limits of the check: position RMSE <= 60 mm, yaw RMSE <= 5 deg, availability >= 50 %. The old offline two-camera design study (`external_tracking_ekf/`: report, `ekf_sim.py`, marker 3/4/5 cm and orientation graphs) was removed with the two-camera setup; it is in git history (commit `092e78d` and earlier).
-dictionary x layout) was started and then dropped when the rules fixed the setup to one camera.
