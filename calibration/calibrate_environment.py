@@ -107,7 +107,7 @@ def capture(args, log=print):
     rc = 0
     for k in cams:
         dev = cc.resolve_device(k, devs.get(k))
-        cap = cc.open_camera(dev, 1920, 1080, 30, "MJPG", focus=args.focus, exposure=args.exposure, gain=args.gain,
+        cap = cc.open_camera(dev, getattr(args, "width", 1920), getattr(args, "height", 1080), 30, "MJPG", focus=args.focus, exposure=args.exposure, gain=args.gain,
                              log=log)
         d = os.path.join(station_dir, "cam%d" % k)
         os.makedirs(d, exist_ok=True)
