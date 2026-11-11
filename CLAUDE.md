@@ -8,7 +8,7 @@ Camera-based (ArUco) indoor tracking of Pluto/Magis drones. Read the package REA
 - `magis_aruco/` — ArUco detection + EKF + camera intrinsics/poses (`config/cameras_{sim,real}*.yaml`), `geometry.py`.
 - `magis_aruco_msgs/` — messages. `magisros/` — ROS node per drone (MSP bridge) + `magis_mocap`.
 - `magis_control/` — controllers. `magis_bringup/` — launch (`launch/sim.launch.py`, `real.launch.py`), Docker, **the Makefile**.
-- `pluto_ros2_package/` — original Pluto ROS package. `calibration/`, `external_tracking_ekf/` (report.md = design reference).
+- `pluto_ros2_package/` — original Pluto ROS package. `calibration/`.
 
 ## Commands (run from repo root; everything runs in Docker)
 - `make build` build workspace; `make sim 4` plain sim; `make sim_aruco [N]` camera sim (default 4 drones);

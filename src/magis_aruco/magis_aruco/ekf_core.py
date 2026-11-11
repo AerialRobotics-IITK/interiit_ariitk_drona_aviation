@@ -1,13 +1,11 @@
-"""TIGHT+X EKF of external_tracking_ekf/ekf_sim.py, ported without ROS (and without the other
-three filters). Numerically identical to ekf_sim.EKF(mode="tight_x"): test/test_ekf_core.py
-replays one measurement stream through both.
+"""TIGHT+X EKF (no ROS). Ported from the offline study that was removed from the repo (see git history).
 
 State  x = [p(3), v(3), a(3), yaw, yaw_rate]  (world, ENU)  + dtheta_cam(3) per camera.
 Roll / pitch are not states: R_wb = attitude_from_acc(a, yaw). The measurement is the 8 corner
 pixels of one camera, h(x) projects the marker corners (body frame) through
 Exp(dtheta_cam) * R_wc.
 
-Optional extra state (EkfConfig.estimate_corner_bias, default OFF = identical to ekf_sim): the CORNER BIAS g [px], the
+Optional extra state (EkfConfig.estimate_corner_bias, default OFF): the CORNER BIAS g [px], the
 amount by which the detector's marker edges come out too short (blur, anti-aliasing: the corners sit g / sqrt(2) inside
 along the diagonals). A camera sees depth only through the marker's apparent size, so g is a depth error of
 Z^2 g / (f S) (6 cm at 3 m for g = 0.25 px); it is the same in both cameras, so it is observable only when BOTH see the

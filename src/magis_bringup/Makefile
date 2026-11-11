@@ -39,7 +39,7 @@ ODOM       ?= aruco
 ARUCO_WORLD ?= aruco_room
 SPAWN      ?= 0,0
 CAM1       ?= /dev/cam1
-CAM2       ?= /dev/cam2
+CAM2       ?= none
 CAMERAS    ?= auto
 MOCAP_SOURCE ?=
 CAM_DIR    ?= $(HOME)/.magis/cameras
@@ -123,10 +123,10 @@ help:
 	@echo "  make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 [MOCAP=false] [CAMERAS=auto|true|false]"
 	@echo "                               magisros per drone (drone1, drone2, ... in FCU order)"
 	@echo "                               + magis_mocap from /vrpn_mocap/droneK/pose, or from the cameras"
-	@echo "                               + the two C920x ($(CAM1), $(CAM2)) when they exist (CAMERAS=auto)"
+	@echo "                               + the C920x ($(CAM1)) when they exist (CAMERAS=auto)"
 	@echo "  make aruco [N] [MARKER_CM=$(MARKER_CM)]   ArUco detection + EKF on the cameras: /droneK/odom_in"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
-	@echo "  make aruco_calib             intrinsics of both cameras (camera_calibration, checkerboard)"
+	@echo "  make aruco_calib             intrinsics of the camera (camera_calibration, checkerboard)"
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
 	@echo "  make run CMD=\"...\"           one command in a workspace container"
 	@echo "  make stop                    stop all magis containers"
@@ -183,7 +183,7 @@ sim: ws-check
 # real drones: one magisros per FCU url (drone1, drone2, ... in order) + mocap bridge
 # + the two C920x cameras when CAMERAS=true, or CAMERAS=auto (default) and the devices exist.
 # With cameras the drones' /droneK/odom comes from the camera EKF (make aruco) unless MOCAP_SOURCE says otherwise.
-CAM_DEVS := $(wildcard $(CAM1) $(CAM2))
+CAM_DEVS := $(wildcard $(CAM1))
 ifeq ($(CAMERAS),auto)
   CAMERAS_ON := $(if $(CAM_DEVS),true,false)
 else
@@ -197,7 +197,7 @@ real: ws-check
 		$(if $(filter true,$(CAMERAS_ON)),$(foreach d,$(CAM_DEVS),--device $(d))) $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) \
-		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=$(if $(wildcard $(CAM2)),$(CAM2),none) mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
+		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=none mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
 
 # ---- ArUco camera tracking (magis_aruco) ---------------------------------------------------
 MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100}')
