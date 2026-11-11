@@ -28,7 +28,7 @@ trap cleanup EXIT
 DRONES=$(seq -s, 1 "$N")
 # RQT=1: one rqt_image_view per camera with the detections drawn (/camK/debug_image), needs a display
 if [ "${RQT:-0}" = 1 ]; then
-  for c in 1 2; do ros2 run rqt_image_view rqt_image_view /cam$c/debug_image > "$LOG/rqt$c.log" 2>&1 & pids+=($!); done
+  for c in ${RQT_CAMS:-1 2}; do ros2 run rqt_image_view rqt_image_view /cam$c/debug_image > "$LOG/rqt$c.log" 2>&1 & pids+=($!); done
 fi
 echo "[check] starting the simulation: $N drone(s), odometry from: $ODOM  (log: $LOG/sim.log)"
 ros2 launch magis_bringup sim.launch.py count:="$N" gui:=false cameras:=true odom_source:="$ODOM" aruco_eval:=false "$@" \

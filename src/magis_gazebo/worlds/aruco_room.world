@@ -2,7 +2,7 @@
 <!--
   ArUco camera room for MagisV2 SITL (make sim_aruco). World frame = mocap frame: ENU, origin at the floor centre, z up.
   No walls and no floor markers. The two ceiling cameras (c920_camera, 1280x720, spawned by sim.launch.py cameras:=true)
-  at (0, -+0.5, 4) look down; the yellow 4 x 4 m outline on the floor is a VIRTUAL boundary (visual only, no collision)
+  at (0, -+0.5, 4) look down; the yellow 3 x 3 m outline on the floor is a VIRTUAL boundary (visual only, no collision)
   inside the area both cameras cover: keep the drones inside it.
 
   1 kHz physics: one step per SITL lockstep frame.
@@ -24,27 +24,27 @@
       <link name="visuals">
         <visual name="floor">
           <pose>0 0 0.0005 0 0 0</pose>
-          <geometry><box><size>5 5 0.001</size></box></geometry>
+          <geometry><box><size>3 3 0.001</size></box></geometry>
           <material><ambient>0.55 0.57 0.6 1</ambient><diffuse>0.55 0.57 0.6 1</diffuse></material>
         </visual>
         <visual name="boundary_north">
-          <pose>0 2 0.003 0 0 0</pose>
-          <geometry><box><size>4.04 0.04 0.004</size></box></geometry>
+          <pose>0 1.5 0.003 0 0 0</pose>
+          <geometry><box><size>3.04 0.04 0.004</size></box></geometry>
           <material><ambient>1 0.8 0 1</ambient><diffuse>1 0.8 0 1</diffuse></material>
         </visual>
         <visual name="boundary_south">
-          <pose>0 -2 0.003 0 0 0</pose>
-          <geometry><box><size>4.04 0.04 0.004</size></box></geometry>
+          <pose>0 -1.5 0.003 0 0 0</pose>
+          <geometry><box><size>3.04 0.04 0.004</size></box></geometry>
           <material><ambient>1 0.8 0 1</ambient><diffuse>1 0.8 0 1</diffuse></material>
         </visual>
         <visual name="boundary_east">
-          <pose>2 0 0.003 0 0 0</pose>
-          <geometry><box><size>0.04 4.04 0.004</size></box></geometry>
+          <pose>1.5 0 0.003 0 0 0</pose>
+          <geometry><box><size>0.04 3.04 0.004</size></box></geometry>
           <material><ambient>1 0.8 0 1</ambient><diffuse>1 0.8 0 1</diffuse></material>
         </visual>
         <visual name="boundary_west">
-          <pose>-2 0 0.003 0 0 0</pose>
-          <geometry><box><size>0.04 4.04 0.004</size></box></geometry>
+          <pose>-1.5 0 0.003 0 0 0</pose>
+          <geometry><box><size>0.04 3.04 0.004</size></box></geometry>
           <material><ambient>1 0.8 0 1</ambient><diffuse>1 0.8 0 1</diffuse></material>
         </visual>
         <visual name="axis_x">

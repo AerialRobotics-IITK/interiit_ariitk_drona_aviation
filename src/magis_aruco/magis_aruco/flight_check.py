@@ -26,9 +26,9 @@ class FlightCheck(Node):
         self.declare_parameter("hold_s", 7.0)
         self.declare_parameter("ground_s", 8.0)     # stationary on the floor before arming (tracking on the ground is checked)
         self.declare_parameter("takeoff_z", 1.0)
-        self.declare_parameter("lateral_scale", 1.0)
-        self.declare_parameter("drone_spacing", 0.8)   # m between drones in x (several drones: each flies the pattern shifted)
-        self.declare_parameter("z_scale", 1.0)      # waypoint heights = takeoff_z + (z - 1) * z_scale
+        self.declare_parameter("lateral_scale", 0.65)
+        self.declare_parameter("drone_spacing", 0.4)   # m between drones in x (several drones: each flies the pattern shifted)
+        self.declare_parameter("z_scale", 0.5)      # waypoint heights = takeoff_z + (z - 1) * z_scale
         self.drones = [int(d) for d in self.get_parameter("drones").value]
         self.hold = float(self.get_parameter("hold_s").value)
         self.z0 = float(self.get_parameter("takeoff_z").value)

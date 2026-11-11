@@ -17,12 +17,16 @@ Camera-based (ArUco) indoor tracking of Pluto/Magis drones. Read the package REA
 
 ## Conventions / gotchas
 - World frame = ENU, origin at floor centre, z up. Drone K is namespace `/droneK`; odom `/droneK/odom`, camera odom `/droneK/odom_in`.
-- Sim cameras `cam1`,`cam2` (ceiling, z=2.9, at y=∓1.2) publish `/camN/image_raw` and `/camN/camera_info` at 1920x1080
-  (hfov 70.4°, fx≈1360). The detector and EKF take K from camera_info (yaml is the fallback). Keep `cameras_sim*.yaml` in sync with the xacro.
-- Markers: `MARKER_DICT=3x3` (default, custom dictionary `magis_aruco/marker_dict.py`) or `4x4`; `MARKER_CM`. Two cameras cannot cover the
-  whole room: the layout is tuned for the 4-drone flight area (x ±1.1, y ±0.7, z 1.3-1.7). `CAM_LAYOUT=corner` = roof corners (worse).
+- FINAL setup (competition allows ONE camera): room 3 x 3 x 3 m; one C920x flat on the roof centre (0,0,3.0) looking down (0.5 deg tilt:
+  exactly vertical is a Gazebo rpy gimbal lock), 1920x1080, hfov 70.4 (fx 1360.9), `/cam1/image_raw` + `/cam1/camera_info`;
+  `config/cameras_sim.yaml` (sim) and `cameras_real.yaml` (nominal real). Detector and EKF take K from camera_info.
+  Markers: 5 cm custom 3x3 dictionary (`magis_aruco/marker_dict.py`, `MARKER_DICT=3x3`; `4x4` also works), `MARKER_CM`.
+  Footprint at h below the camera: x +-0.70 h, y +-0.40 h, so flight is at ~1.0 m (flight_check defaults: takeoff_z 1.0,
+  drone_spacing 0.4, lateral_scale 0.65, z_scale 0.5). 4 drones: 100 % tracked, ~10 mm RMSE, 0.15 deg yaw.
+- Real world: `calibration/` (chessboard intrinsics -> `calibrate_roof.py`/`locate_roof_camera.py` with a ChArUco board lying on the floor
+  -> `output/cameras_calibrated.yaml` = exact camera pose in ENU, which makes `/droneK/odom_in` metric ENU). See calibration/SETUP.md.
 - Check: `RQT=1` in the env of `aruco_sim_check.sh` opens rqt_image_view on `/camK/debug_image`.
-- `aruco_room.world` has no walls/floor markers; the yellow 4x4 m floor outline is a visual-only virtual boundary — keep drones inside.
+- `aruco_room.world` has no walls/floor markers; the yellow 3x3 m floor outline is a visual-only virtual boundary — keep drones inside.
 - Sim ROS domain: domain 0 can have a foreign /clock (use another ROS_DOMAIN_ID); if no /clock, try `DDS_UDP=1`.
 - Stop magis-* containers after a scenario finishes.
 - Don't commit `build/ install/ log/`.
