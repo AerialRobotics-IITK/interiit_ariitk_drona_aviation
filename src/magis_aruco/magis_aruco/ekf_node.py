@@ -1,10 +1,13 @@
-"""EKF node: marker detections of all cameras -> /droneK/odom_in (nav_msgs/Odometry).
+"""EKF node: marker detections of all cameras -> raw /droneK/odom_in and filtered /droneK/odom_filtered.
+
+  raw       /droneK/odom_in        per-frame PnP pose of the marker (no filtering, no gating, one message per detection)
+  filtered  /droneK/odom_filtered  EKF output (gated, latency-compensated); magis_mocap (source odom) turns it into /droneK/odom
 
 Marker id k is drone k (one TIGHT+X filter each). Detections are held `reorder_s` and fused in
 stamp order, late ones are dropped and counted. Odometry is published only while the filter is
 `tracking` (gated): when tracking is lost the consumer's odom timeout fires, as designed.
 
-  /camK/markers (MarkerDetections)  ->  /droneK/odom_in, /droneK/aruco_ekf/diag
+  /camK/markers (MarkerDetections)  ->  /droneK/odom_in, /droneK/odom_filtered, /droneK/aruco_ekf/diag
 """
 import math
 import dataclasses
@@ -23,8 +26,8 @@ from sensor_msgs.msg import CameraInfo
 
 from magis_aruco_msgs.msg import MarkerDetections
 
-from .ekf_core import Ekf, EkfConfig
-from .geometry import CameraModel, load_cameras, quat_from_R
+from .ekf_core import Ekf, EkfConfig, pnp_world
+from .geometry import CameraModel, load_cameras, quat_from_R, rot_zyx
 from .nodes_common import DETECTION_QOS, SENSOR_QOS, stamp_to_sec, sec_to_stamp
 
 EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_jerk", "sigma_angacc", "r_px", "r_px_x",
@@ -67,7 +70,9 @@ class EkfNode(Node):
         self.n_late = 0
         self.n_msgs = 0
 
-        self.odom_pub = {d: self.create_publisher(Odometry, "/drone%d/odom_in" % d, 10) for d in self.drones}
+        self.raw_pub = {d: self.create_publisher(Odometry, "/drone%d/odom_in" % d, 10) for d in self.drones}
+        self.odom_pub = {d: self.create_publisher(Odometry, "/drone%d/odom_filtered" % d, 10) for d in self.drones}
+        self.cfg = cfg
         self.diag_pub = {d: self.create_publisher(DiagnosticArray, "/drone%d/aruco_ekf/diag" % d, 10)
                          for d in self.drones}
         for c in spec:
@@ -122,6 +127,31 @@ class EkfNode(Node):
         self.n_msgs += 1
         found = {m.id: np.array(m.corners, dtype=float).reshape(4, 2) for m in msg.markers if m.id in self.filters}
         self.buffer.append((stamp_to_sec(msg.header.stamp), time.monotonic(), msg.camera_index, found))
+        cam = self.cams[self.cam_index[msg.camera_index]]
+        for d, uv in found.items():
+            self._publish_raw(d, cam, uv, msg.header.stamp)
+
+    def _publish_raw(self, d, cam, uv, stamp):
+        """Unfiltered single-frame pose of drone d (PnP on the four corners), at the exposure stamp."""
+        res = pnp_world(dataclasses.replace(self.cfg, marker_size=self.marker_size[d]), cam, uv)
+        if res is None:
+            return
+        z, R = res                                    # z = x, y, z, yaw
+        msg = Odometry()
+        msg.header.stamp = stamp
+        msg.header.frame_id = "world"
+        msg.child_frame_id = "drone%d/base_link" % d
+        msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z = [float(x) for x in z[:3]]
+        (msg.pose.pose.orientation.x, msg.pose.pose.orientation.y, msg.pose.pose.orientation.z,
+         msg.pose.pose.orientation.w) = quat_from_R(rot_zyx(0.0, 0.0, float(z[3])))
+        cov = [0.0] * 36
+        for i in range(3):
+            for j in range(3):
+                cov[6 * i + j] = float(R[i, j])
+        cov[35] = float(R[3, 3])
+        cov[21] = cov[28] = 1e-2
+        msg.pose.covariance = cov
+        self.raw_pub[d].publish(msg)
 
     def _drain(self):
         """Fuse detections older than reorder_s, in stamp order."""
@@ -149,7 +179,7 @@ class EkfNode(Node):
             st = self.stats[d]
             if tr != st["was_tracking"]:
                 st["was_tracking"] = tr
-                self.get_logger().info("drone%d: %s" % (d, "tracking" if tr else "tracking lost (no odom_in)"))
+                self.get_logger().info("drone%d: %s" % (d, "tracking" if tr else "tracking lost (no odom_filtered)"))
             if not tr:
                 continue
             target = f.t + min(max(now - f.t, 0.0), self.max_pred) if self.predict_fwd else f.t

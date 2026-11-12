@@ -60,7 +60,7 @@ One node serves every drone and publishes, per drone `<name>`:
 |---|---|---|
 | `gazebo` | `nav_msgs/Odometry` `/{name}/gz/odom` | sim (Gazebo ground truth) |
 | `pose` | `geometry_msgs/PoseStamped` `/vrpn_mocap/{name}/pose` | OptiTrack / Vicon (vrpn_mocap, mocap4r2, ...); velocity by differencing + low-pass (`velocity_lpf_hz`) |
-| `odom` | `nav_msgs/Odometry` `/{name}/odom_in` | any other estimator (UWB, VIO), re-framed. The ArUco camera EKF (`magis_aruco`: `make sim_aruco`, `make real` + `make aruco`) publishes this |
+| `odom` | `nav_msgs/Odometry` `/{name}/odom_filtered` | any other estimator (UWB, VIO), re-framed. The ArUco camera EKF (`magis_aruco`: `make sim_aruco`, `make real` + `make aruco`) publishes this |
 
 ```bash
 ros2 run magisros magis_mocap --ros-args -p count:=4 -p source:=gazebo

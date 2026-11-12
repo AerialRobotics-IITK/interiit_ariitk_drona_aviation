@@ -1,21 +1,49 @@
 # magis_aruco: drone odometry from ONE camera
 
 One camera (a Gazebo camera in simulation, an external Logitech C920 on the real room), laid flat on the roof centre of the 3 x 3 x 3 m room and
-looking straight down, sees an ArUco marker (custom 3x3 dictionary, 40-60 mm) on top of each Pluto. An EKF fuses the marker corner
-pixels into `/droneK/odom_in`, which `magis_mocap source:=odom` turns into the `/droneK/odom` that
+looking straight down, sees an ArUco marker (custom 3x3 dictionary, 40-60 mm) on top of each Pluto. From the marker the package produces two odometry streams:
+a **raw** per-frame pose and an **EKF-filtered** pose. `magis_mocap source:=odom` turns the filtered one into the `/droneK/odom` that
 `magis_control` and everything else already use. Nothing downstream changes.
 
 Results and graphs: [`evaluations/`](../../evaluations/README.md); this page is how to run it.
 
+## Contents
+
+1. [Overview and topics](#1-overview-and-topics)
+2. [Commands](#2-commands)
+3. [Simulation with cameras](#3-simulation-with-cameras)
+4. [Real drones](#4-real-drones)
+5. [Camera set-up (once)](#5-camera-set-up-once)
+6. [Recording data (rosbag)](#6-recording-data-rosbag)
+7. [Nodes](#7-nodes)
+8. [How the EKF works (theory)](#8-how-the-ekf-works-theory)
+9. [How to tune it](#9-how-to-tune-it)
+10. [Noise: what it is and what was done](#10-noise-what-it-is-and-what-was-done)
+11. [Things to know](#11-things-to-know)
+
+## 1. Overview and topics
+
 ```
  camera_node (real)  ──► /camK/image_raw/compressed ─┐
- Gazebo camera (sim) ──► /camK/image_raw ────────────┴─► detector_node ─► /camK/markers ─┐
-                                                                                         ▼
- /droneK/odom ◄── magis_mocap (source odom) ◄── /droneK/odom_in ◄────────────────── ekf_node
-                                                                  eval_node (sim) compares odom_in with /droneK/gz/odom
+ Gazebo camera (sim) ──► /camK/image_raw ────────────┴─► detector_node ─► /camK/markers ─► ekf_node ─┬─► /droneK/odom_in        (RAW)
+                                                                                                     └─► /droneK/odom_filtered  (EKF)
+ /droneK/odom ◄── magis_mocap (source odom) ◄─────────────────────────────────────────────────────────────┘
+                                                      eval_node (sim) compares odom_filtered with /droneK/gz/odom
 ```
 
-## Commands
+| Topic | Type | What |
+|---|---|---|
+| `/droneK/odom_in` | `nav_msgs/Odometry` | **Raw**: single-frame PnP pose of the marker (x, y, z, yaw), no filtering, no gating, one message per detection (stamped at the exposure), with the PnP covariance. Noisy, no velocity |
+| `/droneK/odom_filtered` | `nav_msgs/Odometry` | **Filtered**: EKF output, with velocity, gated (published only while tracking) and predicted forward to "now", 100 Hz |
+| `/droneK/odom` | `nav_msgs/Odometry` | what the controllers use: `odom_filtered` re-framed by `magis_mocap` (plus `/droneK/pose`, TF) |
+| `/camK/markers` | `MarkerDetections` | detected corner pixels (input of the EKF) |
+| `/droneK/aruco_ekf/diag` | `DiagnosticArray` | tracking, updates, rejected, NIS, ... |
+| `/droneK/gz/odom` (sim) | `nav_msgs/Odometry` | Gazebo ground truth |
+
+Both odometry streams are in the same ENU world frame, so they compare directly (`ros2 topic echo /drone1/odom_in` next to `/drone1/odom_filtered`).
+The EKF is tightly coupled (it uses the corner pixels, not the raw pose), see [section 8](#8-how-the-ekf-works-theory).
+
+## 2. Commands
 
 | What | Command |
 |---|---|
@@ -26,17 +54,20 @@ Results and graphs: [`evaluations/`](../../evaluations/README.md); this page is 
 | Real software path without any hardware (fake cameras), PASS / FAIL | `make aruco_selftest` |
 | Real drones, **starts the camera** (if `CAM1` exists) | `make real FCU=tcp://192.168.1.101:23` |
 | Real camera, **ArUco detection + EKF** (starts the camera too) | `make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40` |
-| **Live plot** of `/droneK/odom_in` (map, x y z yaw, jitter in mm) | `make aruco_plot` (`DRONES=1,2`), or `make aruco ... PLOT=true` |
+| **Live plot** of `/droneK/odom_filtered` (map, x y z yaw, jitter in mm) | `make aruco_plot` (`DRONES=1,2`), or `make aruco ... PLOT=true` |
 | Lens (checkerboard) | `make aruco_calib CAM1=/dev/video0` |
 | Room height + camera pose (A1 ChArUco board on the floor) | `python3 -I calibration/locate_roof_camera.py` ([`calibration/SETUP.md`](../../calibration/SETUP.md)) |
 | Camera pose refined from floor reference markers (optional) | `make aruco_extrinsics REFS=refs.yaml` |
 | Unit tests | `make test` |
+| Record a rosbag (raw + filtered odometry, markers, images) | `make run CMD="ros2 bag record ..."`, see [section 6](#6-recording-data-rosbag) |
 
 Variables: `MARKER_CM` (5), `MARKER_MM` (per-drone sizes, `make aruco`), `MARKER_DICT` (`3x3`), `CAM_FPS` (30), `ODOM` (aruco | gazebo),
 `SPAWN` (`0,0`, centre of the take-off grid), `CAM1` (`/dev/cam1`; the device of the one camera), `CAM_W` / `CAM_H` (1920 x 1080), `CAMERA` (`make aruco`:
 start the camera node, default true), `CAMERAS` (`make real`: `auto` | `true` | `false`), `MOCAP_SOURCE`, `GUI=false`.
 
-### Simulation with cameras: `make sim_aruco N`
+## 3. Simulation with cameras
+
+### `make sim_aruco N`
 
 Starts everything of `make sim` plus, in the 3 x 3 x 3 m `aruco_room` world (origin = centre of the
 floor, x east along the long image side, y north, z up; no walls, the yellow floor outline is a visual-only boundary: keep the drones inside):
@@ -67,8 +98,8 @@ The estimates are split by what the drone does (Gazebo speed): **on the ground**
 phases shaded, and red where there was no estimate.
 
 It interpolates Gazebo's ground-truth pose (`/droneK/gz/odom`) at the time stamp of each estimate
-(`/droneK/odom_in`). Only samples above 0.3 m count. The CSV and a plot are written to
-`~/.magis/aruco_eval/`. Check it live too: `ros2 topic echo /drone1/odom_in` next to
+(`/droneK/odom_filtered`). Only samples above 0.3 m count. The CSV and a plot are written to
+`~/.magis/aruco_eval/`. Check it live too: `ros2 topic echo /drone1/odom_filtered` next to
 `/drone1/gz/odom`, `rqt_image_view` on `/cam1/debug/compressed` (detections drawn), diagnostics on
 `/drone1/aruco_ekf/diag`.
 
@@ -84,7 +115,9 @@ Results of this check (one roof camera, `ODOM=aruco`, 4 drones, against Gazebo's
 11-22 mm (drone 4 is never detected with 5 cm markers at 720p). More in
 [`evaluations/`](../../evaluations/README.md).
 
-### Real drones: `make real` and `make aruco`
+## 4. Real drones
+
+### `make real` and `make aruco`
 
 ```bash
 make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 CAMERAS=false   # terminal 1: the drones (camera started by make aruco)
@@ -95,23 +128,25 @@ make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40
 
 * **`make real` can start the camera.** With `CAMERAS=auto` (default) it passes `CAM1` into the container and starts one `aruco_camera_node`
   when the device exists (`CAMERAS=false` to leave it out, `CAMERAS=true` to insist). Only one process can own the camera: either `make real` or
-  `make aruco` starts it (`CAMERA=false`). When the camera runs, the drones' `/droneK/odom` is read from `/droneK/odom_in`; with a mocap system
+  `make aruco` starts it (`CAMERA=false`). When the camera runs, the drones' `/droneK/odom` is read from `/droneK/odom_filtered`; with a mocap system
   also attached use `MOCAP_SOURCE=pose`.
 * **`make aruco N` uses the room calibration**: if `calibration/output/cameras_calibrated.yaml` exists it is the cameras file (position = roof height,
   full rotation, intrinsics) and its `corner_grow_px` is used; the first line printed names the file (`CAMERAS_FILE=` overrides). `MARKER_MM=60,50,40` sets one
   printed size per drone (EKF parameter `marker_sizes`, launch arg `marker_sizes:=0.06,0.05,0.04`); `MARKER_DICT=3x3` (default) selects the custom 3x3 dictionary. It also starts
   the camera node on `CAM1` (1920x1080, `CAM_W`/`CAM_H`) unless `CAMERA=false`.
 * **`make aruco N` runs the detection**: the detector (`/cam1/markers`) and the EKF
-  (`/droneK/odom_in`), drones 1..N. Marker id *K* is `droneK`.
-* **Watch it live: `make aruco_plot`** (second terminal, same `ROS_DOMAIN_ID`; `DRONES=1,2,3`; `make aruco ... PLOT=true` opens it too). The window shows a top-down map of the
+  (raw `/droneK/odom_in`, filtered `/droneK/odom_filtered`), drones 1..N. Marker id *K* is `droneK`.
+* **Watch it live: `make aruco_plot`** (plots the filtered odometry) (second terminal, same `ROS_DOMAIN_ID`; `DRONES=1,2,3`; `make aruco ... PLOT=true` opens it too). The window shows a top-down map of the
   3 x 3 m room with the camera's footprint and the last 10 s of each drone, x / y / z / yaw over the last 30 s, and a text panel: TRACKING / NOT TRACKING, position, speed, the EKF's 1-sigma
   and the **JITTER**: the noise of x, y, z (mm) and yaw (deg) over the last 2 s *after removing the real motion* (a marker lying still should read a few mm in x, y and
   roughly 2-4 times that in z). That number is what to compare when you change something (lighting, marker, parameters). Keys: SPACE pause, `c` clear.
   Parameters: `ARGS`-style `PLOT_ARGS="-p window_s:=60.0 -p csv:=/home/magis/.magis/aruco_eval/odom.csv"` (`csv` writes every sample, `png` saves the figure).
-* Nothing is published on `odom_in` while a drone is not tracked; `magis_control`'s `odom_timeout`
+* Nothing is published on `odom_filtered` while a drone is not tracked; `magis_control`'s `odom_timeout`
   then takes over, as designed.
 
-**Set up the camera once** (the full step-by-step with the boards: [`calibration/SETUP.md`](../../calibration/SETUP.md)):
+## 5. Camera set-up (once)
+
+The full step-by-step with the boards: [`calibration/SETUP.md`](../../calibration/SETUP.md). Summary:
 
 1. *Mount and name.* Laid flat on the roof centre, lens down, long image side along x. Find the device with `python3 -I calibration/check_cameras.py`
    (an external Logitech; never the laptop webcam) and pass `CAM1=/dev/video0`, or install [`udev/99-c920.rules`](udev/99-c920.rules) for `/dev/cam1`.
@@ -134,14 +169,57 @@ make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40
 Run `make aruco_selftest` first on a new machine: it checks the whole real code path (JPEG decode,
 detection, EKF, odom) with rendered frames and needs no hardware.
 
-## Nodes
+## 6. Recording data (rosbag)
+
+Everything runs in Docker, so record inside a container with `make run`. Bags go to `~/.magis/aruco_eval/bags/` on the host (that folder is mounted into the container
+as `/home/magis/.magis/aruco_eval`). Use the same `ROS_DOMAIN_ID` as the run you want to record. Stop a recording with Ctrl-C. (ROS 2 Foxy: `ros2 bag record -o <name>` writes a folder with
+a `.db3` file and `metadata.yaml`.)
+
+```bash
+B=/home/magis/.magis/aruco_eval/bags        # inside the container
+
+# 1) raw vs filtered odometry (+ detections, diagnostics): small, enough to compare and to re-tune the EKF offline
+make run CMD="mkdir -p $B && ros2 bag record -o $B/odom_run1 \
+  /drone1/odom_in /drone1/odom_filtered /drone1/odom /cam1/markers /cam1/camera_info /drone1/aruco_ekf/diag"
+
+# 2) simulation: add Gazebo ground truth for an error analysis
+make run CMD="ros2 bag record -o $B/sim_run1 \
+  /drone1/odom_in /drone1/odom_filtered /drone1/gz/odom /cam1/markers /cam1/camera_info /drone1/aruco_ekf/diag /clock"
+
+# 3) several drones: a regex instead of a topic list
+make run CMD="ros2 bag record -o $B/all_run1 -e '/drone[0-9]+/(odom_in|odom_filtered|odom|aruco_ekf/diag)' /cam1/markers /cam1/camera_info"
+
+# 4) real camera: also the compressed images (large: ~ 1 to 3 MB/s at 1080p MJPEG), to re-run the detector too
+make run CMD="ros2 bag record -o $B/real_run1 \
+  /cam1/image_raw/compressed /cam1/camera_info /cam1/markers /drone1/odom_in /drone1/odom_filtered"
+
+# 5) everything (-a records all topics: large, includes Gazebo)
+make run CMD="ros2 bag record -a -o $B/everything_run1"
+```
+
+Inspect and replay:
+
+```bash
+make run CMD="ros2 bag info $B/odom_run1"
+make run CMD="ros2 bag play $B/odom_run1"                 # republish the recording
+make run CMD="ros2 bag play $B/odom_run1 --clock"        # also publish /clock (needed when recorded in sim; run consumers with use_sim_time:=true)
+make run CMD="ros2 bag play $B/real_run1 --topics /cam1/image_raw/compressed /cam1/camera_info"   # feed the detector + EKF again (stop the live camera first)
+```
+
+Notes:
+* Record `/cam1/markers` (corner pixels) with the odometry: with it the EKF can be re-run offline with other `EkfConfig` values ([section 9](#9-how-to-tune-it)); raw `odom_in` alone cannot.
+* To compare raw and filtered on a **still marker**, record 30 s and compare the standard deviation of x, y, z of the two topics; on a **moving** one compare the lag.
+* In the sim, `odom_in` and `odom_filtered` are stamped with simulation time: record `/clock` as well and play with `--clock`.
+* Do not leave bags in the repo (`~/.magis/aruco_eval/bags/` is outside it).
+
+## 7. Nodes
 
 | Node | Does |
 |---|---|
 | `aruco_camera_node` (real) | V4L2 capture, MJPEG 1080p30, UVC controls; publishes `/camK/image_raw/compressed` (the camera's own JPEG), `/camK/camera_info`, stamps each frame at its estimated mid-exposure (`latency_s`, default 0.1). `publish_raw:=true` also publishes `/camK/image_raw` (calibration) |
 | `aruco_detector_node` | image → `/camK/markers` (`MarkerDetections`): sub-pixel corners, undistorted with the calibration, stamped at the marker's rolling-shutter row. Reads Gazebo's raw image (sim) or the compressed one (real). ROI tracking (full frame every 10th). `/camK/debug/compressed` shows the detections. Sim options: `inject_latency_s`, `inject_sigma_px` |
-| `aruco_ekf_node` | the TIGHT+X EKF of the report, one per drone: corner pixels of the camera, online camera rotation correction, tilt from acceleration. Output gated (publishes only while tracking) and predicted forward to "now". `/droneK/odom_in`, `/droneK/aruco_ekf/diag`, static TF `world → camK_optical` |
-| `aruco_eval_node` (sim) | compares `/droneK/odom_in` with `/droneK/gz/odom` |
+| `aruco_ekf_node` | the TIGHT+X EKF of the report, one per drone: corner pixels of the camera, online camera rotation correction, tilt from acceleration. Output gated (publishes only while tracking) and predicted forward to "now". raw `/droneK/odom_in`, filtered `/droneK/odom_filtered`, `/droneK/aruco_ekf/diag`, static TF `world → camK_optical` |
+| `aruco_eval_node` (sim) | compares `/droneK/odom_filtered` with `/droneK/gz/odom` |
 | `aruco_flight_check` (sim) | arm, take off, waypoints, land, for `make sim_aruco_check` |
 | `aruco_fake_cameras` | renders a marker through the camera models and publishes JPEG frames + truth (`make aruco_selftest`) |
 | `aruco_extrinsics` | camera poses from the floor reference markers |
@@ -152,7 +230,7 @@ Launch files: `aruco_detect.launch.py` (detectors + EKF, `mode:=sim|real`), `aru
 Python modules without ROS (`detection.py`, `ekf_core.py`, `geometry.py`, `synthetic.py`) are tested on
 their own (`make test`).
 
-## How the EKF works (theory)
+## 8. How the EKF works (theory)
 
 One `Ekf` object per drone (`ekf_core.py`, no ROS; `ekf_node.py` only wires topics to it). Marker id K feeds filter K.
 
@@ -181,7 +259,7 @@ taken numerically (`numerical_jac`, central differences), so changing the model 
 `sigma_jerk` is **the** tuning knob of the filter: it says how fast the drone may change its acceleration, i.e. how much the filter trusts "the next frame is where the model says"
 versus "the next frame is where the pixels say".
 * **Coasting.** If no update was accepted for `coast_time` (0.3 s), `v`, `a` and yaw rate decay with `coast_tau` (0.7 s) instead of extrapolating out of the room, and after `coast_time`
-  the filter stops being `tracking()` (no `odom_in`; the consumer's odom timeout fires, by design).
+  the filter stops being `tracking()` (no `odom_filtered`; the consumer's odom timeout fires, by design).
 
 ### 4. Update, gating, recovery
 Standard Kalman update in Joseph form with `R = r_px_x^2 * I (8x8)`. Before applying it the normalised innovation squared `y^T S^-1 y` is compared with the chi-square
@@ -191,7 +269,7 @@ accepted frame the next detection also re-initialises. The filter is `tracking()
 sigma below `max_track_sigma` (0.10 m).
 
 ### 5. Latency compensation and output
-Detections carry the exposure time stamp; they are held `reorder_s` (20 ms) and fused in stamp order (later ones are dropped and counted). `odom_in` is published at `output_rate` (100 Hz)
+Detections carry the exposure time stamp; they are held `reorder_s` (20 ms) and fused in stamp order (later ones are dropped and counted). `odom_filtered` is published at `output_rate` (100 Hz)
 by predicting the *copy* of the state forward from the last update to "now" (`latency_compensation`, at most `max_prediction_s`): the state itself is never touched by the output.
 
 ### 6. Extra states and why they are what they are
@@ -207,7 +285,7 @@ by predicting the *copy* of the state forward from the last update to "now" (`la
   by the small `Q`, and the position drifts along it.
 * **z scaling** (`z_q_scale`): the jerk noise on the z axis is multiplied by it (0.1). Since z measurements are much noisier, z should lean much more on the model.
 
-## How to tune it
+## 9. How to tune it
 
 Order matters: fix the *inputs* first (geometry, marker, lens), then the filter. No filter setting fixes a biased input.
 
@@ -222,7 +300,7 @@ Order matters: fix the *inputs* first (geometry, marker, lens), then the filter.
 | frames rejected (`rejected` counter in the diagnostics rises) | `r_px_x` too small, bad detections | `r_px_x` up; look at `nis_last` (about 8 on average when the model is right; much more = noise assumed too small) |
 | tracking lost at the edges | outside the footprint (x +-0.7 h, y +-0.4 h) or marker < 12 px | fly inside, bigger marker |
 
-How to check a change: record a bag of `/droneK/odom_in` and `/cam1/markers` (`ros2 bag record`), then replay the raw corners through `Ekf` offline with different `EkfConfig` values and compare the
+How to check a change: record a bag of `/droneK/odom_filtered` and `/cam1/markers` ([section 6](#6-recording-data-rosbag)), then replay the raw corners through `Ekf` offline with different `EkfConfig` values and compare the
 standard deviation and slope (mm/s) of x, y, z on the still segments, and the lag on the moving ones. The offline script only needs `ekf_core` and the camera file; no ROS is required. Always evaluate
 both a still and a moving case: lowering noise always helps the first and hurts the second. `test/test_adaptive_q.py` does this on synthetic data (still marker quieter, moving marker not worse).
 
@@ -244,7 +322,7 @@ Parameter reference (`config/ekf.yaml`, override with `make aruco ARGS="name:=va
 | `min_updates_to_track`, `max_track_sigma` | 3, 0.10 m | when to start / stop publishing |
 | `reorder_s`, `output_rate`, `max_prediction_s` | 0.02, 100, 0.3 | timing |
 
-## Noise: what it is and what was done
+## 10. Noise: what it is and what was done
 
 With one camera the position noise is mostly **depth**: z is read from the marker's apparent size, so 0.4 px of corner noise on a 20 px marker is a 2 % size error (about 40 mm
 of z per frame at 2-3 m), while x and y are 10 times better. What the software does about it (real camera, automatic in `make aruco`):
@@ -260,13 +338,13 @@ of z per frame at 2-3 m), while x and y are 10 times better. What the software d
 * **Less process noise on z** (`z_q_scale`, 0.1): depth is the one noisy axis (about +-5 cm per frame from the +-0.5 px size noise of a 26 px marker), so z is smoothed harder
   (still marker, 0.8 px noise: z RMS 52 -> 24 mm in simulation; z noise on the real recording 17 -> 9 mm).
 * **Honest corner noise**: `r_px_x` 1.5 on real cameras (1.0 in the sim), so the filter does not believe every frame.
-* Chi-square gating of every frame, re-initialisation after 15 rejected frames, coasting (velocity decays) while the marker is hidden, and no `odom_in` at all while not tracking.
+* Chi-square gating of every frame, re-initialisation after 15 rejected frames, coasting (velocity decays) while the marker is hidden, and no `odom_filtered` at all while not tracking.
 
 What you can do about the rest (all of it shows up in the live plot's JITTER): a **bigger marker** (60 mm halves the depth noise of 40 mm), the camera at **1920 x 1080**, a **calibrated lens**
 (`make aruco_calib`) and the **measured marker size** (`MARKER_MM`), flat matte marker on the drone, steady flicker-free light (500+ lux), fly at **1 m** or higher (closer to the camera = bigger marker),
 `ARGS="r_px_x:=2.0"` for an even calmer, laggier output. Lower `sigma_jerk` (4 -> 1) in `config/ekf.yaml` for a gentle-flying drone.
 
-## Things to know
+## 11. Things to know
 
 * **z bias is not noise.** On a real recording the same height read 0.03 m at one spot and 0.09 m at another: a position-dependent bias from `corner_grow_px` (0.5 px of error on a
   26 px marker is about 5 cm of depth, and one calibration sample is not enough) and the nominal lens (fx 1360, cx 960). No filter setting removes it: run `make aruco_calib`, redo
