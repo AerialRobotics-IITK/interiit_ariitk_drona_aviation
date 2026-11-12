@@ -76,7 +76,7 @@ FW_HUMBLE_BUILD := $(FW)/Build/humble
 SITL_HUMBLE_BIN := $(FW_HUMBLE_BUILD)/SITL/magis_sitl
 
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
-COLCON_PATHS := src/magis_gazebo src/magisros src/magis_control src/magis_apriltag src/magis_bringup src/pluto_ros2_package
+COLCON_PATHS := src/magis_gazebo src/magisros src/magis_control src/magis_apriltag src/magis_formation src/magis_bringup src/pluto_ros2_package
 
 # "make sim_with_camera 4" / "make sim-lite 3": a trailing number is the drone count
 SIM_GOALS := sim sim_without_cam sim_with_camera sim_with_cam sim-lite eval eval-record
@@ -129,7 +129,7 @@ NEED_GPU = @test "$(GPU)" = 1 -o "$(DETECTOR)" = cpu || { echo ""; \
 	echo "    or make sim_without_cam (no camera at all)"; \
 	echo ""; exit 1; }
 
-.PHONY: sim sim_without_cam sim_with_camera sim_with_cam real apriltag camera-dump eval eval-record eval-report test-controller check test preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
+.PHONY: sim formation formation-run sim_without_cam sim_with_camera sim_with_cam real apriltag camera-dump eval eval-record eval-report test-controller check test preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -154,6 +154,9 @@ help:
 	@echo "  make sim_with_camera [N] [CAM_HEIGHT=$(CAM_HEIGHT)] [CAM_RES=$(CAM_RES)] [CAM_XY=\"x y\"] [CAM_YAW=rad] [DETECTOR=cpu]"
 	@echo "                               the same, but the odometry comes from a simulated overhead RealSense D435i"
 	@echo "                               watching an AprilTag on every drone, through Isaac ROS (needs the GPU)"
+	@echo "  make formation [SHAPE=circle|line] [SPAWN=\"x1,y1;x2,y2;...\"] [GUI=false] [PLOT=drone|both|none] [Z=direct|althold]"
+	@echo "                               formation in simulation: asks the shape, the number of drones and"
+	@echo "                               their start x,y (SHAPE / SPAWN skip the questions); see magis_formation/README.md"
 	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
 	@echo "  make test                    unit tests (magis_apriltag math, magis_control)"
 	@echo ""
@@ -247,6 +250,17 @@ sim_with_camera: ws-check
 
 sim_with_cam: sim_with_camera
 sim: sim_without_cam
+
+# formation in simulation: formation_sim.sh asks for SHAPE / SPAWN, then runs formation-run
+formation:
+	@bash $(WS)/src/magis_formation/scripts/formation_sim.sh "$(SHAPE)" "$(SPAWN)" "$(GUI)" "$(WS)"
+
+formation-run: ws-check
+	@test -f $(WS)/install/magis_formation/share/magis_formation/launch/formation_sim.launch.py -a -x $(SITL_HUMBLE_BIN) \
+		|| $(MAKE) --no-print-directory build
+	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch magis_formation formation_sim.launch.py formation:=$(or $(SHAPE),circle) spawn:="$(SPAWN)" gui:=$(GUI) world:=$(WORLD) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) $(if $(PLOT),error_plot:=$(PLOT)) $(if $(Z),z_mode:=$(Z))'
 
 # real drones: one magisros per FCU url (drone1, drone2, ... in order) + odometry from mocap (default)
 # or from the overhead RealSense D435i + Isaac AprilTag (ODOM=apriltag, needs the GPU and the camera on USB)
