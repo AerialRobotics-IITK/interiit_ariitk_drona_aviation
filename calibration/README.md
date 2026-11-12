@@ -1,14 +1,14 @@
 # calibration: the roof camera and the room
 
-**Doing it for real: [SETUP.md](SETUP.md)** (`calibrate_intrinsics.py --camera 1` = chessboard lens, `locate_roof_camera.py` = camera pose in ENU from a ChArUco board lying on the floor). The rest of this file describes the general (also two-camera) tools.
+**Doing it for real: [SETUP.md](SETUP.md)** (`calibrate_intrinsics.py --camera 1` = chessboard lens, `locate_roof_camera.py` = camera pose in ENU and the room height from the A1 ChArUco board lying on the floor; one placement is enough, a second on a table tightens tilt). The rest of this file describes the general (also two-camera) tools.
 
-Everything to calibrate the two Logitech C920 / C920x of `magis_aruco` lives in this folder, apart from the ROS packages.
+Everything to calibrate the one Logitech C920 roof camera of `magis_aruco` (the tools also handle a second camera, which the final setup does not use) lives in this folder, apart from the ROS packages.
 Plain Python + OpenCV, no ROS, no Docker; it runs on the host (OpenCV 4.2 ... 5.x all work; on a machine with several
 Python installs use `python3 -I script.py` to get the system OpenCV).
 
 | File | What it does |
 |---|---|
-| `check_cameras.py` | Are the cameras there? Lists them, tells a C920 from a laptop webcam, grabs a frame, prints the udev lines for `/dev/cam1` and `/dev/cam2` |
+| `check_cameras.py` | Are the cameras there? Lists them, tells a C920 from a laptop webcam, grabs a frame, prints the udev line for `/dev/cam1` |
 | `generate_chessboard.py` | The chessboard for the **intrinsics** (10 × 7 squares of 25 mm, A4) → `boards/*.png / .pdf / .yaml` |
 | `generate_charuco.py` | The ChArUco board for the **environment**: **A4** by default (4 × 3 squares of 50 mm, with a 50 mm test marker on the sheet); `--preset a1` for a plotter-size 8 × 6 × 85 mm board |
 | `calibrate_intrinsics.py` | Intrinsics of **one** camera (focal length, principal point, distortion), live or from images |
@@ -20,16 +20,21 @@ Python installs use `python3 -I script.py` to get the system OpenCV).
 The cameras are not needed for the tests. Nothing here replaces the existing nodes: the results are files that
 `magis_aruco` already reads.
 
-## 0. Is the hardware there?
+## 0. Install and check the hardware
+
+```bash
+sudo apt install v4l-utils      # v4l2-ctl: the tools use it to lock focus and exposure (recommended)
+v4l2-ctl --list-devices         # shows the /dev/videoN of the camera
+```
 
 ```bash
 python3 -I check_cameras.py            # lists /dev/video*, vendor:product, serial; grabs a frame from each
 python3 -I check_cameras.py --udev     # the 99-c920.rules lines with the serial numbers filled in
 ```
 
-It needs **two Logitech cameras** (`046d:...`). A laptop's built-in webcam shows up as a different vendor and is not one of
-the two measuring cameras; the tool says so. Install the udev rule (`sudo cp`, then `sudo udevadm control --reload && sudo
-udevadm trigger`) to get the fixed names `/dev/cam1`, `/dev/cam2`. `sudo apt install v4l-utils` lets the tools lock focus
+It needs **one external Logitech camera** (`046d:...`). A laptop's built-in webcam shows up as a different vendor and is not the
+measuring camera; the tool says so (`locate_roof_camera.py` also refuses to pick it). Install the udev rule (`sudo cp`, then `sudo udevadm control --reload && sudo
+udevadm trigger`) to get the fixed name `/dev/cam1`. `sudo apt install v4l-utils` lets the tools lock focus
 and exposure through `v4l2-ctl` (without it they fall back to OpenCV's properties and print which controls they could set).
 
 ## 1. Print the boards
@@ -89,15 +94,14 @@ YAML to `~/.magis/cameras/`, where `cameras_real.yaml` looks for it (`intrinsics
 
 ## 3. The environment: where the cameras are, and what the marker looks like from there
 
-World frame (as everywhere in `magis_aruco`): ENU, origin at the **centre of the floor**, x along the breadth, y from cam1 to
-cam2, z up. First look at what to expect with the nominal layout:
+World frame (as everywhere in `magis_aruco`): ENU, origin at the **centre of the floor**, x east along the long image side, y north, z up. First look at what to expect with the nominal layout:
 
 ```bash
 python3 -I calibrate_environment.py plan                     # which corners / how many pixels per square each camera sees
 ```
 
 Hold or fix the ChArUco sheet **flat, face up and level** (an A1 sheet may lie on the floor) and measure where its centre is. Then, for every
-placement ("station") grab frames with both cameras and, at the end, solve:
+placement ("station") grab frames with the camera and, at the end, solve (`locate_roof_camera.py` does exactly this with the A1 board and one placement):
 
 ```bash
 # A4 sheet held flat and level at 1.7 m above the floor at the room centre, top edge toward +y (heading 0)
@@ -111,12 +115,12 @@ python3 -I calibrate_environment.py solve   --session room1      # add --square-
 `--board-xy` is the centre of the grid in metres, `--board-z` the height of the sheet's surface, `--board-yaw` the heading of
 the sheet's top edge (0 = +y, 90 = −x). **Use at least three stations at different heights**: one flat board seen from 4 m
 leaves the camera's tilt and position partly ambiguous (the tool warns; in the tests a single station was 6 cm off while
-its own noise-based sigma said 1 cm; three stations were within 1 cm). Both cameras must see the sheet in every station;
+its own noise-based sigma said 1 cm; three stations were within 1 cm). The camera must see the whole sheet in every station;
 the tool prints how many corners each found.
 
 `solve` prints, per camera: the position (x, y, **z = height**), how far the optical axis leans from straight down and
 toward which heading, the heading of the image's right side, the 1-sigma of all that, the reprojection RMS of the board corners
-(< 0.5 px good), and the differences from the nominal `cameras_real.yaml`. Then the spacing of the two cameras, the
+(< 0.5 px good), and the differences from the nominal `cameras_real.yaml`. Then (with two cameras only) their spacing, the
 triangulation angle at the room centre (z = 0.2 / 1.0 / 1.8 m: this is what separates a depth error from a bias), how many pixels
 the 50 mm drone marker has at z = 0 / 0.5 / 1.0 / 1.5 m over the room (the detector needs about 16), and the **corner bias**:
 
@@ -142,10 +146,10 @@ Results, written to `output/`:
 
 ## 4. Order
 
-1. `check_cameras.py` until both C920 are listed → udev rule → `/dev/cam1`, `/dev/cam2`.
-2. Print both boards. 3. `calibrate_intrinsics.py --camera 1 --install`, then `--camera 2 --install`.
-4. Mount the cameras (`src/magis_aruco/config/cameras_real.yaml`), then `calibrate_environment.py` with ≥ 3 stations.
-5. `make aruco 2 ARGS="cameras_file:=... corner_grow_px:=..."`. Repeat step 4 whenever a camera is touched.
+1. `check_cameras.py` until the C920 is listed → (optional) udev rule → `/dev/cam1`, or use `--device /dev/video0`.
+2. Print the chessboard and the A1 ChArUco board. 3. `make aruco_calib CAM1=/dev/video0` (or `calibrate_intrinsics.py --camera 1 --install`).
+4. Mount the camera on the roof centre, then `python3 -I locate_roof_camera.py --square-mm <measured>` (A1 board, one placement; a second on a table tightens it).
+5. `make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40`: it picks `output/cameras_calibrated.yaml` and `corner_grow_px` up itself. Repeat step 4 whenever the camera is touched.
 
 ## Tests
 
@@ -155,5 +159,5 @@ cd calibration && python3 -I -m pytest -q tests          # 14 tests, ~60 s; also
 
 They render the generated boards through a lens with distortion, blur, noise and JPEG (`tests/synth.py`) and check that the
 intrinsics are recovered (focal length 0.4 %, principal point 3 px), that the board-to-world convention matches a
-first-principles derivation, that two cameras 4 m up are placed within 1 cm and 0.25° from three stations, that a board entered
+first-principles derivation, that cameras 4 m up are placed within 1 cm and 0.25° from three stations, that a board entered
 with the wrong heading is flagged, and that the corner-bias measurement behaves. They do not replace a run with the real cameras.

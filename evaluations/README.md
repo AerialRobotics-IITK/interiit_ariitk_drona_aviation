@@ -6,6 +6,6 @@
 * `comparison_one_camera.png` / `.md` - the one-camera placements tried, same markers and drones. The off-centre cameras must tilt and
   lose drones at the edge of the view; the roof camera sees all of the flight area straight on.
 
-* `w200_720p_6cm/` - the real camera's mode: 1280x720, 6 cm markers: 4/4 PASS, 100 % tracked, 11-22 mm (5 cm at 720p FAILS: drone 4 is not detected on the floor start).
+* `w200_720p_6cm/` - a 720p reference run (not the camera in use): 1280x720, 6 cm markers: 4/4 PASS, 100 % tracked, 11-22 mm (5 cm at 720p FAILS: drone 4 is not detected on the floor start).
 
 Limits of the check: position RMSE <= 60 mm, yaw RMSE <= 5 deg, availability >= 50 %. The old offline two-camera design study (`external_tracking_ekf/`: report, `ekf_sim.py`, marker 3/4/5 cm and orientation graphs) was removed with the two-camera setup; it is in git history (commit `092e78d` and earlier).

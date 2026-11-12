@@ -7,6 +7,7 @@ stamp order, late ones are dropped and counted. Odometry is published only while
   /camK/markers (MarkerDetections)  ->  /droneK/odom_in, /droneK/aruco_ekf/diag
 """
 import math
+import dataclasses
 import time
 
 import numpy as np
@@ -28,7 +29,8 @@ from .nodes_common import DETECTION_QOS, SENSOR_QOS, stamp_to_sec, sec_to_stamp
 
 EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_jerk", "sigma_angacc", "r_px", "r_px_x",
               "reinit_after", "coast_time", "reacquire_after", "coast_tau", "min_updates_to_track",
-              "max_track_sigma", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window"]
+              "max_track_sigma", "adaptive_q", "sigma_jerk_rest", "sigma_angacc_rest", "move_px_rest", "move_px_move",
+              "move_speed_rest", "move_speed_move", "rest_damp_tau", "z_q_scale", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window"]
 
 
 class EkfNode(Node):
@@ -38,6 +40,7 @@ class EkfNode(Node):
         for k in EKF_FIELDS:
             self.declare_parameter(k, getattr(defaults, k))
         self.declare_parameter("drones", [1])
+        self.declare_parameter("marker_sizes", [0.0])     # per-drone marker side [m], parallel to `drones`; <= 0 / short = marker_size
         self.declare_parameter("cameras_file", "")
         self.declare_parameter("use_camera_info", True)
         self.declare_parameter("camera_info_shift_px", 0.0)
@@ -52,7 +55,10 @@ class EkfNode(Node):
         self.cam_index = {c["index"]: i for i, c in enumerate(spec)}      # camera_index -> filter slot
         self.cams = [CameraModel(c["K"], c["R_wc"], c["c"], c["name"]) for c in spec]
         self.drones = [int(d) for d in self.get_parameter("drones").value]
-        self.filters = {d: Ekf(cfg, self.cams) for d in self.drones}
+        sizes = [float(v) for v in self.get_parameter("marker_sizes").value]
+        self.marker_size = {d: (sizes[i] if i < len(sizes) and sizes[i] > 0 else cfg.marker_size)
+                            for i, d in enumerate(self.drones)}
+        self.filters = {d: Ekf(dataclasses.replace(cfg, marker_size=self.marker_size[d]), self.cams) for d in self.drones}
         self.reorder = float(self.get_parameter("reorder_s").value)
         self.predict_fwd = bool(self.get_parameter("latency_compensation").value)
         self.max_pred = float(self.get_parameter("max_prediction_s").value)
@@ -77,8 +83,9 @@ class EkfNode(Node):
         if self.get_parameter("publish_camera_tf").value:
             self.static_tf = StaticTransformBroadcaster(self)
             self._camera_tf(spec)
-        self.get_logger().info("drones %s, cameras %s, marker %.0f mm, latency compensation %s" % (
-            self.drones, [c["name"] for c in spec], 1e3 * cfg.marker_size, self.predict_fwd))
+        self.get_logger().info("drones %s, cameras %s, markers %s mm, latency compensation %s" % (
+            self.drones, [c["name"] for c in spec], {d: round(1e3 * v, 1) for d, v in self.marker_size.items()},
+            self.predict_fwd))
 
     def _on_info(self, msg, index):
         """Keep the camera model's K equal to what the detector undistorts / measures with (camera_info)."""

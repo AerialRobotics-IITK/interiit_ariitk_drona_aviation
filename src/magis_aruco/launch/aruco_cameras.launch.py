@@ -28,6 +28,7 @@ def _nodes(context):
                   "focus_absolute": int(LC("focus").perform(context)),
                   "latency_s": float(LC("latency_s").perform(context)),
                   "publish_raw": LC("publish_raw").perform(context).lower() == "true",
+                  "publish_fps": float(LC("publish_fps").perform(context)),
                   "intrinsics_file": os.path.expanduser("~/.magis/cameras/cam%d_c920.yaml" % idx)}
         nodes.append(Node(package="magis_aruco", executable="aruco_camera_node", name="camera%d" % idx,
                           output="screen", parameters=[params]))
@@ -48,6 +49,7 @@ def generate_launch_description():
         DeclareLaunchArgument("gain", default_value="100"),
         DeclareLaunchArgument("focus", default_value="0", description="focus_absolute (locked; calibrate at this value)"),
         DeclareLaunchArgument("latency_s", default_value="0.100", description="exposure -> frame in user space (measure it)"),
+        DeclareLaunchArgument("publish_fps", default_value="0", description="max publish rate, 0 = every frame (10 with publish_raw)"),
         DeclareLaunchArgument("publish_raw", default_value="false", description="also publish /camK/image_raw (calibration)"),
         OpaqueFunction(function=_nodes),
     ])
