@@ -6,7 +6,7 @@
     marker_size: 0.05        # black-border side [m]; MEASURE the printed marker with calipers
     marker_dz: 0.032         # marker plane above base_link [m]
     reorder_s: 0.020         # hold detections this long, fuse in stamp order
-    output_rate: 100.0       # Hz on /droneK/odom_in (only while tracking)
+    output_rate: 100.0       # Hz on /droneK/odom_filtered (only while tracking)
     latency_compensation: true   # predict the state forward from the exposure time to "now"
     max_prediction_s: 0.3
     calib_rot_deg: 0.2       # prior of the camera-rotation correction states
