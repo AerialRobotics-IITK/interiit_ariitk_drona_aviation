@@ -19,7 +19,7 @@ setup(
     zip_safe=True,
     maintainer="rubikscube05",
     maintainer_email="vbhav.iitk@gmail.com",
-    description="Two-camera ArUco tracking + EKF: odometry for the Pluto drones from webcams or Gazebo cameras",
+    description="One-camera ArUco tracking + EKF: odometry for the Pluto drones from webcams or Gazebo cameras",
     license="GPL-3.0-or-later",
     entry_points={"console_scripts": [
         "aruco_camera_node = magis_aruco.camera_node:main",
@@ -29,5 +29,6 @@ setup(
         "aruco_flight_check = magis_aruco.flight_check:main",
         "aruco_fake_cameras = magis_aruco.fake_cameras:main",
         "aruco_extrinsics = magis_aruco.extrinsics:main",
+        "aruco_plot = magis_aruco.plot_node:main",
     ]},
 )
