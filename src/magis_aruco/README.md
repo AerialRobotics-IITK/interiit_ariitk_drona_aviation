@@ -152,6 +152,98 @@ Launch files: `aruco_detect.launch.py` (detectors + EKF, `mode:=sim|real`), `aru
 Python modules without ROS (`detection.py`, `ekf_core.py`, `geometry.py`, `synthetic.py`) are tested on
 their own (`make test`).
 
+## How the EKF works (theory)
+
+One `Ekf` object per drone (`ekf_core.py`, no ROS; `ekf_node.py` only wires topics to it). Marker id K feeds filter K.
+
+### 1. The measurement: eight corner pixels
+The detector gives the 4 marker corners as (u, v) on the undistorted pinhole image (`K` from `camera_info`), so one frame is an 8-vector `z`. The filter is
+**tightly coupled**: it does not run PnP per frame and filter the result, it predicts the 8 pixels from the state and corrects the state with the pixel error
+(innovation `y = z - h(x)`). Reasons: the pixel noise is simple (about the same on every corner), a half-hidden or blurred marker still contributes, and the
+covariance of the pose comes out right by construction instead of being guessed after PnP. PnP (`pnp_world`, IPPE_SQUARE, the solution whose marker normal is closest to world-up)
+is used only to *initialise* the state.
+
+`h(x)`: the marker corners in the body frame (`marker_corners_body`: a square of side `marker_size`, `marker_dz` above `base_link`) are rotated by the drone attitude
+`R_wb`, moved to the drone position `p`, transformed into the camera frame with the camera pose `(R_wc, c)` and projected, `u = fx * Xc / Zc + cx`. The Jacobian `H` is
+taken numerically (`numerical_jac`, central differences), so changing the model never needs hand-derived derivatives.
+
+### 2. The state (11 numbers per drone)
+`x = [p (3), v (3), a (3), yaw, yaw_rate]` in the world (ENU) frame, plus one 3-vector of camera-rotation correction per camera (frozen with one camera, see below).
+* **Roll / pitch are not states.** A quadrotor is differentially flat: the body z axis points along `a + g`, so `R_wb = attitude_from_acc(a, yaw)`. The acceleration state therefore
+  gives the tilt for free, which matters because the marker sits `marker_dz` = 32 mm above the body origin (a 10 deg tilt moves the marker 5 mm sideways).
+* **Yaw** is the rotation of the marker about z, which a camera looking straight down sees directly (0.15 deg in simulation).
+* Heights come from the **apparent size** of the marker; x and y from where it is. This is the root of the noise structure: lateral position is read from pixel *position*
+  (1 px is about 2 mm at 1 m), depth from pixel *size* (a 0.5 px size error on a 26 px marker is about 2 % of the range, tens of mm). Expect z to be 5 to 10 times noisier than x, y.
+
+### 3. Prediction: a constant-jerk model
+`p' = p + v dt + a dt^2/2`, `v' = v + a dt`, `a' = a` (acceleration is a random walk driven by white **jerk** of strength `sigma_jerk`, [m/s^3]); yaw likewise with
+`sigma_angacc` [rad/s^2]. `Q` is the exact discretisation of that continuous noise (the `qj` matrix in `predict`). The covariance is propagated `P' = F P F^T + Q`.
+`sigma_jerk` is **the** tuning knob of the filter: it says how fast the drone may change its acceleration, i.e. how much the filter trusts "the next frame is where the model says"
+versus "the next frame is where the pixels say".
+* **Coasting.** If no update was accepted for `coast_time` (0.3 s), `v`, `a` and yaw rate decay with `coast_tau` (0.7 s) instead of extrapolating out of the room, and after `coast_time`
+  the filter stops being `tracking()` (no `odom_in`; the consumer's odom timeout fires, by design).
+
+### 4. Update, gating, recovery
+Standard Kalman update in Joseph form with `R = r_px_x^2 * I (8x8)`. Before applying it the normalised innovation squared `y^T S^-1 y` is compared with the chi-square
+99.9 % value for 8 degrees of freedom (26.1): a frame that does not fit (a mis-detection, a flipped IPPE ambiguity, an occlusion) is **rejected**, not averaged in.
+After `reinit_after` (15) rejected frames in a row the state is re-initialised from PnP (the covariance of that PnP, inflated 4x, is the new prior); after `reacquire_after` (1 s) without any
+accepted frame the next detection also re-initialises. The filter is `tracking()` (published) when it has a recent accepted update, at least `min_updates_to_track` (3) since (re)init, and a position
+sigma below `max_track_sigma` (0.10 m).
+
+### 5. Latency compensation and output
+Detections carry the exposure time stamp; they are held `reorder_s` (20 ms) and fused in stamp order (later ones are dropped and counted). `odom_in` is published at `output_rate` (100 Hz)
+by predicting the *copy* of the state forward from the last update to "now" (`latency_compensation`, at most `max_prediction_s`): the state itself is never touched by the output.
+
+### 6. Extra states and why they are what they are
+* **Camera-rotation correction** (`dtheta_cam`, 3 per camera, prior `calib_rot_deg`): lets the filter fix a slightly wrong camera orientation. It is **observable only with two or more
+  cameras**. With one camera a camera rotation and a marker translation produce the same pixels (0.1 deg at 3 m is 5 mm), so the states drift with the position estimate (measured: 0.4 deg in 20 s,
+  y creeping 1 mm/s while the raw corners were still). With one camera they are therefore frozen (`Ekf.est_ext`); camera pose accuracy must come from `locate_roof_camera.py`.
+* **Corner bias** (`estimate_corner_bias`, off): the shared amount `g` [px] by which the detector's corners sit inside the true marker. Needs two cameras to separate from depth; leave it off.
+  The static counterpart is `corner_grow_px` (the detector pushes every corner out by that much; sim 0.25, real from the calibration).
+* **Adaptive process noise** (`adaptive_q`): a motion level `m` in [0, 1] built from (a) the smoothed innovation of the marker *centre* (`move_px_rest` 0.35 px to `move_px_move` 1.2 px) and (b) the
+  filter's own `|v_xy|` (`move_speed_rest` 0.03 to `move_speed_move` 0.15 m/s). It rises immediately and decays by 3 % per update. The process noise used is
+  `sigma_rest + (sigma - sigma_rest) * m` for jerk and angular acceleration. The centre is used, not the depth, because depth is almost invisible in pixels, so it cannot tell "moving" from "noisy".
+* **Rest damping** (`rest_damp_tau`): when `m` is low, `v` and `a` decay with that time constant, scaled by `(1 - m)`. Without it a velocity fitted to the first noisy frames of a still marker is kept for seconds
+  by the small `Q`, and the position drifts along it.
+* **z scaling** (`z_q_scale`): the jerk noise on the z axis is multiplied by it (0.1). Since z measurements are much noisier, z should lean much more on the model.
+
+## How to tune it
+
+Order matters: fix the *inputs* first (geometry, marker, lens), then the filter. No filter setting fixes a biased input.
+
+| Symptom | Cause | Do |
+|---|---|---|
+| z different at different places for the same real height; z constantly off | **bias**, not noise: wrong `corner_grow_px`, marker size, roof height or lens | measure the printed marker (`MARKER_MM`), `make aruco_calib`, `locate_roof_camera.py` with several board positions; the filter cannot fix this |
+| everything jitters, even when still (std of a few mm xy, tens of mm z) | pixel noise, small marker | bigger marker (60 mm halves the depth noise of 40 mm), 1080p, light, `r_px_x` up (1.5 to 2.0), `sigma_jerk_rest` down (0.3 to 0.1) |
+| still marker drifts slowly, then settles | slow state (velocity / camera correction) | one camera: states frozen (nothing to do); lower `rest_damp_tau` (1.0 to 0.5) for faster settling |
+| output lags or overshoots while the drone moves | too little process noise when moving | `sigma_jerk` up (4 to 8), `move_px_move` down, check `latency_compensation` is on |
+| output wobbles during gentle flight | too much process noise when moving | `sigma_jerk` down (4 to 1 to 2), `adaptive_q` on |
+| z still noisier than you can live with | depth is size-only | `z_q_scale` down (0.1 to 0.05; below about 0.04 the z response to real climbs gets slow), marker bigger, fly closer to the camera |
+| frames rejected (`rejected` counter in the diagnostics rises) | `r_px_x` too small, bad detections | `r_px_x` up; look at `nis_last` (about 8 on average when the model is right; much more = noise assumed too small) |
+| tracking lost at the edges | outside the footprint (x +-0.7 h, y +-0.4 h) or marker < 12 px | fly inside, bigger marker |
+
+How to check a change: record a bag of `/droneK/odom_in` and `/cam1/markers` (`ros2 bag record`), then replay the raw corners through `Ekf` offline with different `EkfConfig` values and compare the
+standard deviation and slope (mm/s) of x, y, z on the still segments, and the lag on the moving ones. The offline script only needs `ekf_core` and the camera file; no ROS is required. Always evaluate
+both a still and a moving case: lowering noise always helps the first and hurts the second. `test/test_adaptive_q.py` does this on synthetic data (still marker quieter, moving marker not worse).
+
+Parameter reference (`config/ekf.yaml`, override with `make aruco ARGS="name:=value"`):
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `marker_size` / `marker_sizes` | 0.05 | black-border side [m], per drone with `MARKER_MM`; a wrong value is a direct depth error |
+| `marker_dz` | 0.032 | marker plane above `base_link` [m] |
+| `r_px_x` | 1.5 real / 1.0 sim | assumed corner noise [px]; the main "trust the pixels" knob |
+| `r_px` | 0.8 | pixel noise assumed only for the PnP initial covariance |
+| `sigma_jerk` / `sigma_angacc` | 4 / 3 | process noise while manoeuvring |
+| `sigma_jerk_rest` / `sigma_angacc_rest` | 0.3 / 0.5 | process noise at rest (`adaptive_q`) |
+| `move_px_rest`, `move_px_move`, `move_speed_rest`, `move_speed_move` | 0.35, 1.2, 0.03, 0.15 | thresholds of the motion level |
+| `rest_damp_tau` | 1.0 | s, v/a decay at rest (0 = off) |
+| `z_q_scale` | 0.1 | z process noise factor |
+| `calib_rot_deg` | 0.2 | prior of the camera-rotation states (used only with 2+ cameras) |
+| `reinit_after`, `reacquire_after`, `coast_time`, `coast_tau` | 15, 1.0 s, 0.3 s, 0.7 s | loss handling |
+| `min_updates_to_track`, `max_track_sigma` | 3, 0.10 m | when to start / stop publishing |
+| `reorder_s`, `output_rate`, `max_prediction_s` | 0.02, 100, 0.3 | timing |
+
 ## Noise: what it is and what was done
 
 With one camera the position noise is mostly **depth**: z is read from the marker's apparent size, so 0.4 px of corner noise on a 20 px marker is a 2 % size error (about 40 mm
@@ -188,7 +280,7 @@ What you can do about the rest (all of it shows up in the live plot's JITTER): a
   it is measured with the static drone on the floor against the Gazebo pose and compensated:
   `corner_grow_px` is 0.25 and `r_px_x` is 1.0 in sim (corner noise in Gazebo's renderer is about 1 px, not
   the 0.5 px of the report's model). On the real camera `locate_roof_camera.py` measures it from the test marker on the A1 sheet and `make aruco` uses it (`corner_grow_px` in `cameras_calibrated.yaml`, 0 if absent);
-  `r_px_x` defaults to 0.6 for real cameras.
+  `r_px_x` is 1.5 for real cameras (set by the launch file; 0.6 is only the `ekf.yaml` fallback).
 * **Principal point.** Gazebo renders symmetric about pixel (959.5, 539.5) (its `camera_info` says (960.5, 540.5), 1 px off); the sim run copy of the camera file uses the true centre. Calibrated cameras give theirs.
 * **Marker texture.** Gazebo maps the texture 90° off; the plate is rotated by −π/2
   (`hardware.yaml` → `aruco.yaml`) so the marker's top edge points to the nose. `make sim_aruco_check`

@@ -651,7 +651,7 @@ the issue tracker, issue #1).
 | Command | Does |
 |---|---|
 | `make sim [N] [GUI=false] [WORLD=...] [DRIFT=0] [HW=...] [MODEL=...]` | Gazebo + N = 1..10 drones |
-| `make sim_aruco [N] [MARKER_CM=6] [ODOM=aruco\|gazebo] [GUI=false]` | `make sim` + the Gazebo roof camera, ArUco markers, camera odometry |
+| `make sim_aruco [N] [MARKER_CM=5] [ODOM=aruco\|gazebo] [GUI=false]` | `make sim` + the Gazebo roof camera, ArUco markers, camera odometry |
 | `make sim_aruco_check [N]` | headless scripted flight, camera odometry vs Gazebo pose, PASS / FAIL |
 | `make real [FCU=url1,url2,...] [MOCAP=false] [CAMERAS=auto\|true\|false]` | real Plutos: magisros per drone + mocap odometry, and the C920 camera when present |
 | `make aruco [N] [MARKER_MM=60,50,40] [CAM1=/dev/video0] [CAMERA=false]` | camera node + ArUco detection + EKF on the real camera, using `calibration/output/cameras_calibrated.yaml`; per-drone marker sizes: `/droneK/odom_in` |
