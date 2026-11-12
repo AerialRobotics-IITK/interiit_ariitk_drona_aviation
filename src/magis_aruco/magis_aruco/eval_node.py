@@ -1,6 +1,6 @@
 """Compare the camera odometry with Gazebo ground truth (simulation only).
 
-  /droneK/odom_in   (EKF output, predicted to "now")    vs    /droneK/gz/odom   (Gazebo truth at 100 Hz)
+  /droneK/odom_filtered   (EKF output, predicted to "now")    vs    /droneK/gz/odom   (Gazebo truth at 100 Hz)
 
 Truth is interpolated at the stamp of every estimate. Statistics count samples above
 `min_z` (flight), and are also split into: on the ground (take-off), hovering (speed < 5 cm/s) and moving (> 15 cm/s). Availability is the share of
@@ -36,7 +36,7 @@ class EvalNode(Node):
         super().__init__("aruco_eval")
         decl = self.declare_parameter
         decl("drones", [1])
-        decl("est_topic", "/drone{k}/odom_in")
+        decl("est_topic", "/drone{k}/odom_filtered")
         decl("truth_topic", "/drone{k}/gz/odom")
         decl("min_z", 0.3)
         decl("fresh_s", 0.3)
@@ -69,7 +69,7 @@ class EvalNode(Node):
         self.t_start = None
         self.done = False
         self.create_timer(1.0, self._check_duration)
-        self.get_logger().info("evaluating drones %s: odom_in vs gz/odom, min z %.2f m, out %s" % (
+        self.get_logger().info("evaluating drones %s: odom_filtered vs gz/odom, min z %.2f m, out %s" % (
             self.drones, self.min_z, self.out_dir))
 
     def _now(self):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live plot of the camera odometry /droneK/odom_in, to see what the tracker does (and how noisy it is).
+"""Live plot of the camera odometry /droneK/odom_filtered, to see what the tracker does (and how noisy it is).
 
   make aruco_plot                       # drone 1;  make aruco_plot DRONES=1,2,3
   ros2 run magis_aruco aruco_plot --ros-args -p drones:="[1,2]" -p window_s:=30.0
@@ -64,7 +64,7 @@ class PlotNode(Node):
         if self.csv:
             self.csv.write("t,drone,x,y,z,yaw_deg,vx,vy,vz,sigma_m\n")
         for d in self.drones:
-            self.create_subscription(Odometry, "/drone%d/odom_in" % d, lambda m, d=d: self._on_odom(m, d), 20)
+            self.create_subscription(Odometry, "/drone%d/odom_filtered" % d, lambda m, d=d: self._on_odom(m, d), 20)
         self._build()
 
     # ---- data ----------------------------------------------------------------------
@@ -169,7 +169,7 @@ class PlotNode(Node):
                 l["dot"].set_data(Pt[-1:, 0], Pt[-1:, 1])
             fresh = tr.last is not None and now - tr.last < 0.5
             j = self._jitter(tr, now) if fresh else None
-            lines.append("drone%d  %s" % (d, "TRACKING" if fresh else "NOT TRACKING (no odom_in)"))
+            lines.append("drone%d  %s" % (d, "TRACKING" if fresh else "NOT TRACKING (no odom_filtered)"))
             if fresh and tr.p:
                 x, y, z = tr.p[-1]
                 lines.append("  pos  %+.3f %+.3f %+.3f m   speed %.2f m/s" % (x, y, z, tr.speed[-1]))
@@ -182,7 +182,7 @@ class PlotNode(Node):
             self.ax[k].relim()
             self.ax[k].autoscale_view(scalex=False)
         self.txt.set_text("\n".join(lines) + ("\n\n[paused]" if self.paused else "\n\nSPACE pause, c clear"))
-        self.fig.suptitle("camera odometry /droneK/odom_in   " + "  |  ".join(title), fontsize=11)
+        self.fig.suptitle("camera odometry /droneK/odom_filtered   " + "  |  ".join(title), fontsize=11)
         self.fig.canvas.draw_idle()
         self.fig.canvas.flush_events()
 
