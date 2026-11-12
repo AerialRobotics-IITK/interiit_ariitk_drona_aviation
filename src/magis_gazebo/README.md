@@ -25,11 +25,11 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
 - `worlds/mocap_arena.world`: 8 x 8 m mocap arena, origin at the
   centre, red/green/blue axes = +X/+Y/+Z, 1 m grid, camera posts, 1 kHz physics.
 - `worlds/magis_empty.world`: ground plane only.
-- `worlds/aruco_room.world`: the 5 x 5 x 4 m camera room of `make sim_aruco` (origin at the centre of the
-  floor, walls visual only, no ceiling) with four 15 cm floor reference markers (ids 40..43) at (±2, ±0.35).
-- `models/c920_camera/model.sdf.xacro`: the Logitech C920x as a Gazebo camera (1920 x 1080 @ 30 Hz, 70.4° HFOV,
+- `worlds/aruco_room.world`: the 3 x 3 x 3 m camera room of `make sim_aruco` (origin at the centre of the
+  floor, no walls, no floor markers; the yellow 3 x 3 m floor outline is a visual-only virtual boundary: keep the drones inside).
+- `models/c920_camera/model.sdf.xacro`: the Logitech C920x as a Gazebo camera (args `width height`; the final setup uses 1920 x 1080 @ 30 Hz, 70.4° HFOV,
   mono8, no distortion); args `name width height fps hfov`. Spawned by `sim.launch.py` with `cameras:=true`
-  at the poses of `magis_aruco/config/cameras_sim.yaml`; publishes `/<name>/image_raw`, `/<name>/camera_info`.
+  at the pose of `magis_aruco/config/cameras_real.yaml` (or `CAMERAS_FILE=`; `sim.launch.py` writes the run copy `cameras_sim.yaml` into its run dir); publishes `/<name>/image_raw`, `/<name>/camera_info`.
 - ArUco marker on the drone (off by default, `hardware.yaml` → `aruco:` or `render_model.py --marker 0.05`):
   an unlit plane 8/6 of the marker size (marker plus a one-cell white quiet zone) 32 mm above the body origin,
   top edge to the nose, texture `Magis/Aruco4x4_<id>` (`models/magis_x2/materials/`; ids 1..10 and 40..43,

@@ -53,7 +53,7 @@ magis_ws/                          the repo = a colcon workspace
     │   ├── README.md              this guide
     │   ├── docs/DESIGN.md         system design and data flow
     │   ├── launch/sim.launch.py   make sim: Gazebo + N × (SITL + magisros) + magis_mocap
-    │   ├── launch/real.launch.py  make real: N × magisros on real Plutos + magis_mocap (+ the two cameras)
+    │   ├── launch/real.launch.py  make real: N × magisros on real Plutos + magis_mocap (+ the camera)
     │   ├── scripts/               aruco_sim_check.sh (make sim_aruco_check), aruco_selftest.sh (make aruco_selftest)
     │   ├── docker/                Dockerfile (ROS 2 Foxy + Gazebo 11), entrypoint
     │   └── Makefile
@@ -64,7 +64,7 @@ magis_ws/                          the repo = a colcon workspace
     │   ├── models/magis_x2/       Pluto 1.2 model (model.sdf.xacro, meshes/,
     │   │                          hardware.yaml = airframe + drift profile to edit)
     │   ├── models/c920_camera/    Gazebo camera model of the Logitech C920x (ArUco simulation)
-    │   ├── worlds/                mocap_arena, magis_empty, model_preview, aruco_room (5 x 5 x 4 m, cameras)
+    │   ├── worlds/                mocap_arena, magis_empty, model_preview, aruco_room (3 x 3 x 3 m, one roof camera)
     │   ├── scripts/render_model.py    one drone's SDF from a model + hardware profile
     │   ├── scripts/preview_model.sh   make preview
     │   └── docs/PHYSICS.md        the physics and sensor maths
@@ -77,7 +77,7 @@ magis_ws/                          the repo = a colcon workspace
     │   └── magisros_msgs/         State, RCIn, OverrideRCIn, Altitude; CommandBool, CommandTOL, SetMode
     ├── magis_control/             position / velocity controller (Twist in, rpty out)
     ├── magis_aruco_msgs/          MarkerDetections: marker corner pixels of one camera frame
-    ├── magis_aruco/               odometry from two cameras: detection + EKF (README.md), real and Gazebo cameras
+    ├── magis_aruco/               odometry from one camera: detection + EKF (README.md), real and Gazebo cameras
     ├── MagisV2/                   the flight firmware (branch feature/sitl)
     │   ├── src/main/              firmware source (same code for the drone and SITL)
     │   │   ├── sitl/              SITL main loop, JSON physics link, config seeding
@@ -118,20 +118,20 @@ Stop with Ctrl-C or `make stop`. Then, in another terminal, `make dev` and fly (
 
 `make sim` has **no cameras**: `/droneK/odom` is Gazebo's ground truth, as before.
 
-### `make sim_aruco`: the same, with two cameras and ArUco markers
+### `make sim_aruco`: the same, with the roof camera and ArUco markers
 
 ```bash
-make sim_aruco 2                 # Gazebo + 2 drones + 2 C920x cameras: /droneK/odom comes from the cameras
+make sim_aruco 2                 # Gazebo + 2 drones + the roof camera: /droneK/odom comes from the cameras
 make sim_aruco 2 ODOM=gazebo     # the drones fly on Gazebo truth, the cameras run in shadow (to look at the error)
 make sim_aruco_check 2           # headless and scripted: fly a pattern, compare with Gazebo, PASS / FAIL
 ```
 
-A 5 × 5 × 4 m room (`aruco_room`), two 1920 × 1080 cameras on the ceiling looking straight down, a 5 cm
-marker on every drone (id = drone number). The detector and EKF of [`magis_aruco`](../magis_aruco/README.md)
+A 3 × 3 × 3 m room (`aruco_room`), one 1920 × 1080 camera (the C920) laid flat on the roof centre looking straight down, a 5 cm
+marker on every drone (`MARKER_CM=5`; at 720p it would need 6 cm) (id = drone number). The detector and EKF of [`magis_aruco`](../magis_aruco/README.md)
 turn the camera images into `/droneK/odom_in`, and `aruco_eval` prints the position and yaw error against
 Gazebo's own pose every 10 s (summary, CSV and plot in `~/.magis/aruco_eval/` when you stop). Everything
 after that (arm, take off, `cmd_pos`, `magis_control`) is the same as with `make sim`.
-Options: `MARKER_CM=5`, `CAM_LAYOUT=ceiling|wall`, `CAM_TILT=5`, `CAM_FPS=30`, `SPAWN=0,0`, `GUI=false`. Details and the real-camera
+The camera pose comes from `cameras_real.yaml` (`CAMERAS_FILE=...` for another file, e.g. the calibrated one). Options: `MARKER_CM=5`, `MARKER_DICT=3x3`, `CAM_FPS=30`, `SPAWN=0,0`, `GUI=false`. Details and the real-camera
 setup: [../magis_aruco/README.md](../magis_aruco/README.md).
 
 ### The pieces (for your own swarm manager)
@@ -614,17 +614,16 @@ ros2 run magisros magis_mocap --ros-args -p count:=3 -p source:=pose -p input_to
 
 Then run your node or the Pluto teleop exactly as in simulation.
 
-**Odometry from two cameras instead of mocap.** With two Logitech C920x on the walls (`/dev/cam1`,
-`/dev/cam2`) and an ArUco marker on every drone:
+**Odometry from the camera instead of mocap.** With one Logitech C920 laid flat on the roof centre (`CAM1=/dev/video0`,
+or `/dev/cam1` with the udev rule) and an ArUco marker on every drone:
 
 ```bash
-make real FCU=tcp://192.168.1.101:23     # starts the drones AND the two cameras; /droneK/odom is read from /droneK/odom_in
-make aruco 1                             # another terminal: marker detection + EKF -> /droneK/odom_in (drones 1..N)
+make real FCU=tcp://192.168.1.101:23 CAMERAS=false      # the drones; /droneK/odom is read from /droneK/odom_in
+make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40          # another terminal: camera + detection + EKF -> /droneK/odom_in (drones 1..N)
 ```
 
-`make real` finds the cameras by itself (`CAMERAS=auto`; `CAMERAS=false` to leave them out, `CAM1=` / `CAM2=`
-for other device names, `MOCAP_SOURCE=pose` to keep the mocap input). Camera setup (stable device names,
-calibration, positions, marker size): [../magis_aruco/README.md](../magis_aruco/README.md).
+`make real` can start the camera itself (`CAMERAS=auto`) but then `make aruco` needs `CAMERA=false` (one process owns the camera). `MOCAP_SOURCE=pose` keeps the mocap input.
+`make aruco` uses `calibration/output/cameras_calibrated.yaml` automatically. Room/camera calibration: [../../calibration/SETUP.md](../../calibration/SETUP.md); setup details: [../magis_aruco/README.md](../magis_aruco/README.md).
 
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
 land (`/droneK/land`) or disarm ready. The kill switch is `/droneK/arm false`: it works at any
@@ -652,10 +651,11 @@ the issue tracker, issue #1).
 | Command | Does |
 |---|---|
 | `make sim [N] [GUI=false] [WORLD=...] [DRIFT=0] [HW=...] [MODEL=...]` | Gazebo + N = 1..10 drones |
-| `make sim_aruco [N] [MARKER_CM=5] [CAM_LAYOUT=ceiling\|wall] [ODOM=aruco\|gazebo] [GUI=false]` | `make sim` + two Gazebo cameras, ArUco markers, camera odometry |
+| `make sim_aruco [N] [MARKER_CM=6] [ODOM=aruco\|gazebo] [GUI=false]` | `make sim` + the Gazebo roof camera, ArUco markers, camera odometry |
 | `make sim_aruco_check [N]` | headless scripted flight, camera odometry vs Gazebo pose, PASS / FAIL |
-| `make real [FCU=url1,url2,...] [MOCAP=false] [CAMERAS=auto\|true\|false]` | real Plutos: magisros per drone + mocap odometry, and the two C920x cameras when present |
-| `make aruco [N] [MARKER_CM=5]` | ArUco detection + EKF on the real cameras: `/droneK/odom_in` |
+| `make real [FCU=url1,url2,...] [MOCAP=false] [CAMERAS=auto\|true\|false]` | real Plutos: magisros per drone + mocap odometry, and the C920 camera when present |
+| `make aruco [N] [MARKER_MM=60,50,40] [CAM1=/dev/video0] [CAMERA=false]` | camera node + ArUco detection + EKF on the real camera, using `calibration/output/cameras_calibrated.yaml`; per-drone marker sizes: `/droneK/odom_in` |
+| `make aruco_plot [DRONES=1,2]` | live plot of `/droneK/odom_in` (map, x y z yaw, jitter) |
 | `make aruco_selftest`, `make aruco_extrinsics REFS=...`, `make aruco_calib CAM=1` | camera pipeline self-test, camera poses, intrinsics |
 | `make test` | unit tests in the container |
 | `make dev` | ROS 2 shell (open as many as you like); `cb` rebuilds your workspace |
@@ -668,7 +668,7 @@ the issue tracker, issue #1).
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
 `DRIFT=0|1` (default 1), `HW` (hardware profile YAML), `MODEL` (model folder, default magis_x2),
-`FCU` (tcp://192.168.4.1:23), `MOCAP` (true), `CAMERAS` (auto), `CAM1` / `CAM2` (/dev/cam1, /dev/cam2), `MOCAP_SOURCE`, `MARKER_CM` (5), `CAM_LAYOUT` (ceiling), `CAM_TILT`, `CAM_FPS` (30), `ODOM` (aruco), `SPAWN` (0,0), `PLUGINS` (magisros plugins, comma separated; empty = the default set, which has no `pluto_compat`, so `drone_command` is off: use `PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` for it).
+`FCU` (tcp://192.168.4.1:23), `MOCAP` (true), `CAMERAS` (auto), `CAM1` (/dev/cam1), `CAM_W` / `CAM_H` (1920 x 1080), `CAMERA` (make aruco), `MOCAP_SOURCE`, `MARKER_CM` (5), `MARKER_MM`, `MARKER_DICT` (3x3), `CAM_FPS` (30), `ODOM` (aruco), `SPAWN` (0,0), `PLUGINS` (magisros plugins, comma separated; empty = the default set, which has no `pluto_compat`, so `drone_command` is off: use `PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` for it).
 
 ## 11. Your own ROS packages
 
@@ -697,7 +697,7 @@ written against the interface in section 7 runs unchanged on real drones.
 | Velocity commands only move up/down | no `/droneK/odom` (on real drones: check the mocap topic; with cameras: is `make aruco` running and tracking?) |
 | `make sim_aruco`: `take_off` refused, `no fresh odom` | the cameras do not see the drone. Check `/cam1/debug/compressed` and `ros2 topic echo /drone1/aruco_ekf/diag`; the ceiling cameras see the whole floor, a drone outside about ±1.7 m (y) or ±2 m (x) in the air is not seen; or `ODOM=gazebo` |
 | `make sim_aruco`: black camera images, `gzserver` GL errors | the cameras need an OpenGL display like the window does: run from the desktop session, `xhost +local:`, or `GPU=0` |
-| `make real` says `cameras: false` | `/dev/cam1` / `/dev/cam2` do not exist: udev rule (`magis_aruco/udev/99-c920.rules`) or pass `CAM1=/dev/video0` |
+| `make real` says `cameras: false` | `/dev/cam1` does not exist: udev rule (`magis_aruco/udev/99-c920.rules`) or pass `CAM1=/dev/video0` |
 | `aruco_camera_node`: `UVC controls not accepted` / `gave 640x480 YUYV` | the camera or driver did not take the setting; see `v4l2-ctl -d /dev/video0 --list-formats-ext`, and `ARGS="cam_strict:=false"` to run anyway (not for flying) |
 | `ros2 topic echo /cam1/markers` shows nothing | the detections are best-effort: `ros2 topic echo --qos-reliability best_effort /cam1/markers` (or `ros2 topic hz`) |
 

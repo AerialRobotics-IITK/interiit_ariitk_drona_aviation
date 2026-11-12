@@ -10,8 +10,19 @@
     latency_compensation: true   # predict the state forward from the exposure time to "now"
     max_prediction_s: 0.3
     calib_rot_deg: 0.2       # prior of the camera-rotation correction states
-    sigma_jerk: 4.0
-    sigma_angacc: 3.0
+    sigma_jerk: 4.0           # process noise while MANOEUVRING [m/s^3]
+    sigma_angacc: 3.0         # [rad/s^2]
+    # Adaptive process noise (the launch file turns it on for real cameras, off in the sim): a still / slow marker uses the *_rest values (far less jitter),
+    # fast motion (centre innovation > move_px_move, or |v_xy| > move_speed_move) gets the full values above.
+    adaptive_q: false
+    sigma_jerk_rest: 0.3
+    sigma_angacc_rest: 0.5
+    move_px_rest: 0.35
+    move_px_move: 1.2
+    move_speed_rest: 0.03
+    move_speed_move: 0.15
+    rest_damp_tau: 1.0       # s; at rest v and a decay (0 = off): stops the slow drift of a still marker
+    z_q_scale: 0.1           # depth is only seen through the marker size (noisy): less process noise on z
     r_px: 0.8
     r_px_x: 0.6
     reinit_after: 15

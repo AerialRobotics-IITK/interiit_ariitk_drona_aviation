@@ -47,9 +47,23 @@ def _cameras(context, run_dir, count):
     import xacro
     from magis_aruco.geometry import gazebo_camera_rpy, load_cameras
     share = get_package_share_directory("magis_aruco")
-    cfg = os.path.join(share, "config", "cameras_sim.yaml")      # the one camera, flat on the roof centre
+    # The simulated camera uses the REAL camera file (config/cameras_real.yaml, or cameras_file:= e.g. calibration/output/cameras_calibrated.yaml):
+    # its pose (roof height, tilt, heading) is taken as is; the lens is the nominal block of cameras_real.yaml (Gazebo renders an ideal pinhole,
+    # so a calibrated lens / distortion file is not applied).
+    real_cfg = os.path.join(share, "config", "cameras_real.yaml")
+    cfg = os.path.expanduser(LaunchConfiguration("cameras_file").perform(context)) or real_cfg
     with open(cfg) as f:
         doc = yaml.safe_load(f)
+    with open(real_cfg) as f:
+        nominal = yaml.safe_load(f)["intrinsics"]
+    intr = {k: nominal[k] for k in ("width", "height", "hfov_deg")}
+    intr["cx"], intr["cy"] = intr["width"] / 2.0 - 0.5, intr["height"] / 2.0 - 0.5       # Gazebo renders symmetric about this pixel
+    cams_spec = []
+    for c in doc["cameras"]:
+        c = {k: v for k, v in c.items() if k not in ("intrinsics_file", "intrinsics")}
+        cams_spec.append(c)
+    doc = {"intrinsics": intr, "cameras": cams_spec}
+    print("[magis_bringup] simulated camera from %s" % cfg)
     cfg_run = os.path.join(run_dir, "cameras_sim.yaml")
     with open(cfg_run, "w") as f:
         yaml.safe_dump(doc, f, sort_keys=False)
@@ -247,6 +261,7 @@ def generate_launch_description():
                               description="gazebo = /droneK/odom is Gazebo ground truth (default); aruco = from the cameras "
                                           "(default with cameras:=true; gazebo then runs the cameras in shadow)"),
         DeclareLaunchArgument("marker_size", default_value="0.05", description="cameras: marker black-border side [m]"),
+        DeclareLaunchArgument("cameras_file", default_value="", description="cameras: camera pose file (default config/cameras_real.yaml; e.g. calibration/output/cameras_calibrated.yaml)"),
         DeclareLaunchArgument("marker_dict", default_value="4x4", description="cameras: marker family, 4x4 (DICT_4X4_50) or 3x3 (custom, bigger cells)"),
         DeclareLaunchArgument("marker_yaw", default_value="", description="cameras: yaw of the marker texture plane [rad] (default hardware.yaml aruco.yaw)"),
         DeclareLaunchArgument("cam_fps", default_value="30", description="cameras: Gazebo camera rate"),

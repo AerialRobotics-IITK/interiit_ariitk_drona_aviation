@@ -95,6 +95,45 @@ def angle_between_deg(R1, R2):
 # =====================================================================================================
 # Stations: capture
 # =====================================================================================================
+WINDOW = "calibration preview"
+
+
+def show_frame(frame, det, board, text):
+    """Live window: the camera image (scaled to fit) with the detected board corners and a status line."""
+    img = frame.copy() if frame.ndim == 3 else cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+    n = 0 if det is None else len(det[1])
+    total = len(board.corner_xyz())
+    if det is not None:
+        for p in det[0]:
+            cv2.circle(img, (int(round(p[0])), int(round(p[1]))), 6, (0, 255, 0), 2)
+    ok = n >= 0.6 * total
+    col = (0, 200, 0) if ok else (0, 0, 255)
+    h, w = img.shape[:2]
+    cv2.rectangle(img, (0, 0), (w, 70), (0, 0, 0), -1)
+    cv2.putText(img, "board corners %d / %d  %s" % (n, total, "OK" if ok else "NOT FOUND: whole board must be visible, flat, sharp"),
+                (15, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, col, 2)
+    cv2.putText(img, text, (15, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+    scale = min(1.0, 1280.0 / w, 800.0 / h)
+    if scale < 1.0:
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    cv2.imshow(WINDOW, img)
+    return n
+
+
+def live_preview(cap, board, text):
+    """Show the camera until SPACE / Enter (True) or q / Esc (False)."""
+    while True:
+        frame, gray = cc.grab_gray(cap, 1)
+        if frame is None:
+            continue
+        show_frame(frame, board.detect(gray), board, text)
+        key = cv2.waitKey(30) & 0xFF
+        if key in (32, 13):
+            return True
+        if key in (ord("q"), 27):
+            return False
+
+
 def capture(args, log=print):
     board, meta = cc.load_board(args.board)
     cams = args.cameras
@@ -114,16 +153,26 @@ def capture(args, log=print):
         for old in glob.glob(os.path.join(d, "*.png")):
             os.remove(old)
         n_ok, counts = 0, []
+        show = getattr(args, "preview", False) and cc.have_display()
+        if show:
+            if not live_preview(cap, board, "cam%d %s: SPACE = capture, q = quit" % (k, dev)):
+                cap.release()
+                raise SystemExit("aborted")
         for i in range(args.frames):
             frame, gray = cc.grab_gray(cap, 2)
             if frame is None:
                 continue
             det = board.detect(gray)
+            if show:
+                show_frame(frame, det, board, "capturing %d/%d - keep the board still" % (i + 1, args.frames))
             counts.append(0 if det is None else len(det[1]))
             cv2.imwrite(os.path.join(d, "frame_%03d.png" % i), frame)
             n_ok += det is not None
             time.sleep(0.05)
         cap.release()
+        if show:
+            cv2.destroyAllWindows()
+            cv2.waitKey(1)
         total = len(board.corner_xyz())
         log("cam%d (%s): board found in %d / %d frames, %.0f of %d corners on average" % (
             k, dev, n_ok, args.frames, float(np.mean(counts)) if counts else 0, total))
@@ -350,6 +399,9 @@ def solve(args, log=print):
                 marker_rows.append(dict(camera=k, station=name, side_det=side_d, side_exp=side_e,
                                         grow_px=side_e - side_d, centre_off=cen, range_m=rng_m,
                                         corner_rows=det_u - exp_u))
+    if not results:
+        raise SystemExit("the board was not found in any station: nothing to solve. Look at the stored frames in %s "
+                         "(whole board visible, flat, sharp, lit; camera looking down at it) and capture again." % session_dir)
     return finish(args, results, marker_rows, stations, board, test, log)
 
 
@@ -380,6 +432,9 @@ def finish(args, results, marker_rows, stations, board, test, log):
     say("")
     say("=== camera poses in the room (world: ENU, origin = floor centre, x breadth, y cam1 -> cam2, z up) ===")
     zs = sorted({round(float(s["board_z"]), 3) for s in stations})
+    if len(stations) == 1 and len(results) == 1:
+        say("[note] one station: the roof HEIGHT is reliable (it comes from the board's size); x / y / tilt can be ~1-2 cm ambiguous: "
+            "add a station with the board on a table for those.")
     if zs[-1] - zs[0] < 0.4:
         say("[WARN] all stations are at the same height (z = %s m). One flat board seen from 4 m leaves the camera's tilt and "
             "position partly ambiguous: the pose can be several cm off while the 1-sigma below still looks small. Add stations "
@@ -390,6 +445,7 @@ def finish(args, results, marker_rows, stations, board, test, log):
     for k, r in sorted(results.items()):
         c, R = r["c"], r["R_wc"]
         tilt, az, img_right = optical_axis_summary(R)
+        say("cam%d: ROOF HEIGHT (camera above the floor) = %.3f m" % (k, c[2]))
         say("cam%d: position  x %+.3f  y %+.3f  z %+.3f m   (1 sigma: %.1f %.1f %.1f mm)" % (
             k, c[0], c[1], c[2], *(1e3 * r["sigma_c"])))
         say("      looks %.2f deg from straight down toward heading %.0f deg (0 = +x, 90 = +y); image right side points to "

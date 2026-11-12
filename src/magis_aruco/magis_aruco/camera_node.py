@@ -85,6 +85,10 @@ class CameraNode(Node):
         decl("latency_s", 0.100)
         decl("exposure_s", 0.005)
         decl("publish_raw", False)
+        # Max publish rate (0 = every frame). Capture always runs at full speed (frames not due are only
+        # grabbed, which drains the V4L2 queue); publishing a 2.7 MB raw 720p frame 30x/s from Python is
+        # slower than the camera, so frames queue up and play back stale / repeating. publish_raw defaults to 10.
+        decl("publish_fps", 0.0)
         decl("jpeg_quality", 90)
         decl("strict", True)             # refuse to start on a wrong mode / UVC control that did not stick
         decl("uvc_controls", [""])       # "name=value" overrides, e.g. "gain=120"; empty list entry ignored
@@ -102,6 +106,11 @@ class CameraNode(Node):
         self.exposure = float(g("exposure_s"))
         self.publish_raw = bool(g("publish_raw"))
         self.quality = int(g("jpeg_quality"))
+        pf = float(g("publish_fps"))
+        if pf <= 0 and self.publish_raw:
+            pf = 10.0
+        self.min_period = 1.0 / pf if pf > 0 else 0.0
+        self.last_pub = 0.0
         strict = bool(g("strict"))
         W, H, FPS = int(g("width")), int(g("height")), int(g("fps"))
 
@@ -189,6 +198,9 @@ class CameraNode(Node):
                 time.sleep(0.01)
                 continue
             t_grab = self.get_clock().now().nanoseconds * 1e-9
+            if self.min_period and t_grab - self.last_pub < self.min_period:
+                continue                      # not due: the grab above already drained the driver queue
+            self.last_pub = t_grab
             ok, frame = self.cap.retrieve()
             if not ok:
                 continue
@@ -199,14 +211,15 @@ class CameraNode(Node):
             c.format = "jpeg"
             if frame.ndim == 2 and frame.shape[0] == 1:               # raw MJPEG buffer
                 c.data = frame.tobytes()
-            else:
+            elif self.pub_r is None or self.pub_c.get_subscription_count() > 0:
                 ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, self.quality])
                 c.data = jpg.tobytes()
-            self.pub_c.publish(c)
+            if c.data:
+                self.pub_c.publish(c)
             self.info.header.stamp = c.header.stamp
             self.pub_i.publish(self.info)
             if self.pub_r is not None:
-                img = cv2.imdecode(np.frombuffer(c.data, np.uint8), cv2.IMREAD_COLOR) if frame.ndim == 2 else frame
+                img = cv2.imdecode(np.frombuffer(frame.tobytes(), np.uint8), cv2.IMREAD_COLOR) if frame.ndim == 2 else frame
                 m = Image()
                 m.header = c.header
                 m.height, m.width, m.encoding, m.step = img.shape[0], img.shape[1], "bgr8", img.shape[1] * 3

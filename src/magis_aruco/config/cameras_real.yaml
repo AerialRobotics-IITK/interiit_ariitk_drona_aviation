@@ -1,11 +1,11 @@
-# REAL setup: ONE camera (w200, 1280x720 MJPEG 30 fps, fixed focus; a C920x at 1920x1080 also works: change the intrinsics block) laid flat against the roof of the 3 x 3 x 3 m room, in the centre, looking straight down,
+# REAL setup: ONE camera (Logitech C920 / C920x, 1920x1080 MJPEG 30 fps, fixed focus; the sim camera uses the same block) laid flat against the roof of the 3 x 3 x 3 m room, in the centre, looking straight down,
 # long image axis along world x (landscape). world = ENU, origin at the centre of the room floor, x east/breadth, y north, z up.
 # The numbers below are only the NOMINAL start values: run calibration/locate_roof_camera.py (ChArUco board lying on the floor)
 # and it writes the measured position + full rotation to calibration/output/cameras_calibrated.yaml, which is what to use:
 #   make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml"
-intrinsics:                 # NOMINAL only (hfov of the w200 is not known: 70 deg guess); overridden by intrinsics_file (`make aruco_calib`)
-  width: 1280
-  height: 720
+intrinsics:                 # NOMINAL only (C920x: hfov 70.4 deg, fx 1360.9); overridden by intrinsics_file (`make aruco_calib`)
+  width: 1920
+  height: 1080
   hfov_deg: 70.4
 cameras:
   - index: 1
