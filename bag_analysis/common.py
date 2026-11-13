@@ -1,4 +1,6 @@
+import os
 import pandas as pd,numpy as np,matplotlib
+SUF=os.environ.get('FILT_SUFFIX','')   # '_cv' = new constant-velocity filter (csv/odom_filtered_cv.csv, csv/ekf_diag_cv.csv): outputs get this suffix
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 plt.rcParams.update({'figure.dpi':110,'savefig.dpi':130,'axes.grid':True,'grid.alpha':.25,'axes.spines.top':False,'axes.spines.right':False,
@@ -6,8 +8,8 @@ plt.rcParams.update({'figure.dpi':110,'savefig.dpi':130,'axes.grid':True,'grid.a
 C=dict(raw='#c0504d',filt='#1f6fb4',ok='#2a9d6f',bad='#d9822b',gray='#777777')
 F=1360.887
 def load():
-    oi=pd.read_csv('csv/odom_in.csv'); of=pd.read_csv('csv/odom_filtered.csv'); mk=pd.read_csv('csv/markers.csv')
-    dg=pd.read_csv('csv/ekf_diag.csv'); ro=pd.read_csv('csv/rosout.csv')
+    oi=pd.read_csv('csv/odom_in.csv'); of=pd.read_csv(f'csv/odom_filtered{SUF}.csv'); mk=pd.read_csv('csv/markers.csv')
+    dg=pd.read_csv(f'csv/ekf_diag{SUF}.csv'); ro=pd.read_csv('csv/rosout.csv')
     oi=oi.dropna().sort_values('t').drop_duplicates('t').reset_index(drop=True)
     of=of.sort_values('t').reset_index(drop=True)
     T0=oi.bag_t.min()

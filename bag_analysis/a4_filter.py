@@ -1,7 +1,7 @@
 from common import *
 import json
 oi,of,mk,dg,ro,fr,T0=load(); S={}
-def save(n): plt.savefig(f'figs/{n}.png'); plt.close()
+def save(n): plt.savefig(f'figs/{n}{SUF}.png'); plt.close()
 base=oi[oi.ts<20][['x','y']].median(); dev=np.hypot(oi.x-base.x,oi.y-base.y); t_move=oi.ts[np.where(dev>0.03)[0][0]]
 of['gap_before']=of.ts.diff().fillna(0); of['seg']=(of.gap_before>0.15).cumsum()
 of['t_in_seg']=of.ts-of.groupby('seg').ts.transform('min'); of['t_to_end']=of.groupby('seg').ts.transform('max')-of.ts
@@ -46,4 +46,4 @@ sil=[];
 for t in of[(of.gap_before>0.15)&(of.ts>t_move)].ts:
     gb=of.ts[of.ts<t].iloc[-1]; n=((oi.ts>gb)&(oi.ts<t)).sum(); sil.append(n)
 S['raw_odoms_during_filter_silence']=dict(total=int(sum(sil)),gaps=len(sil),gaps_with_raw_available=int((np.array(sil)>0).sum()))
-json.dump(S,open('stats/filter_stats.json','w'),indent=1,default=float); print(json.dumps(S,indent=1,default=float))
+json.dump(S,open(f'stats/filter_stats{SUF}.json','w'),indent=1,default=float); print(json.dumps(S,indent=1,default=float))

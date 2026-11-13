@@ -1,7 +1,7 @@
 from common import *
 import json
 oi,of,mk,dg,ro,fr,T0=load(); S={}
-def save(n): plt.savefig(f'figs/{n}.png'); plt.close()
+def save(n): plt.savefig(f'figs/{n}{SUF}.png'); plt.close()
 # ---- circle search on raw xy (resampled 30 Hz), windows of 5 s
 tg=np.arange(oi.ts.min(),oi.ts.max(),1/30); X=np.interp(tg,oi.ts,oi.x); Y=np.interp(tg,oi.ts,oi.y); Z=np.interp(tg,oi.ts,oi.z)
 okg=np.interp(tg,oi.ts[1:],np.diff(oi.ts))<0.12
@@ -17,7 +17,7 @@ for i in range(0,len(tg)-W,15):
 c=pd.DataFrame(cands,columns=['t','cx','cy','r','res_std','turns'])
 # merge neighbouring windows
 c['grp']=(c.t.diff()>8).cumsum(); circ=c.groupby('grp').agg(t0=('t','min'),t1=('t','max'),cx=('cx','median'),cy=('cy','median'),r=('r','median'),res=('res_std','median'),turns=('turns','max'))
-circ['t1']+=4; print(circ.round(2)); circ.to_csv('stats/circle_segments.csv')
+circ['t1']+=4; print(circ.round(2)); circ.to_csv(f'stats/circle_segments{SUF}.csv')
 S['n_circle_segments']=len(circ)
 # analyse circles: raw vs filtered radius scatter
 if len(circ):
@@ -31,7 +31,7 @@ if len(circ):
         for nm,d,mm in [('raw',oi,m),('filt',of,mf)]:
             cx,cy,r=fitc(d.x[mm].values,d.y[mm].values); res=np.hypot(d.x[mm]-cx,d.y[mm]-cy)-r
             rows.append(dict(seg=k,t0_min=cr.t0/60,src=nm,radius_m=r,radial_res_std_mm=res.std()*1000,radial_res_MAD_mm=1.4826*np.median(np.abs(res-np.median(res)))*1000,z_std_mm=d.z[mm].std()*1000,n=int(mm.sum())))
-    fig.suptitle('Circular-motion segments auto-detected from raw XY (top: XY, bottom: z)'); save('12_circles'); cs=pd.DataFrame(rows); cs.to_csv('stats/circle_fit_stats.csv',index=False); print(cs.round(3).to_string())
+    fig.suptitle('Circular-motion segments auto-detected from raw XY (top: XY, bottom: z)'); save('12_circles'); cs=pd.DataFrame(rows); cs.to_csv(f'stats/circle_fit_stats{SUF}.csv',index=False); print(cs.round(3).to_string())
 # ---- lift (z step) response
 z=pd.Series(np.interp(tg,oi.ts,oi.z)).rolling(15,center=True,min_periods=1).median().values
 ev=[]
@@ -62,4 +62,4 @@ for k,t in enumerate(picks):
         miss=fr[(fr.ts>t-2.5)&(fr.ts<t+2.5)&fr.miss]; a.plot(miss.ts-t,np.full(len(miss),a.get_ylim()[0]),'|',color=C['bad'],ms=8)
     ax[0,k].set_title(f'worst filter excursion at {t/60:.2f} min (orange ticks = frames with no marker)',fontsize=8); ax[2,k].set_xlabel('s')
 save('14_spike_zoom')
-json.dump(S,open('stats/events.json','w'),indent=1)
+json.dump(S,open(f'stats/events{SUF}.json','w'),indent=1)
