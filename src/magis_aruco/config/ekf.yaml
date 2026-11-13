@@ -16,7 +16,7 @@
     # fast motion (centre innovation > move_px_move, or |v_xy| > move_speed_move) gets the full values above.
     adaptive_q: false
     sigma_acc_rest: 0.1
-    sigma_angacc_rest: 0.5
+    sigma_angacc_rest: 0.1   # tuned on the real bag (yaw rest jitter 0.26 deg; 0.5 gave 0.30)
     move_px_rest: 0.35
     move_px_move: 1.2
     move_speed_rest: 0.03
@@ -31,6 +31,9 @@
     coast_tau: 0.7
     min_updates_to_track: 3
     max_track_sigma: 0.10
+    # roll / pitch on odom_filtered: exponential low-pass of the per-frame PnP tilt (RpSmoother in ekf_core.py), tuned on the real bag
+    rp_tau: 0.05             # s, time constant while moving (and always when adaptive_q is off, i.e. in the sim)
+    rp_tau_rest: 1.0         # s, ... while still (adaptive_q: blended by the EKF motion level)
     # OPT-IN shared corner-bias state (see ekf_core.py). It learns the residual detector bias only when BOTH cameras see the marker;
     # where stereo is rare it can learn a wrong value (Gazebo, 4 drones, previous layout: -40 mm z bias, check FAILS): use it with CAM_LAYOUT=wide.
     estimate_corner_bias: false

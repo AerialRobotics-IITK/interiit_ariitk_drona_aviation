@@ -8,6 +8,17 @@ stamp order, late ones are dropped and counted. Odometry is published only while
 `tracking` (gated): when tracking is lost the consumer's odom timeout fires, as designed.
 
   /camK/markers (MarkerDetections)  ->  /droneK/odom_in, /droneK/odom_filtered, /droneK/aruco_ekf/diag
+
+World-frame offset: `world_offset` [x, y, z] (m) = where the origin should be, in the calibrated frame. Every published
+position (odom_in, odom_filtered, the camera TF) is  p - world_offset. It can be changed while running:
+  ros2 param set /aruco_ekf world_offset "[0.05, -0.12, 0.0]"
+(e.g. put the drone on the spot that should be the origin and enter the position it shows now).
+Attitude offset: `attitude_offset_deg` [roll, pitch, yaw] (deg). Published roll / pitch / yaw (odom_in, odom_filtered) = estimate - offset
+(yaw wrapped to +-180). Set the drone level and facing the heading that should be yaw 0, enter the roll / pitch / yaw it shows now:
+  ros2 param set /aruco_ekf attitude_offset_deg "[2.0, -1.5, 30.0]"
+It changes the orientation only: positions are not rotated.
+Zero at the current pose: service /droneK/set_origin (std_srvs/Trigger) sets both offsets from drone K's current filtered pose, so that drone
+then reads position 0, 0, 0 and roll / pitch / yaw 0 (make aruco_zero [DRONE=K]). It needs the drone to be tracked.
 """
 import math
 import dataclasses
@@ -17,7 +28,10 @@ import numpy as np
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav_msgs.msg import Odometry
+from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
+from rclpy.parameter import Parameter
+from std_srvs.srv import Trigger
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from tf2_ros import StaticTransformBroadcaster
 from geometry_msgs.msg import TransformStamped
@@ -27,12 +41,12 @@ from sensor_msgs.msg import CameraInfo
 from magis_aruco_msgs.msg import MarkerDetections
 
 from .ekf_core import Ekf, EkfConfig, pnp_world
-from .geometry import CameraModel, load_cameras, quat_from_R, rot_zyx
+from .geometry import CameraModel, load_cameras, quat_from_R, rot_zyx, wrap
 from .nodes_common import DETECTION_QOS, SENSOR_QOS, stamp_to_sec, sec_to_stamp
 
 EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_acc", "sigma_angacc", "r_px", "r_px_x",
               "reinit_after", "coast_time", "reacquire_after", "coast_tau", "min_updates_to_track",
-              "max_track_sigma", "adaptive_q", "sigma_acc_rest", "sigma_angacc_rest", "move_px_rest", "move_px_move",
+              "max_track_sigma", "rp_tau", "rp_tau_rest", "adaptive_q", "sigma_acc_rest", "sigma_angacc_rest", "move_px_rest", "move_px_move",
               "move_speed_rest", "move_speed_move", "rest_damp_tau", "z_q_scale", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window"]
 
 
@@ -52,6 +66,8 @@ class EkfNode(Node):
         self.declare_parameter("latency_compensation", True)
         self.declare_parameter("max_prediction_s", 0.3)
         self.declare_parameter("publish_camera_tf", True)
+        self.declare_parameter("world_offset", [0.0, 0.0, 0.0])
+        self.declare_parameter("attitude_offset_deg", [0.0, 0.0, 0.0])
 
         cfg = EkfConfig(**{k: type(getattr(defaults, k))(self.get_parameter(k).value) for k in EKF_FIELDS})
         spec = load_cameras(self.get_parameter("cameras_file").value)["cameras"]
@@ -71,8 +87,18 @@ class EkfNode(Node):
         self.n_msgs = 0
 
         self.raw_pub = {d: self.create_publisher(Odometry, "/drone%d/odom_in" % d, 10) for d in self.drones}
+        self.origin_srv = {d: self.create_service(Trigger, "/drone%d/set_origin" % d,
+                                                  lambda req, res, d=d: self._set_origin(d, res)) for d in self.drones}
         self.odom_pub = {d: self.create_publisher(Odometry, "/drone%d/odom_filtered" % d, 10) for d in self.drones}
         self.cfg = cfg
+        self.spec = spec
+        self.world_offset = self._parse_offset(self.get_parameter("world_offset").value)
+        if self.world_offset is None:
+            raise ValueError("world_offset must be 3 numbers [x, y, z] (m)")
+        self.att_offset = self._parse_offset(self.get_parameter("attitude_offset_deg").value)
+        if self.att_offset is None:
+            raise ValueError("attitude_offset_deg must be 3 numbers [roll, pitch, yaw] (deg)")
+        self.add_on_set_parameters_callback(self._on_set_params)
         self.diag_pub = {d: self.create_publisher(DiagnosticArray, "/drone%d/aruco_ekf/diag" % d, 10)
                          for d in self.drones}
         for c in spec:
@@ -88,9 +114,61 @@ class EkfNode(Node):
         if self.get_parameter("publish_camera_tf").value:
             self.static_tf = StaticTransformBroadcaster(self)
             self._camera_tf(spec)
-        self.get_logger().info("drones %s, cameras %s, markers %s mm, latency compensation %s" % (
+        self.get_logger().info("drones %s, cameras %s, markers %s mm, latency compensation %s, world offset %s m, attitude offset %s deg" % (
             self.drones, [c["name"] for c in spec], {d: round(1e3 * v, 1) for d, v in self.marker_size.items()},
-            self.predict_fwd))
+            self.predict_fwd, self.world_offset.round(4).tolist(), self.att_offset.round(3).tolist()))
+
+    @staticmethod
+    def _parse_offset(v):
+        try:
+            o = np.array([float(x) for x in v], dtype=float)
+        except (TypeError, ValueError):
+            return None
+        return o if o.shape == (3,) and np.all(np.isfinite(o)) else None
+
+    def _on_set_params(self, params):
+        new = {}
+        for p in params:                              # validate everything first: all or nothing
+            if p.name in ("world_offset", "attitude_offset_deg"):
+                o = self._parse_offset(p.value)
+                if o is None:
+                    return SetParametersResult(successful=False, reason="%s must be 3 numbers (%s)" % (
+                        p.name, "[x, y, z] m" if p.name == "world_offset" else "[roll, pitch, yaw] deg"))
+                new[p.name] = o
+        if "world_offset" in new:
+            self.world_offset = new["world_offset"]
+            self.get_logger().info("world offset now %s m (published position = calibrated - offset)" % self.world_offset.round(4).tolist())
+            if hasattr(self, "static_tf"):
+                self._camera_tf(self.spec)
+        if "attitude_offset_deg" in new:
+            self.att_offset = new["attitude_offset_deg"]
+            self.get_logger().info("attitude offset now %s deg (published roll / pitch / yaw = estimate - offset)" % self.att_offset.round(3).tolist())
+        return SetParametersResult(successful=True)
+
+    def _set_origin(self, d, res):
+        """Offsets from drone d's current filtered pose (calibrated frame, no offsets): it then reads 0, 0, 0 and roll / pitch / yaw 0."""
+        f = self.filters[d]
+        if not f.tracking():
+            res.success, res.message = False, "drone%d is not tracked: origin not changed" % d
+            self.get_logger().warn(res.message)
+            return res
+        o = f.output(f.t)
+        pos = [float(v) for v in o["p"]]
+        att = [float(math.degrees(v)) for v in (o["roll"], o["pitch"], o["yaw"])]
+        r = self.set_parameters([Parameter("world_offset", Parameter.Type.DOUBLE_ARRAY, pos),
+                                 Parameter("attitude_offset_deg", Parameter.Type.DOUBLE_ARRAY, att)])
+        res.success = all(x.successful for x in r)
+        res.message = ("origin = drone%d now: world_offset [%.4f, %.4f, %.4f] m, attitude_offset_deg [%.2f, %.2f, %.2f]; "
+                       "to keep it next run: WORLD_OFFSET=%.4f,%.4f,%.4f ATT_OFFSET=%.2f,%.2f,%.2f" % ((d, *pos, *att, *pos, *att)))
+        if not res.success:
+            res.message = "setting the offsets failed: " + "; ".join(x.reason for x in r)
+        self.get_logger().info(res.message)
+        return res
+
+    def _orientation(self, roll, pitch, yaw):
+        """(x, y, z, w) of the published attitude: estimate - attitude_offset_deg."""
+        r, p, y = np.radians(self.att_offset)
+        return quat_from_R(rot_zyx(float(wrap(roll - r)), float(wrap(pitch - p)), float(wrap(yaw - y))))
 
     def _on_info(self, msg, index):
         """Keep the camera model's K equal to what the detector undistorts / measures with (camera_info)."""
@@ -111,7 +189,8 @@ class EkfNode(Node):
         for c in spec:
             t = TransformStamped()
             t.header.frame_id, t.child_frame_id = "world", "cam%d_optical" % c["index"]
-            t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = [float(v) for v in c["c"]]
+            t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = [
+                float(v) for v in np.asarray(c["c"], dtype=float) - self.world_offset]
             q = quat_from_R(c["R_wc"])
             (t.transform.rotation.x, t.transform.rotation.y, t.transform.rotation.z, t.transform.rotation.w) = q
             msgs.append(t)
@@ -133,17 +212,17 @@ class EkfNode(Node):
 
     def _publish_raw(self, d, cam, uv, stamp):
         """Unfiltered single-frame pose of drone d (PnP on the four corners), at the exposure stamp."""
-        res = pnp_world(dataclasses.replace(self.cfg, marker_size=self.marker_size[d]), cam, uv)
+        res = pnp_world(dataclasses.replace(self.cfg, marker_size=self.marker_size[d]), cam, uv, full=True)
         if res is None:
             return
-        z, R = res                                    # z = x, y, z, yaw
+        z, R, rpy = res[:3]                           # z = x, y, z, yaw; rpy = roll, pitch, yaw (pnp_world returns None if not finite)
         msg = Odometry()
         msg.header.stamp = stamp
         msg.header.frame_id = "world"
         msg.child_frame_id = "drone%d/base_link" % d
-        msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z = [float(x) for x in z[:3]]
+        msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z = [float(x) for x in z[:3] - self.world_offset]
         (msg.pose.pose.orientation.x, msg.pose.pose.orientation.y, msg.pose.pose.orientation.z,
-         msg.pose.pose.orientation.w) = quat_from_R(rot_zyx(0.0, 0.0, float(z[3])))
+         msg.pose.pose.orientation.w) = self._orientation(float(rpy[0]), float(rpy[1]), float(z[3]))
         cov = [0.0] * 36
         for i in range(3):
             for j in range(3):
@@ -188,9 +267,13 @@ class EkfNode(Node):
             sec_to_stamp(msg.header.stamp, now if self.predict_fwd else f.t)
             msg.header.frame_id = "world"
             msg.child_frame_id = "drone%d/base_link" % d
-            p, v, R = o["p"], o["v"], o["R"]
-            msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z = [float(x) for x in p]
-            q = quat_from_R(R)
+            p, v = o["p"], o["v"]
+            q = self._orientation(o["roll"], o["pitch"], o["yaw"])
+            if not (np.all(np.isfinite(p)) and np.all(np.isfinite(v)) and np.all(np.isfinite(q))):
+                st["nonfinite"] = st.get("nonfinite", 0) + 1      # never publish NaN to the controllers; the consumer's odom timeout handles a gap
+                self.get_logger().warn("drone%d: non-finite estimate, not published (%d so far)" % (d, st["nonfinite"]), throttle_duration_sec=2.0)
+                continue
+            msg.pose.pose.position.x, msg.pose.pose.position.y, msg.pose.pose.position.z = [float(x) for x in p - self.world_offset]
             (msg.pose.pose.orientation.x, msg.pose.pose.orientation.y, msg.pose.pose.orientation.z,
              msg.pose.pose.orientation.w) = q
             msg.twist.twist.linear.x, msg.twist.twist.linear.y, msg.twist.twist.linear.z = [float(x) for x in v]
@@ -200,7 +283,7 @@ class EkfNode(Node):
                 for j in range(3):
                     cov[6 * i + j] = float(o["cov_p"][i, j])
             cov[35] = o["var_yaw"]
-            cov[21] = cov[28] = 1e-2        # roll / pitch: from the acceleration, not measured
+            cov[21], cov[28] = float(o["var_rp"][0]), float(o["var_rp"][1])     # roll / pitch: smoothed per-frame PnP tilt (nominal 3 deg)
             msg.pose.covariance = cov
             self.odom_pub[d].publish(msg)
             st["pub"] += 1
@@ -216,7 +299,8 @@ class EkfNode(Node):
             s.level = DiagnosticStatus.OK if tr else DiagnosticStatus.WARN
             s.message = "tracking" if tr else "not tracking"
             kv = {"tracking": tr, "updates": f.n_upd, "rejected": f.n_rej, "reinits": f.n_reinit,
-                  "late_dropped": self.stats[d]["late"], "published": self.stats[d]["pub"]}
+                  "late_dropped": self.stats[d]["late"], "published": self.stats[d]["pub"],
+                  "nonfinite_dropped": self.stats[d].get("nonfinite", 0)}
             if f.initialised():
                 kv["pos_sigma_m"] = "%.4f" % math.sqrt(np.linalg.eigvalsh(f.P[0:3, 0:3]).max())
                 kv["nis_last"] = "%.1f" % (f.last_nis or 0.0)

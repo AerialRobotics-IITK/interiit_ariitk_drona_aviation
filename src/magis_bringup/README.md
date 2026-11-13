@@ -671,7 +671,8 @@ the issue tracker, issue #1).
 | `make sim_aruco_check [N]` | headless scripted flight, camera odometry vs Gazebo pose, PASS / FAIL |
 | `make real [FCU=url1,url2,...] [MOCAP=false] [CAMERAS=auto\|true\|false]` | real Plutos: magisros per drone + mocap odometry, and the C920 camera when present |
 | `make aruco [N] [MARKER_MM=60,50,40] [CAM1=/dev/video0] [CAMERA=false]` | camera node + ArUco detection + EKF on the real camera, using `calibration/output/cameras_calibrated.yaml`; per-drone marker sizes: `/droneK/odom_in` |
-| `make aruco_plot [DRONES=1,2]` | live plot of `/droneK/odom_in` (map, x y z yaw, jitter) |
+| `make aruco_plot [DRONES=1,2]` | live plot of `/droneK/odom_filtered` (map, x y z, roll pitch yaw, jitter) |
+| `make aruco_zero [DRONE=1] [RESET=1]` | make that drone's current pose the origin (reads 0, 0, 0 and roll / pitch / yaw 0); `RESET=1` clears. Offsets by hand: `WORLD_OFFSET=x,y,z`, `ATT_OFFSET=r,p,y` on `make aruco` |
 | `make aruco_selftest`, `make aruco_extrinsics REFS=...`, `make aruco_calib CAM=1` | camera pipeline self-test, camera poses, intrinsics |
 | `make test` | unit tests in the container |
 | `make dev` | ROS 2 shell (open as many as you like); `cb` rebuilds your workspace |
@@ -684,7 +685,7 @@ the issue tracker, issue #1).
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
 `DRIFT=0|1` (default 1), `HW` (hardware profile YAML), `MODEL` (model folder, default magis_x2),
-`FCU` (tcp://192.168.4.1:23), `MOCAP` (true), `CAMERAS` (auto), `CAM1` (/dev/cam1), `CAM_W` / `CAM_H` (1920 x 1080), `CAMERA` (make aruco), `MOCAP_SOURCE`, `MARKER_CM` (5), `MARKER_MM`, `MARKER_DICT` (3x3), `CAM_FPS` (30), `ODOM` (aruco), `SPAWN` (0,0), `PLUGINS` (magisros plugins, comma separated; empty = the default set, which has no `pluto_compat`, so `drone_command` is off: use `PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` for it).
+`FCU` (tcp://192.168.4.1:23), `MOCAP` (true), `CAMERAS` (auto), `CAM1` (/dev/cam1), `CAM_W` / `CAM_H` (1920 x 1080), `CAMERA` (make aruco), `MOCAP_SOURCE`, `MARKER_CM` (5), `MARKER_MM`, `MARKER_DICT` (3x3), `WORLD_OFFSET` / `ATT_OFFSET` (make aruco), `DRONE` / `RESET` (make aruco_zero), `CAM_FPS` (30), `ODOM` (aruco), `SPAWN` (0,0), `PLUGINS` (magisros plugins, comma separated; empty = the default set, which has no `pluto_compat`, so `drone_command` is off: use `PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` for it).
 
 ## 11. Your own ROS packages
 

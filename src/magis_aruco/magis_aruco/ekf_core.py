@@ -2,7 +2,8 @@
 
 State  x = [p(3), v(3), yaw, yaw_rate]  (world, ENU)  + dtheta_cam(3) per camera.
 The drone only flies lines and circles, so velocity is a random walk driven by white acceleration (sigma_acc).
-Roll / pitch are not states: the drone is taken as level, R_wb = attitude_from_acc(0, yaw). The measurement is the 8 corner
+Roll / pitch are not states: inside the filter the drone is taken as level, R_wb = attitude_from_acc(0, yaw). The published
+attitude takes roll / pitch from the per-frame PnP pose instead, smoothed by RpSmoother (rp_tau, rp_tau_rest). The measurement is the 8 corner
 pixels of one camera, h(x) projects the marker corners (body frame) through
 Exp(dtheta_cam) * R_wc.
 
@@ -19,7 +20,7 @@ import cv2
 import numpy as np
 
 from .geometry import (R_BM, attitude_from_acc, marker_corners_body, marker_corners_marker,
-                       rpy_from_R, wrap)
+                       rot_zyx, rpy_from_R, wrap)
 
 NX = 8
 IP, IV, IYAW, IR = slice(0, 3), slice(3, 6), 6, 7
@@ -47,12 +48,15 @@ class EkfConfig:
     coast_tau: float = 0.7
     min_updates_to_track: int = 3
     max_track_sigma: float = 0.10
+    # Roll / pitch of the output (RpSmoother: exponential low-pass of the per-frame PnP tilt; not part of the EKF above)
+    rp_tau: float = 0.05                 # [s] time constant while manoeuvring (and always without adaptive_q)
+    rp_tau_rest: float = 1.0             # [s] ... at rest (adaptive_q: blended with the EKF motion level like sigma_acc)
     # Adaptive process noise (real cameras): sigma_acc / sigma_angacc are the values used while the innovations say "manoeuvring"; at rest
     # (innovations as small as the pixel noise predicts) the filter drops to the *_rest values, which removes most of the jitter of a still or
     # slowly moving marker. adaptive_q false = the fixed values above (simulation).
     adaptive_q: bool = False
     sigma_acc_rest: float = 0.1
-    sigma_angacc_rest: float = 0.5
+    sigma_angacc_rest: float = 0.1      # tuned on the real bag (yaw rest jitter 0.26 deg, was 0.30 with 0.5)
     move_px_rest: float = 0.35           # smoothed |innovation of the marker centre| [px] below this = at rest
     move_px_move: float = 1.2            # ... above this = manoeuvring (full process noise). Depth is nearly invisible in pixels, the centre is not
     move_speed_rest: float = 0.03        # |v_xy| [m/s] below this = at rest, above move_speed_move = manoeuvring
@@ -84,20 +88,30 @@ def solve_pnp_generic(obj, img, K, flags):
     return out[0], out[1], out[2], out[3] if len(out) > 3 else None
 
 
-def pnp_world(cfg, cam, uv):
+def pnp_world(cfg, cam, uv, full=False):
     """Marker pose from one camera -> ([x, y, z, yaw], 4x4 covariance), or None.
-    IPPE returns both planar solutions: keep the one whose marker normal is closest to world-up."""
+    full=True: ([x, y, z, yaw], 4x4 covariance, [roll, pitch, yaw] of the body in world, 2x2 covariance of roll, pitch).
+    IPPE returns both planar solutions: keep the one whose marker normal is closest to world-up.
+    Returns None for a non-finite result: when the marker's image is an exact square (both IPPE solutions coincide), OpenCV 4.2 returns
+    the second one as NaN (rvec and error); seen on 0.1 % of real frames, it used to make the raw pose and the output attitude NaN."""
     cm = marker_corners_marker(cfg.marker_size)
+    uv = np.asarray(uv, dtype=float)
+    if not np.all(np.isfinite(uv)):
+        return None
     n, rvecs, tvecs, errs = solve_pnp_generic(cm, uv.reshape(4, 1, 2), cam.K, cv2.SOLVEPNP_IPPE_SQUARE)
     if not n:
         return None
     errs = np.asarray(errs, dtype=float).ravel() if errs is not None and len(errs) else np.zeros(n)
-    best_i, best_tilt = 0, None
-    for i in range(n):
+    ok = [i for i in range(n) if np.all(np.isfinite(rvecs[i])) and np.all(np.isfinite(tvecs[i])) and np.isfinite(errs[i])]
+    if not ok:
+        return None
+    emin = min(errs[i] for i in ok)
+    best_i, best_tilt = ok[0], None
+    for i in ok:
         R_cm, _ = cv2.Rodrigues(rvecs[i])
         up = (cam.R_wc @ R_cm)[:, 2]
         tilt = math.acos(np.clip(up[2], -1, 1))
-        if errs[i] > 3 * errs.min() + 1.0:
+        if errs[i] > 3 * emin + 1.0:
             continue
         if best_tilt is None or tilt < best_tilt:
             best_i, best_tilt = i, tilt
@@ -112,7 +126,10 @@ def pnp_world(cfg, cam, uv):
         return np.r_[cam.R_wc @ t_cb + cam.c, rpy_from_R(R_wb)]
 
     sel = [0, 1, 2, 5]
-    z = to_world(x6)[sel]
+    w6 = to_world(x6)
+    if not np.all(np.isfinite(w6)):
+        return None
+    z = w6[sel]
 
     def proj(x6):
         R_cm, _ = cv2.Rodrigues(x6[:3])
@@ -124,9 +141,54 @@ def pnp_world(cfg, cam, uv):
         S6 = cfg.r_px ** 2 * np.linalg.inv(J.T @ J)
     except np.linalg.LinAlgError:
         return None
-    G = numerical_jac(lambda x: to_world(x), x6)[sel]
+    G6 = numerical_jac(lambda x: to_world(x), x6)
+    G = G6[sel]
     R = G @ S6 @ G.T + np.diag([1e-6] * 4)
-    return z, R
+    if not np.all(np.isfinite(R)):
+        return None
+    if not full:
+        return z, R
+    Grp = G6[3:5]
+    return z, R, w6[3:], Grp @ S6 @ Grp.T
+
+
+class RpSmoother:
+    """Roll / pitch of the output: an exponential low-pass of the per-frame PnP tilt (no model, no covariance).
+    Time constant rp_tau while moving, rp_tau_rest while still; with adaptive_q it is blended by the EKF motion level (0 still .. 1 moving),
+    otherwise rp_tau is used. A tiny marker sees its tilt only through sub-pixel edge-length differences, so the raw tilt is noisy
+    (several degrees for a 5-6 cm marker at 2-3 m); this only smooths that noise, it cannot remove a slow tilt error."""
+
+    VAR = math.radians(3.0) ** 2                      # nominal variance reported in the odometry covariance
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.rp = np.zeros(2)
+        self.t = None
+        self.tau = cfg.rp_tau
+
+    def set_motion(self, move):
+        c = self.cfg
+        self.tau = c.rp_tau_rest + (c.rp_tau - c.rp_tau_rest) * move if c.adaptive_q else c.rp_tau
+
+    def reset(self, t, rp):
+        rp = np.asarray(rp, dtype=float)
+        self.rp = rp.copy() if np.all(np.isfinite(rp)) else np.zeros(2)
+        self.t = t
+
+    def update(self, t, rp):
+        rp = np.asarray(rp, dtype=float)
+        if not np.all(np.isfinite(rp)):               # never let one bad frame poison the average (a NaN would stay forever)
+            return
+        if self.t is None:
+            self.reset(t, rp)
+            return
+        dt = max(t - self.t, 0.0)
+        k = 1.0 if self.tau <= 0 else 1.0 - math.exp(-dt / self.tau)
+        self.rp = wrap(self.rp + k * wrap(np.asarray(rp, dtype=float) - self.rp))
+        self.t = t
+
+    def output(self):
+        return self.rp.copy(), np.full(2, self.VAR)
 
 
 class Ekf:
@@ -154,6 +216,7 @@ class Ekf:
         self.n_rej = 0
         self.size_ema = 0.0                           # smoothed |innovation of the marker's apparent size| [px] (= depth motion)
         self.cen_ema = 0.0                            # smoothed |innovation of the marker's centre| [px]
+        self.rpf = RpSmoother(cfg)                    # roll, pitch of the output (smoothed PnP tilt, not EKF states)
         self.move = 0.0                               # 0 at rest ... 1 manoeuvring (adaptive_q)
 
     def motion_level(self):
@@ -172,10 +235,11 @@ class Ekf:
         return self.x is not None
 
     def init_from(self, t, ci, uv):
-        res = pnp_world(self.cfg, self.cams[ci], uv)
+        res = pnp_world(self.cfg, self.cams[ci], uv, full=True)
         if res is None:
             return
-        z, Rz = res
+        z, Rz, rpy = res[:3]
+        self.rpf.reset(t, rpy[:2])
         old_x, old_P = self.x, self.P
         self.n_reinit += old_x is not None
         self.x = np.zeros(self.nx)
@@ -300,8 +364,16 @@ class Ekf:
         if ok:
             self.t_good = t
             self.n_since_init += 1
+            self._update_rp(t, ci, uv)
         if self.rejects >= self.cfg.reinit_after:
             self.init_from(t, ci, uv)
+
+    def _update_rp(self, t, ci, uv):
+        """Per-frame PnP roll / pitch into RpSmoother (they only go to the output attitude)."""
+        res = pnp_world(self.cfg, self.cams[ci], uv, full=True)
+        if res is not None:
+            self.rpf.set_motion(self.move)
+            self.rpf.update(t, res[2][:2])
 
     def step(self, t, ci, uv=None):
         """One camera frame at stamp t (uv = (4,2) corners or None for 'camera alive, no detection')."""
@@ -319,14 +391,16 @@ class Ekf:
     # ---- output -----------------------------------------------------------
     def output(self, t_out):
         """Estimate predicted forward to t_out (the filter state is not touched):
-        dict(p, v, a, yaw, yaw_rate, R, cov_p (3x3), var_yaw)."""
+        dict(p, v, a, roll, pitch, yaw, yaw_rate, R, cov_p (3x3), var_yaw, var_rp (2)). roll / pitch: RpSmoother."""
         L = max(0.0, t_out - self.t)
         p = self.x[IP] + self.x[IV] * L
         v = self.x[IV]
         a = np.zeros(3)
         yaw = float(wrap(self.x[IYAW] + self.x[IR] * L))
-        return dict(p=p, v=v, a=a, yaw=yaw, yaw_rate=float(self.x[IR]), R=attitude_from_acc(a, yaw),
-                    cov_p=self.P[IP, IP] + np.eye(3) * 0.0, var_yaw=float(self.P[IYAW, IYAW]),
+        rp, var_rp = self.rpf.output()
+        roll, pitch = float(rp[0]), float(rp[1])
+        return dict(p=p, v=v, a=a, roll=roll, pitch=pitch, yaw=yaw, yaw_rate=float(self.x[IR]), R=rot_zyx(roll, pitch, yaw),
+                    var_rp=var_rp, cov_p=self.P[IP, IP] + np.eye(3) * 0.0, var_yaw=float(self.P[IYAW, IYAW]),
                     age=max(0.0, t_out - self.t_good))
 
     def corner_bias_px(self):

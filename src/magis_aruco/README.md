@@ -31,14 +31,15 @@ Results and graphs: [`evaluations/`](../../evaluations/README.md); this page is 
 
 | Topic | Type | What |
 |---|---|---|
-| `/droneK/odom_in` | `nav_msgs/Odometry` | **Raw**: single-frame PnP pose of the marker (x, y, z, yaw), no filtering, no gating, one message per detection (stamped at the exposure), with the PnP covariance. Noisy, no velocity |
-| `/droneK/odom_filtered` | `nav_msgs/Odometry` | **Filtered**: EKF output, with velocity, gated (published only while tracking) and predicted forward to "now", 100 Hz |
+| `/droneK/odom_in` | `nav_msgs/Odometry` | **Raw**: single-frame PnP pose of the marker (x, y, z, roll, pitch, yaw), no filtering, no gating, one message per detection (stamped at the exposure), with the PnP covariance. Noisy, no velocity |
+| `/droneK/odom_filtered` | `nav_msgs/Odometry` | **Filtered**: EKF output (position, velocity, yaw) + roll / pitch = smoothed PnP tilt (§8), gated (published only while tracking) and predicted forward to "now", 100 Hz |
 | `/droneK/odom` | `nav_msgs/Odometry` | what the controllers use: `odom_filtered` re-framed by `magis_mocap` (plus `/droneK/pose`, TF) |
 | `/camK/markers` | `MarkerDetections` | detected corner pixels (input of the EKF) |
 | `/droneK/aruco_ekf/diag` | `DiagnosticArray` | tracking, updates, rejected, NIS, ... |
 | `/droneK/gz/odom` (sim) | `nav_msgs/Odometry` | Gazebo ground truth |
 
 Both odometry streams are in the same ENU world frame, so they compare directly (`ros2 topic echo /drone1/odom_in` next to `/drone1/odom_filtered`).
+That frame is the calibrated one shifted by `world_offset` (§4, default 0).
 The EKF is tightly coupled (it uses the corner pixels, not the raw pose), see [docs/EKF.md](docs/EKF.md#1-how-the-ekf-works-theory).
 
 ## 2. Commands
@@ -52,7 +53,7 @@ The EKF is tightly coupled (it uses the corner pixels, not the raw pose), see [d
 | Real software path without any hardware (fake cameras), PASS / FAIL | `make aruco_selftest` |
 | Real drones, **starts the camera** (if `CAM1` exists) | `make real FCU=tcp://192.168.1.101:23` |
 | Real camera, **ArUco detection + EKF** (starts the camera too) | `make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40` |
-| **Live plot** of `/droneK/odom_filtered` (map, x y z yaw, jitter in mm) | `make aruco_plot` (`DRONES=1,2`), or `make aruco ... PLOT=true` |
+| **Live plot** of `/droneK/odom_filtered` (map, x y z, roll pitch yaw, jitter) | `make aruco_plot` (`DRONES=1,2`), or `make aruco ... PLOT=true` |
 | Lens (checkerboard) | `make aruco_calib CAM1=/dev/video0` |
 | Room height + camera pose (A1 ChArUco board on the floor) | `python3 -I calibration/locate_roof_camera.py` ([`calibration/SETUP.md`](../../calibration/SETUP.md)) |
 | Camera pose refined from floor reference markers (optional) | `make aruco_extrinsics REFS=refs.yaml` |
@@ -135,12 +136,77 @@ make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40
 * **`make aruco N` runs the detection**: the detector (`/cam1/markers`) and the EKF
   (raw `/droneK/odom_in`, filtered `/droneK/odom_filtered`), drones 1..N. Marker id *K* is `droneK`.
 * **Watch it live: `make aruco_plot`** (plots the filtered odometry) (second terminal, same `ROS_DOMAIN_ID`; `DRONES=1,2,3`; `make aruco ... PLOT=true` opens it too). The window shows a top-down map of the
-  3 x 3 m room with the camera's footprint and the last 10 s of each drone, x / y / z / yaw over the last 30 s, and a text panel: TRACKING / NOT TRACKING, position, speed, the EKF's 1-sigma
-  and the **JITTER**: the noise of x, y, z (mm) and yaw (deg) over the last 2 s *after removing the real motion* (a marker lying still should read a few mm in x, y and
-  roughly 2-4 times that in z). That number is what to compare when you change something (lighting, marker, parameters). Keys: SPACE pause, `c` clear.
-  Parameters: `ARGS`-style `PLOT_ARGS="-p window_s:=60.0 -p csv:=/home/magis/.magis/aruco_eval/odom.csv"` (`csv` writes every sample, `png` saves the figure).
+  3 x 3 m room with the camera's footprint and the last 10 s of each drone, x / y / z / yaw / **roll / pitch** over the last 30 s, and a text panel: TRACKING / NOT TRACKING, position,
+  roll / pitch / yaw, speed, the EKF's 1-sigma and the **JITTER**: the noise of x, y, z (mm) and roll, pitch, yaw (deg) over the last 2 s *after removing the real motion* (a marker lying
+  still should read a few mm in x, y and roughly 2-4 times that in z, below 1 deg in roll / pitch). That number is what to compare when you change something (lighting, marker, parameters).
+  Keys: SPACE pause, `c` clear. Parameters: `ARGS`-style `PLOT_ARGS="-p window_s:=60.0 -p csv:=/home/magis/.magis/aruco_eval/odom.csv"` (`csv` writes every sample incl. roll / pitch / yaw,
+  `png` saves the figure).
+* **Shift the world origin: `WORLD_OFFSET=x,y,z`** (m). Setting the calibrated frame exactly where you want it is hard, so the EKF node subtracts an
+  offset from every published position (`odom_in`, `odom_filtered`, the camera TF): published = calibrated − `world_offset`. Put the drone on the spot that
+  should be the origin, read its position, and enter that:
+  ```bash
+  make aruco 2 CAM1=/dev/video0 WORLD_OFFSET=0.05,-0.12,0          # at start (launch arg world_offset:=0.05,-0.12,0)
+  ros2 param set /aruco_ekf world_offset "[0.05, -0.12, 0.0]"       # while running (takes effect at once; a bad value is refused)
+  ros2 param get /aruco_ekf world_offset
+  ```
+  The offset is absolute (not added to the previous one) and is not saved: pass it again with `WORLD_OFFSET=` on the next run. It only shifts, it does not rotate.
+* **Attitude offset: `ATT_OFFSET=roll,pitch,yaw`** (deg). Subtracted from the published roll / pitch / yaw of `odom_in` and `odom_filtered` (yaw wrapped to ±180°), e.g. for a
+  marker glued on slightly tilted or turned. Set the drone level, facing the heading that should be yaw 0, read its roll / pitch / yaw and enter them:
+  ```bash
+  make aruco 2 CAM1=/dev/video0 ATT_OFFSET=2.0,-1.5,30              # at start (launch arg attitude_offset:=2.0,-1.5,30)
+  ros2 param set /aruco_ekf attitude_offset_deg "[2.0, -1.5, 30.0]" # while running
+  ```
+  Absolute and not saved, like `world_offset`. It changes the orientation only: a yaw offset does **not** rotate the x / y positions.
 * Nothing is published on `odom_filtered` while a drone is not tracked; `magis_control`'s `odom_timeout`
   then takes over, as designed.
+
+### Zero at the drone's current pose: `make aruco_zero`
+
+Put the drone where the origin should be, level and facing the heading that should be yaw 0, and run (second terminal, same `ROS_DOMAIN_ID` as `make aruco`):
+
+```bash
+make aruco_zero               # drone 1 now reads x, y, z = 0, 0, 0 and roll, pitch, yaw = 0
+make aruco_zero DRONE=2       # use drone 2's pose
+make aruco_zero RESET=1       # clear both offsets (back to the calibrated frame)
+# the same without make (e.g. from a make dev shell):
+ros2 service call /drone1/set_origin std_srvs/srv/Trigger
+```
+
+It calls the service `/droneK/set_origin` of the EKF node, which sets `world_offset` = the drone's current position and `attitude_offset_deg` = its current roll / pitch / yaw
+(both in the calibrated frame, so calling it again re-zeroes, it does not add up). The drone must be tracked (otherwise `success: false` and nothing changes).
+The reply prints the values and the line to reuse them next run (`WORLD_OFFSET=... ATT_OFFSET=...`): **they are not saved**. Notes: the origin includes z, so the drone's
+`base_link` height at that moment becomes 0 (zero it on the floor); a yaw offset turns the heading only, x / y keep the calibrated directions. Roll / pitch of a
+5-6 cm marker are only good to a few degrees, so a zeroed tilt is too; average a few seconds still before zeroing (the smoother does this at rest).
+
+### Changing the offsets while it runs
+
+With `make aruco` running, use a **second terminal** in the repo root, with the **same `ROS_DOMAIN_ID`** as `make aruco` (e.g. `ROS_DOMAIN_ID=41 make dev`), or the node
+`/aruco_ekf` is not found. Three ways:
+
+```bash
+# 1. a ROS shell (best when adjusting several times)
+make dev
+ros2 param set /aruco_ekf world_offset "[0.05, -0.12, 0.0]"          # x, y, z [m]
+ros2 param set /aruco_ekf attitude_offset_deg "[2.0, -1.5, 30.0]"    # roll, pitch, yaw [deg]
+ros2 param get /aruco_ekf world_offset                               # current values
+ros2 param get /aruco_ekf attitude_offset_deg
+ros2 topic echo /drone1/odom_filtered --once                         # check the output
+
+# 2. one command, no shell
+make run CMD='ros2 param set /aruco_ekf world_offset "[0.05, -0.12, 0.0]"'
+make run CMD='ros2 param set /aruco_ekf attitude_offset_deg "[2.0, -1.5, 30.0]"'
+
+# 3. inside the running aruco container
+docker exec -it magis-aruco bash -c 'source install/setup.bash && ros2 param set /aruco_ekf world_offset "[0.05, -0.12, 0.0]"'
+```
+
+* **Write every number with a decimal point** (`0.0`, not `0`): `[0.05, -0.12, 0]` is a mixed list and ROS may refuse it.
+* Success prints `Set parameter successful`, and the `make aruco` terminal logs `world offset now [...]` / `attitude offset now [...]`. A bad value prints
+  `Setting parameter failed` with the reason and nothing changes.
+* **Each set replaces the previous value; it does not add to it.** To move the origin to where the drone stands now: read `odom_filtered`, add the offset already set
+  (`ros2 param get`), and set the sum. The same for the attitude.
+* **Not saved.** To keep the values for the next run, pass them at start: `make aruco ... WORLD_OFFSET=0.05,-0.12,0 ATT_OFFSET=2,-1.5,30`.
+* To zero at a drone's current pose instead of typing numbers: `make aruco_zero` (above).
 
 ## 5. Camera set-up (once)
 
@@ -216,7 +282,7 @@ Notes:
 |---|---|
 | `aruco_camera_node` (real) | V4L2 capture, MJPEG 1080p30, UVC controls; publishes `/camK/image_raw/compressed` (the camera's own JPEG), `/camK/camera_info`, stamps each frame at its estimated mid-exposure (`latency_s`, default 0.1). `publish_raw:=true` also publishes `/camK/image_raw` (calibration) |
 | `aruco_detector_node` | image → `/camK/markers` (`MarkerDetections`): sub-pixel corners, undistorted with the calibration, stamped at the marker's rolling-shutter row. Reads Gazebo's raw image (sim) or the compressed one (real). ROI tracking (full frame every 10th). `/camK/debug/compressed` shows the detections. Sim options: `inject_latency_s`, `inject_sigma_px` |
-| `aruco_ekf_node` | the TIGHT+X EKF of the report, one per drone: corner pixels of the camera, online camera rotation correction (two cameras or more), constant-velocity model, level attitude. Output gated (publishes only while tracking) and predicted forward to "now". raw `/droneK/odom_in`, filtered `/droneK/odom_filtered`, `/droneK/aruco_ekf/diag`, static TF `world → camK_optical` |
+| `aruco_ekf_node` | the TIGHT+X EKF of the report, one per drone: corner pixels of the camera, online camera rotation correction (two cameras or more), constant-velocity model, level attitude inside the filter, roll / pitch of the output = smoothed PnP tilt. `world_offset` shifts the output position, `attitude_offset_deg` the output attitude; service `/droneK/set_origin` sets both from drone K's current pose. Output gated (publishes only while tracking) and predicted forward to "now". raw `/droneK/odom_in`, filtered `/droneK/odom_filtered`, `/droneK/aruco_ekf/diag`, static TF `world → camK_optical` |
 | `aruco_eval_node` (sim) | compares `/droneK/odom_filtered` with `/droneK/gz/odom` |
 | `aruco_flight_check` (sim) | arm, take off, waypoints, land, for `make sim_aruco_check` |
 | `aruco_fake_cameras` | renders a marker through the camera models and publishes JPEG frames + truth (`make aruco_selftest`) |
@@ -239,6 +305,17 @@ One filter per drone, state `x = [p, v, yaw, yaw_rate]` (+ a camera-rotation cor
 | `r_px_x` | 1.5 (real), 1.0 (sim) | corner noise [px]: higher = calmer and laggier |
 | `z_q_scale` | 0.3 | depth is the noisy axis: its process noise is scaled by this |
 | `coast_time`, `reinit_after` | 0.2 s, 15 | loss handling |
+| `sigma_angacc` / `sigma_angacc_rest` | 3 / 0.1 rad/s^2 | yaw process noise while manoeuvring / at rest (tuned on the real bag) |
+| `rp_tau` / `rp_tau_rest` | 0.05 / 1.0 s | roll / pitch low-pass time constant while moving / still (bigger = smoother, laggier) |
+| `world_offset` | [0, 0, 0] m | node parameter: published position = calibrated − offset (live: `ros2 param set`) |
+| `attitude_offset_deg` | [0, 0, 0] deg | node parameter: published roll / pitch / yaw = estimate − offset (live: `ros2 param set`) |
+
+**Roll / pitch.** They are not EKF states (inside the filter the drone is level). The output takes the per-frame PnP tilt and smooths it with a plain
+exponential low-pass (`RpSmoother`): time constant `rp_tau_rest` (1 s) while the drone is still and `rp_tau` (0.05 s) while it moves, blended by the EKF's motion level
+(`adaptive_q`, real camera; the sim always uses `rp_tau`). A complementary filter would need a gyro to blend with, which the camera does not have. Tuned on the real
+35 min bag ([`bag_analysis/attitude_tuning`](../../bag_analysis/attitude_tuning/README.md)): rest jitter 0.80 / 0.55 deg (raw PnP 3.9 / 2.6 deg), and as good while moving as
+the earlier Kalman version. **Absolute accuracy is limited by the camera**: a 6 cm marker at 3 m is ~28 px, and a 10 deg tilt changes its edge lengths by only ~0.1 px,
+so expect several degrees of slow error; yaw is far better (0.26 deg rest jitter).
 
 Details: [docs/EKF.md](docs/EKF.md) (theory, tuning table, noise study). Evaluation on the real recording (old constant-jerk vs new constant-velocity): [`bag_analysis/REPORT.md`](../../bag_analysis/REPORT.md).
 
@@ -263,5 +340,9 @@ Details: [docs/EKF.md](docs/EKF.md) (theory, tuning table, noise study). Evaluat
   fails on a wrong value (yaw RMSE 90°).
 * **Coverage.** The detector needs 12 to 16 px across the marker. The roof camera sees x ±0.70 h, y ±0.40 h at h below it: at 1 m flight height
   (h = 2 m) that is x ±1.4 m, y ±0.8 m around the room centre, beyond that a drone is not seen. Keep the flights inside, and fly at about 1 m.
+* **No NaN on the odometry.** When a marker's image is an exact square (about 0.1 % of real frames), OpenCV 4.2's IPPE returns its second solution as NaN.
+  This used to make one `odom_in` NaN and, through the roll / pitch smoothing, the whole `odom_filtered` orientation (yaw included) NaN until the next re-init.
+  `pnp_world` now drops non-finite solutions, the smoothing ignores a non-finite tilt, and the node never publishes a non-finite estimate
+  (it logs a warning and counts `nonfinite_dropped` in `/droneK/aruco_ekf/diag`).
 * Foxy / OpenCV 4.2: `detection.py` has one shim for the old and new aruco API, `ekf_core.solve_pnp_generic`
   for `solvePnPGeneric`. Do not `pip install opencv-contrib-python` in the image.
