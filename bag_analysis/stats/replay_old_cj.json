@@ -1,0 +1,25 @@
+{
+ "avail_pct": 89.98452311859161,
+ "pred_xy_mm_med_move": 10.564581115616887,
+ "pred_xy_mm_p90_move": 33.56938133026138,
+ "pred_xy_mm_p99_move": 178.34874916141584,
+ "pred_z_mm_med_move": 45.85237331507188,
+ "pred_z_mm_p90_move": 137.13961993782826,
+ "rest_std_xyz_mm": [
+  0.8692851069345913,
+  0.4689365436482305,
+  4.03747600837256
+ ],
+ "rest_vstd_mps": 0.0018950724191963743,
+ "z_below_floor_pct": 9.793828181260501,
+ "z_above_2.2_pct": 0.0,
+ "max_speed": 4.126051871260567,
+ "n_silent_gaps": 306,
+ "z_lift_lag_s_med": 0.08403658866882324,
+ "z_lift_overshoot_mm_med": -21.240263519426705,
+ "n_lifts": 12,
+ "circle_radial_std_mm_mean": 36.06516003575926,
+ "reinits": 214,
+ "rejects": 3535,
+ "updates": 44913
+}

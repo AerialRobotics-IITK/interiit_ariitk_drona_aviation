@@ -19,6 +19,28 @@ make sim_aruco 2              # the same simulation with the roof camera: /drone
 **Full guide: [src/magis_bringup/README.md](src/magis_bringup/README.md)**: setup, the ROS
 interface, real drones with mocap, tests, troubleshooting.
 
+## Documentation map
+
+| I want to ... | Read |
+|---|---|
+| install, run the sim, fly a drone, troubleshoot | [src/magis_bringup/README.md](src/magis_bringup/README.md) |
+| understand the system (data flow, ports, timing) | [src/magis_bringup/docs/DESIGN.md](src/magis_bringup/docs/DESIGN.md) |
+| run / set up camera odometry (ArUco) | [src/magis_aruco/README.md](src/magis_aruco/README.md) |
+| understand or tune the EKF | [src/magis_aruco/docs/EKF.md](src/magis_aruco/docs/EKF.md) |
+| calibrate the real camera and room | [calibration/SETUP.md](calibration/SETUP.md), [calibration/README.md](calibration/README.md) |
+| see how well tracking works (sim and a real recording) | [evaluations/](evaluations/README.md), [bag_analysis/README.md](bag_analysis/README.md) |
+| tune the position controller | [src/magis_control/README.md](src/magis_control/README.md) |
+| the ROS <-> flight-controller bridge, mocap | [src/magisros/README.md](src/magisros/README.md) |
+| the drone model, worlds, physics | [src/magis_gazebo/README.md](src/magis_gazebo/README.md), [docs/PHYSICS.md](src/magis_gazebo/docs/PHYSICS.md) |
+| the flight firmware | [src/MagisV2/README.md](src/MagisV2/README.md) |
+
+## Contents
+
+- [Documentation map](#documentation-map)
+- [Fly a drone: arm, take off, rpty, land](#fly-a-drone-arm-take-off-rpty-land)
+- [Odometry from cameras (ArUco)](#odometry-from-cameras-aruco)
+- [Where is everything](#where-is-everything)
+
 ## Fly a drone: arm, take off, rpty, land
 
 Drone *K* lives in the namespace `/droneK` (simulation and real). Run these in a `make dev`
@@ -156,7 +178,9 @@ magis_ws/                               the repo = a colcon workspace (run make 
 ├── Makefile -> src/magis_bringup/Makefile    every command: make help
 ├── README.md                           this file
 ├── .github/workflows/ci.yml            CI: make docker, make build, make test
+├── calibration/                        real camera + room calibration scripts (SETUP.md)
 ├── evaluations/                        simulation results: final run graphs, camera placement comparison
+├── bag_analysis/                       offline study of a real recording + EKF replay (README.md, REPORT.md)
 └── src/
     ├── magis_bringup/                  START HERE: make targets, launch files, Docker, docs
     │   ├── README.md                   the full user guide
@@ -171,6 +195,7 @@ magis_ws/                               the repo = a colcon workspace (run make 
     │   ├── config/cameras_real.yaml    camera pose + nominal lens, used by the real run AND the sim (EDIT for your room; calibration/output/cameras_calibrated.yaml overrides)
     │   ├── config/cameras_*_wall.yaml  the previous wall layout
     │   ├── config/ekf.yaml             EKF parameters (marker size, noise, gating)
+    │   ├── docs/EKF.md                 EKF theory, tuning, noise
     │   ├── config/detector.yaml        ArUco detector parameters
     │   ├── config/references_example.yaml   floor reference markers for aruco_extrinsics
     │   ├── launch/aruco_detect.launch.py    detectors + EKF (mode:=sim|real)   <- make aruco

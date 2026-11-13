@@ -20,6 +20,15 @@ Python installs use `python3 -I script.py` to get the system OpenCV).
 The cameras are not needed for the tests. Nothing here replaces the existing nodes: the results are files that
 `magis_aruco` already reads.
 
+## Contents
+
+- [0. Install and check the hardware](#0-install-and-check-the-hardware)
+- [1. Print the boards](#1-print-the-boards)
+- [2. Intrinsics, one camera at a time](#2-intrinsics-one-camera-at-a-time)
+- [3. The environment: where the cameras are, and what the marker looks like from there](#3-the-environment-where-the-cameras-are-and-what-the-marker-looks-like-from-there)
+- [4. Order](#4-order)
+- [Tests](#tests)
+
 ## 0. Install and check the hardware
 
 ```bash

@@ -54,3 +54,35 @@ Timeline: 0–6 min marker static on the floor (the clean noise reference), then
 - `csv/odom_in.csv`, `odom_filtered.csv` (pose, velocity, yaw, covariance diag; `t` = header stamp, `bag_t` = recording time), `markers.csv` (per-marker corner pixels), `ekf_diag.csv`, `rosout.csv`, `frames_enriched.csv` (per camera frame: lost?, filtered pose/speed), `aligned_30hz.csv` (raw+filtered resampled), `debug_image_times.csv`.
 - `stats/descriptive_stats.csv` (mean, median, std, variance, MAD, robust σ, IQR, percentiles, RMS, skew, kurtosis for every signal, rest and all), `summary_stats.json`, `filter_stats.json`, `circle_*.csv`.
 - `figs/`: 01 overview · 02 per-minute paths · 03 3D/heatmap · 04 timing · 05 dropouts · 06 marker size/z noise · 07 static noise + Allan · 08 raw vs filtered · 09 EKF diagnostics · 10 filtered pathologies · 11 yaw · 12 circles · 13 z step · 14 spike zoom · 15 coasting/availability. `figs/frames/` = 6 debug frames (rest, lost while fast, edge, …).
+
+## EKF: constant-jerk -> constant-velocity (replay of this bag: `fit_camera.py`, `a5_replay.py`, `tune*.py`, `fig16.py`, `export_cv.py`)
+The EKF state is now `[p, v, yaw, yaw_rate]` (white-acceleration process noise `sigma_acc`), level attitude. The recorded detections (`csv/markers.csv`) are replayed through the old and the new core with
+the real-run config (adaptive_q, r_px_x 1.5, 60 mm marker: the bag's z = 3.017 - 82.85/side_px implies 60.9 mm).
+The calibrated camera of the live run is not in the bag, so `fit_camera.py` recovers it (K, R_wc, c; rotated 180 deg about z from the nominal yaml, fx 1372) from the live raw poses and the detected corners
+(median residual 3.4 px); the replayed raw PnP then equals the live `odom_in` to <= 12 mm (z offset) / 0.3 mm MAD. (Two earlier replays used the nominal camera and a 50 mm marker: ignore them.)
+The score has no ground truth: **one-step-ahead prediction error** vs the same frame's raw PnP, availability, rest noise, circle residual.
+
+Motion-level fix for the z lag (Fig 16): the adaptive process noise looked only at the marker-centre innovation and |v_xy|; a vertical lift under a down-looking camera moves neither, so the filter stayed in its
+quiet "at rest" mode during lifts. It now also uses the mean radial (marker-size) innovation of the four corners (`size_ema`).
+
+| full bag, drone 1, replay | old (const. jerk) | new (const. velocity) |
+|---|---|---|
+| availability (frames with a published estimate) | 90.0 % | 91.2 % |
+| re-inits / rejected updates | 214 / 3535 | 139 / 2016 |
+| prediction error xy, median / p90 / p99 [mm] | 10.6 / 33.6 / 178 | 9.8 / 25.7 / 83 |
+| prediction error z, median / p90 [mm] | 45.9 / 137 | 39.8 / 112 |
+| rest std x / y / z [mm] | 0.87 / 0.47 / 4.04 | 0.81 / 0.50 / 3.82 |
+| max filtered speed [m/s] | 4.1 | 3.4 |
+| circle radial std, 5 hand circles [mm] | 36.1 | 34.8 |
+
+Same graphs as above, made with the new filter (`*_cv.png`, `stats/*_cv.*`; the originals are untouched; produced by `FILT_SUFFIX=_cv` after `export_cv.py`, which writes the replay as `csv/odom_filtered_cv.csv`,
+one row per camera frame, ~28 Hz instead of the live 100 Hz). Their headline numbers vs the recorded filter (`stats/filter_stats.json` -> `filter_stats_cv.json`):
+EKF vs raw 3D error median 5.9 -> 4.7 cm; > 10 cm 29.4 -> 14.2 %; > 30 cm 7.2 -> 0.9 %; rejected updates per motion minute 120 -> 69; re-inits per motion minute 7.2 -> 4.7;
+z within 3 sigma 66 -> 90 %. **Not better:** silent time 11.3 -> 12.4 % of the run (14.9 % in motion), 248 -> 331 gaps (shorter: median 0.56 -> 0.44 s, but more of them); and the share of >50 cm errors in the last 0.3 s
+before a gap is 68 -> 91 % (fewer big errors overall, but those that remain sit at the dropouts). Availability is limited mostly by the marker not being detected (7 % of frames, 22-34 % above 0.5 m/s).
+
+Tuning (`stats/tune_grid60mm.json`, fitted-camera replay): the result is flat in `sigma_acc` 2-8, `z_q_scale` 0.3-1, `coast_time`, `sigma_acc_rest`; `r_px_x` 2.5 with a larger `sigma_acc` loses availability (the position
+sigma passes `max_track_sigma`). Kept `sigma_acc` 3, `sigma_acc_rest` 0.1, `r_px_x` 1.5, `coast_time` 0.2, `z_q_scale` 0.3, `reinit_after` 15 (a hand-picked score put every top config within ~3 %).
+The z-lift lag (median time to 0.6 m, `z_lift_lag_s_med`) is 0.13 s for the new and 0.08 s for the old filter, but it is set by frame quantisation and by how fast the estimate is published after a detection
+gap, and it is identical for every `z_q_scale`, `sigma_acc_rest`, `min_updates_to_track` tried, so I do not read it as a filter property. In Fig 16 (`figs/16_z_step_old_vs_new.png`) the new filter follows the first
+0.5 s of a lift closer and undershoots less on the descent (-0.10 vs -0.24 m below the floor in the 9.6 min case). The filter also stays 15-40 mm below the raw PnP in z (flat-marker model vs free-tilt PnP, finding 6).
