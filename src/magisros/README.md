@@ -4,10 +4,25 @@ MAVROS-like ROS 2 interface to MagisV2 / Pluto flight controllers over MSP. The
 same node drives a real Pluto (`tcp://192.168.4.1:23`) or MagisV2 SITL
 (`tcp://127.0.0.1:5761+10N`).
 
+## Contents
+
+- [Quick start](#quick-start)
+- [Plugins](#plugins)
+- [Commands: arm, take off, land](#commands-arm-take-off-land)
+- [Controllers and the plutonode drop-in](#controllers-and-the-plutonode-drop-in)
+- [magis_mocap: world-frame odometry, same topics in sim and on hardware](#magis_mocap-world-frame-odometry-same-topics-in-sim-and-on-hardware)
+- [rpty: roll, pitch, throttle, yaw](#rpty-roll-pitch-throttle-yaw)
+- [How it flies the firmware](#how-it-flies-the-firmware)
+- [Requirements](#requirements)
+
+## Quick start
+
 ```bash
 ros2 launch magisros magisros.launch.py fcu_url:=tcp://192.168.4.1:23
 ros2 launch magisros magisros.launch.py namespace:=drone2 fcu_url:=tcp://127.0.0.1:5771
 ```
+
+## Plugins
 
 | Plugin | Topics / services |
 |---|---|
@@ -18,6 +33,13 @@ ros2 launch magisros magisros.launch.py namespace:=drone2 fcu_url:=tcp://127.0.0
 | `rc_io` | `~/rc/in`, `~/rc/override` (expires after 0.5 s), `rpty` (`magisros_msgs/Rpty`: roll, pitch, throttle, yaw in µs, held until the next message; 0 releases a channel, all 0 releases the override; `/droneK/rpty`; parameter `rpty_timeout`, 0 = hold). Sticks only: it cannot arm |
 | `command` | `arm` (`std_srvs/SetBool`), `take_off` (`magisros_msgs/TakeOff`), `land` (`std_srvs/SetBool`): relative names: `/droneK/arm`, `/droneK/take_off`, `/droneK/land` in namespace droneK, `/arm`, `/take_off`, `/land` with `plutonode`; deprecated aliases `~/cmd/arming`, `~/cmd/takeoff`, `~/cmd/land`; `~/set_mode` |
 | `pluto_compat` | `drone_command` + global `/drone_command` (`pluto_index`), `drone_ap_command`, `/pluto_service`: the `plutonode` interface of `pluto_ros2_package` |
+
+The default plugins are `sys_status, imu, altitude, battery, rc_io, command`. `pluto_compat`
+(`drone_command`) is **not** loaded by default; add it with `plugin_allowlist` to use
+`drone_command` or the keyboard teleop. Choose plugins with the `plugin_allowlist` parameter. From `magis_bringup` that's
+`make sim N PLUGINS=a,b,...` / `make real PLUGINS=...` (launch argument `plugins:=`).
+
+## Commands: arm, take off, land
 
 ```bash
 ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: true}"
@@ -38,6 +60,8 @@ controller the drone just hovers at lift-off height (a warning is logged).
 Parameters: `allow_msg_arming` (false), `default_takeoff_altitude` (1.0 m),
 `takeoff_alt_min` / `takeoff_alt_max` (0.2 / 2.5 m), `arm_timeout` (2.0 s). The `command`
 plugin needs `sys_status` (armed flag) and `altitude` to confirm arming and to climb.
+
+## Controllers and the plutonode drop-in
 
 magisros has no position or velocity controller. It exposes the sticks (`drone_command`,
 `rc/override`), the commands and the telemetry; build controllers on top
@@ -110,9 +134,6 @@ ros2 topic pub -r 10 /drone1/rpty magisros_msgs/msg/Rpty "{roll: 1500, pitch: 15
   cleared and the ARM channel released, including in a held `drone_command`, so the firmware
   cannot re-arm; `arm` is needed again. `arm false` is the kill switch and works in the air.
 
-The default plugins are `sys_status, imu, altitude, battery, rc_io, command`. `pluto_compat`
-(`drone_command`) is **not** loaded by default; add it with `plugin_allowlist` to use
-`drone_command` or the keyboard teleop. Choose plugins with the `plugin_allowlist` parameter. From `magis_bringup` that's
-`make sim N PLUGINS=a,b,...` / `make real PLUGINS=...` (launch argument `plugins:=`).
+## Requirements
 
 Python 3.8 (Foxy); no Foxy-specific APIs.

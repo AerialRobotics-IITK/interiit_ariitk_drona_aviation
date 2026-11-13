@@ -57,7 +57,7 @@ def fly(estimate, g_true, seed=0, T=45.0, sigma=0.7):
 
 def test_off_by_default_has_no_extra_state():
     f = Ekf(EkfConfig(), two_cameras())
-    assert f.ig is None and f.nx == 11 + 6 and f.corner_bias_px() is None
+    assert f.ig is None and f.nx == 8 + 6 and f.corner_bias_px() is None
 
 
 def test_bias_state_removes_the_depth_bias():

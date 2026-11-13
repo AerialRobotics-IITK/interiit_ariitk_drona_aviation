@@ -4,6 +4,15 @@ Position and velocity setpoint controller for MagisV2 / Pluto drones. You publis
 flies the drone by writing `/droneK/rpty` (via [magisros](../magisros)), closing the loop on
 `/droneK/odom` (Gazebo truth in simulation, mocap on hardware).
 
+## Contents
+
+- [Architecture](#architecture)
+- [Topics (relative, drone K in `/droneK`)](#topics-relative-drone-k-in-dronek)
+- [Tracking error](#tracking-error)
+- [Results (Gazebo, SITL firmware, current defaults)](#results-gazebo-sitl-firmware-current-defaults)
+- [Use](#use)
+- [Status](#status)
+
 ## Architecture
 
 The reference multicopter architecture (position P, velocity PID, acceleration + yaw to

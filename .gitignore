@@ -5,3 +5,6 @@
 __pycache__/
 *.pyc
 calibration/output/
+
+rosbag2_*/
+*.db3

@@ -17,6 +17,22 @@ Everything runs in Docker (ROS 2 Foxy + Gazebo 11), so the only thing you instal
 
 ---
 
+## Contents
+
+- [1. What you need](#1-what-you-need)
+- [2. Set up (once)](#2-set-up-once)
+- [3. Repository structure](#3-repository-structure)
+- [4. Run a simulation](#4-run-a-simulation)
+- [5. Fly with roll, pitch, yaw, throttle (`drone_command`)](#5-fly-with-roll-pitch-yaw-throttle-drone_command)
+- [6. Write your own controller](#6-write-your-own-controller)
+- [7. The ROS interface (the same for sim and real drones)](#7-the-ros-interface-the-same-for-sim-and-real-drones)
+- [8. Fly real drones](#8-fly-real-drones)
+- [9. Tests](#9-tests)
+- [10. All commands](#10-all-commands)
+- [11. Your own ROS packages](#11-your-own-ros-packages)
+- [12. Troubleshooting](#12-troubleshooting)
+- [13. How it fits together](#13-how-it-fits-together)
+
 ## 1. What you need
 
 | | |

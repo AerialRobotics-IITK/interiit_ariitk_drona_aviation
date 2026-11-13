@@ -8,6 +8,17 @@ height, tilt and heading in the room's ENU frame, so `/droneK/odom_in` is metric
 World frame: origin on the floor at the **room centre**, x east (along the long image side), y north (image up), z up.
 Decide and mark it first: tape a cross at the floor centre and an arrow toward +y.
 
+## Contents
+
+- [The camera: external Logitech C920 (1920x1080)](#the-camera-external-logitech-c920-1920x1080)
+- [What you need](#what-you-need)
+- [0. Install](#0-install)
+- [1. Mount](#1-mount)
+- [2. Lens calibration: the ROS 2 `camera_calibration` package (chessboard)](#2-lens-calibration-the-ros-2-camera_calibration-package-chessboard)
+- [3. Camera pose and room height (A1 ChArUco board on the floor)](#3-camera-pose-and-room-height-a1-charuco-board-on-the-floor)
+- [4. Run the detection: odometry of your markers](#4-run-the-detection-odometry-of-your-markers)
+- [5. Check it](#5-check-it)
+
 ## The camera: external Logitech C920 (1920x1080)
 Everything runs at **1920x1080 MJPG 30 fps** (the defaults of `make aruco`, `make aruco_calib` and `locate_roof_camera.py`), focus locked at 0.
 Find the camera with `python3 -I check_cameras.py` (the C920 is usually `/dev/video0`; the laptop's built-in webcam is another vendor, never use it)
@@ -81,7 +92,7 @@ Output, in the ENU frame of step 3 (origin = floor centre, z up):
 ros2 topic echo /drone1/odom_in        # nav_msgs/Odometry: position (m), orientation, velocity; only while the marker is tracked
 ```
 **Live plot** (map, x / y / z / yaw over time and the jitter in mm): `make aruco_plot DRONES=1,2,3`, or add `PLOT=true` to `make aruco`. Adaptive filtering (quiet when the marker is still, agile when it moves) is on by default; more in
-[../src/magis_aruco/README.md](../src/magis_aruco/README.md#noise-what-it-is-and-what-was-done). (a second terminal: `make dev`; `ROS_DOMAIN_ID` must match). Debug picture with the detections: `/cam1/debug/compressed`. `make real FCU=...` in
+[../src/magis_aruco/docs/EKF.md](../src/magis_aruco/docs/EKF.md#3-noise-what-it-is-and-what-was-done). (a second terminal: `make dev`; `ROS_DOMAIN_ID` must match). Debug picture with the detections: `/cam1/debug/compressed`. `make real FCU=...` in
 another terminal feeds the drones' `/droneK/odom` from it.
 
 ## 5. Check it
