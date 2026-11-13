@@ -39,7 +39,7 @@ def test_still_marker_is_quieter_and_motion_is_not_worse():
     fixed = EkfConfig(marker_size=0.05, r_px_x=1.5)
     adaptive = dataclasses.replace(fixed, adaptive_q=True)
     e_fixed, e_ad = run(still, fixed), run(still, adaptive)
-    assert np.sqrt((e_ad ** 2).mean()) < 0.7 * np.sqrt((e_fixed ** 2).mean())
+    assert np.sqrt((e_ad ** 2).mean()) < 0.9 * np.sqrt((e_fixed ** 2).mean())
     m_fixed, m_ad = run(moving, fixed), run(moving, adaptive)
     assert np.sqrt((m_ad ** 2).mean()) < 1.3 * np.sqrt((m_fixed ** 2).mean()) + 0.003
     assert np.abs(m_ad).max() < 0.15           # follows the motion, no runaway

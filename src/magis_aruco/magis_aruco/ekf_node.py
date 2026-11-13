@@ -30,9 +30,9 @@ from .ekf_core import Ekf, EkfConfig, pnp_world
 from .geometry import CameraModel, load_cameras, quat_from_R, rot_zyx
 from .nodes_common import DETECTION_QOS, SENSOR_QOS, stamp_to_sec, sec_to_stamp
 
-EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_jerk", "sigma_angacc", "r_px", "r_px_x",
+EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_acc", "sigma_angacc", "r_px", "r_px_x",
               "reinit_after", "coast_time", "reacquire_after", "coast_tau", "min_updates_to_track",
-              "max_track_sigma", "adaptive_q", "sigma_jerk_rest", "sigma_angacc_rest", "move_px_rest", "move_px_move",
+              "max_track_sigma", "adaptive_q", "sigma_acc_rest", "sigma_angacc_rest", "move_px_rest", "move_px_move",
               "move_speed_rest", "move_speed_move", "rest_damp_tau", "z_q_scale", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window"]
 
 

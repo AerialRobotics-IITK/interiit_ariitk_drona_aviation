@@ -3,7 +3,7 @@ from scipy import stats
 oi,of,mk,dg,ro,fr,T0=load()
 base=oi[oi.ts<20][['x','y']].median(); dev=np.hypot(oi.x-base.x,oi.y-base.y); t_move=oi.ts[np.where(dev>0.03)[0][0]]
 S={}
-def save(n): plt.savefig(f'figs/{n}.png'); plt.close()
+def save(n): plt.savefig(f'figs/{n}{SUF}.png'); plt.close()
 
 # ---- 01 overview
 fig,ax=plt.subplots(5,1,figsize=(15,12),sharex=True)
@@ -172,5 +172,5 @@ ax[0].plot(oi.ts/60,oi.yaw,'.',ms=1,color=C['raw']); ax[0].plot(of.ts/60,of.yaw,
 yy=np.unwrap(np.radians(oi.yaw)); dy=np.diff(oi.yaw.values); dy=(dy+180)%360-180; ax[1].hist(dy[ok],bins=np.linspace(-30,30,200),log=True,color=C['raw']); ax[1].set_title(f'raw yaw step per frame [deg] (|step|>10°: {(np.abs(dy[ok])>10).sum()})')
 ax[2].hist(rest.yaw-rest.yaw.median(),bins=60,color=C['raw']); ax[2].set_title(f'rest yaw noise σ={rest.yaw.std():.2f}°')
 save('11_yaw'); S['raw_yaw_step_gt10deg']=int((np.abs(dy[ok])>10).sum()); S['raw_yaw_step']=robust(dy[ok])
-import json; json.dump(S,open('stats/summary_stats.json','w'),indent=1,default=float)
+import json; json.dump(S,open(f'stats/summary_stats{SUF}.json','w'),indent=1,default=float)
 print(json.dumps(S,indent=1,default=float))

@@ -20,4 +20,4 @@ for c in ['x','y','z','yaw']:
     r=robust(of[c]); r['signal']=f'odom_filtered (all).{c}'; rows.append(r)
 for c in ['vx','vy','vz','speed']:
     r=robust(of[c]); r['signal']=f'odom_filtered (all).{c}'; rows.append(r)
-st=pd.DataFrame(rows).set_index('signal'); st.to_csv('stats/descriptive_stats.csv'); print(st[['n','mean','median','std','variance','MAD','robust_sigma','IQR','kurtosis']].round(5).to_string())
+st=pd.DataFrame(rows).set_index('signal'); st.to_csv(f'stats/descriptive_stats{SUF}.csv'); print(st[['n','mean','median','std','variance','MAD','robust_sigma','IQR','kurtosis']].round(5).to_string())
