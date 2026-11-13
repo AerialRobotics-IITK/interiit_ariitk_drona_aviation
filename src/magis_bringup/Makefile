@@ -127,6 +127,8 @@ help:
 	@echo "                               + magis_mocap from /vrpn_mocap/droneK/pose, or from the cameras"
 	@echo "                               + the C920x ($(CAM1)) when they exist (CAMERAS=auto)"
 	@echo "  make aruco [N] [MARKER_MM=60,50,40] [CAM1=/dev/video0]   camera + ArUco detection + EKF: /droneK/odom_in (uses calibration/output)"
+	@echo "                               WORLD_OFFSET=x,y,z (m): shift the world origin (published = calibrated - offset);"
+	@echo "                               live: ros2 param set /aruco_ekf world_offset \"[x, y, z]\""
 	@echo "  make aruco_plot [DRONES=1,2] live plot of /droneK/odom_in: map, x y z yaw, jitter (make aruco PLOT=true opens it too)"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
 	@echo "  make aruco_calib             lens calibration with ROS camera_calibration (checkerboard, CAM1=/dev/videoN)"
@@ -240,7 +242,7 @@ aruco: ws-check
 		$(if $(filter true,$(CAMERA)),ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM1) cam2_device:=none width:=$(CAM_W) height:=$(CAM_H) fps:=$(CAM_FPS) & sleep 4; ) \
 		$(if $(filter true,$(PLOT)),ros2 run magis_aruco aruco_plot --ros-args -p drones:="[$(DRONE_LIST)]" >/dev/null 2>&1 & ) \
 		ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=$(N) marker_size:=$(MARKER_M) dictionary:=$(ARUCO_DICT) \
-		$(if $(MARKER_SIZES),marker_sizes:=$(MARKER_SIZES)) $(if $(ARUCO_CAMS),cameras_file:=$(ARUCO_CAMS)) $(ARGS)'
+		$(if $(MARKER_SIZES),marker_sizes:=$(MARKER_SIZES)) $(if $(ARUCO_CAMS),cameras_file:=$(ARUCO_CAMS)) $(if $(WORLD_OFFSET),world_offset:=$(WORLD_OFFSET)) $(ARGS)'
 
 # live plot of /droneK/odom_in (map, x y z yaw over time, jitter in mm): make aruco_plot [DRONES=1,2]; run next to make aruco (or: make aruco PLOT=true)
 aruco_plot: ws-check

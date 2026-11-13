@@ -157,7 +157,8 @@ Real camera: an external Logitech C920 at 1920 x 1080 (`CAM1=/dev/video0`).
 |---|---|
 | Move or turn the simulated camera | it uses the real file: edit [`src/magis_aruco/config/cameras_real.yaml`](src/magis_aruco/config/cameras_real.yaml) (or `make sim_aruco CAMERAS_FILE=calibration/output/cameras_calibrated.yaml`) |
 | Calibrate the real camera lens | `make aruco_calib CAM1=/dev/video0` (ROS 2 `camera_calibration`, checkerboard; [`calibration/SETUP.md`](calibration/SETUP.md) step 2) |
-| See the odometry live | `make aruco_plot` (map, x/y/z/yaw over time, jitter in mm; [src/magis_aruco/README.md](src/magis_aruco/README.md)) |
+| See the odometry live | `make aruco_plot` (map, x/y/z, roll/pitch/yaw over time, jitter; [src/magis_aruco/README.md](src/magis_aruco/README.md)) |
+| Move the world origin (frame not set up exactly) | `make aruco ... WORLD_OFFSET=x,y,z` or live `ros2 param set /aruco_ekf world_offset "[x, y, z]"`: published = calibrated − offset ([src/magis_aruco/README.md](src/magis_aruco/README.md#4-real-drones)) |
 | Room height + camera pose (A1 ChArUco on the floor), then odometry of 40-60 mm markers | `locate_roof_camera.py`, then `make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40` ([`calibration/SETUP.md`](calibration/SETUP.md) steps 3-5) |
 | Refine the real pose from floor markers | `make aruco_extrinsics REFS=refs.yaml` (details in [src/magis_aruco/README.md](src/magis_aruco/README.md)) |
 

@@ -91,11 +91,15 @@ Output, in the ENU frame of step 3 (origin = floor centre, z up):
 ```bash
 ros2 topic echo /drone1/odom_in        # nav_msgs/Odometry: position (m), orientation, velocity; only while the marker is tracked
 ```
-**Live plot** (map, x / y / z / yaw over time and the jitter in mm): `make aruco_plot DRONES=1,2,3`, or add `PLOT=true` to `make aruco`. Adaptive filtering (quiet when the marker is still, agile when it moves) is on by default; more in
+**Live plot** (map, x / y / z and roll / pitch / yaw over time, and the jitter): `make aruco_plot DRONES=1,2,3`, or add `PLOT=true` to `make aruco`. Adaptive filtering (quiet when the marker is still, agile when it moves) is on by default; more in
 [../src/magis_aruco/docs/EKF.md](../src/magis_aruco/docs/EKF.md#3-noise-what-it-is-and-what-was-done). (a second terminal: `make dev`; `ROS_DOMAIN_ID` must match). Debug picture with the detections: `/cam1/debug/compressed`. `make real FCU=...` in
 another terminal feeds the drones' `/droneK/odom` from it.
 
 ## 5. Check it
 Put a drone (3x3 marker on top) on the floor on a taped point; `/drone1/odom_in` should read that ENU point within about 1 cm in x, y and z
 (z = marker plane height above the floor, base_link is `marker_dz` = 32 mm below it). Raise it on a table of known height: z must follow.
+
+**Origin a little off?** Rather than recalibrating, shift the output: put the drone where the origin should be, read its position `(x, y, z)` and run
+`make aruco ... WORLD_OFFSET=x,y,z` (or live: `ros2 param set /aruco_ekf world_offset "[x, y, z]"`). Published position = calibrated − offset; it is not saved,
+so pass it again next time. Roll / pitch on `odom_filtered` come from the marker's tilt and are only good to a few degrees with a 5-6 cm marker (yaw is far better).
 If x, y are mirrored or rotated, the heading entered in step 3 was wrong: redo step 3. Redo steps 2-3 whenever the camera is moved or refocused.

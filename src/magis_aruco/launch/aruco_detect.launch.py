@@ -66,6 +66,11 @@ def _nodes(context):
     corner_bias = LC("corner_bias").perform(context).lower()
     if corner_bias:                              # default: ekf.yaml (estimate_corner_bias: true)
         ekf_params["estimate_corner_bias"] = corner_bias == "true"
+    offset = [float(v) for v in LC("world_offset").perform(context).replace(" ", "").split(",") if v]
+    if offset:                                   # x,y,z [m]: published position = calibrated - offset
+        if len(offset) != 3:
+            raise RuntimeError("world_offset needs 3 numbers x,y,z (m), got %s" % offset)
+        ekf_params["world_offset"] = offset
     nodes.append(Node(package="magis_aruco", executable="aruco_ekf_node", name="aruco_ekf", output="screen",
                       parameters=[ekf_yaml, ekf_params]))
     print("[magis_aruco] %s: drones %s, cameras %s%s" % (mode, drones, cams, ", marker %s m" % marker if marker else ""))
@@ -78,6 +83,9 @@ def generate_launch_description():
         DeclareLaunchArgument("drones", default_value="1", description="N (1..N) or a comma list: marker ids = drone numbers"),
         DeclareLaunchArgument("cameras_file", default_value="", description="default config/cameras_<mode>[_wall].yaml"),
         DeclareLaunchArgument("dictionary", default_value="", description="DICT_4X4_50 (default) or CUSTOM_3X3 (magis_aruco/marker_dict.py)"),
+        DeclareLaunchArgument("world_offset", default_value="",
+                              description="x,y,z [m] of the wanted world origin in the calibrated frame (published = calibrated - offset); "
+                                          "live: ros2 param set /aruco_ekf world_offset \"[x, y, z]\""),
         DeclareLaunchArgument("marker_size", default_value="", description="black-border side in m (default ekf.yaml 0.05)"),
         DeclareLaunchArgument("marker_sizes", default_value="", description="per-drone marker sides in m, comma list in the order of `drones` "
                               "(e.g. 0.06,0.05,0.04); empty = marker_size for all"),

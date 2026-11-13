@@ -33,5 +33,6 @@ FILT_SUFFIX=_cv python3 a2_plots.py            # any of a1..a4 on the new filter
 | `a5_replay.py` | replay of detections through an EKF core + scores (availability, one-step prediction error, rest noise, circles, z lift) |
 | `fit_camera.py` | recover the live camera from raw poses + corners |
 | `tune.py`, `tune2.py`, `tune60.py`, `tunez.py`, `show.py` | parameter grids and their ranking |
+| `attitude_tuning/` | roll / pitch (`RpFilter`) and yaw tuning on this bag: scripts, method, results ([README](attitude_tuning/README.md)) |
 | `fig16.py`, `export_cv.py` | old-vs-new figure; export of the replayed filter in the recorded csv format |
 | `csv/`, `stats/`, `figs/` | data, numbers, plots (`*_cv` = new constant-velocity filter) |

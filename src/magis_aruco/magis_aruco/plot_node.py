@@ -8,6 +8,7 @@ Window (one colour per drone):
   top-down map   the 3 x 3 m room, the camera's footprint at 1 m flight height, the last `trail_s` seconds and the current position
   x / y / z (m)  over the last `window_s` seconds (z = base_link height above the floor)
   yaw (deg)      and speed (m/s)
+  roll / pitch (deg)   tilt of the marker (RpFilter on the per-frame PnP tilt; a 5-6 cm marker gives a few degrees of noise)
   title / text   tracking state, update rate, 1-sigma of the position from the EKF, and the JITTER: the noise of x, y, z, yaw over the last `jitter_s`
                  seconds [mm / deg] after removing the real motion (quadratic fit); the number to compare settings with (a marker lying still: a few mm)
 Keys: SPACE pause, c clear. `csv:=path` also writes every sample to a CSV file, `png:=path` saves the figure every 5 s.
@@ -32,11 +33,19 @@ def yaw_of(q):
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
 
+def roll_pitch_of(q):
+    """ZYX Euler roll, pitch [rad] (same convention as geometry.rot_zyx / rpy_from_R)."""
+    roll = math.atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y))
+    pitch = math.asin(max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x))))
+    return roll, pitch
+
+
 class Track:
     def __init__(self, maxlen=6000):
         self.t = collections.deque(maxlen=maxlen)
         self.p = collections.deque(maxlen=maxlen)      # x, y, z
         self.yaw = collections.deque(maxlen=maxlen)    # rad, unwrapped
+        self.rp = collections.deque(maxlen=maxlen)     # roll, pitch [rad]
         self.speed = collections.deque(maxlen=maxlen)
         self.sigma = 0.0
         self.last = None
@@ -62,7 +71,7 @@ class PlotNode(Node):
         self.png = g("png")
         self.csv = open(g("csv"), "w") if g("csv") else None
         if self.csv:
-            self.csv.write("t,drone,x,y,z,yaw_deg,vx,vy,vz,sigma_m\n")
+            self.csv.write("t,drone,x,y,z,roll_deg,pitch_deg,yaw_deg,vx,vy,vz,sigma_m\n")
         for d in self.drones:
             self.create_subscription(Odometry, "/drone%d/odom_filtered" % d, lambda m, d=d: self._on_odom(m, d), 20)
         self._build()
@@ -81,22 +90,23 @@ class PlotNode(Node):
         tr.t.append(t)
         tr.p.append((p.x, p.y, p.z))
         tr.yaw.append(yaw)
+        roll, pitch = roll_pitch_of(m.pose.pose.orientation)
+        tr.rp.append((roll, pitch))
         tr.speed.append(math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2))
         tr.sigma = math.sqrt(max(m.pose.covariance[0], 0.0))
         tr.last = t
         if self.csv:
-            self.csv.write("%.4f,%d,%.5f,%.5f,%.5f,%.3f,%.4f,%.4f,%.4f,%.5f\n" % (
-                t, d, p.x, p.y, p.z, math.degrees(yaw), v.x, v.y, v.z, tr.sigma))
+            self.csv.write("%.4f,%d,%.5f,%.5f,%.5f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.5f\n" % (
+                t, d, p.x, p.y, p.z, math.degrees(roll), math.degrees(pitch), math.degrees(yaw), v.x, v.y, v.z, tr.sigma))
 
     # ---- figure --------------------------------------------------------------------
     def _build(self):
         plt.rcParams.update({"font.size": 9, "toolbar": "None"})
-        self.fig = plt.figure("magis_aruco odometry", figsize=(13, 7.5))
-        gs = self.fig.add_gridspec(4, 2, width_ratios=[1, 1.5], hspace=0.45, wspace=0.18, left=0.06, right=0.98, top=0.93, bottom=0.07)
-        self.ax_map = self.fig.add_subplot(gs[:3, 0])
-        self.ax = {"x": self.fig.add_subplot(gs[0, 1]), "y": self.fig.add_subplot(gs[1, 1]), "z": self.fig.add_subplot(gs[2, 1]),
-                   "yaw": self.fig.add_subplot(gs[3, 1])}
-        self.ax_txt = self.fig.add_subplot(gs[3, 0])
+        self.fig = plt.figure("magis_aruco odometry", figsize=(13, 9.5))
+        gs = self.fig.add_gridspec(6, 2, width_ratios=[1, 1.5], hspace=0.55, wspace=0.18, left=0.06, right=0.98, top=0.94, bottom=0.06)
+        self.ax_map = self.fig.add_subplot(gs[:4, 0])
+        self.ax = {k: self.fig.add_subplot(gs[i, 1]) for i, k in enumerate(("x", "y", "z", "yaw", "roll", "pitch"))}
+        self.ax_txt = self.fig.add_subplot(gs[4:, 0])
         self.ax_txt.axis("off")
         h = self.room / 2.0
         m = self.ax_map
@@ -119,10 +129,10 @@ class PlotNode(Node):
                 trail=m.plot([], [], "-", c=c, lw=1.2, alpha=0.6)[0], dot=m.plot([], [], "o", c=c, ms=9, label="drone%d" % d)[0],
                 **{k: self.ax[k].plot([], [], "-", c=c, lw=1.1)[0] for k in self.ax})
         m.legend(loc="lower right", fontsize=8)
-        for k, lab in (("x", "x (m)"), ("y", "y (m)"), ("z", "z (m)"), ("yaw", "yaw (deg)")):
+        for k, lab in (("x", "x (m)"), ("y", "y (m)"), ("z", "z (m)"), ("yaw", "yaw (deg)"), ("roll", "roll (deg)"), ("pitch", "pitch (deg)")):
             self.ax[k].set_ylabel(lab)
             self.ax[k].grid(alpha=0.3)
-        self.ax["yaw"].set_xlabel("seconds ago")
+        self.ax["pitch"].set_xlabel("seconds ago")
         self.txt = self.ax_txt.text(0.0, 1.0, "", va="top", ha="left", family="monospace", fontsize=9)
         self.fig.canvas.mpl_connect("key_press_event", self._key)
         plt.show(block=False)
@@ -132,7 +142,7 @@ class PlotNode(Node):
             self.paused = not self.paused
         elif e.key == "c":
             for tr in self.tracks.values():
-                tr.t.clear(), tr.p.clear(), tr.yaw.clear(), tr.speed.clear()
+                tr.t.clear(), tr.p.clear(), tr.yaw.clear(), tr.rp.clear(), tr.speed.clear()
 
     def _jitter(self, tr, now):
         idx = [i for i, t in enumerate(tr.t) if now - t <= self.jitter_s]
@@ -142,10 +152,12 @@ class PlotNode(Node):
         t = t - t[-1]
         P = np.array([tr.p[i] for i in idx])
         y = np.degrees(np.array([tr.yaw[i] for i in idx]))
+        rp = np.degrees(np.array([tr.rp[i] for i in idx]))
 
         def resid(v):                          # real motion removed: what is left after a quadratic fit is noise
             return float((v - np.polyval(np.polyfit(t, v, 2), t)).std())
-        return 1e3 * np.array([resid(P[:, k]) for k in range(3)]), resid(y), (len(idx) - 1) / max(t[-1] - t[0], 1e-6)
+        return (1e3 * np.array([resid(P[:, k]) for k in range(3)]), resid(y), (len(idx) - 1) / max(t[-1] - t[0], 1e-6),
+                resid(rp[:, 0]), resid(rp[:, 1]))
 
     def redraw(self):
         now = time.monotonic() - self.t0
@@ -161,7 +173,8 @@ class PlotNode(Node):
                 yaw = (np.degrees(np.array(tr.yaw))[keep] + 180.0) % 360.0 - 180.0
                 jump = np.abs(np.diff(yaw, prepend=yaw[:1])) > 180.0          # break the line at the wrap
                 yaw = np.where(jump, np.nan, yaw)
-                for k, series in (("x", P[:, 0]), ("y", P[:, 1]), ("z", P[:, 2]), ("yaw", yaw)):
+                RP = np.degrees(np.array(tr.rp))[keep]
+                for k, series in (("x", P[:, 0]), ("y", P[:, 1]), ("z", P[:, 2]), ("yaw", yaw), ("roll", RP[:, 0]), ("pitch", RP[:, 1])):
                     l[k].set_data(age, series)
                 tk = t >= now - self.trail
                 Pt = np.array(tr.p)[tk]
@@ -173,9 +186,12 @@ class PlotNode(Node):
             if fresh and tr.p:
                 x, y, z = tr.p[-1]
                 lines.append("  pos  %+.3f %+.3f %+.3f m   speed %.2f m/s" % (x, y, z, tr.speed[-1]))
+                r, pt = np.degrees(tr.rp[-1])
+                lines.append("  roll %+.1f  pitch %+.1f  yaw %+.1f deg" % (r, pt, (math.degrees(tr.yaw[-1]) + 180.0) % 360.0 - 180.0))
                 lines.append("  EKF 1-sigma %.1f mm%s" % (1e3 * tr.sigma, "" if j is None else "   rate %.0f Hz" % j[2]))
                 if j is not None:
-                    lines.append("  JITTER (noise, %.0f s): x %.1f y %.1f z %.1f mm  yaw %.2f deg" % (self.jitter_s, *j[0], j[1]))
+                    lines.append("  JITTER (noise, %.0f s): x %.1f y %.1f z %.1f mm" % (self.jitter_s, *j[0]))
+                    lines.append("                     roll %.2f pitch %.2f yaw %.2f deg" % (j[3], j[4], j[1]))
             title.append("drone%d %s" % (d, "ok" if fresh else "LOST"))
         for k in self.ax:
             self.ax[k].set_xlim(-self.window, 0)
