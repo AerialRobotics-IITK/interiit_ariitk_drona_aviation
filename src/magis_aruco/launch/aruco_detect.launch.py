@@ -71,6 +71,11 @@ def _nodes(context):
         if len(offset) != 3:
             raise RuntimeError("world_offset needs 3 numbers x,y,z (m), got %s" % offset)
         ekf_params["world_offset"] = offset
+    att = [float(v) for v in LC("attitude_offset").perform(context).replace(" ", "").split(",") if v]
+    if att:                                      # roll,pitch,yaw [deg]: published attitude = estimate - offset
+        if len(att) != 3:
+            raise RuntimeError("attitude_offset needs 3 numbers roll,pitch,yaw (deg), got %s" % att)
+        ekf_params["attitude_offset_deg"] = att
     nodes.append(Node(package="magis_aruco", executable="aruco_ekf_node", name="aruco_ekf", output="screen",
                       parameters=[ekf_yaml, ekf_params]))
     print("[magis_aruco] %s: drones %s, cameras %s%s" % (mode, drones, cams, ", marker %s m" % marker if marker else ""))
@@ -86,6 +91,9 @@ def generate_launch_description():
         DeclareLaunchArgument("world_offset", default_value="",
                               description="x,y,z [m] of the wanted world origin in the calibrated frame (published = calibrated - offset); "
                                           "live: ros2 param set /aruco_ekf world_offset \"[x, y, z]\""),
+        DeclareLaunchArgument("attitude_offset", default_value="",
+                              description="roll,pitch,yaw [deg] subtracted from the published attitude; "
+                                          "live: ros2 param set /aruco_ekf attitude_offset_deg \"[r, p, y]\""),
         DeclareLaunchArgument("marker_size", default_value="", description="black-border side in m (default ekf.yaml 0.05)"),
         DeclareLaunchArgument("marker_sizes", default_value="", description="per-drone marker sides in m, comma list in the order of `drones` "
                               "(e.g. 0.06,0.05,0.04); empty = marker_size for all"),

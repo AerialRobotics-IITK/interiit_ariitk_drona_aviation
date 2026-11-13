@@ -1,10 +1,10 @@
-"""odom_filtered carries roll / pitch (low-passed PnP), not just yaw: the constant-velocity EKF has no acceleration state,
+"""odom_filtered carries roll / pitch (smoothed PnP tilt, RpSmoother), not just yaw: the constant-velocity EKF has no acceleration state,
 so the attitude can no longer come from attitude_from_acc."""
 import math
 
 import numpy as np
 
-from magis_aruco.ekf_core import Ekf, EkfConfig
+from magis_aruco.ekf_core import Ekf, EkfConfig, RpSmoother
 from magis_aruco.geometry import CameraModel, look_rotation, marker_corners_body, rot_zyx, rpy_from_R
 
 
@@ -30,3 +30,17 @@ def test_filtered_attitude_follows_tilt():
     assert abs(math.degrees(r - roll)) < 1.5
     assert abs(math.degrees(pt - pitch)) < 1.5
     assert abs(math.degrees(y - yaw)) < 1.5
+
+
+def test_smoother_is_calm_at_rest_and_quick_when_moving():
+    cfg = EkfConfig(adaptive_q=True)
+    s = RpSmoother(cfg)
+    rng = np.random.default_rng(0)
+    for k in range(300):                              # still: 10 s of 3 deg noise around 0
+        s.set_motion(0.0)
+        s.update(k / 30.0, rng.normal(0, math.radians(3.0), 2))
+    assert np.degrees(np.abs(s.output()[0])).max() < 1.0
+    for k in range(300, 310):                         # moving: a 20 deg step is followed within 1/3 s
+        s.set_motion(1.0)
+        s.update(k / 30.0, np.radians([20.0, -20.0]))
+    assert np.allclose(np.degrees(s.output()[0]), [20.0, -20.0], atol=1.0)

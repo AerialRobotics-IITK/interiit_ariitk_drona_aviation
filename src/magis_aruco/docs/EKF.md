@@ -28,23 +28,22 @@ taken numerically (`numerical_jac`, central differences), so changing the model 
 ### 2. The state (8 numbers per drone)
 `x = [p (3), v (3), yaw, yaw_rate]` in the world (ENU) frame, plus one 3-vector of camera-rotation correction per camera (frozen with one camera, see below).
 * **Roll / pitch are not states.** The drone only flies lines and circles slowly, so inside the filter it is taken as level: `R_wb = attitude_from_acc(0, yaw)` (a 10 deg tilt would move the marker, `marker_dz` = 32 mm above the body origin, 5 mm sideways: below the noise).
-  The *published* roll / pitch come from a separate filter on the per-frame PnP tilt (`RpFilter`, section 2b).
+  The *published* roll / pitch are the smoothed per-frame PnP tilt (`RpSmoother`, section 2b).
 * **Yaw** is the rotation of the marker about z, which a camera looking straight down sees directly (0.15 deg in simulation).
 * Heights come from the **apparent size** of the marker; x and y from where it is. This is the root of the noise structure: lateral position is read from pixel *position*
   (1 px is about 2 mm at 1 m), depth from pixel *size* (a 0.5 px size error on a 26 px marker is about 2 % of the range, tens of mm). Expect z to be 5 to 10 times noisier than x, y.
 
-### 2b. Roll / pitch of the output (`RpFilter`)
+### 2b. Roll / pitch of the output (`RpSmoother`)
 With the constant-velocity model there is no acceleration state, so the attitude can no longer come from `attitude_from_acc(a, yaw)` (that gave roll = pitch = 0). Instead every
-accepted frame's PnP pose (`pnp_world(..., full=True)`: roll, pitch and their 2x2 covariance from the PnP Jacobian) feeds a small Kalman filter per drone:
-state `[roll, pitch, roll_rate, pitch_rate]`; with `rp_rate_tau` 0 (default) the rate is unused and the angle is a random walk of strength `rp_sigma` [rad/s/sqrt(s)];
-measurement noise = PnP covariance x `rp_r_scale`^2 + `rp_r_floor_deg`^2. With `adaptive_q` the strength is blended from `rp_sigma_rest` (still) to `rp_sigma` (moving) by the EKF's
-motion level, exactly like `sigma_acc`. Options that are **off** because they scored worse on the real bag: a decaying rate state (`rp_rate_tau`), a pull toward level
-(`rp_level_tau`), a chi-square gate (`rp_gate`). The output yaw is the EKF's; `R = rot_zyx(roll, pitch, yaw)`; the roll / pitch variances go into the odometry covariance.
+accepted frame's PnP tilt (`pnp_world(..., full=True)`) is smoothed by an exponential low-pass, `rp += (1 - exp(-dt / tau)) * (rp_meas - rp)` (angles wrapped).
+`tau` is `rp_tau_rest` (1 s) while still and `rp_tau` (0.05 s) while moving, blended by the EKF's motion level exactly like `sigma_acc` (`adaptive_q`; without it, as in the sim,
+`rp_tau` always). There is no model and no covariance (the odometry reports a nominal 3 deg). A complementary filter needs a gyro to blend with, which the camera does not
+have; an earlier small Kalman filter on the tilt was no better on the real bag, so the simple smoother replaced it. The output yaw is the EKF's; `R = rot_zyx(roll, pitch, yaw)`.
 
 Tuning (real bag, 60 mm marker at ~3 m, no ground truth; score = held-out one-step error vs the next raw PnP frame while moving + jitter at rest; scripts and table in
-`bag_analysis/attitude_tuning/`): roll / pitch rest jitter 0.84 / 0.60 deg (raw 3.94 / 2.62), held-out RMS while moving 5.98 / 5.61 deg (a fixed low-pass: 7.7 / 7.3).
-The *absolute* tilt is limited by the camera, not the filter: a 10 deg tilt of a ~28 px marker changes its edge lengths by ~0.1 px, and the rest tilt of the marker differed by up to
-+-15 deg between placements on the floor. Treat roll / pitch as good to several degrees; yaw (0.26 deg rest jitter) is much better.
+`bag_analysis/attitude_tuning/`): roll / pitch rest jitter 0.80 / 0.55 deg (raw 3.94 / 2.62), held-out RMS while moving 5.96 / 5.70 deg (one fixed 0.3 s time constant: 6.6 / 6.5
+and 1.2 / 0.8 deg at rest). The *absolute* tilt is limited by the camera, not the smoothing: a 10 deg tilt of a ~28 px marker changes its edge lengths by ~0.1 px, and the
+rest tilt of the marker differed by up to +-15 deg between placements on the floor. Treat roll / pitch as good to several degrees; yaw (0.26 deg rest jitter) is much better.
 
 ### 3. Prediction: a constant-velocity model
 `p' = p + v dt`, `v' = v` (velocity is a random walk driven by white **acceleration** of strength `sigma_acc`, [m/s^2]; it replaced the old constant-jerk model, see `bag_analysis/REPORT.md`); yaw likewise with
@@ -107,10 +106,9 @@ Parameter reference (`config/ekf.yaml`, override with `make aruco ARGS="name:=va
 | `r_px` | 0.8 | pixel noise assumed only for the PnP initial covariance |
 | `sigma_acc` / `sigma_angacc` | 3 / 3 | process noise while manoeuvring |
 | `sigma_acc_rest` / `sigma_angacc_rest` | 0.1 / 0.1 | process noise at rest (`adaptive_q`); `sigma_angacc_rest` tuned on the real bag (yaw rest jitter 0.30 -> 0.26 deg) |
-| `rp_sigma` / `rp_sigma_rest` | 0.75 / 0.003 | roll / pitch random walk while moving / at rest (`RpFilter`) |
-| `rp_r_scale`, `rp_r_floor_deg` | 1.4, 1.0 deg | roll / pitch measurement noise |
-| `rp_rate_tau`, `rp_level_tau`, `rp_gate` | 0, 0, 0 | roll / pitch options, off (worse on the bag) |
+| `rp_tau` / `rp_tau_rest` | 0.05 / 1.0 s | roll / pitch low-pass time constant while moving / still (`RpSmoother`) |
 | `world_offset` | [0, 0, 0] m | published position = calibrated − offset; live: `ros2 param set /aruco_ekf world_offset "[x, y, z]"` |
+| `attitude_offset_deg` | [0, 0, 0] deg | published roll / pitch / yaw = estimate − offset (orientation only, positions not rotated); live: `ros2 param set /aruco_ekf attitude_offset_deg "[r, p, y]"`. Both at once from drone K's pose: `make aruco_zero DRONE=K` (service `/droneK/set_origin`) |
 | `move_px_rest`, `move_px_move`, `move_speed_rest`, `move_speed_move` | 0.35, 1.2, 0.03, 0.15 | thresholds of the motion level |
 | `rest_damp_tau` | 1.0 | s, v/a decay at rest (0 = off) |
 | `z_q_scale` | 0.3 | z process noise factor |
@@ -124,7 +122,7 @@ Parameter reference (`config/ekf.yaml`, override with `make aruco ARGS="name:=va
 With one camera the position noise is mostly **depth**: z is read from the marker's apparent size, so 0.4 px of corner noise on a 20 px marker is a 2 % size error (about 40 mm
 of z per frame at 2-3 m), while x and y are 10 times better. What the software does about it (real camera, automatic in `make aruco`):
 
-* **Adaptive process noise** (`adaptive_q`, EKF; the motion level uses the marker-centre innovation, the marker-size innovation (vertical motion) and the lateral speed): the filter is tight while a marker is still or slow (`sigma_acc_rest` 0.1, `sigma_angacc_rest` 0.1, `rp_sigma_rest` 0.003) and opens to the full values
+* **Adaptive process noise** (`adaptive_q`, EKF; the motion level uses the marker-centre innovation, the marker-size innovation (vertical motion) and the lateral speed): the filter is tight while a marker is still or slow (`sigma_acc_rest` 0.1, `sigma_angacc_rest` 0.1, roll / pitch `rp_tau_rest` 1 s) and opens to the full values
   (`sigma_acc` 3, `sigma_angacc` 3) as soon as the marker's centre moves faster than the prediction (`move_px_*`, `move_speed_*` in `config/ekf.yaml`). In a noise simulation
   of the real path (50 mm marker at 1080p, 0.4 px corner noise, 30 fps) a still marker went from 4 / 4 / 36 mm (x / y / z RMS) and 1.65 deg yaw to 2 / 1.5 / 19 mm and 0.6 deg,
   fast motion stayed as good as before (5 / 4 / 25 mm). With 0.8 px noise: 8 / 10 / 71 mm to 6 / 4 / 53 mm. `make aruco ARGS="adaptive_q:=false"` switches it off.

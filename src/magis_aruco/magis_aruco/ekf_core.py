@@ -3,7 +3,7 @@
 State  x = [p(3), v(3), yaw, yaw_rate]  (world, ENU)  + dtheta_cam(3) per camera.
 The drone only flies lines and circles, so velocity is a random walk driven by white acceleration (sigma_acc).
 Roll / pitch are not states: inside the filter the drone is taken as level, R_wb = attitude_from_acc(0, yaw). The published
-attitude takes roll / pitch from the per-frame PnP pose instead, smoothed by RpFilter (rp_* parameters). The measurement is the 8 corner
+attitude takes roll / pitch from the per-frame PnP pose instead, smoothed by RpSmoother (rp_tau, rp_tau_rest). The measurement is the 8 corner
 pixels of one camera, h(x) projects the marker corners (body frame) through
 Exp(dtheta_cam) * R_wc.
 
@@ -48,16 +48,9 @@ class EkfConfig:
     coast_tau: float = 0.7
     min_updates_to_track: int = 3
     max_track_sigma: float = 0.10
-    # Roll / pitch of the output (RpFilter, a separate small Kalman filter on the per-frame PnP tilt; not part of the EKF above).
-    # Tuned on the real bag rosbag2_2026_11_12-19_54_20 (60 mm marker, 35 min): minimum held-out one-step error vs the next raw PnP tilt
-    # while moving, and rest jitter 0.8 / 0.6 deg (raw PnP 3.9 / 2.6 deg). A rate state, a pull toward level and a gate all scored worse.
-    rp_sigma: float = 0.75               # random-walk tilt [rad/s/sqrt(s)] while manoeuvring (rp_rate_tau 0); [rad/s^2] with a rate state
-    rp_sigma_rest: float = 0.003         # ... at rest (adaptive_q: blended with the EKF motion level like sigma_acc)
-    rp_rate_tau: float = 0.0             # [s] tilt-rate state decaying with this time constant (0 = no rate state: random-walk angle)
-    rp_level_tau: float = 0.0            # [s] pull toward level with this time constant (0 = off)
-    rp_r_scale: float = 1.4              # scales the PnP tilt covariance (corner noise r_px) used as the measurement noise
-    rp_r_floor_deg: float = 1.0          # [deg] added to the measurement sigma
-    rp_gate: float = 0.0                 # chi^2 (2 dof) gate against IPPE flips; 0 = off
+    # Roll / pitch of the output (RpSmoother: exponential low-pass of the per-frame PnP tilt; not part of the EKF above)
+    rp_tau: float = 0.05                 # [s] time constant while manoeuvring (and always without adaptive_q)
+    rp_tau_rest: float = 1.0             # [s] ... at rest (adaptive_q: blended with the EKF motion level like sigma_acc)
     # Adaptive process noise (real cameras): sigma_acc / sigma_angacc are the values used while the innovations say "manoeuvring"; at rest
     # (innovations as small as the pixel noise predicts) the filter drops to the *_rest values, which removes most of the jitter of a still or
     # slowly moving marker. adaptive_q false = the fixed values above (simulation).
@@ -98,18 +91,27 @@ def solve_pnp_generic(obj, img, K, flags):
 def pnp_world(cfg, cam, uv, full=False):
     """Marker pose from one camera -> ([x, y, z, yaw], 4x4 covariance), or None.
     full=True: ([x, y, z, yaw], 4x4 covariance, [roll, pitch, yaw] of the body in world, 2x2 covariance of roll, pitch).
-    IPPE returns both planar solutions: keep the one whose marker normal is closest to world-up."""
+    IPPE returns both planar solutions: keep the one whose marker normal is closest to world-up.
+    Returns None for a non-finite result: when the marker's image is an exact square (both IPPE solutions coincide), OpenCV 4.2 returns
+    the second one as NaN (rvec and error); seen on 0.1 % of real frames, it used to make the raw pose and the output attitude NaN."""
     cm = marker_corners_marker(cfg.marker_size)
+    uv = np.asarray(uv, dtype=float)
+    if not np.all(np.isfinite(uv)):
+        return None
     n, rvecs, tvecs, errs = solve_pnp_generic(cm, uv.reshape(4, 1, 2), cam.K, cv2.SOLVEPNP_IPPE_SQUARE)
     if not n:
         return None
     errs = np.asarray(errs, dtype=float).ravel() if errs is not None and len(errs) else np.zeros(n)
-    best_i, best_tilt = 0, None
-    for i in range(n):
+    ok = [i for i in range(n) if np.all(np.isfinite(rvecs[i])) and np.all(np.isfinite(tvecs[i])) and np.isfinite(errs[i])]
+    if not ok:
+        return None
+    emin = min(errs[i] for i in ok)
+    best_i, best_tilt = ok[0], None
+    for i in ok:
         R_cm, _ = cv2.Rodrigues(rvecs[i])
         up = (cam.R_wc @ R_cm)[:, 2]
         tilt = math.acos(np.clip(up[2], -1, 1))
-        if errs[i] > 3 * errs.min() + 1.0:
+        if errs[i] > 3 * emin + 1.0:
             continue
         if best_tilt is None or tilt < best_tilt:
             best_i, best_tilt = i, tilt
@@ -125,6 +127,8 @@ def pnp_world(cfg, cam, uv, full=False):
 
     sel = [0, 1, 2, 5]
     w6 = to_world(x6)
+    if not np.all(np.isfinite(w6)):
+        return None
     z = w6[sel]
 
     def proj(x6):
@@ -140,103 +144,51 @@ def pnp_world(cfg, cam, uv, full=False):
     G6 = numerical_jac(lambda x: to_world(x), x6)
     G = G6[sel]
     R = G @ S6 @ G.T + np.diag([1e-6] * 4)
+    if not np.all(np.isfinite(R)):
+        return None
     if not full:
         return z, R
     Grp = G6[3:5]
     return z, R, w6[3:], Grp @ S6 @ Grp.T
 
 
-class RpFilter:
-    """Roll / pitch from the per-frame PnP tilt. State [roll, pitch, roll_rate, pitch_rate]; the rate is a damped random walk
-    (white angular acceleration rp_sigma, decay rp_rate_tau), the angle optionally decays toward level (rp_level_tau). Measurement
-    noise = the PnP tilt covariance (corner noise r_px) * rp_r_scale^2 + rp_r_floor^2. A tiny marker sees its tilt only through
-    sub-pixel edge-length differences, so this noise is large (several degrees for a 5-6 cm marker at 2-3 m)."""
+class RpSmoother:
+    """Roll / pitch of the output: an exponential low-pass of the per-frame PnP tilt (no model, no covariance).
+    Time constant rp_tau while moving, rp_tau_rest while still; with adaptive_q it is blended by the EKF motion level (0 still .. 1 moving),
+    otherwise rp_tau is used. A tiny marker sees its tilt only through sub-pixel edge-length differences, so the raw tilt is noisy
+    (several degrees for a 5-6 cm marker at 2-3 m); this only smooths that noise, it cannot remove a slow tilt error."""
+
+    VAR = math.radians(3.0) ** 2                      # nominal variance reported in the odometry covariance
 
     def __init__(self, cfg):
         self.cfg = cfg
-        self.x = np.zeros(4)
-        self.P = np.eye(4)
+        self.rp = np.zeros(2)
         self.t = None
-        self.rejects = 0
-        self.sigma = cfg.rp_sigma
+        self.tau = cfg.rp_tau
 
     def set_motion(self, move):
-        """0 at rest ... 1 manoeuvring (Ekf.motion_level); only with adaptive_q."""
         c = self.cfg
-        self.sigma = c.rp_sigma_rest + (c.rp_sigma - c.rp_sigma_rest) * move if c.adaptive_q else c.rp_sigma
+        self.tau = c.rp_tau_rest + (c.rp_tau - c.rp_tau_rest) * move if c.adaptive_q else c.rp_tau
 
-    def _R(self, Rrp):
-        c = self.cfg
-        return np.asarray(Rrp, dtype=float) * c.rp_r_scale ** 2 + np.eye(2) * math.radians(c.rp_r_floor_deg) ** 2
-
-    def _F_Q(self, dt):
-        c = self.cfg
-        dr = math.exp(-dt / c.rp_rate_tau) if c.rp_rate_tau > 0 else 0.0
-        g = c.rp_rate_tau * (1 - dr) if c.rp_rate_tau > 0 else 0.0          # integral of the decaying rate over dt
-        la = math.exp(-dt / c.rp_level_tau) if c.rp_level_tau > 0 else 1.0
-        F = np.eye(4)
-        F[:2, :2] *= la
-        F[:2, 2:] = np.eye(2) * g
-        F[2:, 2:] = np.eye(2) * dr
-        q = self.sigma ** 2
-        qa = np.array([[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]]) * q
-        if c.rp_rate_tau <= 0:                        # no rate: random-walk angle, rp_sigma [rad/s/sqrt(s)]
-            qa = np.array([[q * dt, 0.0], [0.0, 0.0]])
-        Q = np.zeros((4, 4))
-        for k in range(2):
-            Q[np.ix_([k, k + 2], [k, k + 2])] = qa
-        return F, Q
-
-    def reset(self, t, rp, Rrp):
-        self.x = np.r_[np.asarray(rp, dtype=float), 0.0, 0.0]
-        self.P = np.zeros((4, 4))
-        self.P[:2, :2] = self._R(Rrp)
-        self.P[2:, 2:] = np.eye(2) * 1.0
+    def reset(self, t, rp):
+        rp = np.asarray(rp, dtype=float)
+        self.rp = rp.copy() if np.all(np.isfinite(rp)) else np.zeros(2)
         self.t = t
-        self.rejects = 0
 
-    def predict(self, t):
-        dt = t - self.t
-        if dt <= 0:
+    def update(self, t, rp):
+        rp = np.asarray(rp, dtype=float)
+        if not np.all(np.isfinite(rp)):               # never let one bad frame poison the average (a NaN would stay forever)
             return
-        F, Q = self._F_Q(dt)
-        self.x = F @ self.x
-        self.P = F @ self.P @ F.T + Q
+        if self.t is None:
+            self.reset(t, rp)
+            return
+        dt = max(t - self.t, 0.0)
+        k = 1.0 if self.tau <= 0 else 1.0 - math.exp(-dt / self.tau)
+        self.rp = wrap(self.rp + k * wrap(np.asarray(rp, dtype=float) - self.rp))
         self.t = t
 
-    def update(self, t, rp, Rrp):
-        if self.t is None:
-            self.reset(t, rp, Rrp)
-            return True
-        self.predict(t)
-        y = wrap(np.asarray(rp, dtype=float) - self.x[:2])
-        H = np.zeros((2, 4))
-        H[:, :2] = np.eye(2)
-        R = self._R(Rrp)
-        S = self.P[:2, :2] + R
-        Si = np.linalg.inv(S)
-        if self.cfg.rp_gate > 0 and float(y @ Si @ y) > self.cfg.rp_gate:
-            self.rejects += 1
-            if self.rejects >= 10:                    # persistently off: the tilt really changed (or the filter is lost)
-                self.reset(t, rp, Rrp)
-            return False
-        self.rejects = 0
-        K = self.P @ H.T @ Si
-        self.x = self.x + K @ y
-        self.x[:2] = wrap(self.x[:2])
-        I_KH = np.eye(4) - K @ H
-        self.P = I_KH @ self.P @ I_KH.T + K @ R @ K.T
-        return True
-
-    def output(self, t_out):
-        """(roll, pitch) predicted to t_out (state untouched) and their variances."""
-        if self.t is None:
-            return np.zeros(2), np.full(2, 1e-2)
-        L = max(0.0, t_out - self.t)
-        if L == 0:
-            return self.x[:2].copy(), np.diag(self.P)[:2].copy()
-        F, Q = self._F_Q(L)
-        return (F @ self.x)[:2], np.diag(F @ self.P @ F.T + Q)[:2]
+    def output(self):
+        return self.rp.copy(), np.full(2, self.VAR)
 
 
 class Ekf:
@@ -264,7 +216,7 @@ class Ekf:
         self.n_rej = 0
         self.size_ema = 0.0                           # smoothed |innovation of the marker's apparent size| [px] (= depth motion)
         self.cen_ema = 0.0                            # smoothed |innovation of the marker's centre| [px]
-        self.rpf = RpFilter(cfg)                      # roll, pitch of the output (from PnP, not EKF states)
+        self.rpf = RpSmoother(cfg)                    # roll, pitch of the output (smoothed PnP tilt, not EKF states)
         self.move = 0.0                               # 0 at rest ... 1 manoeuvring (adaptive_q)
 
     def motion_level(self):
@@ -286,8 +238,8 @@ class Ekf:
         res = pnp_world(self.cfg, self.cams[ci], uv, full=True)
         if res is None:
             return
-        z, Rz, rpy, Rrp = res
-        self.rpf.reset(t, rpy[:2], Rrp)
+        z, Rz, rpy = res[:3]
+        self.rpf.reset(t, rpy[:2])
         old_x, old_P = self.x, self.P
         self.n_reinit += old_x is not None
         self.x = np.zeros(self.nx)
@@ -417,11 +369,11 @@ class Ekf:
             self.init_from(t, ci, uv)
 
     def _update_rp(self, t, ci, uv):
-        """Per-frame PnP roll / pitch into RpFilter (they only go to the output attitude)."""
+        """Per-frame PnP roll / pitch into RpSmoother (they only go to the output attitude)."""
         res = pnp_world(self.cfg, self.cams[ci], uv, full=True)
         if res is not None:
             self.rpf.set_motion(self.move)
-            self.rpf.update(t, res[2][:2], res[3])
+            self.rpf.update(t, res[2][:2])
 
     def step(self, t, ci, uv=None):
         """One camera frame at stamp t (uv = (4,2) corners or None for 'camera alive, no detection')."""
@@ -439,13 +391,13 @@ class Ekf:
     # ---- output -----------------------------------------------------------
     def output(self, t_out):
         """Estimate predicted forward to t_out (the filter state is not touched):
-        dict(p, v, a, roll, pitch, yaw, yaw_rate, R, cov_p (3x3), var_yaw, var_rp (2)). roll / pitch: RpFilter."""
+        dict(p, v, a, roll, pitch, yaw, yaw_rate, R, cov_p (3x3), var_yaw, var_rp (2)). roll / pitch: RpSmoother."""
         L = max(0.0, t_out - self.t)
         p = self.x[IP] + self.x[IV] * L
         v = self.x[IV]
         a = np.zeros(3)
         yaw = float(wrap(self.x[IYAW] + self.x[IR] * L))
-        rp, var_rp = self.rpf.output(t_out)
+        rp, var_rp = self.rpf.output()
         roll, pitch = float(rp[0]), float(rp[1])
         return dict(p=p, v=v, a=a, roll=roll, pitch=pitch, yaw=yaw, yaw_rate=float(self.x[IR]), R=rot_zyx(roll, pitch, yaw),
                     var_rp=var_rp, cov_p=self.P[IP, IP] + np.eye(3) * 0.0, var_yaw=float(self.P[IYAW, IYAW]),

@@ -90,7 +90,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(CAM_DIR):/home/magis/.magis/cameras -v $(EVAL_DIR):/home/magis/.magis/aruco_eval \
 	-w $(WS)
 
-.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check sim_aruco sim_aruco_check aruco aruco_selftest aruco_eval aruco_extrinsics aruco_calib aruco_plot aruco_textures test
+.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check sim_aruco sim_aruco_check aruco aruco_selftest aruco_eval aruco_extrinsics aruco_calib aruco_plot aruco_zero aruco_textures test
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -129,7 +129,10 @@ help:
 	@echo "  make aruco [N] [MARKER_MM=60,50,40] [CAM1=/dev/video0]   camera + ArUco detection + EKF: /droneK/odom_in (uses calibration/output)"
 	@echo "                               WORLD_OFFSET=x,y,z (m): shift the world origin (published = calibrated - offset);"
 	@echo "                               live: ros2 param set /aruco_ekf world_offset \"[x, y, z]\""
-	@echo "  make aruco_plot [DRONES=1,2] live plot of /droneK/odom_in: map, x y z yaw, jitter (make aruco PLOT=true opens it too)"
+	@echo "                               ATT_OFFSET=roll,pitch,yaw (deg): subtracted from the published attitude;"
+	@echo "                               live: ros2 param set /aruco_ekf attitude_offset_deg \"[r, p, y]\""
+	@echo "  make aruco_zero [DRONE=1]     origin = that drone's pose now: it reads 0,0,0 and roll/pitch/yaw 0 (RESET=1 clears)"
+	@echo "  make aruco_plot [DRONES=1,2] live plot of /droneK/odom_filtered: map, x y z, roll pitch yaw, jitter (PLOT=true on make aruco opens it too)"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
 	@echo "  make aruco_calib             lens calibration with ROS camera_calibration (checkerboard, CAM1=/dev/videoN)"
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
@@ -242,12 +245,20 @@ aruco: ws-check
 		$(if $(filter true,$(CAMERA)),ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM1) cam2_device:=none width:=$(CAM_W) height:=$(CAM_H) fps:=$(CAM_FPS) & sleep 4; ) \
 		$(if $(filter true,$(PLOT)),ros2 run magis_aruco aruco_plot --ros-args -p drones:="[$(DRONE_LIST)]" >/dev/null 2>&1 & ) \
 		ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=$(N) marker_size:=$(MARKER_M) dictionary:=$(ARUCO_DICT) \
-		$(if $(MARKER_SIZES),marker_sizes:=$(MARKER_SIZES)) $(if $(ARUCO_CAMS),cameras_file:=$(ARUCO_CAMS)) $(if $(WORLD_OFFSET),world_offset:=$(WORLD_OFFSET)) $(ARGS)'
+		$(if $(MARKER_SIZES),marker_sizes:=$(MARKER_SIZES)) $(if $(ARUCO_CAMS),cameras_file:=$(ARUCO_CAMS)) $(if $(WORLD_OFFSET),world_offset:=$(WORLD_OFFSET)) $(if $(ATT_OFFSET),attitude_offset:=$(ATT_OFFSET)) $(ARGS)'
 
-# live plot of /droneK/odom_in (map, x y z yaw over time, jitter in mm): make aruco_plot [DRONES=1,2]; run next to make aruco (or: make aruco PLOT=true)
+# live plot of /droneK/odom_filtered (map, x y z, roll pitch yaw over time, jitter): make aruco_plot [DRONES=1,2]; run next to make aruco (or: make aruco PLOT=true)
 aruco_plot: ws-check
 	$(DOCKER_RUN) --name magis-plot -e XDG_RUNTIME_DIR=/tmp $(IMAGE) bash -c 'source install/setup.bash && \
 		ros2 run magis_aruco aruco_plot --ros-args -p drones:="[$(DRONES)]" $(PLOT_ARGS)'
+
+# zero the camera odometry at drone DRONE's current pose: it then reads 0, 0, 0 and roll / pitch / yaw 0 (sets world_offset + attitude_offset_deg
+# of the running aruco_ekf; not saved: the reply prints WORLD_OFFSET=... ATT_OFFSET=... for the next run). RESET=1 clears both offsets.
+DRONE ?= 1
+ARUCO_ZERO_CMD = ros2 service call /drone$(DRONE)/set_origin std_srvs/srv/Trigger
+ARUCO_RESET_CMD = ros2 param set /aruco_ekf world_offset "[0.0, 0.0, 0.0]" && ros2 param set /aruco_ekf attitude_offset_deg "[0.0, 0.0, 0.0]"
+aruco_zero: ws-check
+	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && $(if $(filter 1 true,$(RESET)),$(ARUCO_RESET_CMD),$(ARUCO_ZERO_CMD))'
 
 # the real software path without hardware: fake cameras -> detector -> EKF -> compare with the truth, PASS / FAIL
 aruco_selftest: ws-check

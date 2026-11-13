@@ -8,7 +8,7 @@ Window (one colour per drone):
   top-down map   the 3 x 3 m room, the camera's footprint at 1 m flight height, the last `trail_s` seconds and the current position
   x / y / z (m)  over the last `window_s` seconds (z = base_link height above the floor)
   yaw (deg)      and speed (m/s)
-  roll / pitch (deg)   tilt of the marker (RpFilter on the per-frame PnP tilt; a 5-6 cm marker gives a few degrees of noise)
+  roll / pitch (deg)   tilt of the marker (smoothed per-frame PnP tilt; a 5-6 cm marker gives a few degrees of noise)
   title / text   tracking state, update rate, 1-sigma of the position from the EKF, and the JITTER: the noise of x, y, z, yaw over the last `jitter_s`
                  seconds [mm / deg] after removing the real motion (quadratic fit); the number to compare settings with (a marker lying still: a few mm)
 Keys: SPACE pause, c clear. `csv:=path` also writes every sample to a CSV file, `png:=path` saves the figure every 5 s.
