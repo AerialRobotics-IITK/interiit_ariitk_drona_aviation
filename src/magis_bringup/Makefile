@@ -39,8 +39,6 @@ ODOM       ?= aruco
 ARUCO_WORLD ?= aruco_room
 SPAWN      ?= 0,0
 CAM1       ?= /dev/cam1
-CAM_W      ?= 1920
-CAM_H      ?= 1080
 CAM2       ?= none
 CAMERAS    ?= auto
 MOCAP_SOURCE ?=
@@ -53,7 +51,7 @@ FW_FOXY_BUILD := $(FW)/Build/foxy
 SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
-COLCON_PATHS := src/magis_gazebo src/magisros src/magis_control src/magis_aruco_msgs src/magis_aruco src/magis_bringup src/pluto_ros2_package
+COLCON_PATHS := src/magis_gazebo src/magisros src/magis_swarm_control src/magis_aruco_msgs src/magis_aruco src/magis_bringup src/pluto_ros2_package
 
 # "make sim 4" / "make sim_aruco 2" / "make sim-lite 3": a trailing number is the drone count
 COUNT_GOALS := sim sim-lite sim_aruco sim_aruco_check aruco
@@ -90,7 +88,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(CAM_DIR):/home/magis/.magis/cameras -v $(EVAL_DIR):/home/magis/.magis/aruco_eval \
 	-w $(WS)
 
-.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check sim_aruco sim_aruco_check aruco aruco_selftest aruco_eval aruco_extrinsics aruco_calib aruco_plot aruco_textures test
+.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check sim_aruco sim_aruco_check aruco aruco_selftest aruco_eval aruco_extrinsics aruco_calib aruco_textures test
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -112,7 +110,7 @@ help:
 	@echo "                               Gazebo + N = 1..$(MAX_DRONES) drones: SITL + magisros in /drone1../droneN,"
 	@echo "                               magis_mocap -> /droneK/odom (world frame)"
 	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
-	@echo "  make test                    unit tests (magis_control, magis_aruco) in the container"
+	@echo "  make test                    unit tests (magis_aruco) in the container"
 	@echo ""
 	@echo "ArUco camera tracking, simulation (two Gazebo C920x, 5 x 5 x 4 m room, marker on every drone)"
 	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [ODOM=aruco|gazebo] [GUI=false]"
@@ -126,10 +124,9 @@ help:
 	@echo "                               magisros per drone (drone1, drone2, ... in FCU order)"
 	@echo "                               + magis_mocap from /vrpn_mocap/droneK/pose, or from the cameras"
 	@echo "                               + the C920x ($(CAM1)) when they exist (CAMERAS=auto)"
-	@echo "  make aruco [N] [MARKER_MM=60,50,40] [CAM1=/dev/video0]   camera + ArUco detection + EKF: /droneK/odom_in (uses calibration/output)"
-	@echo "  make aruco_plot [DRONES=1,2] live plot of /droneK/odom_in: map, x y z yaw, jitter (make aruco PLOT=true opens it too)"
+	@echo "  make aruco [N] [MARKER_CM=$(MARKER_CM)]   ArUco detection + EKF on the cameras: /droneK/odom_in"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
-	@echo "  make aruco_calib             lens calibration with ROS camera_calibration (checkerboard, CAM1=/dev/videoN)"
+	@echo "  make aruco_calib             intrinsics of the camera (camera_calibration, checkerboard)"
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
 	@echo "  make run CMD=\"...\"           one command in a workspace container"
 	@echo "  make stop                    stop all magis containers"
@@ -200,7 +197,7 @@ real: ws-check
 		$(if $(filter true,$(CAMERAS_ON)),$(foreach d,$(CAM_DEVS),--device $(d))) $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) \
-		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam_width:=$(CAM_W) cam_height:=$(CAM_H) cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=none mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
+		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=none mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
 
 # ---- ArUco camera tracking (magis_aruco) ---------------------------------------------------
 MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100}')
@@ -211,7 +208,7 @@ sim_aruco: ws-check
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) \
-		cameras:=true odom_source:=$(ODOM) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) $(if $(filter command line,$(origin CAMERAS_FILE)),cameras_file:=$(abspath $(CAMERAS_FILE))) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
+		cameras:=true odom_source:=$(ODOM) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
 # the same, headless and scripted: fly a pattern, compare camera positions with Gazebo's pose, PASS / FAIL
 sim_aruco_check: ws-check
@@ -220,32 +217,11 @@ sim_aruco_check: ws-check
 		$(WS)/src/magis_bringup/scripts/aruco_sim_check.sh $(N) $(ODOM) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) marker_size:=$(MARKER_M) cam_fps:=$(CAM_FPS) $(ARGS)'
 
 # real cameras: ArUco detection + EKF -> /droneK/odom_in (the cameras are started by make real)
-# Real camera: detection + EKF -> /droneK/odom_in in metric ENU, using the room calibration (calibration/SETUP.md):
-#   make aruco 3 CAM1=/dev/video0 MARKER_MM=60,50,40      drone K <-> marker id K, its own printed size in mm (3x3 dictionary)
-# It also starts the camera node (CAMERA=false when `make real` already does). The camera pose, height, tilt and corner_grow_px come from
-# calibration/output/cameras_calibrated.yaml when it exists (CAMERAS_FILE=... to override), else from config/cameras_real.yaml (nominal).
-CAL_FILE     := $(wildcard $(WS)/calibration/output/cameras_calibrated.yaml)
-ARUCO_CAMS   := $(if $(filter command line,$(origin CAMERAS_FILE)),$(CAMERAS_FILE),$(CAL_FILE))
-MARKER_SIZES := $(if $(MARKER_MM),$(shell echo '$(MARKER_MM)' | awk -F, '{for(i=1;i<=NF;i++) printf "%s%g",(i>1?",":""),$$i/1000}'))
-CAMERA       ?= true
-DRONE_LIST   := $(shell seq -s, 1 $(N))
-ARUCO_DICT   := $(if $(filter 3x3,$(MARKER_DICT)),CUSTOM_3X3,DICT_4X4_50)
 aruco: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
-	@echo "cameras file: $(or $(ARUCO_CAMS),config/cameras_real.yaml (NOMINAL: run calibration/locate_roof_camera.py))"
-	@echo "markers: $(MARKER_DICT), $(if $(MARKER_MM),$(MARKER_MM) mm (drone 1, 2, ...),$(MARKER_CM) cm all); camera: $(if $(filter true,$(CAMERA)),$(CAM1) at $(CAM_W)x$(CAM_H),not started (CAMERA=false))"
-	@$(if $(filter true,$(CAMERA)),test -e $(CAM1) || { echo "no camera at $(CAM1): CAM1=/dev/videoN (python3 -I calibration/check_cameras.py)"; exit 1; },true)
-	$(DOCKER_RUN) --name magis-aruco $(if $(filter true,$(CAMERA)),--group-add video --device $(CAM1)) $(IMAGE) bash -c '\
+	$(DOCKER_RUN) --name magis-aruco $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		$(if $(filter true,$(CAMERA)),ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM1) cam2_device:=none width:=$(CAM_W) height:=$(CAM_H) fps:=$(CAM_FPS) & sleep 4; ) \
-		$(if $(filter true,$(PLOT)),ros2 run magis_aruco aruco_plot --ros-args -p drones:="[$(DRONE_LIST)]" >/dev/null 2>&1 & ) \
-		ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=$(N) marker_size:=$(MARKER_M) dictionary:=$(ARUCO_DICT) \
-		$(if $(MARKER_SIZES),marker_sizes:=$(MARKER_SIZES)) $(if $(ARUCO_CAMS),cameras_file:=$(ARUCO_CAMS)) $(ARGS)'
-
-# live plot of /droneK/odom_in (map, x y z yaw over time, jitter in mm): make aruco_plot [DRONES=1,2]; run next to make aruco (or: make aruco PLOT=true)
-aruco_plot: ws-check
-	$(DOCKER_RUN) --name magis-plot -e XDG_RUNTIME_DIR=/tmp $(IMAGE) bash -c 'source install/setup.bash && \
-		ros2 run magis_aruco aruco_plot --ros-args -p drones:="[$(DRONES)]" $(PLOT_ARGS)'
+		ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=$(N) marker_size:=$(MARKER_M) $(ARGS)'
 
 # the real software path without hardware: fake cameras -> detector -> EKF -> compare with the truth, PASS / FAIL
 aruco_selftest: ws-check
@@ -267,25 +243,17 @@ aruco_extrinsics: ws-check
 		ros2 run magis_aruco aruco_extrinsics --ros-args -p cameras_file:=$(CAMERAS_FILE) -p reference_file:=$(REFS) \
 		-p out:=/home/magis/.magis/cameras/cameras_refined.yaml $(ARGS)'
 
-# lens calibration of THE camera with the ROS 2 camera_calibration package (cameracalibrator): starts the camera node (raw images,
-# locked focus), opens the calibrator window; move the checkerboard until CALIBRATE lights up, press CALIBRATE, SAVE, then close it.
-# Chessboard: INNER corners CALIB_SIZE (10x7 squares = 9x6), square side CALIB_SQUARE in metres (25 mm, calibration/boards/).
-# Result -> $(CAM_DIR)/cam1_c920.yaml, which cameras_real.yaml (intrinsics_file) and calibration/locate_roof_camera.py read.
-CALIB_SIZE   ?= 9x6
-CALIB_SQUARE ?= 0.025
+# intrinsics of one camera (CAM=1|2) with a checkerboard (inner corners 9x6, 25 mm squares): result -> $(CAM_DIR)/camK_c920.yaml
+CAM ?= 1
 aruco_calib: ws-check
-	@test -e $(CAM1) || { echo "no camera at $(CAM1) (CAM1=/dev/videoN)"; exit 1; }
-	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video --device $(CAM1) $(IMAGE) bash -c '\
+	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video $(foreach d,$(wildcard $(CAM$(CAM))),--device $(d)) $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM1) cam2_device:=none width:=$(CAM_W) height:=$(CAM_H) publish_raw:=true strict:=false >/dev/null 2>&1 & \
+		ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM$(CAM)) cam2_device:=none publish_raw:=true strict:=false >/dev/null 2>&1 & \
 		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
-		ros2 run camera_calibration cameracalibrator --size $(CALIB_SIZE) --square $(CALIB_SQUARE) --fix-aspect-ratio \
-			-c cam1 --no-service-check --ros-args -r image:=/cam1/image_raw; \
+		ros2 run camera_calibration cameracalibrator --size 9x6 --square 0.025 --no-service-check --ros-args -r image:=/cam1/image_raw; \
 		kill %1 2>/dev/null; \
-		test -f /tmp/calibrationdata.tar.gz || { echo "no calibration saved (press SAVE in the window)"; exit 1; }; \
-		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && mkdir -p /home/magis/.magis/cameras && \
-		cp ost.yaml /home/magis/.magis/cameras/cam1_c920.yaml && \
-		echo "wrote $(CAM_DIR)/cam1_c920.yaml (reprojection error is in the calibrator terminal; keep the focus locked)"'
+		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && cp ost.yaml /home/magis/.magis/cameras/cam$(CAM)_c920.yaml && \
+		echo "wrote $(CAM_DIR)/cam$(CAM)_c920.yaml (record the locked focus in it)"'
 
 # regenerate the marker textures + Ogre material (committed: only needed to change them)
 aruco_textures:
@@ -296,7 +264,6 @@ test: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-run-$$$$ -e PYTHONDONTWRITEBYTECODE=1 $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		(cd $(WS)/src/magis_control && python3 -m pytest -q -p no:cacheprovider test) && \
 		(cd $(WS)/src/magis_aruco && python3 -m pytest -q -p no:cacheprovider test)'
 
 dev: ws-check

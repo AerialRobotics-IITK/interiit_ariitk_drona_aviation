@@ -9,9 +9,12 @@ points to +y when its heading is 0. The result, output/cameras_calibrated.yaml, 
 and full rotation (tilt + heading) in that frame; `make aruco ARGS="cameras_file:=<that file>"` then reports /droneK/odom_in in
 metric ENU. Needs the intrinsics first (calibrate_intrinsics.py --camera 1 --install, chessboard, locked focus).
 
-Default board: the A1 ChArUco 8 x 6 x 85 mm (680 x 510 mm; ~25 px squares from 3 m). ONE placement is enough for the room height:
-  1. A1 board glued flat on the floor, centre of the room, top edge toward +y (heading 0)   <- origin and +y; tape its centre
-  2. (optional, tightens tilt / x, y) the same board on a table / box at ~1 m (measure the surface height), or shifted on the floor.
+Placements (default board: A2 7 x 5 x 70 mm, 49 mm markers: 32 px squares from 3 m, still 22 px from the 3 m camera at the floor edge):
+  1. floor, centre of the room, heading 0                  <- defines the origin and +y; mark its centre and top edge with tape
+  2. floor, shifted (+0.6, +0.4), turned 30 deg
+  3. floor, shifted (-0.6, -0.4), turned -35 deg
+  4. (recommended) board on a table / box at the FLIGHT height (~1 m, measure the surface height): pins the camera height and tilt
+     in the volume the drones fly in.
 Measure each board centre with a tape (+-2 mm) and keep the sheet FLAT and still while it captures (15 frames).
 """
 import argparse
@@ -22,8 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calib_common as cc  # noqa: E402
 import calibrate_environment as env  # noqa: E402
 
-BOARD = os.path.join(cc.REPO, "calibration", "boards", "charuco_8x6_85mm_A1.yaml")
-PLACEMENTS = [("0 0", 0.0, 0.0), ("0 0", 1.0, 15.0), ("0.6 0.4", 0.0, 30.0)]
+BOARD = os.path.join(cc.REPO, "calibration", "boards", "charuco_7x5_70mm_A2.yaml")
+PLACEMENTS = [("0 0", 0.0, 0.0), ("0.6 0.4", 0.0, 30.0), ("-0.6 -0.4", 0.0, -35.0), ("0 0", 1.0, 15.0)]
 
 
 def ask(prompt, default):
@@ -31,33 +34,11 @@ def ask(prompt, default):
     return v if v else str(default)
 
 
-def which_camera(a):
-    """Pick and announce the camera: --device, else /dev/cam1, else the first Logitech. """
-    cams = {d[0]: d for d in cc.c920_devices()}
-    print("cameras found:")
-    for node, serial, usb, name in cams.values():
-        print("  %s  usb %s  %s%s" % (node, usb, name, "" if usb.startswith("046d:") else "   <- NOT a Logitech (laptop webcam?)"))
-    if not a.device and not os.path.exists("/dev/cam1") and not any(d[2].startswith("046d:") for d in cams.values()):
-        raise SystemExit("no external Logitech camera found: plug it in or pass --device /dev/videoN")
-    dev = cc.resolve_device(1, a.device)
-    real = os.path.realpath(dev)
-    info = cams.get(real) or cams.get(dev)
-    usb = info[2] if info else ""
-    external = usb.startswith("046d:")
-    print("USING %s -> %s  usb %s  %s" % (dev, real, usb or "?", info[3] if info else ""))
-    if info and not external:
-        print("  WARNING: this is not a Logitech camera. The roof camera is the external USB one (check_cameras.py)")
-    return dev
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--session", default="roof_" + cc.stamp())
     ap.add_argument("--board", default=BOARD)
-    ap.add_argument("--device", help="e.g. /dev/video0 (default /dev/cam1 or the first Logitech; laptop webcams are never picked)")
-    ap.add_argument("--width", type=int, default=1920, help="capture mode (default 1920x1080)")
-    ap.add_argument("--height", type=int, default=1080)
-    ap.add_argument("--no-preview", action="store_true", help="no live window")
+    ap.add_argument("--device", help="e.g. /dev/video0 (default /dev/cam1 or the first Logitech)")
     ap.add_argument("--frames", type=int, default=15)
     ap.add_argument("--focus", type=int, default=0, help="the locked focus used for the intrinsics")
     ap.add_argument("--cameras-file", default=env.DEFAULT_CAMERAS, help="nominal pose (start value, comparison)")
@@ -68,7 +49,6 @@ def main():
     ap.add_argument("--out", default=cc.OUT_DIR)
     a = ap.parse_args()
     if not a.solve_only:
-        dev = which_camera(a)
         n = 0
         while True:
             dxy, dz, dyaw = PLACEMENTS[min(n, len(PLACEMENTS) - 1)]
@@ -77,17 +57,11 @@ def main():
             z = float(ask("height of the board surface above the floor [m]", dz))
             yaw = float(ask("heading of the board's top edge [deg, 0 = +y, 90 = -x]", dyaw))
             cap = argparse.Namespace(board=a.board, out=a.out, session=a.session, station="p%d" % (n + 1), board_xy=xy,
-                                     board_z=z, board_yaw=yaw, cameras=[1], device1=dev, preview=not a.no_preview, device2=None,
-                                     frames=a.frames, width=a.width, height=a.height, focus=a.focus, exposure=None, gain=None)
-            if env.capture(cap):
-                print("  The board was not found. Check the saved frames (%s/%s/p%d/cam1) show the WHOLE board, flat, in focus and lit, "
-                      "then retry." % (os.path.join(a.out, "sessions"), a.session, n + 1))
-                if ask("retry this placement? (y/n)", "y").lower() == "y":
-                    continue
-                if n == 0:
-                    raise SystemExit("no placement captured")
+                                     board_z=z, board_yaw=yaw, cameras=[1], device1=a.device, device2=None,
+                                     frames=a.frames, focus=a.focus, exposure=None, gain=None)
+            env.capture(cap)
             n += 1
-            if ask("another placement for a more robust tilt/position (board on a table)? (y/n)", "n" if n == 1 else "y" if n < 3 else "n").lower() != "y":
+            if n >= 3 and ask("another placement? (y/n)", "y" if n < 4 else "n").lower() != "y":
                 break
     sol = argparse.Namespace(board=a.board, out=a.out, session=a.session, cameras_file=a.cameras_file,
                              intrinsics_dir=["~/.magis/cameras", cc.OUT_DIR], square_mm=a.square_mm, marker_mm=a.marker_mm,

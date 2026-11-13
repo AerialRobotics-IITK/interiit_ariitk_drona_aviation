@@ -1,0 +1,69 @@
+#include "magis_swarm_control/low_level_controller/velocity_loop.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "magis_swarm_control/utils/math_utils.hpp"
+
+namespace magis_swarm_control {
+
+namespace {
+constexpr double GRAVITY = 9.80665;  // m/s^2
+}
+
+// stores the settings
+VelocityLoop::VelocityLoop(const LowLevelParams& params) : p_(params) {}
+
+// clears the integral, the filtered D term and the last acceleration
+void VelocityLoop::reset() { s_ = VelocityLoopState(); }
+
+// position error -> velocity setpoint (P, capped) plus the reference velocity -> velocity PID with drag feed-forward -> acceleration setpoint, limited by max tilt and a jerk limit
+VelocityLoop::Output VelocityLoop::update(const DroneState& state, const ReferencePoint& ref, double dt) {
+  Output out;
+
+  // position P, capped; then the velocity feed-forward of the reference; the sum is capped again
+  const Vec3 err = ref.position - state.position;
+  Vec3 vel_sp = limitNormXY(Vec3(p_.pos_kp_xy * err.x(), p_.pos_kp_xy * err.y(), 0.0), p_.max_vel_xy);
+  vel_sp.z() = clamp(p_.pos_kp_z * err.z(), -p_.max_vel_z, p_.max_vel_z);
+  vel_sp += ref.velocity;
+  vel_sp = limitNormXY(vel_sp, p_.max_vel_xy);
+  vel_sp.z() = clamp(vel_sp.z(), -p_.max_vel_z, p_.max_vel_z);
+  out.vel_sp = vel_sp;
+
+  const double a_max = std::min(p_.max_accel_xy, GRAVITY * std::tan(p_.max_tilt_deg * M_PI / 180.0));
+  const double ex = vel_sp.x() - state.velocity.x();
+  const double ey = vel_sp.y() - state.velocity.y();
+
+  // D on the measurement (no kick on setpoint steps), low-passed
+  if (s_.has_prev_velocity && dt > 0.0 && p_.vel_kd_xy > 0.0) {
+    const double alpha = dt / (dt + 1.0 / (2.0 * M_PI * std::max(p_.vel_d_lpf_hz, 1e-3)));
+    for (int k = 0; k < 2; ++k) {
+      const double raw = -(state.velocity[k] - s_.prev_velocity[k]) / dt;
+      s_.d_filtered[k] += alpha * (raw - s_.d_filtered[k]);
+    }
+  }
+  s_.prev_velocity = Vec3(state.velocity.x(), state.velocity.y(), 0.0);
+  s_.has_prev_velocity = true;
+
+  // feed-forward: the acceleration needed just to hold vel_sp against (linear) drag
+  double ax = p_.vel_kp_xy * ex + s_.integral.x() + p_.vel_kd_xy * s_.d_filtered.x() + p_.drag_ff_xy * vel_sp.x();
+  double ay = p_.vel_kp_xy * ey + s_.integral.y() + p_.vel_kd_xy * s_.d_filtered.y() + p_.drag_ff_xy * vel_sp.y();
+  const bool saturated = std::hypot(ax, ay) > a_max;
+  // conditional integration: do not wind up while saturated, unless it unwinds
+  const double e[2] = {ex, ey};
+  const double a[2] = {ax, ay};
+  for (int k = 0; k < 2; ++k) {
+    if (!saturated || e[k] * a[k] < 0.0)
+      s_.integral[k] = clamp(s_.integral[k] + p_.vel_ki_xy * e[k] * dt, -p_.vel_i_max, p_.vel_i_max);
+  }
+  const Vec3 accel = limitNormXY(Vec3(ax, ay, 0.0), a_max);
+
+  // jerk limit
+  const double step = p_.max_accel_slew * dt;
+  const Vec3 delta = limitNormXY(Vec3(accel.x() - s_.prev_accel_sp.x(), accel.y() - s_.prev_accel_sp.y(), 0.0), step);
+  s_.prev_accel_sp = Vec3(s_.prev_accel_sp.x() + delta.x(), s_.prev_accel_sp.y() + delta.y(), 0.0);
+  out.accel_sp = s_.prev_accel_sp;
+  return out;
+}
+
+}  // namespace magis_swarm_control

@@ -1,0 +1,106 @@
+#pragma once
+// Mission vocabulary: final states and the messages between mission, safety, low level and ros.
+// No ROS. toString() for every enum is in src/utils/mission_types.cpp (all log lines use it).
+
+#include <string>
+#include <vector>
+
+#include "magis_swarm_control/utils/utils.hpp"
+
+namespace magis_swarm_control {
+
+enum class SwarmState {
+  INIT,                     // waiting until every drone is better than DISCONNECTED
+  PREFLIGHT,                // waiting for every drone READY_DISARMED + ARM command
+  ARMING,                   // arm all; any failure -> disarm all -> PREFLIGHT
+  ARMED,                    // all armed, waiting for TAKEOFF
+  TAKING_OFF,               // until every drone is steady at h
+  HOVER,                    // hub: holding position, waiting for a command
+  FORMATION_MAKING_CIRCLE,  // plan -> fly move groups -> in tolerance -> hold command_hold -> HOVER
+  FORMATION_MAKING_LINEAR,  // same, for the line
+  WAVE,                     // check geometry -> wave -> back at start -> hold command_hold -> HOVER
+  LANDING,                  // landing drones one by one (only from HOVER)
+  LANDED
+};
+
+enum class FlightState {
+  DISCONNECTED,             // no fcu.connected yet
+  NOT_READY,                // connected, but not ok_to_arm / outside arena / odom stale
+  READY_DISARMED,           // ok_to_arm AND inside arena AND odom fresh
+  READY_ARMED,              // ARM = true accepted
+  TAKING_OFF,
+  HOVER,                    // flying, no command running
+  FORMATION_MAKING_CIRCLE,  // planning / flying to its slot / holding it
+  FORMATION_MAKING_LINEAR,
+  WAVE,
+  LANDING,
+  LANDED
+};
+
+enum class FaultState {
+  NONE,
+  F1_FALLBACK,        // rpty released, firmware level + altitude hold;
+                      // still present after fault_persist_time -> LANDING
+                      // (odom lost and link lost included)
+  F2_EMERGENCY_STOP   // KILL: DISARM
+};
+
+enum class ControllerState { IDLE, ACTIVE };  // who sends rpty
+
+enum class OperatorCommandType { ARM, TAKEOFF, FORMATION, WAVE, STOP, LAND, KILL, STATUS };
+
+struct OperatorCommand {
+  OperatorCommandType type = OperatorCommandType::STATUS;
+  int         num_drones = 0;   // FORMATION
+  std::string shape;            // FORMATION: circle | line
+  double      height = 0.0;     // TAKEOFF, 0 = mission.yaml value
+  DroneId     target = -1;      // KILL: one drone, -1 = all
+  double      stamp = 0.0;      // s
+};                              // WAVE takes no arguments: wave_parameters.yaml
+
+enum class DroneAction {
+  ARM, DISARM, TAKE_OFF, LAND, RELEASE, SET_MODE_ANGLE, SET_MODE_ALTHOLD };
+
+struct ActionRequest {
+  DroneId     drone = 0;
+  DroneAction action = DroneAction::ARM;
+  double      value = 0.0;      // TAKE_OFF: altitude above start (h - z0), m
+};
+
+struct ActionResult {
+  DroneId     drone = 0;
+  DroneAction action = DroneAction::ARM;
+  bool        success = false;
+  std::string message;
+  double      stamp = 0.0;      // s
+};
+
+struct DroneRecord {
+  DroneId         id = 0;
+  FlightState     flight   = FlightState::DISCONNECTED;
+  FlightState     previous = FlightState::DISCONNECTED;  // state before a fault (log)
+  FaultState      fault       = FaultState::NONE;
+  FaultCode       fault_cause = FaultCode::NONE;
+  double          fault_since = -1.0;   // s, for fault_persist_time
+  ControllerState controller = ControllerState::IDLE;
+  int             slot = -1;            // assigned slot index, -1 = none
+  Vec3            start_position = Vec3::Zero();   // (x0, y0, z0) at take-off
+  double          state_since = 0.0;    // s, last FlightState change
+  double          condition_since = -1.0;          // s, hover / settle / hold timer
+  double          arm_requested_at = -1.0;         // s, ARM timeout -> logged
+};
+
+struct MissionOutput {                  // what one MissionDecision::step() returns
+  std::vector<ActionRequest> actions;   // -> publisher
+  std::vector<std::string>   log_lines; // -> publisher / terminal
+};
+
+const char* toString(SwarmState s);
+const char* toString(FlightState s);
+const char* toString(FaultState s);
+const char* toString(ControllerState s);
+const char* toString(OperatorCommandType t);
+const char* toString(DroneAction a);
+std::string toString(const OperatorCommand& c);  // e.g. "FORMATION 4 circle"
+
+}  // namespace magis_swarm_control

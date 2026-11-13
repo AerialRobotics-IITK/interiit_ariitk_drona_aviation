@@ -1,0 +1,52 @@
+# Cascade gains and limits, shared by every drone. Tuned in Gazebo (see docs/results/).
+# Values: position / velocity / attitude / yaw / tilt map from the former magis_control default.yaml;
+# throttle and z keys from the feature branch (sigma-delta pulses were tuned with them).
+swarm_control_node:
+  ros__parameters:
+    low_level:
+      # position P (outer loop)
+      pos_kp_xy: 1.0 # per second - for correcting error in xy plane - this, multiplied by position error(in m) gives required velocity
+      pos_kp_z: 1.0 # per second - for correcting error in z-axis - this, multiplied by position error(in m) gives required velocity
+      max_vel_xy: 1.0 # m/s, maximum velocity in xy plane
+      max_vel_z: 0.4 # m/s, maximum velocity along z axis
+      # velocity PID (inner loop) -> acceleration
+      vel_kp_xy: 3.0 # per second - for correcting error in xy plane - this, multiplied by velocity error(in m/s) gives required acceleration
+      vel_ki_xy: 1.0 # per second^2 - for correcting error in integral offsets
+      vel_kd_xy: 0.0 # seconds - for correcting error derivative gain
+      vel_d_lpf_hz: 5.0 # Hz, low pass cutoff for derivative
+      vel_i_max: 3.0 # m/s^2, integrator clamp
+      max_accel_xy: 4.0 # m/s^2, also limited by max_tilt_deg
+      max_accel_slew: 20.0 # m/s^3, jerk limit on the horizontal acceleration
+      drag_ff_xy: 0.85 # 1/s, acceleration feed-forward = drag_ff_xy * velocity setpoint
+      # attitude
+      max_tilt_deg: 20.0 # firmware limit is 20 deg, ~22 measured
+      stick_per_deg: 14.0 # us per degree, only if the tilt map is empty
+      tilt_map_deg: [0.0, 1.3, 4.2, 7.2, 12.4, 17.6, 22.0] # measured stick to tilt relation
+      tilt_map_us: [0.0, 20.0, 60.0, 100.0, 150.0, 200.0, 300.0] # measured tilt to stick relation
+      yaw_kp: 1.5 # 1/s, yaw error -> turn rate
+      max_yaw_rate: 1.0 # rad/s
+      stick_per_rad_s: 375.0     # us per rad/s of turn rate
+      # thrust, althold: the throttle stick is a climb-rate request to the firmware altitude hold
+      stick_per_mps_z: 430.0     # us per m/s of climb
+      throttle_deadband: 42.0    # us, smallest throttle step (the firmware ignores <= 40)
+      z_hold_deadband: 0.005     # m/s, below this the throttle stick is centred
+      z_pulse_period: 0.1        # s, sigma-delta pulses for climb rates below the smallest step (0 = off)
+      # thrust, direct (needs the feature-branch magisros: main refuses set_mode ANGLE while armed)
+      z_mode: althold            # althold | direct
+      hover_stick: 1500.0        # us, manual-throttle stick that hovers
+      stick_zero_thrust: 1000.0  # us, stick of ~zero thrust
+      stick_per_mps2_z: 50.0     # us per m/s^2 of vertical acceleration
+      vel_kp_z: 3.0              # 1/s
+      vel_ki_z: 1.5              # 1/s^2
+      vel_i_max_z: 3.0           # m/s^2
+      max_accel_z: 3.0           # m/s^2
+      z_stick_min: 1300.0        # us, stick range in direct mode
+      z_stick_max: 1800.0        # us
+      z_stick_slew: 800.0        # us/s
+      # node level
+      setpoint_timeout: 0.5      # s without a setpoint: hold own last position
+      odom_timeout: 0.3          # s without odom: release rpty (firmware holds level and altitude)
+      z_direct_min_alt: 0.4      # m, switch to direct only above this ...
+      z_direct_delay: 1.5        # s, ... and this long after the controller became active
+      z_direct_retry: 5.0        # s, wait before asking again after a refusal / revert
+      accel_lpf_hz: 5.0          # Hz, low-pass on the measured acceleration

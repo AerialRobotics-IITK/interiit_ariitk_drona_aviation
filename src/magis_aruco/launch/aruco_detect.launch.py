@@ -35,34 +35,23 @@ def _nodes(context):
     base = {"use_sim_time": sim, "use_camera_info": True, "camera_info_shift_px": -1.0 if sim else 0.0}
     nodes = []
     from magis_aruco.geometry import load_cameras
-    cal = load_cameras(cams)
-    grow_cal = (cal.get("marker") or {}).get("corner_grow_px")      # measured by calibration/locate_roof_camera.py
-    for idx in sorted(c["index"] for c in cal["cameras"]):       # one detector per camera in the file
+    for idx in sorted(c["index"] for c in load_cameras(cams)["cameras"]):       # one detector per camera in the file
         params = dict(base, camera_index=idx, cameras_file=cams, compressed=not sim,
                       inject_latency_s=float(LC("inject_latency_s").perform(context)),
                       inject_sigma_px=float(LC("inject_sigma_px").perform(context)),
                       roi_tracking=LC("roi_tracking").perform(context).lower() == "true",
                       dictionary=LC("dictionary").perform(context) or "DICT_4X4_50",
-                      corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else (grow_cal or 0.0))))
+                      corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else 0.0)))
         nodes.append(Node(package="magis_aruco", executable="aruco_detector_node", name="detector_cam%d" % idx,
                           output="screen", parameters=[det_yaml, params]))
     ekf_params = dict(base, drones=drones, cameras_file=cams)
     if marker:
         ekf_params["marker_size"] = float(marker)
-    sizes = [float(v) for v in LC("marker_sizes").perform(context).replace(" ", "").split(",") if v]
-    if sizes:                                    # per-drone marker sizes [m], in the order of `drones`
-        ekf_params["marker_sizes"] = sizes
-        if len(sizes) != len(drones):
-            print("[magis_aruco] WARNING: %d marker sizes for %d drones: the rest use marker_size" % (len(sizes), len(drones)))
     # corner noise the EKF assumes [px]: 0.6 in the report's simulation (0.5 px detector noise); Gazebo's
     # renderer gives about 1 px at the 15-20 px these markers have (measured against ground truth)
     r_px_x = LC("r_px_x").perform(context)
     if r_px_x or sim:
         ekf_params["r_px_x"] = float(r_px_x or 1.0)
-    else:
-        ekf_params["r_px_x"] = 1.5                # real camera: markers are only 18-60 px, be honest about the corner noise
-    adaptive = LC("adaptive_q").perform(context).lower()
-    ekf_params["adaptive_q"] = (adaptive == "true") if adaptive else not sim       # real: quiet when still, agile when moving
     corner_bias = LC("corner_bias").perform(context).lower()
     if corner_bias:                              # default: ekf.yaml (estimate_corner_bias: true)
         ekf_params["estimate_corner_bias"] = corner_bias == "true"
@@ -79,15 +68,11 @@ def generate_launch_description():
         DeclareLaunchArgument("cameras_file", default_value="", description="default config/cameras_<mode>[_wall].yaml"),
         DeclareLaunchArgument("dictionary", default_value="", description="DICT_4X4_50 (default) or CUSTOM_3X3 (magis_aruco/marker_dict.py)"),
         DeclareLaunchArgument("marker_size", default_value="", description="black-border side in m (default ekf.yaml 0.05)"),
-        DeclareLaunchArgument("marker_sizes", default_value="", description="per-drone marker sides in m, comma list in the order of `drones` "
-                              "(e.g. 0.06,0.05,0.04); empty = marker_size for all"),
         DeclareLaunchArgument("inject_latency_s", default_value="0.0", description="sim: delay the detections"),
         DeclareLaunchArgument("inject_sigma_px", default_value="0.0", description="sim: add corner pixel noise"),
         DeclareLaunchArgument("roi_tracking", default_value="true",
                               description="search near the last detection (full frame every 10th); false for aruco_extrinsics"),
         DeclareLaunchArgument("r_px_x", default_value="", description="EKF corner noise [px] (default ekf.yaml 0.6; sim 1.0)"),
-        DeclareLaunchArgument("adaptive_q", default_value="",
-                              description="true / false: process noise follows the motion (still marker = much less jitter); default real true, sim false"),
         DeclareLaunchArgument("corner_grow_px", default_value="",
                               description="grow every detected marker edge by this many px (default: sim 0.25 = Gazebo's rendering bias, real 0)"),
         DeclareLaunchArgument("corner_bias", default_value="",

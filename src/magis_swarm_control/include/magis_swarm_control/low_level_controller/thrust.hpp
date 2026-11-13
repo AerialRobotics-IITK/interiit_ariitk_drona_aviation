@@ -1,0 +1,38 @@
+#pragma once
+// Phase 3 of the low level: the throttle stick.
+//   ALTHOLD: climb rate -> stick of the firmware altitude hold, with sigma-delta pulses below the smallest step.
+//   DIRECT : vertical velocity PI -> acceleration -> thrust stick (tilt compensation, clamp, slew, bumpless start).
+// Port of Cascade.climb_to_throttle, start_direct, velocity_to_throttle_direct (reference core.py).
+#include "magis_swarm_control/utils/utils.hpp"
+
+namespace magis_swarm_control {
+
+struct ThrustState {
+  double pulse_slot = -1.0;   // s into the sigma-delta slot, -1 = new slot
+  double pulse_error = 0.0;   // m, climb owed
+  int pulse_dir = 0;          // -1 / 0 / +1
+  double z_integral = 0.0;    // m/s^2, direct mode
+  double z_stick = -1.0;      // us, last direct stick, -1 = not started
+};
+
+class Thrust {
+ public:
+  explicit Thrust(const LowLevelParams& params);
+
+  void reset();
+  // ALTHOLD: vz = vertical velocity setpoint (m/s), dt in s -> stick us
+  int altHold(double vz, double dt);
+  // DIRECT: begin from the stick the firmware sees now (bumpless)
+  void startDirect(const DroneState& state, double stick_now);
+  bool directStarted() const { return s_.z_stick >= 0.0; }
+  // DIRECT: vertical velocity setpoint -> stick us (starts itself from the centre stick if needed)
+  int direct(const DroneState& state, double vz_sp, double dt);
+
+ private:
+  double tiltCos(const DroneState& state) const;
+
+  LowLevelParams p_;
+  ThrustState s_;
+};
+
+}  // namespace magis_swarm_control

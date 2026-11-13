@@ -1,0 +1,39 @@
+# Which drones fly, where they may fly, every threshold of the state machines.
+# EVERY tunable value of the package lives in config/*.yaml only: the code has no defaults, and the node
+# refuses to start (listing the keys) if one is missing.
+swarm_control_node:
+  ros__parameters:
+    swarm:
+      num_drones: 4
+      swarm_ids: [1, 2, 3, 4] # drone id for comms
+      id_offset: 0 # if comms id is different due to other cluster being run together
+      namespace_format: "/drone%d"
+      # geofence = the 3 x 3 x 3 m room (origin: floor centre) with a margin: 0.2 m to the walls, 0.5 m to the ceiling
+      # arena_min and arena_max are used to see position and disallow arming when drone outside arena
+      # origin is at center of floor
+      arena_min: [-1.3, -1.3, 0.3]   # m
+      arena_max: [1.3, 1.3, 2.5]     # m
+
+    mission:
+      control_rate: 50.0 # Hz
+      takeoff_height: 1.0 # m
+      takeoff_together: true
+      takeoff_timeout: 30.0 # s, longest time taken to take off after command given
+      arm_timeout: 5.0 # s, time to communicate if drone has armed
+      initial_settle_pos_tol: 0.05 # m, the maximum error in z from commanded when switching from takeoff state to hover state.
+      initial_settle_drift_tol: 0.10 # m, the maximum error in xy from commanded when switching from takeoff state to hover state.
+      hover_hold_time: 2.0 # s, how long a move group must stay in tolerance (settle_tol) before the next move group and after takeoff.
+      settle_tol: 0.10 # m, the maximum error in position from commanded
+      command_hold: 2.5 # s, hold time after each command(formation and wave) for state to settle.
+      max_replans: 3 # maximum number of times trajectory is planned again
+      precheck_retry: 2.0 # s, time gap for replanning in case of plan being blocked. i.e. time gap between previous plan and replan, i.e. recheck time before replanning.
+      land_timeout: 40.0 # s, time after which drone is reported to be reported disarmed after landing.
+      script_enabled: false # true: run the lines below at their time after the node started
+      script: ["10.0 ARM", "15.0 TAKEOFF", "30.0 FORMATION 4 circle", "60.0 LAND"]   # "<seconds> <COMMAND>"
+
+    debug:
+      publish_tracking: true #  Publishes /droneK/controller/tracking for active drones
+      tracking_publish_rate: 25.0 # Hz
+      tracking_log_period: 5.0 # s, Time after which RMS and max error summary in the terminal is published
+      flight_log_enabled: true # one CSV per drone, one row per tick while its controller is ACTIVE
+      flight_log_dir: flight_logs # relative to the directory the node starts in (git-excluded)

@@ -72,7 +72,7 @@ def main():
             sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
             path = os.path.join(a.out, "check_%s.jpg" % os.path.basename(node))
             cv2.imwrite(path, frame)
-            note = "" if (w, h) in ((1920, 1080), (1280, 720)) else "  <- not 1920x1080: this is not what the measuring cameras must run at"
+            note = "" if (w, h) == (1920, 1080) else "  <- not 1920x1080: this is not what the measuring cameras must run at"
             print("  %s: %dx%d, mean grey %.0f, sharpness %.0f, frame saved to %s%s" % (
                 node, w, h, float(np.mean(gray)), sharp, path, note))
     if len(logi) < 2:
