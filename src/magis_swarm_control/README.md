@@ -1,0 +1,259 @@
+# magis_swarm_control: how to run it
+
+One ROS 2 node (`swarm_control_node`) flies the whole swarm. This page lists every command and the terminal it
+runs in. All commands run from the repository root: `cd /home/pyxis-insta/interiit_ariitk_drona_aviation-main`.
+
+Terminals used:
+
+| Name | What it is |
+|---|---|
+| **T1** | Gazebo and the drones (stays open) |
+| **T2** | the controller (stays open, prints the log) |
+| **T3** | where you type commands to the swarm |
+
+## 1. Build (host terminal, once and after every code change)
+
+```bash
+make build
+```
+
+## 2. Start the simulation (T1)
+
+```bash
+make stop
+make sim 4 WORLD=aruco_room
+```
+
+Wait until Gazebo shows 4 drones. Leave T1 alone. Odometry comes from Gazebo (no ArUco).
+
+## 3. Start the controller (T2)
+
+```bash
+make dev
+ros2 launch magis_swarm_control swarm_control.launch.py count:=4 use_sim_time:=true
+```
+
+Expect `INIT -> PREFLIGHT` and all drones `READY_DISARMED`. Restart this command after every `make build`.
+Do not press Ctrl-C here until the test is over: it stops the controller.
+
+## 4. Send commands (T3)
+
+```bash
+make dev
+```
+
+Then, inside T3, define a helper once:
+
+```bash
+cmd() { ros2 topic pub --once /swarm/command std_msgs/msg/String "{data: '$1'}"; }
+```
+
+Commands (the reply prints in **T2**, not in T3):
+
+| Type in T3 | What it does | When it works |
+|---|---|---|
+| `cmd STATUS` | table of all drones | any time |
+| `cmd ARM` | arm all drones | PREFLIGHT |
+| `cmd TAKEOFF` | take off to `takeoff_height` (1.0 m) | ARMED |
+| `cmd "TAKEOFF 1.2"` | take off to 1.2 m | ARMED |
+| `cmd "FORMATION 4 circle"` | form a circle with 4 drones, then back to HOVER | HOVER |
+| `cmd "FORMATION 4 line"` | form a line with 4 drones, along the axis set by `formation.line_axis` (default `y_axis`; or `x_axis`), then back to HOVER | HOVER |
+| `cmd WAVE` | wave of the formation: linear = drones bob up and down in turn (needs the line), circular = the ring turns one lap around its centre while the drones bob up and down (needs the circle formation); the type follows the existing formation (made with `FORMATION`), it is not set in a config file; without one it says `no existing formation` and does not run | HOVER |
+| `cmd STOP` | stop a running formation (drones hold where they are) or a wave (it ends smoothly), then HOVER | during a formation or wave |
+
+A formation typed while another one runs is queued and runs after HOVER. Shapes: `circle`, `line` only.
+`cmd LAND` lands all drones (only from HOVER). `cmd "KILL 2"` disarms drone 2 at once, `cmd KILL` disarms all (works in any state).
+
+Wave tests: `cmd "FORMATION 4 line"`, wait for `HOVER`, then `cmd WAVE` (linear wave); `cmd "FORMATION 4 circle"`, wait for `HOVER`, then `cmd WAVE` (circular wave). `cmd WAVE` with no formation made yet is refused: `no existing formation`.
+
+Test order: `cmd STATUS`, `cmd ARM`, wait for `ARMED`, `cmd TAKEOFF`, wait for `HOVER`, then `cmd "FORMATION 4 line"`, wait for `HOVER`, then `cmd "FORMATION 4 circle"`.
+End a flight with `cmd LAND`, wait for `LANDED`, then step 6.
+
+## 5. Look at what the drones do (T3, optional)
+
+```bash
+ros2 topic echo /drone1/odom --once
+ros2 topic echo /drone1/magisros/state --once
+ros2 topic echo /drone1/rpty
+```
+
+## 6. Stop and plot
+
+1. In T2: press **Ctrl-C** (stops the controller; the flight log is saved).
+2. In the host terminal:
+   ```bash
+   make stop
+   make run CMD="python3 flight_logs/plot_flight.py"
+   ```
+   The CSV files and the PNG plots are in the newest folder `flight_logs/<date_time>/`.
+
+## 7. Typing commands directly (optional)
+
+`ros2 launch` does not pass the keyboard to the node. To type `ARM` straight into the controller window, run the
+node alone in T2 instead of the launch command:
+
+```bash
+make dev
+ros2 run magis_swarm_control swarm_control_node --ros-args -p use_sim_time:=true \
+  --params-file install/magis_swarm_control/share/magis_swarm_control/config/mission.yaml \
+  --params-file install/magis_swarm_control/share/magis_swarm_control/config/high_level_controller.yaml \
+  --params-file install/magis_swarm_control/share/magis_swarm_control/config/wave_parameters.yaml \
+  --params-file install/magis_swarm_control/share/magis_swarm_control/config/safety.yaml \
+  --params-file install/magis_swarm_control/share/magis_swarm_control/config/low_level_controller.yaml
+```
+
+## 8. All settings live in `config/*.yaml`
+
+The node has no built-in defaults: every number is in `config/`. A missing key stops the node and lists the key.
+Change a value in the YAML, then run `make build` (or use `profile:=/path/extra.yaml` on the launch command).
+
+---
+
+# Reference
+
+## 9. Operator commands
+
+Sent on `/swarm/command` (`std_msgs/String`, as in section 4), typed on stdin when the node runs with `ros2 run`
+(section 7), or listed under `mission.script` in `config/mission.yaml` (`mission.script_enabled: true`, each entry
+`"<seconds> <COMMAND>"`). A bad line is printed as an error and dropped, never thrown. Words are not case sensitive.
+
+| Command | What it does | Works in |
+|---|---|---|
+| `ARM` | arms every drone (all must be `READY_DISARMED`); any failure or `arm_timeout` disarms all and returns to PREFLIGHT | PREFLIGHT |
+| `TAKEOFF [h]` | every drone takes off to `h` metres (default `mission.takeoff_height`), then holds: ARMED -> TAKING_OFF -> HOVER | ARMED |
+| `FORMATION <n> circle` | the first `n` hovering drones form a circle (centre, spacing, theta from `high_level_controller.yaml`), then back to HOVER | HOVER |
+| `FORMATION <n> line` | same, as a line along `formation.line_axis` (`y_axis` by default, `x_axis` also possible; `theta` rotates it) | HOVER |
+| `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
+| `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
+| `LAND` | releases the sticks and lands every drone: HOVER -> LANDING -> LANDED  | HOVER only |
+| `KILL [id]` | emergency stop: disarms drone `id` (the number in its name, e.g. `KILL 2`), or all drones without an id  | any time |
+| `STATUS` | prints the swarm state and a table of all drones; not a state change | any time |
+
+Other commands that arrive during a formation or a wave are queued and run once the swarm is back in HOVER (the queue
+is listed in the status blocks). `STOP`, `KILL` and `STATUS` are never queued. Shapes other than `circle` and `line`
+are refused as an unknown shape. 
+
+## 10. Swarm and drone states
+
+Swarm (`SwarmState`, owned by `MissionDecision`). HOVER is the hub: after a formation or a wave the drones hold for
+`mission.command_hold` seconds and the swarm returns to HOVER by itself.
+
+```
+INIT --(every drone connected)--> PREFLIGHT --(ARM)--> ARMING --(all armed)--> ARMED --(TAKEOFF)--> TAKING_OFF --(steady at h)--> HOVER
+                                      ^                   |
+                                      +---(arm failed / arm_timeout: disarm all)
+
+                    +--(FORMATION n circle)--> FORMATION_MAKING_CIRCLE --+
+                    +--(FORMATION n line)----> FORMATION_MAKING_LINEAR --+
+          HOVER <---+--(WAVE)-----------------> WAVE ------------------+  (each returns to HOVER)
+            |
+            +--(LAND, HOVER only)--> LANDING --(all disarmed / land_timeout)--> LANDED
+```
+
+Inside FORMATION_MAKING_*: PLANNING (worker thread) -> for each move group PRECHECK -> FLY_MOVE_GROUP -> SETTLE -> HOLD
+(`command_hold`) -> HOVER. A refused plan or too many replans (`max_replans`) goes straight back to HOVER.
+Inside WAVE: CHECK (a line for `linear`, a circle for `circular`; failure logs `not in the expected formation`) ->
+RUNNING -> HOLD (`command_hold`) -> HOVER.
+
+Drone (`FlightState`, one per drone). The drone states mirror the swarm ones:
+
+```
+DISCONNECTED -(connected)-> NOT_READY -(ok_to_arm, inside arena, odom fresh)-> READY_DISARMED -(ARM)-> READY_ARMED
+READY_ARMED -(TAKEOFF)-> TAKING_OFF -(steady at h)-> HOVER
+HOVER <-> FORMATION_MAKING_CIRCLE | FORMATION_MAKING_LINEAR | WAVE          HOVER -(LAND)-> LANDING -> LANDED
+```
+
+Controller per drone: `IDLE` (magisros holds the sticks) or `ACTIVE` (this node sends `rpty`); on ACTIVE -> IDLE the node
+sends one all-zero `rpty`. Faults :
+- **F1_FALLBACK** (odom lost, link lost, geofence (including the ceiling), low battery, crash, signal loss, disarmed in the air): the
+  drone's controller goes IDLE; if the cause is still there after `safety.fault_persist_time` the drone lands. With
+  `safety.fault_response: land_drone` the others carry on, with `swarm_hover` everyone hovers. In a circular wave the
+  faulty drone lands at once.
+- **F2_EMERGENCY_STOP**: `KILL [id]`, disarm at once.
+
+## 11. Status blocks
+
+Every swarm state prints a block when it starts and another when it ends (one function, `MissionDecision::changeState`),
+next to the `[FSM] from -> to (caller)` line. `t` counts seconds from the controller's first tick (and restarts if the
+Gazebo clock is reset).
+
+```
+[STATE] >>> FORMATION_MAKING_CIRCLE STARTED   t=63.20 s
+        previous state : HOVER  ended OK
+        drones         : drone1 FORMATION_MAKING_CIRCLE | drone2 ... | drone3 ... | drone4 ...
+        issues         : none
+
+[STATE] <<< FORMATION_MAKING_CIRCLE ENDED     t=79.45 s  (16.3 s)
+        result         : OK        (or: ISSUES: <list>, or: STOPPED by operator (STOP command))
+        next state     : HOVER
+        drones         : drone1 HOVER | ...
+```
+
+LANDED never ends, so it prints only its start block. Issues are real problems (a refused command, an arm failure, a
+refused plan, a failed wave check, a timeout, a command that had to be queued); a `STOP` typed by the operator is not one.
+
+## 12. Waves
+
+The wave follows the **existing formation**: the mission remembers the formation of the last `FORMATION` that completed OK
+(circle or line, with its drones), and `WAVE` runs the matching wave on exactly those drones. The formation is forgotten when
+the drones leave it: the first move group of a new formation, `STOP` or an abort of a formation, `TAKEOFF`, `LAND`, or a
+participant that faults, is killed or lands. A wave does not clear it (the drones come back to the same points), and neither
+does a plan that was refused before any drone moved. With no existing formation `WAVE` logs
+`ERROR WAVE refused: no existing formation (make one first with FORMATION <n> circle|line)`, stays in HOVER and counts it as an
+issue of the running state.
+
+- **linear:** the drones are in a line (`line_tol`). Each one bobs in z: `z_j = z_j0 + a(t) sin(2 pi t / period - j phase_step)`,
+  x and y fixed; the amplitude ramps up and down with a min-jerk curve and ends at 0.
+- **circular:** the drones are on the circle formation (`circle_tol`). Two parts run together: the ring turns
+  counter-clockwise around its centre (`laps` whole laps in `lap_time`, minimum-jerk, so the drones start from rest
+  and stop on their start points), and the drones bob with the same vertical sine as the linear wave (ordered by
+  angle). `STOP` ramps the amplitude down and finishes the current lap smoothly (never reversing). `phase_step =
+  2 pi / n` makes the bob travel exactly once around the ring.
+- Linear is refused when `2 pi A / period` is above `wave.max_speed`; circular when the combined peak speed
+  `sqrt((1.875 r 2 pi laps / lap_time)^2 + (2 pi A / period)^2)` is. The type is not chosen: it follows the existing formation
+  (see below).
+
+## 13. Odometry, launch arguments and stdin
+
+- This branch takes odometry from Gazebo ground truth (`magis_mocap source:=gazebo`, started by `make sim`): no cameras, no ArUco.
+  `make sim_aruco_check` still starts the old controller path and does not work on this branch.
+- Launch arguments (`""` means "use the YAML"): `count`, `use_sim_time`, `z_mode` (`althold` | `direct`; DIRECT needs a
+  magisros that accepts `set_mode ANGLE` in flight, so it stays `althold`), `formation` (`circle` | `line`), `wave`
+  (`linear` | `circular`), `h` (take-off and formation height), `profile` (an extra YAML layered on top), `bag`
+  (`true` records the tracking and state topics with `ros2 bag`).
+- `ros2 launch` does not pass the keyboard to the node: send commands on `/swarm/command` (section 4). Type them directly
+  only when the node runs with `ros2 run` (section 7).
+- magisros: set `rpty_timeout` to about 0.3 s (default 0 holds the last sticks forever), so that magisros takes the sticks
+  back if this node dies. magisros itself is not changed by this package.
+
+## 14. Flight log and plots
+
+While a drone's controller is ACTIVE the node writes one CSV row per 50 Hz tick to `flight_logs/<date_time>/drone<K>.csv`
+(keys `debug.flight_log_enabled` and `debug.flight_log_dir` in `config/mission.yaml`). `flight_logs/` is not in git. The
+terminal also prints a `[TRACK] droneK pos err rms ... max ...` line every `debug.tracking_log_period` seconds.
+Plot a run with `make run CMD="python3 flight_logs/plot_flight.py"`; the columns, the four figures and what to look for are
+in `flight_logs/README.md`.
+
+## 15. File map
+
+```
+src/magis_swarm_control/
++-- CMakeLists.txt, package.xml, README.md
++-- config/    mission.yaml, high_level_controller.yaml, wave_parameters.yaml, safety.yaml, low_level_controller.yaml
++-- launch/    swarm_control.launch.py    merges the 5 YAMLs + overrides into ONE parameter dict (Foxy workaround)
++-- include/magis_swarm_control/  and  src/  (one .cpp per header, same sub-folders)
+|   +-- utils/                    utils (structs, parameters, validate), mission_types (states, commands), math_utils
+|   +-- mission/                  mission_decision: swarm + drone state machines, status blocks, command queue
+|   +-- high_level_controller/    high_level_controller (holds, picks one reference per drone)
+|   |   +-- formation_transition/ planning (shapes, Hungarian + Murty, L1-L4 paths), trajectory (min-jerk), formation_check
+|   |   +-- wave/                 linear_wave, circular_wave
+|   +-- low_level_controller/     low_level_controller, velocity_loop, attitude, thrust (the old Cascade)
+|   +-- safety/                   safety_monitor (faults), separation_checker (pair margin, precheck, freeze)
+|   +-- ros/                      swarm_control_node (50 Hz controlTick), params, subscriber, publisher
++-- src/main.cpp                  node entry point (2-thread executor)
++-- docs/results/                 tuning plots of the low-level controller
+```
+
+The core (`magis_swarm_core`) is plain C++17 + Eigen and does not link ROS; only `ros/` does (`magis_swarm_ros`). Each tick runs
+in this order: snapshot -> action results -> commands -> safety -> mission -> high level -> low level -> sticks and service
+calls -> record and log. Planning runs on a worker thread and service calls are asynchronous, so the tick never blocks.

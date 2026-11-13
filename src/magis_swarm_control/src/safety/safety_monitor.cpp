@@ -1,0 +1,104 @@
+#include "magis_swarm_control/safety/safety_monitor.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+
+namespace magis_swarm_control {
+
+namespace {
+
+// true if the drone is in a flying state (checked for faults only while airborne)
+bool isAirborne(FlightState s) {
+  return s == FlightState::TAKING_OFF || s == FlightState::HOVER || s == FlightState::FORMATION_MAKING_CIRCLE ||
+         s == FlightState::FORMATION_MAKING_LINEAR || s == FlightState::WAVE;
+}
+
+// formats two numbers into text for a fault message
+std::string fmt(const char* format, double a, double b) {
+  char buf[96];
+  std::snprintf(buf, sizeof(buf), format, a, b);
+  return buf;
+}
+
+}  // namespace
+
+// stores the arena, the timeouts and the last cause of every drone
+SafetyMonitor::SafetyMonitor(const SwarmControlParams& params)
+    : swarm_(params.swarm), safety_(params.safety),
+      last_(static_cast<size_t>(params.swarm.num_drones), FaultCode::NONE) {}
+
+// finds the one cause that applies to a drone, in this order
+// LINK_LOST > ODOM_LOST > CRASH > FCU_DISARMED > GEOFENCE > LOW_BATTERY > SIGNAL_LOSS
+// One cause per drone, by priority:
+// LINK_LOST > ODOM_LOST > CRASH > FCU_DISARMED > GEOFENCE > LOW_BATTERY > SIGNAL_LOSS
+SafetyMonitor::Found SafetyMonitor::evaluate(const DroneState& d, FlightState flight, double now) const {
+  const FcuStatus& f = d.fcu;
+  const bool status_age_known = f.stamp >= 0.0;
+  const double status_age = status_age_known ? now - f.stamp : 0.0;
+
+  if (!f.connected || !status_age_known || status_age > safety_.fcu_timeout) {
+    if (!f.connected) return {FaultCode::LINK_LOST, "magisros reports the FCU not connected"};
+    if (!status_age_known) return {FaultCode::LINK_LOST, "no magisros status received yet"};
+    return {FaultCode::LINK_LOST, fmt("magisros status is %.2f s old (> %.2f s)", status_age, safety_.fcu_timeout)};
+  }
+  if (!d.odom_fresh) {
+    const double age = d.stamp >= 0.0 ? now - d.stamp : -1.0;
+    return {FaultCode::ODOM_LOST,
+            age >= 0.0 ? fmt("odom is %.2f s old (> %.2f s)", age, safety_.t_lost) : std::string("no odometry")};
+  }
+  if (f.crash) return {FaultCode::CRASH, "FCU reports a crash"};
+  if (!f.armed) return {FaultCode::FCU_DISARMED, "FCU is disarmed in the air"};
+
+  const Vec3& p = d.position;
+  const Vec3& lo = swarm_.arena.min;
+  const Vec3& hi = swarm_.arena.max;
+  // the lower z limit does not apply while climbing out from the ground
+  const bool check_floor = flight != FlightState::TAKING_OFF;
+  if (p.x() < lo.x() || p.x() > hi.x() || p.y() < lo.y() || p.y() > hi.y() || p.z() > hi.z() ||
+      (check_floor && p.z() < lo.z())) {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "position (%.2f, %.2f, %.2f) m outside the arena [%.2f..%.2f, %.2f..%.2f, %.2f..%.2f]",
+                  p.x(), p.y(), p.z(), lo.x(), hi.x(), lo.y(), hi.y(), lo.z(), hi.z());
+    return {FaultCode::GEOFENCE, buf};
+  }
+  if (safety_.check_battery && f.low_battery) return {FaultCode::LOW_BATTERY, "FCU reports a low battery"};
+  if (f.signal_loss) return {FaultCode::SIGNAL_LOSS, "FCU reports signal loss"};
+  return {};
+}
+
+// every tick: an event only when a drone's cause changes (a new cause, or a cause that cleared); killed drones are skipped
+std::vector<FaultEvent> SafetyMonitor::check(const SwarmSnapshot& snap, const std::vector<DroneRecord>& records,
+                                             double now) {
+  std::vector<FaultEvent> events;
+  const size_t n = std::min(snap.drones.size(), records.size());
+  if (last_.size() < n) last_.resize(n, FaultCode::NONE);
+
+  for (size_t i = 0; i < n; ++i) {
+    const DroneRecord& r = records[i];
+    if (r.fault == FaultState::F2_EMERGENCY_STOP) continue;   // killed: nothing more to monitor
+
+    Found found;
+    if (isAirborne(r.flight)) found = evaluate(snap.drones[i], r.flight, now);
+    if (found.code == last_[i]) continue;                      // no change: no event
+
+    FaultEvent e;
+    e.drone = static_cast<DroneId>(i);
+    e.emergency_stop = false;
+    e.stamp = now;
+    if (found.code == FaultCode::NONE) {                       // the cause went away (or the drone landed)
+      e.code = last_[i];
+      e.cleared = true;
+      e.detail = "cause cleared";
+    } else {
+      e.code = found.code;
+      e.cleared = false;
+      e.detail = found.detail;
+    }
+    last_[i] = found.code;
+    events.push_back(e);
+  }
+  return events;
+}
+
+}  // namespace magis_swarm_control

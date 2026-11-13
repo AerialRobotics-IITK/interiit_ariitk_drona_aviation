@@ -1,8 +1,7 @@
-"""TIGHT+X EKF (no ROS), CONSTANT-VELOCITY model (the old constant-jerk model is in git history).
+"""TIGHT+X EKF (no ROS). Ported from the offline study that was removed from the repo (see git history).
 
-State  x = [p(3), v(3), yaw, yaw_rate]  (world, ENU)  + dtheta_cam(3) per camera.
-The drone only flies lines and circles, so velocity is a random walk driven by white acceleration (sigma_acc).
-Roll / pitch are not states: the drone is taken as level, R_wb = attitude_from_acc(0, yaw). The measurement is the 8 corner
+State  x = [p(3), v(3), a(3), yaw, yaw_rate]  (world, ENU)  + dtheta_cam(3) per camera.
+Roll / pitch are not states: R_wb = attitude_from_acc(a, yaw). The measurement is the 8 corner
 pixels of one camera, h(x) projects the marker corners (body frame) through
 Exp(dtheta_cam) * R_wc.
 
@@ -21,9 +20,8 @@ import numpy as np
 from .geometry import (R_BM, attitude_from_acc, marker_corners_body, marker_corners_marker,
                        rpy_from_R, wrap)
 
-NX = 8
-IP, IV, IYAW, IR = slice(0, 3), slice(3, 6), 6, 7
-A0 = np.zeros(3)
+NX = 11
+IP, IV, IACC, IYAW, IR = slice(0, 3), slice(3, 6), slice(6, 9), 9, 10
 CHI2_999_8DOF = 26.124
 
 
@@ -37,29 +35,16 @@ class EkfConfig:
     marker_size: float = 0.05
     marker_dz: float = 0.032
     calib_rot_deg: float = 0.2
-    sigma_acc: float = 3.0
+    sigma_jerk: float = 4.0
     sigma_angacc: float = 3.0
     r_px: float = 0.8          # only used for the PnP initial covariance
     r_px_x: float = 0.6
     reinit_after: int = 15
-    coast_time: float = 0.2
+    coast_time: float = 0.3
     reacquire_after: float = 1.0
     coast_tau: float = 0.7
     min_updates_to_track: int = 3
     max_track_sigma: float = 0.10
-    # Adaptive process noise (real cameras): sigma_acc / sigma_angacc are the values used while the innovations say "manoeuvring"; at rest
-    # (innovations as small as the pixel noise predicts) the filter drops to the *_rest values, which removes most of the jitter of a still or
-    # slowly moving marker. adaptive_q false = the fixed values above (simulation).
-    adaptive_q: bool = False
-    sigma_acc_rest: float = 0.1
-    sigma_angacc_rest: float = 0.5
-    move_px_rest: float = 0.35           # smoothed |innovation of the marker centre| [px] below this = at rest
-    move_px_move: float = 1.2            # ... above this = manoeuvring (full process noise). Depth is nearly invisible in pixels, the centre is not
-    move_speed_rest: float = 0.03        # |v_xy| [m/s] below this = at rest, above move_speed_move = manoeuvring
-    move_speed_move: float = 0.15
-    rest_damp_tau: float = 1.0           # [s] at rest, v and a decay with this time constant (0 = off): kills the slow drift of a still marker
-                                         # (a velocity fitted to the first noisy frames is otherwise kept for seconds by the quiet process noise)
-    z_q_scale: float = 0.3               # the depth is seen only through the marker's apparent size (noisy): its process noise is scaled by this
     # shared corner-bias state (see the module doc)
     estimate_corner_bias: bool = False
     corner_bias_sigma0: float = 0.3      # prior sigma of the residual bias [px] (after corner_grow_px compensation)
@@ -139,9 +124,6 @@ class Ekf:
         self.nx = NX + 3 * len(self.cams) + (1 if self.ig is not None else 0)
         self.t_cam = [-1e9] * len(self.cams)          # last accepted update per camera
         self.cb = marker_corners_body(cfg.marker_size, cfg.marker_dz)
-        # the camera-rotation correction is observable only with >= 2 cameras; with one it is exactly confounded with the marker position
-        # and creeps (0.4 deg in 20 s on a still marker, dragging y along), so it is frozen
-        self.est_ext = len(self.cams) > 1
         self.x = None
         self.P = None
         self.t = None
@@ -152,20 +134,6 @@ class Ekf:
         self.n_reinit = 0
         self.n_upd = 0
         self.n_rej = 0
-        self.size_ema = 0.0                           # smoothed |innovation of the marker's apparent size| [px] (= depth motion)
-        self.cen_ema = 0.0                            # smoothed |innovation of the marker's centre| [px]
-        self.move = 0.0                               # 0 at rest ... 1 manoeuvring (adaptive_q)
-
-    def motion_level(self):
-        """0 at rest ... 1 manoeuvring. The marker centre moves in the image by 1 px per ~2 mm, so its innovation (and the lateral
-        speed) tell about motion long before the nearly invisible depth does; the level decays slowly (a drone that stops is still
-        braking) and rises at once."""
-        c = self.cfg
-        a = min(1.0, max(0.0, (max(self.cen_ema, self.size_ema) - c.move_px_rest) / max(c.move_px_move - c.move_px_rest, 1e-6)))
-        v = float(np.linalg.norm(self.x[IV][:2])) if self.x is not None else 0.0
-        b = min(1.0, max(0.0, (v - c.move_speed_rest) / max(c.move_speed_move - c.move_speed_rest, 1e-6)))
-        self.move = max(a, b, self.move * 0.97)
-        return self.move
 
     # ---- lifecycle --------------------------------------------------------
     def initialised(self):
@@ -180,7 +148,7 @@ class Ekf:
         self.n_reinit += old_x is not None
         self.x = np.zeros(self.nx)
         self.x[IP], self.x[IYAW] = z[:3], z[3]
-        P = np.diag([0.10 ** 2] * 3 + [1.0 ** 2] * 3 + [math.radians(10) ** 2, 1.0 ** 2])
+        P = np.diag([0.10 ** 2] * 3 + [1.0 ** 2] * 3 + [2.0 ** 2] * 3 + [math.radians(10) ** 2, 1.0 ** 2])
         P[:3, :3] = 4.0 * Rz[:3, :3] + np.eye(3) * 0.03 ** 2
         P[IYAW, IYAW] = 4.0 * Rz[3, 3] + math.radians(3) ** 2
         self.P = np.zeros((self.nx, self.nx))
@@ -210,7 +178,7 @@ class Ekf:
 
     def rotation(self, x=None):
         x = self.x if x is None else x
-        return attitude_from_acc(A0, x[IYAW])
+        return attitude_from_acc(x[IACC], x[IYAW])
 
     # ---- predict ----------------------------------------------------------
     def predict(self, t):
@@ -219,29 +187,28 @@ class Ekf:
             return
         F = np.eye(self.nx)
         F[IP, IV] = np.eye(3) * dt
+        F[IP, IACC] = np.eye(3) * dt ** 2 / 2
+        F[IV, IACC] = np.eye(3) * dt
         F[IYAW, IR] = dt
-        qj = np.array([[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]])
+        qj = np.array([[dt ** 5 / 20, dt ** 4 / 8, dt ** 3 / 6], [dt ** 4 / 8, dt ** 3 / 3, dt ** 2 / 2],
+                       [dt ** 3 / 6, dt ** 2 / 2, dt]])
         Q = np.zeros((self.nx, self.nx))
         Q[NX:, NX:] = np.eye(self.nx - NX) * (math.radians(0.01) ** 2) * dt
         if self.ig is not None:
             Q[self.ig, self.ig] = self.cfg.corner_bias_walk ** 2 * dt
-        sj, sa = self.cfg.sigma_acc, self.cfg.sigma_angacc
-        if self.cfg.adaptive_q:
-            m = self.motion_level()
-            sj = self.cfg.sigma_acc_rest + (sj - self.cfg.sigma_acc_rest) * m
-            sa = self.cfg.sigma_angacc_rest + (sa - self.cfg.sigma_angacc_rest) * m
         for k in range(3):
-            idx = [k, k + 3]
-            Q[np.ix_(idx, idx)] = qj * (sj * (self.cfg.z_q_scale if k == 2 else 1.0)) ** 2
-        if self.cfg.adaptive_q and self.cfg.rest_damp_tau > 0 and self.recent_update():
-            d = math.exp(-dt * (1.0 - self.move) / self.cfg.rest_damp_tau)
-            F[IV, IV] = np.eye(3) * d
-        Q[np.ix_([IYAW, IR], [IYAW, IR])] = np.array([[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]]) * sa ** 2
+            idx = [k, k + 3, k + 6]
+            Q[np.ix_(idx, idx)] = qj * self.cfg.sigma_jerk ** 2
+        Q[np.ix_([IYAW, IR], [IYAW, IR])] = np.array([[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]]) * \
+            self.cfg.sigma_angacc ** 2
         if not self.recent_update():
-            # coasting: decay v and yaw rate toward zero instead of flying out of the room
+            # coasting: decay v, a and yaw rate toward zero instead of flying out of the room
             d = math.exp(-dt / self.cfg.coast_tau)
             F[IP, IV] = np.eye(3) * self.cfg.coast_tau * (1 - d)
+            F[IP, IACC] = 0
             F[IV, IV] = np.eye(3) * d
+            F[IV, IACC] = 0
+            F[IACC, IACC] = np.eye(3) * d
             F[IYAW, IR] = self.cfg.coast_tau * (1 - d)
             F[IR, IR] = d
         self.x = F @ self.x
@@ -261,21 +228,15 @@ class Ekf:
             uv = uv - d / np.linalg.norm(d, axis=1, keepdims=True) * (x[self.ig] / math.sqrt(2.0))
         return uv.ravel()
 
-    def _kalman(self, y, H, R, hold_bias=False, radial=None):
+    def _kalman(self, y, H, R, hold_bias=False):
         S = H @ self.P @ H.T + R
         Si = np.linalg.inv(S)
         d2 = float(y @ Si @ y)
         accepted = d2 <= CHI2_999_8DOF
         self.last_nis = d2
-        cen = float(np.hypot(y[0::2].mean(), y[1::2].mean())) if y.size == 8 else 0.0
-        self.cen_ema += 0.3 * (cen - self.cen_ema)
-        if radial is not None:                        # corners moving outward / inward together = marker rising / sinking (centre does not move)
-            self.size_ema += 0.3 * (abs(float((y.reshape(4, 2) * radial).sum(axis=1).mean())) - self.size_ema)
         if not accepted:
             return False
         K = self.P @ H.T @ Si
-        if not self.est_ext:
-            K[NX:NX + 3 * len(self.cams), :] = 0.0
         if hold_bias and self.ig is not None:
             K[self.ig, :] = 0.0                       # a single camera cannot tell the bias from the depth
         self.x = self.x + K @ y
@@ -290,8 +251,7 @@ class Ekf:
         H = numerical_jac(lambda x: self.h_corners(x, ci), self.x)
         R = np.eye(8) * self.cfg.r_px_x ** 2
         stereo = any(t - self.t_cam[j] <= self.cfg.stereo_window for j in range(len(self.cams)) if j != ci)
-        d = hx.reshape(4, 2) - hx.reshape(4, 2).mean(axis=0)
-        ok = self._kalman(z - hx, H, R, hold_bias=not stereo, radial=d / np.linalg.norm(d, axis=1, keepdims=True))
+        ok = self._kalman(z - hx, H, R, hold_bias=not stereo)
         if ok:
             self.t_cam[ci] = t
         self.n_upd += ok
@@ -321,9 +281,9 @@ class Ekf:
         """Estimate predicted forward to t_out (the filter state is not touched):
         dict(p, v, a, yaw, yaw_rate, R, cov_p (3x3), var_yaw)."""
         L = max(0.0, t_out - self.t)
-        p = self.x[IP] + self.x[IV] * L
-        v = self.x[IV]
-        a = np.zeros(3)
+        p = self.x[IP] + self.x[IV] * L + 0.5 * self.x[IACC] * L ** 2
+        v = self.x[IV] + self.x[IACC] * L
+        a = self.x[IACC]
         yaw = float(wrap(self.x[IYAW] + self.x[IR] * L))
         return dict(p=p, v=v, a=a, yaw=yaw, yaw_rate=float(self.x[IR]), R=attitude_from_acc(a, yaw),
                     cov_p=self.P[IP, IP] + np.eye(3) * 0.0, var_yaw=float(self.P[IYAW, IYAW]),

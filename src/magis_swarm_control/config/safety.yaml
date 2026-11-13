@@ -1,0 +1,14 @@
+# Fault and separation tolerances.
+swarm_control_node:
+  ros__parameters:
+    safety:
+      t_lost: 0.3 # s, if latest odometry is older than this, odometry is marked as lost
+      fcu_timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
+      d_stop: 0.28 # m, freezing horizontal distance(distance between centers of drones)
+      dz_layer: 0.30 # m, freezing vertical distance(distance between centers of drones)
+      tol_path: 0.30 # m, maximum allowed distance from assigned path
+      max_lead: 0.40 # m, maximum distance to moving reference point
+      t_freeze_max: 5.0 # s, maximum time for which drone is frozen at a place before replanning is triggered
+      check_battery: true
+      fault_persist_time: 2.0 # s, time for which fault exists continuously at which fault_response is carried out.
+      fault_response: land_drone # land_drone (the others carry on) | swarm_hover

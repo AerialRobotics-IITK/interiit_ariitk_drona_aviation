@@ -31,7 +31,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from tf2_ros import TransformBroadcaster
 
-DEFAULT_INPUT = {"gazebo": "/{name}/gz/odom", "pose": "/vrpn_mocap/{name}/pose", "odom": "/{name}/odom_filtered"}
+DEFAULT_INPUT = {"gazebo": "/{name}/gz/odom", "pose": "/vrpn_mocap/{name}/pose", "odom": "/{name}/odom_in"}
 
 
 def _quat_mul(a, b):

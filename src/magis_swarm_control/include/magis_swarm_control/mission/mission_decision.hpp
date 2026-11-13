@@ -1,0 +1,164 @@
+#pragma once
+// Runs the swarm and drone state machines. Decides; never computes references or sticks. No ROS.
+// This step: INIT -> PREFLIGHT -> ARMING -> ARMED -> TAKING_OFF -> HOVER, and from HOVER the two formation
+// states FORMATION_MAKING_CIRCLE / FORMATION_MAKING_LINEAR and the WAVE state (each returns to HOVER), STATUS,
+// and the status blocks of every swarm state; LANDING -> LANDED; faults F1 (fallback, then land) and F2 (KILL).
+// Every state change goes through changeState / changeFlight, which log the "[FSM] from -> to (caller)"
+// line; changeState also prints the END block of the old state and the START block of the new one.
+
+#include <deque>
+#include <string>
+#include <vector>
+
+#include "magis_swarm_control/high_level_controller/formation_transition/formation_check.hpp"
+#include "magis_swarm_control/high_level_controller/high_level_controller.hpp"
+#include "magis_swarm_control/safety/separation_checker.hpp"
+#include "magis_swarm_control/utils/mission_types.hpp"
+#include "magis_swarm_control/utils/utils.hpp"
+
+namespace magis_swarm_control {
+
+enum class FormationStage {   // inside FORMATION_MAKING_CIRCLE / FORMATION_MAKING_LINEAR
+  PLANNING,        // worker thread: slots + assignment + paths
+  PRECHECK,        // next move group vs everyone's real position
+  FLY_MOVE_GROUP,  // min-jerk, shared duration, freeze ramp
+  SETTLE,          // the group's movers within settle_tol for hover_hold_time
+  HOLD             // whole formation in tolerance: hold command_hold, then HOVER
+};
+
+enum class WaveStage {   // inside WAVE
+  CHECK,     // drones in a line (linear) / on a circle (circular)? no -> error, HOVER
+  RUNNING,   // the wave object produces the references, until it reports DONE
+  HOLD       // back at the start points: hold command_hold, then HOVER
+};
+
+struct PlanCursor {   // where execution is
+  int phase = 0;
+  int group = 0;
+  int replans = 0;
+};
+
+class MissionDecision {
+ public:
+  MissionDecision(const SwarmControlParams& params, HighLevelController& high_level,
+                  const SeparationChecker& separation);
+
+  // One decision pass. Order: fault events (S12), action results, drone FSMs, swarm FSM, operator commands.
+  MissionOutput step(const SwarmSnapshot& snap, const std::vector<FaultEvent>& faults,
+                     const std::vector<ActionResult>& results,
+                     const std::vector<OperatorCommand>& commands, double now);
+
+  SwarmState state() const { return state_; }
+  const std::vector<DroneRecord>& records() const { return records_; }
+
+ private:
+  // Issues collected while one swarm state runs; printed on its END block and the next START block.
+  struct StateReport {
+    std::vector<std::string> issues;
+    std::string stopped;   // set when the operator typed STOP: not an issue, shown as 'STOPPED by operator'
+    void add(const std::string& issue) { issues.push_back(issue); }
+    bool ok() const { return issues.empty(); }
+    std::string text() const;  // "none" or "a; b; c"
+  };
+
+  void changeState(SwarmState to, const char* caller, double now, MissionOutput& out);
+  void changeFlight(DroneRecord& drone, FlightState to, const char* caller, double now, MissionOutput& out);
+
+  void applyResults(const std::vector<ActionResult>& results, double now, MissionOutput& out);
+  void updateDrones(const SwarmSnapshot& snap, double now, MissionOutput& out);
+  void updateSwarm(double now, MissionOutput& out);
+  void operatorStop(const std::string& text, MissionOutput& out);   // logs a STOP typed by the operator (not an issue)
+  void handleCommand(const OperatorCommand& cmd, double now, MissionOutput& out);
+
+  void startTakeoff(const OperatorCommand& cmd, double now, MissionOutput& out);
+  void updateTakeoff(double now, MissionOutput& out);
+  void finishTakeoff(const char* caller, double now, MissionOutput& out);
+  // formation states (S7/S8)
+  void startFormation(const OperatorCommand& cmd, double now, MissionOutput& out);
+  void updateFormation(double now, MissionOutput& out);
+  void setStage(FormationStage stage, const char* why, double now, MissionOutput& out);
+  bool enterNextGroup(double now, MissionOutput& out);          // false: no group left -> HOLD
+  void replan(const std::string& why, double now, MissionOutput& out);
+  void endFormation(const char* caller, double now, MissionOutput& out);
+  void stopCommand(double now, MissionOutput& out);
+  const MoveGroup* currentGroup() const;
+  Vec3 slotOf(DroneId drone) const;                             // slot position of a participant
+  bool inFormationState() const;
+  void queueCommand(const OperatorCommand& cmd, MissionOutput& out);
+  // wave state (S9/S10)
+  void startWaveCommand(double now, MissionOutput& out);
+  void updateWave(double now, MissionOutput& out);
+  void setWaveStage(WaveStage stage, const char* why, double now, MissionOutput& out);
+  void endWave(const char* caller, double now, MissionOutput& out);
+  bool inWaveState() const { return state_ == SwarmState::WAVE; }
+  // the existing formation (set when a FORMATION completes OK, cleared when its geometry is gone)
+  void setExistingFormation(const std::string& shape, const std::vector<DroneId>& drones);
+  void clearExistingFormation(const std::string& why, MissionOutput& out);
+  void validateExistingFormation(MissionOutput& out);   // a participant left HOVER / lost control / faulted -> cleared
+
+  // landing and faults (S11/S12)
+  void applyFaults(const std::vector<FaultEvent>& faults, double now, MissionOutput& out);
+  void faultF1(const FaultEvent& ev, double now, MissionOutput& out);
+  void clearF1(const FaultEvent& ev, double now, MissionOutput& out);
+  void killDrone(DroneRecord& drone, const std::string& why, double now, MissionOutput& out);
+  void killCommand(const OperatorCommand& cmd, double now, MissionOutput& out);
+  void updateFaults(double now, MissionOutput& out);     // F1 persisted for fault_persist_time -> that drone lands
+  void landCommand(double now, MissionOutput& out);
+  void landDrone(DroneRecord& drone, const char* caller, double now, MissionOutput& out);
+  void updateLanding(double now, MissionOutput& out);    // LANDING drones -> LANDED
+  void checkAllDown(double now, MissionOutput& out);     // nobody airborne any more -> swarm LANDED
+  bool isParticipant(DroneId id) const;
+  static bool isAirborne(FlightState s);
+
+  void startArming(double now, MissionOutput& out);
+  void abortArming(const std::string& reason, double now, MissionOutput& out);
+  bool insideArena(const Vec3& p) const;
+  bool readyToArm(const DroneState& d) const;
+
+  std::string droneLine() const;           // "drone1 HOVER | drone2 HOVER"
+  std::string openIssues() const;          // report of the running state + drones in a fault
+  std::string statusTable(double now) const;
+  void warn(const std::string& text, MissionOutput& out);  // log + add to the running state's report
+
+  SwarmControlParams params_;
+  HighLevelController& high_;
+  const SeparationChecker& separation_;
+  FormationChecker checker_;
+  std::vector<std::string> names_;
+  std::vector<DroneRecord> records_;
+  SwarmSnapshot snap_;                     // the snapshot of this tick (for STATUS)
+
+  SwarmState state_ = SwarmState::INIT;
+  SwarmState previous_state_ = SwarmState::INIT;
+  bool has_previous_ = false;              // false until the first state change
+  bool previous_ok_ = true;
+  std::string previous_issues_;
+  double state_since_ = 0.0;
+  double t0_ = -1.0;        // clock value of the first tick: printed times count from here
+  double last_now_ = 0.0;   // detects a clock reset (Gazebo relaunched)
+  bool started_ = false;                   // the START block of INIT is printed on the first step
+  StateReport report_;
+  std::string previous_stopped_;   // StateReport::stopped of the state that just ended
+  bool arm_failed_ = false;
+  std::string arm_failure_;
+  double takeoff_height_ = 0.0;            // h of the running take-off, m
+  double takeoff_started_ = -1.0;          // clock at the TAKEOFF command (takeoff_timeout)
+
+  // formation state
+  FormationStage stage_ = FormationStage::PLANNING;
+  PlanCursor cursor_;
+  FormationRequest request_;
+  FormationPlan plan_;
+  std::vector<DroneId> participants_;
+  double stage_since_ = 0.0;
+  double precheck_blocked_since_ = -1.0;   // first tick of the current precheck block, -1 if clear
+  bool freeze_reported_ = false;           // the current freeze was already listed as an issue
+  std::string existing_shape_;             // "" (no existing formation) | "circle" | "line"
+  std::vector<DroneId> existing_drones_;   // the participants of the existing formation
+  WaveKind wave_kind_ = WaveKind::LINEAR;  // kind of the running / starting wave (from the existing formation)
+  WaveStage wave_stage_ = WaveStage::CHECK;
+  bool wave_stop_requested_ = false;
+  std::deque<OperatorCommand> pending_;    // commands queued until the swarm is back in HOVER
+};
+
+}  // namespace magis_swarm_control
