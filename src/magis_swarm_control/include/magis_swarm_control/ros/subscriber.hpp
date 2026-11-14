@@ -21,8 +21,8 @@
 namespace magis_swarm_control {
 
 struct ScriptedStep {  // mission.yaml, optional
-  double at = 0.0;     // s after start
-  std::string line;    // e.g. "FORMATION 4 circle"
+  std::string line;           // e.g. "FORMATION 4 circle"
+  OperatorCommandType type;   // decides which swarm state the step waits for
 };
 
 // Parses one operator line (case-insensitive words). Pure: no ROS. KILL's `target` is the drone NUMBER
@@ -38,8 +38,9 @@ class Subscriber {
 
   // One consistent copy of every drone. Sets odom_fresh; returns the take-off hand-off event once.
   SwarmSnapshot snapshot(double now);
-  // Empties the command queue; also releases scripted steps whose time has come.
-  std::vector<OperatorCommand> takeCommands(double now);
+  // Empties the command queue; also releases the next scripted step once the swarm `state` allows it
+  // (the previous step is finished). At most one scripted step per call.
+  std::vector<OperatorCommand> takeCommands(double now, SwarmState state);
 
  private:
   void onOdom(int index, const nav_msgs::msg::Odometry::SharedPtr msg);
@@ -52,7 +53,6 @@ class Subscriber {
 
   rclcpp::Node& node_;
   double t_lost_ = 0.0;
-  double start_time_ = 0.0;
   std::vector<int> drone_numbers_;  // name id of every drone index (swarm_id + id_offset)
 
   std::mutex mutex_;  // guards everything below
@@ -60,6 +60,8 @@ class Subscriber {
   std::vector<OperatorCommand> commands_;
   std::vector<ScriptedStep> script_;
   std::size_t script_next_ = 0;
+  bool script_check_ = false;                       // the step released last tick must have changed the state
+  SwarmState script_from_ = SwarmState::INIT;       // swarm state when that step was released
 
   std::vector<rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr> odom_subs_;
   std::vector<rclcpp::Subscription<magisros_msgs::msg::State>::SharedPtr> state_subs_;

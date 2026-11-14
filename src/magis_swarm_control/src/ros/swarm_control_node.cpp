@@ -38,7 +38,7 @@ void SwarmControlNode::controlTick() {
   // 1-3: one consistent copy of the world, service replies, operator commands
   const SwarmSnapshot snap = subscriber_->snapshot(now);
   const std::vector<ActionResult> results = publisher_->takeResults();
-  const std::vector<OperatorCommand> commands = subscriber_->takeCommands(now);
+  const std::vector<OperatorCommand> commands = subscriber_->takeCommands(now, mission_->state());
   for (const auto& r : results) {   // the low level learns whether set_mode ANGLE was accepted
     if (r.action == DroneAction::SET_MODE_ANGLE && r.drone >= 0 && r.drone < static_cast<int>(low_level_.size()))
       low_level_[r.drone].onSetModeResult(r.success, now);

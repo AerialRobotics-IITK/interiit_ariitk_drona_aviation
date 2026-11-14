@@ -115,7 +115,9 @@ Change a value in the YAML, then run `make build` (or use `profile:=/path/extra.
 
 Sent on `/swarm/command` (`std_msgs/String`, as in section 4), typed on stdin when the node runs with `ros2 run`
 (section 7), or listed under `mission.script` in `config/mission.yaml` (`mission.script_enabled: true`, each entry
-`"<seconds> <COMMAND>"`). A bad line is printed as an error and dropped, never thrown. Words are not case sensitive.
+`"<COMMAND>"`, no times). Script steps run in order and each one starts only when the previous one is finished: ARM waits
+for PREFLIGHT, TAKEOFF for ARMED, FORMATION / WAVE / LAND for HOVER (STOP, KILL, STATUS run at once). If a step is
+refused the swarm state does not change, and the script stops with an error. A bad line is printed as an error and dropped, never thrown. Words are not case sensitive.
 
 | Command | What it does | Works in |
 |---|---|---|
