@@ -145,6 +145,7 @@ Subscriber::Subscriber(rclcpp::Node& node, const SwarmControlParams& params,
   command_sub_ = node_.create_subscription<std_msgs::msg::String>(
       "/swarm/command", qos, [this](std_msgs::msg::String::SharedPtr m) { onCommandTopic(m); });
 
+  script_arm_wait_ = params.mission.script_arm_wait;
   if (params.mission.script_enabled) {   // steps run in the written order, each when the previous one is finished
     for (const auto& text : params.mission.script) {
       OperatorCommand probe;
@@ -285,7 +286,9 @@ std::vector<OperatorCommand> Subscriber::takeCommands(double now, SwarmState sta
     const ScriptedStep& step = script_[script_next_];
     SwarmState needed = SwarmState::HOVER;
     const bool gated = scriptGate(step.type, needed);
-    if (!gated || state == needed) {
+    if (script_t0_ < 0.0) script_t0_ = now;
+    const bool arm_waiting = step.type == OperatorCommandType::ARM && now - script_t0_ < script_arm_wait_;
+    if ((!gated || state == needed) && !arm_waiting) {
       OperatorCommand cmd;
       std::string error;
       if (parseCommand(step.line, now, cmd, error)) {

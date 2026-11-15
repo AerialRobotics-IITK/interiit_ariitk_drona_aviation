@@ -60,6 +60,8 @@ class Subscriber {
   std::vector<OperatorCommand> commands_;
   std::vector<ScriptedStep> script_;
   std::size_t script_next_ = 0;
+  double script_arm_wait_ = 0.0;                    // s, scripted ARM waits this long after the first call
+  double script_t0_ = -1.0;                         // time of the first takeCommands call
   bool script_check_ = false;                       // the step released last tick must have changed the state
   SwarmState script_from_ = SwarmState::INIT;       // swarm state when that step was released
 

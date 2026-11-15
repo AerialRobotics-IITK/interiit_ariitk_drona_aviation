@@ -26,8 +26,11 @@ class VelocityLoop {
   };
 
   void reset();
+  // position P (capped) + the reference velocity, capped again: what the drone is asked to fly before any collision filter
+  Vec3 velocitySetpoint(const DroneState& state, const ReferencePoint& ref) const;
   // dt in seconds (> 0). The reference acceleration is not used (the high level sends 0).
-  Output update(const DroneState& state, const ReferencePoint& ref, double dt);
+  // vel_override: when not null, replaces the velocity setpoint (the collision filter's result, capped the same way).
+  Output update(const DroneState& state, const ReferencePoint& ref, double dt, const Vec3* vel_override = nullptr);
 
  private:
   LowLevelParams p_;

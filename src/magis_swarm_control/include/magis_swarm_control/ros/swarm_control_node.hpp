@@ -9,6 +9,8 @@
 #include "magis_swarm_control/low_level_controller/low_level_controller.hpp"
 #include "magis_swarm_control/mission/mission_decision.hpp"
 #include "magis_swarm_control/safety/safety_monitor.hpp"
+#include "magis_swarm_control/safety/camera_cone.hpp"
+#include "magis_swarm_control/safety/collision_filter.hpp"
 #include "magis_swarm_control/safety/separation_checker.hpp"
 #include "magis_swarm_control/ros/params.hpp"
 #include "magis_swarm_control/ros/publisher.hpp"
@@ -33,7 +35,11 @@ class SwarmControlNode : public rclcpp::Node {
   std::unique_ptr<SeparationChecker> separation_;
   std::unique_ptr<HighLevelController> high_level_;
   std::unique_ptr<MissionDecision> mission_;
+  std::unique_ptr<CollisionFilter> collision_;
+  std::unique_ptr<CameraCone> cone_;
+  std::vector<bool> prev_cone_limited_;              // to log only when the cone starts limiting a drone
   std::vector<LowLevelController> low_level_;        // one per drone
+  std::vector<bool> prev_blocked_;                   // to log only when the filter starts braking a drone
   std::vector<ControllerState> prev_controller_;     // to detect IDLE <-> ACTIVE
   double last_tick_ = -1.0;
   rclcpp::TimerBase::SharedPtr timer_;

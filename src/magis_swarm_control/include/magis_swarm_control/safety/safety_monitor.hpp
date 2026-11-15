@@ -4,6 +4,7 @@
 // with cleared = true when the cause goes away. Core library: no ROS.
 #include <vector>
 
+#include "magis_swarm_control/safety/camera_cone.hpp"
 #include "magis_swarm_control/utils/mission_types.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
 
@@ -25,6 +26,7 @@ class SafetyMonitor {
 
   SwarmParams swarm_;
   SafetyParams safety_;
+  CameraCone cone_;
   std::vector<FaultCode> last_;   // cause reported last for each drone (NONE = no open fault)
 };
 
