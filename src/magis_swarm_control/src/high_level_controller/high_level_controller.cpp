@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
+
+#include "magis_swarm_control/utils/math_utils.hpp"
 
 namespace magis_swarm_control {
 
@@ -10,7 +13,7 @@ HighLevelController::HighLevelController(const SwarmControlParams& params, const
     : params_(params),
       separation_(separation),
       holds_(static_cast<size_t>(params.swarm.num_drones)),
-      mover_index_(static_cast<size_t>(params.swarm.num_drones), -1) {}
+      mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)) {}
 
 // ------------------------------------------------------------------------------ hold points
 
@@ -69,27 +72,28 @@ FormationPlan HighLevelController::takePlan() {
 
 // ------------------------------------------------------------------------------ move group
 
-// forgets the current move group and the freeze
-void HighLevelController::resetGroup() {
-  transition_.reset();
-  finished_ = false;
-  group_ = MoveGroup();
-  std::fill(mover_index_.begin(), mover_index_.end(), -1);
-  frozen_since_ = -1.0;
-  last_freeze_ = FreezeDecision();
+// finds, for every drone, which active group moves it and as which mover
+void HighLevelController::rebuildMoverIndex() {
+  std::fill(mover_loc_.begin(), mover_loc_.end(), std::make_pair(-1, -1));
+  for (size_t g = 0; g < groups_.size(); ++g) {
+    const auto& movers = groups_[g].transition->movers();   // the real movers only (zero-length paths are dropped)
+    for (size_t k = 0; k < movers.size(); ++k)
+      if (movers[k] >= 0 && movers[k] < static_cast<int>(mover_loc_.size())) mover_loc_[movers[k]] = {static_cast<int>(g), static_cast<int>(k)};
+  }
 }
 
-// starts flying one move group: all its drones arrive together
-void HighLevelController::startMoveGroup(const MoveGroup& group, const SwarmSnapshot& snap) {
-  resetGroup();
-  group_ = group;
-  transition_ = std::make_unique<SynchronisedTransition>(group_, params_.high_level.transition);
-  progress_ = makeProgress(*transition_, params_.high_level.transition);
-  const auto& movers = transition_->movers();   // the real movers only (zero-length paths are dropped)
-  for (size_t k = 0; k < movers.size(); ++k)
-    if (movers[k] >= 0 && movers[k] < static_cast<int>(mover_index_.size())) mover_index_[movers[k]] = static_cast<int>(k);
-  finished_ = movers.empty();   // nothing has to move
+// starts flying one more move group: all its drones arrive together
+int HighLevelController::startMoveGroup(const MoveGroup& group, const SwarmSnapshot& snap) {
+  ActiveGroup a;
+  a.key = next_key_++;
+  a.group = group;
+  a.transition = std::make_unique<SynchronisedTransition>(a.group, params_.high_level.transition);
+  a.progress = makeProgress(*a.transition, params_.high_level.transition);
+  a.finished = a.transition->movers().empty();   // nothing has to move
   last_snap_ = snap;
+  groups_.push_back(std::move(a));
+  rebuildMoverIndex();
+  return groups_.back().key;
 }
 
 // remembers which drones the collision filter braked in the last tick (used by advanceGroup)
@@ -98,48 +102,96 @@ void HighLevelController::setCollisionBlocked(const std::vector<bool>& blocked, 
   collision_distance_ = distance;
 }
 
-// stops the move group, every mover holds where it is now
+// stops every move group, every mover holds where it is now
 void HighLevelController::stopMoveGroup() {
-  if (!transition_) return;
-  for (DroneId id : group_.movers)
-    if (id >= 0 && id < static_cast<int>(last_snap_.drones.size())) setHold(id, last_snap_.drones[id].position);
-  resetGroup();
+  for (const ActiveGroup& g : groups_)
+    for (DroneId id : g.group.movers)
+      if (id >= 0 && id < static_cast<int>(last_snap_.drones.size())) setHold(id, last_snap_.drones[id].position);
+  groups_.clear();
+  rebuildMoverIndex();
 }
 
-// the move group has arrived: clears it (the mission sets the new hold points)
-void HighLevelController::finishMoveGroup() { resetGroup(); }
+// this move group has arrived: removes it (the mission sets the new hold points)
+void HighLevelController::finishMoveGroup(int key) {
+  groups_.erase(std::remove_if(groups_.begin(), groups_.end(), [key](const ActiveGroup& g) { return g.key == key; }), groups_.end());
+  rebuildMoverIndex();
+}
+
+bool HighLevelController::moveGroupFinished(int key) const {
+  for (const ActiveGroup& g : groups_)
+    if (g.key == key) return g.finished;
+  return true;
+}
+
+int HighLevelController::activeMovers() const {
+  int n = 0;
+  for (const ActiveGroup& g : groups_)
+    if (!g.finished) n += static_cast<int>(g.transition->movers().size());
+  return n;
+}
+
+double HighLevelController::travelled(int key, DroneId drone) const {
+  for (const ActiveGroup& g : groups_) {
+    if (g.key != key) continue;
+    if (g.finished) return std::numeric_limits<double>::infinity();
+    const auto& movers = g.transition->movers();
+    for (size_t k = 0; k < movers.size(); ++k) {
+      if (movers[k] != drone) continue;
+      const double ref = minJerk(g.progress.tau).s * g.transition->length(static_cast<int>(k));
+      if (drone < 0 || drone >= static_cast<int>(last_snap_.drones.size())) return ref;
+      return std::min(ref, arcAlongPath(g.transition->path(static_cast<int>(k)), last_snap_.drones[drone].position));
+    }
+    return -1.0;
+  }
+  return std::numeric_limits<double>::infinity();
+}
+
+FreezeDecision HighLevelController::lastFreeze() const {
+  for (const ActiveGroup& g : groups_)
+    if (g.frozen_since >= 0.0) return g.freeze;
+  return FreezeDecision();
+}
+
+double HighLevelController::frozenSince() const {
+  double since = -1.0;
+  for (const ActiveGroup& g : groups_)
+    if (g.frozen_since >= 0.0 && (since < 0.0 || g.frozen_since < since)) since = g.frozen_since;
+  return since;
+}
 
 // every tick of a move: asks the separation checker, moves the progress on or slows it to a stop (freeze), and marks the group finished at the end
-void HighLevelController::advanceGroup(const SwarmSnapshot& snap, double dt, double now) {
-  if (!transition_ || finished_) return;
-  // current reference of every drone of the group, same order as group_.movers (dropped ones: start of path)
+void HighLevelController::advanceGroup(ActiveGroup& ag, const SwarmSnapshot& snap, double dt, double now) {
+  if (ag.finished) return;
+  // current reference of every drone of the group, same order as ag.group.movers (dropped ones: start of path)
   std::vector<Vec3> refs;
-  const auto& real = transition_->movers();
-  for (size_t g = 0; g < group_.movers.size(); ++g) {
-    const int k = group_.movers[g] >= 0 && group_.movers[g] < static_cast<int>(mover_index_.size()) ? mover_index_[group_.movers[g]] : -1;
-    if (k >= 0 && k < static_cast<int>(real.size())) refs.push_back(transition_->sample(k, progress_.tau, progress_.scale).position);
-    else refs.push_back(g < group_.paths.size() && !group_.paths[g].empty() ? group_.paths[g].front() : Vec3::Zero());
+  const auto& real = ag.transition->movers();
+  for (size_t g = 0; g < ag.group.movers.size(); ++g) {
+    int k = -1;
+    for (size_t r = 0; r < real.size(); ++r)
+      if (real[r] == ag.group.movers[g]) k = static_cast<int>(r);
+    if (k >= 0) refs.push_back(ag.transition->sample(k, ag.progress.tau, ag.progress.scale).position);
+    else refs.push_back(g < ag.group.paths.size() && !ag.group.paths[g].empty() ? ag.group.paths[g].front() : Vec3::Zero());
   }
-  last_freeze_ = separation_.freezeDecision(group_, refs, snap);
+  ag.freeze = separation_.freezeDecision(ag.group, refs, snap);
   // the collision filter holds a mover back: stop the shared progress, or the reference would run away from the drone
-  if (!last_freeze_.freeze) {
-    for (DroneId id : group_.movers) {
+  if (!ag.freeze.freeze) {
+    for (DroneId id : ag.group.movers) {
       if (id >= 0 && id < static_cast<int>(collision_blocked_.size()) && collision_blocked_[id]) {
-        last_freeze_.freeze = true;
-        last_freeze_.reason = FaultCode::TOO_CLOSE;
-        last_freeze_.a = id;
-        last_freeze_.value = collision_distance_;
+        ag.freeze.freeze = true;
+        ag.freeze.reason = FaultCode::TOO_CLOSE;
+        ag.freeze.a = id;
+        ag.freeze.value = collision_distance_;
         break;
       }
     }
   }
-  const bool go = !last_freeze_.freeze;
-  if (go) frozen_since_ = -1.0;
-  else if (frozen_since_ < 0.0) frozen_since_ = now;
-  advance(progress_, dt, go);
-  if (finished(progress_)) {
-    finished_ = true;
-    frozen_since_ = -1.0;
+  const bool go = !ag.freeze.freeze;
+  if (go) ag.frozen_since = -1.0;
+  else if (ag.frozen_since < 0.0) ag.frozen_since = now;
+  advance(ag.progress, dt, go);
+  if (finished(ag.progress)) {
+    ag.finished = true;
+    ag.frozen_since = -1.0;
   }
 }
 
@@ -244,7 +296,7 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
   double dt = 1.0 / params_.mission.control_rate;
   if (last_step_ >= 0.0 && now > last_step_ && now - last_step_ <= 0.5) dt = now - last_step_;
   last_step_ = now;
-  advanceGroup(snap, dt, now);
+  for (ActiveGroup& g : groups_) advanceGroup(g, snap, dt, now);
   // The wave advances its own clock. The separation freeze is NOT applied to a wave: the vertical bob keeps the xy
   // distances fixed and the circular wave's rotation is rigid (all distances constant), and a stalled wave would
   // break its phases.
@@ -262,14 +314,15 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
     DesiredState& d = out[i];
     // Reference choice, in this order: wave running -> wave reference;
     // mover of the active move group -> transition sample; otherwise the hold point, zero velocity.
-    const int k = i < mover_index_.size() ? mover_index_[i] : -1;
+    const auto loc = i < mover_loc_.size() ? mover_loc_[i] : std::make_pair(-1, -1);
+    const int gi = loc.first, k = loc.second;
     if (in_wave[i]) {   // reference() keeps answering while the wave is STOPPING and after it is DONE (final point)
       const ReferencePoint r = linear_ ? linear_->reference(static_cast<DroneId>(i), now)
                                        : circular_->reference(static_cast<DroneId>(i), now);
       d.ref.position = r.position;
       d.ref.velocity = r.velocity;
-    } else if (transition_ && k >= 0 && k < static_cast<int>(transition_->movers().size())) {
-      const auto s = transition_->sample(k, progress_.tau, progress_.scale);
+    } else if (gi >= 0 && gi < static_cast<int>(groups_.size()) && k >= 0) {
+      const auto s = groups_[gi].transition->sample(k, groups_[gi].progress.tau, groups_[gi].progress.scale);
       d.ref.position = s.position;
       d.ref.velocity = s.velocity;
     } else if (holds_[i].valid) {

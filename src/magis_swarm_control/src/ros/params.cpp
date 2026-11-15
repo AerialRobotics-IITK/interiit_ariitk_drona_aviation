@@ -200,6 +200,8 @@ void load(Loader& l, HighLevelParams& p) {
   l.get("planner.K_max", q.K_max);
   l.get("planner.alpha", q.alpha);
   l.get("planner.W_max", q.W_max);
+  l.get("planner.overlap_enabled", q.overlap_enabled);
+  l.get("planner.release_margin", q.release_margin);
   l.get("planner.ds", q.ds);
   l.get("planner.park_spots", q.park_spots);
   l.get("planner.park_layer_dz", q.park_layer_dz);
@@ -257,6 +259,10 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.camera_cone.a_brake", cc.a_brake);
   l.get("safety.camera_cone.lag", cc.lag);
   p.camera_cone_enabled = cc.enabled;
+  l.get("safety.geofence_limit.enabled", p.geo_limit.enabled);
+  l.get("safety.geofence_limit.stop_margin", p.geo_limit.stop_margin);
+  l.get("safety.geofence_limit.a_brake", p.geo_limit.a_brake);
+  l.get("safety.geofence_limit.lag", p.geo_limit.lag);
   l.get("safety.collision_filter.enabled", c.enabled);
   l.get("safety.collision_filter.target_gap", c.target_gap);
   l.get("safety.collision_filter.stop_margin", c.stop_margin);
@@ -271,6 +277,9 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.collision_filter.neighbour_accel", c.neighbour_accel);
   l.get("safety.collision_filter.stale_speed", c.stale_speed);
   l.get("safety.collision_filter.passes", c.passes);
+  l.get("safety.collision_filter.retreat_enabled", c.retreat_enabled);
+  l.get("safety.collision_filter.retreat_after", c.retreat_after);
+  l.get("safety.collision_filter.retreat_distance", c.retreat_distance);
   l.get("safety.collision_filter.block_min_change", c.block_min_change);
 }
 

@@ -32,7 +32,14 @@ enum class WaveStage {   // inside WAVE
   HOLD       // back at the start points: hold command_hold, then HOVER
 };
 
-struct PlanCursor {   // where execution is
+struct ActiveMove {   // a move group that was started and has not been settled yet
+  int key = 0;        // HighLevelController key
+  int phase = 0;
+  int group = 0;
+  bool done = false;  // its reference has arrived and the movers hold the end of their paths
+};
+
+struct PlanCursor {   // where execution is (group = the next group to start)
   int phase = 0;
   int group = 0;
   int replans = 0;
@@ -82,6 +89,8 @@ class MissionDecision {
   void endFormation(const char* caller, double now, MissionOutput& out);
   void stopCommand(double now, MissionOutput& out);
   const MoveGroup* currentGroup() const;
+  const MoveGroup* groupAt(int phase, int group) const;
+  void tryOverlap(double now, MissionOutput& out);   // starts the next group of the phase while the earlier ones still fly, if it may
   Vec3 slotOf(DroneId drone) const;                             // slot position of a participant
   bool inFormationState() const;
   void queueCommand(const OperatorCommand& cmd, MissionOutput& out);
@@ -147,6 +156,7 @@ class MissionDecision {
   // formation state
   FormationStage stage_ = FormationStage::PLANNING;
   PlanCursor cursor_;
+  std::vector<ActiveMove> active_;         // the groups flying or waiting to settle
   FormationRequest request_;
   FormationPlan plan_;
   std::vector<DroneId> participants_;
