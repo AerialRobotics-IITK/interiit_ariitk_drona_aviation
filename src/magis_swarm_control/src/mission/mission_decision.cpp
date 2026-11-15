@@ -15,6 +15,31 @@ std::string fmt(const char* format, double a) {
   return buf;
 }
 
+// says WHICH check froze a move group, with the measured value against its limit (separation checker or collision filter)
+std::string describeFreeze(const FreezeDecision& f, const SafetyParams& s, const std::vector<std::string>& names) {
+  auto name = [&names](DroneId id) { return id >= 0 && id < static_cast<int>(names.size()) ? names[id] : std::string("?"); };
+  char buf[200];
+  switch (f.reason) {
+    case FaultCode::TOO_CLOSE:
+      if (f.b >= 0)   // the separation checker: a pair of drones, centre distance in xy and the vertical offset below dz_layer
+        std::snprintf(buf, sizeof(buf), "TOO_CLOSE: %s and %s are %.3f m apart in xy (< d_stop %.2f m) and less than dz_layer %.2f m apart in z",
+                      name(f.a).c_str(), name(f.b).c_str(), f.value, s.d_stop, s.dz_layer);
+      else            // the collision filter is braking this mover: its velocity was cut because a neighbour is inside the filter zone
+        std::snprintf(buf, sizeof(buf), "TOO_CLOSE: the collision filter is braking %s (neighbour centre distance %.3f m, inside the filter zone)",
+                      name(f.a).c_str(), f.value);
+      break;
+    case FaultCode::OFF_PATH:
+      std::snprintf(buf, sizeof(buf), "OFF_PATH: %s is %.3f m from its planned path (> tol_path %.2f m)", name(f.a).c_str(), f.value, s.tol_path);
+      break;
+    case FaultCode::LAGGING:
+      std::snprintf(buf, sizeof(buf), "LAGGING: %s is %.3f m from its reference position (> max_lead %.2f m)", name(f.a).c_str(), f.value, s.max_lead);
+      break;
+    default:
+      std::snprintf(buf, sizeof(buf), "%s (value %.3f m)", toString(f.reason), f.value);
+  }
+  return buf;
+}
+
 // name of a formation stage for the log
 const char* toString(FormationStage s) {
   switch (s) {
@@ -354,9 +379,11 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
     if (d.takeoff_handoff && r.controller != ControllerState::ACTIVE) {
       high_.setHold(r.id, Vec3(r.start_position.x(), r.start_position.y(), takeoff_height_));
       r.controller = ControllerState::ACTIVE;
+      const Vec3 moved = d.position - r.start_position;   // what the firmware lift-off did (it has no xy position hold)
       out.log_lines.push_back(names_[r.id] + ": take-off hand-off received, controller ACTIVE, hold point (" +
                               fmt("%.2f", r.start_position.x()) + ", " + fmt("%.2f", r.start_position.y()) + ", " +
-                              fmt("%.2f", takeoff_height_) + ")");
+                              fmt("%.2f", takeoff_height_) + "); during the firmware lift-off it drifted " +
+                              fmt("%.1f", 100.0 * moved.head<2>().norm()) + " cm in xy and rose " + fmt("%.1f", 100.0 * moved.z()) + " cm");
     }
     if (r.controller != ControllerState::ACTIVE) {
       all_steady = false;
@@ -738,14 +765,19 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
         if (!freeze_reported_) {
           freeze_reported_ = true;
           const FreezeDecision f = high_.lastFreeze();
-          warn(std::string("movers frozen: ") + toString(f.reason) + " " + fmt("%.2f", f.value) + " m", out);
+          warn("[SAFETY] move group frozen: " + describeFreeze(f, params_.safety, names_) +
+                   "\n        response: the reference stops (ramp " + fmt("%.1f", params_.high_level.transition.freeze_ramp) + " s) and the drones hold; resumes when the cause clears, " +
+                   "replans after t_freeze_max " + fmt("%.1f", params_.safety.t_freeze_max) + " s",
+               out);
         }
         if (now - high_.frozenSince() > params_.safety.t_freeze_max) {
+          out.log_lines.push_back("WARN [SAFETY] freeze lasted longer than t_freeze_max: the move group is dropped");
           high_.stopMoveGroup();
           replan("frozen longer than t_freeze_max (" + fmt("%.1f", params_.safety.t_freeze_max) + " s)", now, out);
         }
         break;
       }
+      if (freeze_reported_) out.log_lines.push_back("[SAFETY] freeze released: the cause cleared, the move group continues");
       freeze_reported_ = false;
       if (high_.moveGroupFinished()) {
         const MoveGroup* g = currentGroup();
@@ -908,7 +940,7 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
         out.log_lines.push_back("[WAVE] circular (the ring turns while the drones bob): A=" + fmt("%.2f", w.amplitude) +
                                 " m, period " + fmt("%.1f", w.period) + " s, " + std::to_string(w.cycles) +
                                 " cycles, phase step " + fmt("%.3f", w.phase_step) + " rad, " + std::to_string(w.laps) +
-                                " lap(s) in " + fmt("%.1f", w.lap_time) + " s, radius " + fmt("%.3f", high_.waveRadius()) +
+                                " lap(s) in the wave time " + fmt("%.1f", w.lap_time) + " s, radius " + fmt("%.3f", high_.waveRadius()) +
                                 " m, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
       }
       setWaveStage(WaveStage::RUNNING, "check passed, wave started", now, out);
@@ -1030,7 +1062,7 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   const std::string what = names_[d.id] + ": " + toString(ev.code) + (ev.detail.empty() ? "" : " (" + ev.detail + ")");
   if (d.fault == FaultState::F1_FALLBACK) {   // one more cause while already in F1: keep the clock, note the cause
     d.fault_cause = ev.code;
-    out.log_lines.push_back("WARN FAULT " + what + " (already in F1_FALLBACK)");
+    out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        already in F1_FALLBACK: the cause changed, the fault_persist_time clock keeps running");
     return;
   }
   const bool participant = isParticipant(d.id);
@@ -1041,7 +1073,9 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   d.previous = d.flight;
   d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
   high_.clearHold(d.id);
-  out.log_lines.push_back("WARN FAULT " + what + " -> F1_FALLBACK, controller released");
+  out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
+                          "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
+                          " s (fault_persist_time), or returns to HOVER if it clears first");
   report_.add("FAULT " + what);
 
   if (inFormationState() && participant) {   // the plan cannot continue without this drone
@@ -1075,7 +1109,7 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_since = -1.0;
   if (ev.drone < static_cast<int>(snap_.drones.size())) high_.setHold(d.id, snap_.drones[d.id].position);
   d.controller = ControllerState::ACTIVE;
-  out.log_lines.push_back("[FAULT] " + names_[d.id] + ": fault cleared, back under control, holding at the current position");
+  out.log_lines.push_back("[SAFETY] " + names_[d.id] + ": cause cleared (" + ev.detail + ")\n        response: back under control, holding the current position, controller ACTIVE");
   if (d.flight == FlightState::FORMATION_MAKING_CIRCLE || d.flight == FlightState::FORMATION_MAKING_LINEAR ||
       d.flight == FlightState::WAVE)
     changeFlight(d, FlightState::HOVER, "fault cleared", now, out);
@@ -1087,8 +1121,8 @@ void MissionDecision::updateFaults(double now, MissionOutput& out) {
     if (d.fault != FaultState::F1_FALLBACK) continue;
     if (d.flight == FlightState::LANDING || d.flight == FlightState::LANDED) continue;
     if (d.fault_since >= 0.0 && now - d.fault_since >= params_.safety.fault_persist_time) {
-      out.log_lines.push_back("WARN " + names_[d.id] + ": " + toString(d.fault_cause) + " persists after " +
-                              fmt("%.1f", params_.safety.fault_persist_time) + " s -> landing this drone");
+      out.log_lines.push_back("WARN [SAFETY] " + names_[d.id] + ": " + toString(d.fault_cause) + " still present after fault_persist_time " +
+                              fmt("%.1f", params_.safety.fault_persist_time) + " s\n        response: landing this drone (land service, controller IDLE)");
       landDrone(d, "fault persisted", now, out);
     }
   }
