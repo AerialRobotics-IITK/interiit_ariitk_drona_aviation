@@ -73,6 +73,7 @@ std::vector<std::string> validate(const HighLevelParams& p) {
   if (l.K_max < 1) o.push_back("planner.K_max must be >= 1");
   nonNegative(o, "planner.alpha", l.alpha);
   if (l.W_max < 1) o.push_back("planner.W_max must be >= 1");
+  nonNegative(o, "planner.release_margin", l.release_margin);
   if (l.park_spots.size() < 2 || l.park_spots.size() % 2 != 0)
     o.push_back("planner.park_spots must hold x, y pairs (an even number of values, at least 2)");
   if (std::fabs(l.park_layer_dz) < l.dz_safe + 2.0 * l.e_z + 2.0 * l.ds)
@@ -109,6 +110,9 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "max_lead", p.max_lead);
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
+  nonNegative(o, "geofence_limit.stop_margin", p.geo_limit.stop_margin);
+  positive(o, "geofence_limit.a_brake", p.geo_limit.a_brake);
+  nonNegative(o, "geofence_limit.lag", p.geo_limit.lag);
   positive(o, "camera_cone.base_radius", p.cone.base_radius);
   if (p.cone.apex_z <= p.cone.base_z) o.push_back("camera_cone.apex_z must be above camera_cone.base_z");
   nonNegative(o, "camera_cone.stop_margin", p.cone.stop_margin);
@@ -128,6 +132,8 @@ std::vector<std::string> validate(const SafetyParams& p) {
   nonNegative(o, "collision_filter.neighbour_accel", c.neighbour_accel);
   nonNegative(o, "collision_filter.stale_speed", c.stale_speed);
   if (c.passes < 1) o.push_back("collision_filter.passes must be >= 1");
+  positive(o, "collision_filter.retreat_after", c.retreat_after);
+  positive(o, "collision_filter.retreat_distance", c.retreat_distance);
   nonNegative(o, "collision_filter.block_min_change", c.block_min_change);
   return o;
 }

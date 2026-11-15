@@ -671,6 +671,34 @@ FormationSlots makeShape(const std::string& name, const FormationRequest& req) {
   return slots;
 }
 
+// ---------------------------------------------------------------- overlap of move groups
+// For a later group h and a mover d of an earlier group g of the same phase: the arc length of d's path from which the rest of the path
+// stays clear of every path of group h by release_margin (beyond the planner clearance). 0 = never in conflict, infinity = the end
+// of d's path is still in the conflict zone (h may only start after d has arrived and settled).
+static double releaseArc(const Cfg& c, const Path& d_path, const std::vector<Path>& h_paths) {
+  const Sampled sd = sample(d_path, c.P.ds);
+  std::vector<Sampled> sh;
+  for (const Path& p : h_paths) sh.push_back(sample(p, c.P.ds));
+  std::vector<double> arc(sd.pts.size(), 0.0);   // arc length of every sample point
+  for (size_t i = 1; i < sd.pts.size(); ++i) arc[i] = arc[i - 1] + (sd.pts[i] - sd.pts[i - 1]).norm();
+  int last_conflict = -1;
+  for (size_t i = 0; i < sd.pts.size(); ++i) {
+    bool conflict = false;
+    for (const Sampled& h : sh) {
+      for (const Vec3& q : h.pts)
+        if (c.margin(sd.pts[i], q) < c.P.release_margin) {
+          conflict = true;
+          break;
+        }
+      if (conflict) break;
+    }
+    if (conflict) last_conflict = static_cast<int>(i);
+  }
+  if (last_conflict < 0) return 0.0;
+  if (last_conflict + 1 >= static_cast<int>(sd.pts.size())) return INF;
+  return arc[last_conflict + 1];
+}
+
 // ---------------------------------------------------------------- public planner
 // entry point of the planner (runs on the background thread): builds the slots, runs the ladder, turns the result into phases and move groups for the mission
 FormationPlan planFormation(const FormationRequest& request, const std::vector<Vec3>& current_positions,
@@ -733,6 +761,18 @@ FormationPlan planFormation(const FormationRequest& request, const std::vector<V
         group.paths.push_back(ph.paths[d]);
       }
       phase.groups.push_back(std::move(group));
+    }
+    // a group may start while the earlier ones fly: for every earlier group, the arc each of its movers must have passed
+    if (planner.overlap_enabled) {
+      for (size_t h = 1; h < ph.waves.size(); ++h) {
+        std::vector<Path> h_paths;
+        for (int d : ph.waves[h]) h_paths.push_back(ph.paths[d]);
+        for (size_t g = 0; g < h; ++g)
+          for (int d : ph.waves[g]) {
+            const double arc = releaseArc(cfg, ph.paths[d], h_paths);
+            if (arc > 0.0) phase.groups[h].releases.push_back({static_cast<int>(g), req.participants[d], arc});
+          }
+      }
     }
     out.phases.push_back(std::move(phase));
   }

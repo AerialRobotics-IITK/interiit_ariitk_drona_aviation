@@ -140,7 +140,9 @@ struct PlannerParams {  // high_level_controller.yaml
   double z_min, z_max;                     // m, layer limits
   int K_max;                               // Murty candidates
   double alpha;                            // allowed extra assignment cost
-  int W_max;                               // max movers per move group
+  int W_max;                               // max movers per move group (also the most that fly at the same time)
+  bool overlap_enabled;                    // a move group may start while the one before it is still flying, once it has passed the collision points
+  double release_margin;                   // m, beyond the planner clearance the passing drone must be clear of the later group's paths
   double ds;                               // m, clearance sampling
   std::vector<double> park_spots;          // x0, y0, x1, y1, ...: the assigned parking spots (xy, m)
   double park_layer_dz;                    // m, parking layer height relative to the formation height (negative = below)
@@ -194,7 +196,17 @@ struct CollisionFilterParams {  // safety.yaml: collision_filter (drone-to-drone
   double neighbour_accel;   // m/s^2, how fast the neighbour (which is not braked) may speed up toward this drone while it stops
   double stale_speed;    // m/s, a neighbour with stale odometry is assumed to fly straight at the other drone at this speed
   int passes;            // projection sweeps over the neighbour limits (3 or more drones close together)
+  bool retreat_enabled;     // HOVER: a drone held by the filter for retreat_after s gets a new hold point retreat_distance from its neighbour
+  double retreat_after;     // s
+  double retreat_distance;  // m, centre to centre
   double block_min_change;  // m/s, a setpoint change smaller than this does not count as braking (does not freeze a move group)
+};
+
+struct GeofenceLimitParams {  // safety.yaml: geofence_limit (speed limit toward the arena walls, horizontal)
+  bool enabled;          // false: no limit (the GEOFENCE fault itself is geofence.enabled)
+  double stop_margin;    // m, the drone is stopped this far inside a wall
+  double a_brake;        // m/s^2, deceleration the stop is planned with
+  double lag;            // s, delay of the velocity loop before the deceleration starts
 };
 
 struct CameraConeParams {  // safety.yaml: camera_cone (the drone must stay inside the cone the overhead camera sees)
@@ -232,6 +244,7 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   FaultResponse fault_response;
   CollisionFilterParams collision;
   CameraConeParams cone;
+  GeofenceLimitParams geo_limit;
 };
 
 struct LowLevelParams {  // low_level_controller.yaml
@@ -305,9 +318,18 @@ enum class PlanLevel { L1_STRAIGHT, L2_LAYERS, L3_PARKING, L4_REFUSED };
 
 enum class PhaseKind { DIRECT, PARK, CLIMB, CROSS, SETTLE };
 
+// the group may start once `drone` (a mover of the earlier group `group` of the same phase) has travelled `arc` metres of its path;
+// from there the rest of that path is clear of every path of this group by release_margin. arc = infinity: only after it has arrived and settled
+struct GroupRelease {
+  int group = 0;
+  DroneId drone = 0;
+  double arc = 0.0;
+};
+
 struct MoveGroup {  // drones that move together
   std::vector<DroneId> movers;
   std::vector<Path> paths;  // one polyline per mover, same order
+  std::vector<GroupRelease> releases;   // filled by the planner when overlap_enabled; empty = starts after the groups before it
 };
 
 struct PlanPhase {
