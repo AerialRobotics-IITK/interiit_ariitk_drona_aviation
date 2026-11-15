@@ -19,12 +19,15 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
   high_level_ = std::make_unique<HighLevelController>(params_, *separation_);
   mission_ = std::make_unique<MissionDecision>(params_, *high_level_, *separation_);
   cone_ = std::make_unique<CameraCone>(params_.safety.cone, params_.swarm.arena);
+  geo_limit_ = std::make_unique<GeofenceLimit>(params_.safety.geo_limit, params_.swarm.arena);
   prev_cone_limited_.assign(static_cast<size_t>(params_.swarm.num_drones), false);
+  last_cone_log_.assign(static_cast<size_t>(params_.swarm.num_drones), -1e9);
   collision_ = std::make_unique<CollisionFilter>(params_.safety.collision, 0.5 * params_.high_level.planner.drone_diameter,
                                               1.0 / params_.mission.control_rate);
   for (int i = 0; i < params_.swarm.num_drones; ++i) low_level_.emplace_back(params_.low_level);
   prev_controller_.assign(params_.swarm.num_drones, ControllerState::IDLE);
   prev_blocked_.assign(params_.swarm.num_drones, false);
+  blocked_since_.assign(params_.swarm.num_drones, -1.0);
 
   const auto period = std::chrono::duration<double>(1.0 / params_.mission.control_rate);
   timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(period),
@@ -103,27 +106,47 @@ void SwarmControlNode::controlTick() {
   }
   const std::vector<CollisionResult> filtered = collision_->apply(agents);
   const bool use_filter = params_.safety.collision.enabled;
-  // the camera cone: the outward speed of every ACTIVE drone is limited so it can always stop inside the cone
+  // the boundary: the arena walls (horizontal) and the camera cone are limited TOGETHER. A drone's outward speed through each of them is cut
+  // so it can always stop inside, and the two limits are applied in turn until neither changes the velocity any more (a corner of the arena
+  // near the cone surface: cutting one must not give the other back), at most 3 sweeps.
   std::vector<Vec3> vel_out(n);
   for (size_t i = 0; i < n; ++i) {
     vel_out[i] = filtered[i].velocity;
-    if (!params_.safety.cone.enabled || i >= records.size() || records[i].controller != ControllerState::ACTIVE || !agents[i].valid) continue;
-    bool limited = false;
-    double depth = 0.0;
-    vel_out[i] = cone_->limit(snap.drones[i].position, vel_out[i], &limited, &depth);
-    if (limited && !prev_cone_limited_[i]) {   // log only when the limit starts
-      char buf[320];
-      std::snprintf(buf, sizeof(buf),
-                    "[SAFETY] camera cone limiting drone%d: its outward speed through the cone surface is cut so it can stop %.0f cm inside "
-                    "(now %.1f cm inside, cone radius %.2f m at z = %.2f m, drone at radius %.2f m)",
-                    params_.swarm.swarm_ids[i] + params_.swarm.id_offset, 100.0 * params_.safety.cone.stop_margin, 100.0 * depth,
-                    cone_->radiusAt(snap.drones[i].position.z()), snap.drones[i].position.z(),
-                    std::hypot(snap.drones[i].position.x() - cone_->apex().x(), snap.drones[i].position.y() - cone_->apex().y()));
+    const bool cone_on = params_.safety.cone.enabled, wall_on = params_.safety.geo_limit.enabled;
+    if ((!cone_on && !wall_on) || i >= records.size() || records[i].controller != ControllerState::ACTIVE || !agents[i].valid) continue;
+    const Vec3 p = snap.drones[i].position;
+    bool cone_hit = false, wall_hit = false;
+    double cone_depth = 0.0, wall_depth = 0.0;
+    for (int sweep = 0; sweep < 3; ++sweep) {
+      bool changed = false;
+      if (cone_on) {
+        bool lim = false;
+        const Vec3 v = cone_->limit(p, vel_out[i], &lim, &cone_depth);
+        if (lim) { changed = cone_hit = true; vel_out[i] = v; }
+      }
+      if (wall_on) {
+        bool lim = false;
+        const Vec3 v = geo_limit_->limit(p, vel_out[i], &lim, &wall_depth);
+        if (lim) { changed = wall_hit = true; vel_out[i] = v; }
+      }
+      if (!changed) break;
+    }
+    const bool limited = cone_hit || wall_hit;
+    if (limited && !prev_cone_limited_[i] && now - last_cone_log_[i] > 5.0) {   // log only when the limit starts
+      last_cone_log_[i] = now;
+      char buf[420];
+      std::string what;
+      if (wall_hit) what += "arena wall (stop " + std::to_string(static_cast<int>(100.0 * params_.safety.geo_limit.stop_margin)) + " cm inside, nearest wall " +
+                            std::to_string(static_cast<int>(100.0 * wall_depth)) + " cm away)";
+      if (cone_hit) what += std::string(wall_hit ? " and " : "") + "camera cone (stop " + std::to_string(static_cast<int>(100.0 * params_.safety.cone.stop_margin)) +
+                            " cm inside, now " + std::to_string(static_cast<int>(100.0 * cone_depth)) + " cm inside)";
+      std::snprintf(buf, sizeof(buf), "[SAFETY] boundary limit on drone%d: its outward speed is cut by the %s, so it can stop inside (the faults are at 0 cm)",
+                    params_.swarm.swarm_ids[i] + params_.swarm.id_offset, what.c_str());
       out.log_lines.push_back(buf);
     }
     prev_cone_limited_[i] = limited;
   }
-  const bool use_override = use_filter || params_.safety.cone.enabled;
+  const bool use_override = use_filter || params_.safety.cone.enabled || params_.safety.geo_limit.enabled;
   std::vector<bool> blocked(n, false);
   double blocked_distance = 0.0;
   for (size_t i = 0; i < n; ++i) {
@@ -140,6 +163,44 @@ void SwarmControlNode::controlTick() {
     }
     if (blocked[i]) blocked_distance = filtered[i].nearest_gap + 2.0 * (0.5 * params_.high_level.planner.drone_diameter);
     prev_blocked_[i] = blocked[i];
+  }
+  // retreat: in HOVER a drone the filter keeps braking is stuck against its neighbour (a setpoint inside it); move its hold point back
+  const CollisionFilterParams& cf = params_.safety.collision;
+  for (size_t i = 0; i < n; ++i) {
+    if (!blocked[i] || mission_->state() != SwarmState::HOVER) {
+      blocked_since_[i] = -1.0;
+      continue;
+    }
+    if (blocked_since_[i] < 0.0) blocked_since_[i] = now;
+    const int j = filtered[i].nearest;
+    if (!cf.retreat_enabled || j < 0 || now - blocked_since_[i] < cf.retreat_after) continue;
+    const Vec3 pi = snap.drones[i].position, pj = snap.drones[j].position;
+    Vec3 target = pi;
+    const Vec3 r = pi - pj;
+    const double hd = std::hypot(r.x(), r.y());
+    if (hd >= std::abs(r.z())) {   // horizontal line: back along it to retreat_distance centre to centre
+      const double ux = hd > 1e-6 ? r.x() / hd : 1.0, uy = hd > 1e-6 ? r.y() / hd : 0.0;
+      const double dz = r.z();
+      const double hneed = std::sqrt(std::max(0.0, cf.retreat_distance * cf.retreat_distance - dz * dz));
+      target.x() = pj.x() + ux * hneed;
+      target.y() = pj.y() + uy * hneed;
+    } else {                       // vertical line
+      const double up = r.z() >= 0.0 ? 1.0 : -1.0;
+      target.z() = pj.z() + up * cf.retreat_distance;
+    }
+    const Vec3& lo = params_.swarm.arena.min;
+    const Vec3& hi = params_.swarm.arena.max;
+    for (int k = 0; k < 3; ++k) target[k] = std::min(std::max(target[k], lo[k]), hi[k]);
+    high_level_->setHold(static_cast<DroneId>(i), target);
+    char buf[400];
+    std::snprintf(buf, sizeof(buf),
+                  "[SAFETY] collision retreat: the filter has held drone%d for %.1f s against drone%d (centre distance %.2f m); its hold point moves "
+                  "back along the line joining them to (%.2f, %.2f, %.2f), %.2f m from drone%d, so a formation can be planned again",
+                  params_.swarm.swarm_ids[i] + params_.swarm.id_offset, now - blocked_since_[i],
+                  params_.swarm.swarm_ids[j] + params_.swarm.id_offset, r.norm(), target.x(), target.y(), target.z(), (target - pj).norm(),
+                  params_.swarm.swarm_ids[j] + params_.swarm.id_offset);
+    out.log_lines.push_back(buf);
+    blocked_since_[i] = -1.0;
   }
   high_level_->setCollisionBlocked(blocked, blocked_distance);   // used by the next tick's move group
 

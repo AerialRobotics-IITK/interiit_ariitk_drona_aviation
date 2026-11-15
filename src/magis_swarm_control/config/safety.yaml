@@ -13,6 +13,13 @@ swarm_control_node:
         timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
       geofence: # position outside the arena (limits: swarm.arena_min / arena_max in mission.yaml)
         enabled: true
+      # geofence_limit: the speed limit that keeps a drone from reaching the geofence (horizontal only). Near a wall the speed OUT through it
+      # is limited so the drone can always stop (a_brake, lag) before it is closer than stop_margin to the wall.
+      geofence_limit:
+        enabled: true
+        stop_margin: 0.10 # m, the drone is stopped this far inside the wall (the GEOFENCE fault is at 0)
+        a_brake: 1.5 # m/s^2, deceleration the stop is planned with
+        lag: 0.5 # s, delay of the velocity loop before the deceleration starts (like camera_cone.lag)
       crash: # the FCU crash flag
         enabled: true
       fcu_disarmed: # the FCU reports disarmed while the drone is airborne
@@ -60,7 +67,7 @@ swarm_control_node:
       # The brake is a jerk-limited ramp that starts as late as the stop allows, so planned motion (planner clearance 0.35 m centre to
       # centre) is never touched. It works on the velocity setpoint of the low level, so it also acts in HOVER and in waves.
       collision_filter:
-        enabled: false
+        enabled: true
         target_gap: 0.04 # m, the closing speed (horizontal line, or z) is zero at the latest at this gap between circumferences
         stop_margin: 0.04 # m, extra gap planned for odometry error and hover wobble (2 to 4 cm in Gazebo): the stop is planned at target_gap + stop_margin (horizontal channel)
         z_stop_margin: 0.12 # m, the same for the vertical channel: the z hover error is much larger (hover range 6 to 15 cm in Gazebo), rough value
@@ -74,4 +81,7 @@ swarm_control_node:
         neighbour_accel: 0.5 # m/s^2, how fast the neighbour (which is not braked) may speed up toward the braking drone while it stops; its measured acceleration is used, up to this
         stale_speed: 0.10 # m/s, a neighbour with stale odometry is assumed to fly straight at the other drone at this speed
         passes: 5 # sweeps over the limits of all neighbours (3 or more drones close together)
+        retreat_enabled: true # in HOVER only: a drone the filter has held for retreat_after s is moved back from its neighbour, along the joining line
+        retreat_after: 1.0 # s, the filter has braked the same drone this long without a break (it is stuck against its neighbour)
+        retreat_distance: 0.45 # m, centre to centre distance the drone is moved back to (>= planner 0.35 + ds 0.05, so a formation can be planned from there)
         block_min_change: 0.03 # m/s, the filter only counts as braking (and freezes a formation move) when it changes a drone's setpoint by more than this

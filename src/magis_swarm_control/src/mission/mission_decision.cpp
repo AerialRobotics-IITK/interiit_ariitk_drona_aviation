@@ -539,11 +539,47 @@ void MissionDecision::queueCommand(const OperatorCommand& cmd, MissionOutput& ou
 }
 
 // the move group the plan cursor points at, nullptr if there is none
-const MoveGroup* MissionDecision::currentGroup() const {
-  if (cursor_.phase < 0 || cursor_.phase >= static_cast<int>(plan_.phases.size())) return nullptr;
-  const auto& groups = plan_.phases[cursor_.phase].groups;
-  if (cursor_.group < 0 || cursor_.group >= static_cast<int>(groups.size())) return nullptr;
-  return &groups[cursor_.group];
+const MoveGroup* MissionDecision::currentGroup() const { return groupAt(cursor_.phase, cursor_.group); }
+
+// the move group of the plan at (phase, group), nullptr if there is none
+const MoveGroup* MissionDecision::groupAt(int phase, int group) const {
+  if (phase < 0 || phase >= static_cast<int>(plan_.phases.size())) return nullptr;
+  const auto& groups = plan_.phases[phase].groups;
+  if (group < 0 || group >= static_cast<int>(groups.size())) return nullptr;
+  return &groups[group];
+}
+
+// the next group of the running phase starts while the groups before it still fly, when
+//   * the movers in the air plus its movers are at most W_max, nothing is frozen,
+//   * every earlier mover it has a conflict with has passed the point beyond which its path is clear (release_margin) - measured, not planned,
+//   * the precheck against the real positions is clear.
+// Otherwise nothing happens: it then starts the usual way once the earlier groups have settled.
+void MissionDecision::tryOverlap(double now, MissionOutput& out) {
+  if (!params_.high_level.planner.overlap_enabled || active_.empty()) return;
+  const MoveGroup* g = currentGroup();
+  if (!g || g->movers.empty()) return;
+  for (const ActiveMove& a : active_)
+    if (a.phase != cursor_.phase) return;                                   // a phase is finished before the next one starts
+  if (high_.frozenSince() >= 0.0) return;
+  if (high_.activeMovers() + static_cast<int>(g->movers.size()) > params_.high_level.planner.W_max) return;
+  for (const GroupRelease& r : g->releases) {
+    const ActiveMove* from = nullptr;
+    for (const ActiveMove& a : active_)
+      if (a.group == r.group) from = &a;
+    if (!from) continue;                                                    // an empty group: nothing to wait for
+    if (!std::isfinite(r.arc)) return;                                      // its end is in the conflict zone: only after it has settled
+    if (!from->done && high_.travelled(from->key, r.drone) < r.arc) return;
+  }
+  if (!separation_.precheck(*g, snap_).clear) return;
+  std::string who;
+  for (size_t i = 0; i < g->movers.size(); ++i) who += (i ? ", " : "") + names_[g->movers[i]];
+  out.log_lines.push_back("[OVERLAP] move group " + std::to_string(cursor_.phase) + "." + std::to_string(cursor_.group) + ": " + who +
+                          " starts while " + std::to_string(active_.size()) + " earlier group(s) still fly (every conflict point is passed by " +
+                          fmt("%.0f", 100.0 * params_.high_level.planner.release_margin) + " cm)");
+  const int key = high_.startMoveGroup(*g, snap_);
+  active_.push_back({key, cursor_.phase, cursor_.group, false});
+  ++cursor_.group;
+  (void)now;
 }
 
 // the formation slot assigned to this drone (its own position if it has none)
@@ -612,6 +648,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
 
   plan_ = FormationPlan();
   cursor_ = PlanCursor();
+  active_.clear();
   precheck_blocked_since_ = -1.0;
   freeze_reported_ = false;
   checker_.reset();
@@ -657,6 +694,7 @@ void MissionDecision::replan(const std::string& why, double now, MissionOutput& 
   warn("replan " + std::to_string(cursor_.replans) + "/" + std::to_string(params_.mission.max_replans) + ": " + why, out);
   cursor_.phase = 0;
   cursor_.group = 0;
+  active_.clear();
   high_.requestPlan(request_, snap_);   // from the current positions
   setStage(FormationStage::PLANNING, "replan", now, out);
 }
@@ -664,6 +702,7 @@ void MissionDecision::replan(const std::string& why, double now, MissionOutput& 
 // the formation state is over: stops any move, participants go back to HOVER and so does the swarm
 void MissionDecision::endFormation(const char* caller, double now, MissionOutput& out) {
   if (high_.moveGroupActive()) high_.stopMoveGroup();
+  active_.clear();
   const FlightState mine = state_ == SwarmState::FORMATION_MAKING_CIRCLE ? FlightState::FORMATION_MAKING_CIRCLE
                                                                          : FlightState::FORMATION_MAKING_LINEAR;
   for (DroneId id : participants_)
@@ -741,7 +780,9 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
       const PrecheckResult pr = separation_.precheck(*g, snap_);
       if (pr.clear) {
         clearExistingFormation("a new formation is moving the drones", out);
-        high_.startMoveGroup(*g, snap_);
+        const int key = high_.startMoveGroup(*g, snap_);
+        active_.push_back({key, cursor_.phase, cursor_.group, false});
+        ++cursor_.group;
         freeze_reported_ = false;
         setStage(FormationStage::FLY_MOVE_GROUP, "precheck clear", now, out);
         break;
@@ -779,12 +820,23 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
       }
       if (freeze_reported_) out.log_lines.push_back("[SAFETY] freeze released: the cause cleared, the move group continues");
       freeze_reported_ = false;
-      if (high_.moveGroupFinished()) {
-        const MoveGroup* g = currentGroup();
+      bool flying = false;
+      for (ActiveMove& a : active_) {
+        if (a.done) continue;
+        if (!high_.moveGroupFinished(a.key)) {
+          flying = true;
+          continue;
+        }
+        const MoveGroup* g = groupAt(a.phase, a.group);
         if (g)   // each mover holds the END of its path (a parking move ends at the park layer, not at the slot)
           for (size_t i = 0; i < g->movers.size() && i < g->paths.size(); ++i)
             if (!g->paths[i].empty()) high_.setHold(g->movers[i], g->paths[i].back());
-        high_.finishMoveGroup();
+        high_.finishMoveGroup(a.key);
+        a.done = true;
+      }
+      if (flying) {
+        tryOverlap(now, out);
+      } else {
         checker_.reset();
         setStage(FormationStage::SETTLE, "move group finished", now, out);
       }
@@ -792,14 +844,19 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
     }
     // SETTLE: every mover within settle_tol of its target for hover_hold_time, then the next group, or HOLD when all are done
     case FormationStage::SETTLE: {
-      const MoveGroup* g = currentGroup();
-      std::vector<DroneId> who = g ? g->movers : std::vector<DroneId>();
-      std::vector<Vec3> targets;   // the end of each mover's path of this group
-      for (size_t i = 0; i < who.size(); ++i)
-        targets.push_back(i < g->paths.size() && !g->paths[i].empty() ? g->paths[i].back() : slotOf(who[i]));
+      std::vector<DroneId> who;
+      std::vector<Vec3> targets;   // the end of each mover's path, of every group that has flown since the last settle
+      for (const ActiveMove& a : active_) {
+        const MoveGroup* g = groupAt(a.phase, a.group);
+        if (!g) continue;
+        for (size_t i = 0; i < g->movers.size(); ++i) {
+          who.push_back(g->movers[i]);
+          targets.push_back(i < g->paths.size() && !g->paths[i].empty() ? g->paths[i].back() : slotOf(g->movers[i]));
+        }
+      }
       const FormationCheck fc = checker_.check(who, targets, snap_, now);
       if (fc.in_tolerance && fc.in_tolerance_since >= 0.0 && now - fc.in_tolerance_since >= m.hover_hold_time) {
-        ++cursor_.group;
+        active_.clear();   // the cursor already points at the next group (it moved on when a group started)
         if (!enterNextGroup(now, out)) {
           for (DroneId id : participants_) high_.setHold(id, slotOf(id));
           checker_.reset();

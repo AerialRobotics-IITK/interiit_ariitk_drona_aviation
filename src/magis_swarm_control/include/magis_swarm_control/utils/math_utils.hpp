@@ -93,6 +93,24 @@ inline double distToPath(const Path& path, const Vec3& p) {
   return best;
 }
 
+// arc length along the path of the point on it closest to p
+inline double arcAlongPath(const Path& path, const Vec3& p) {
+  if (path.size() < 2) return 0.0;
+  double best = 1e300, arc = 0.0, run = 0.0;
+  for (size_t i = 1; i < path.size(); ++i) {
+    const Vec3 ab = path[i] - path[i - 1];
+    const double l = ab.norm(), l2 = ab.squaredNorm();
+    const double t = l2 == 0.0 ? 0.0 : clamp((p - path[i - 1]).dot(ab) / l2, 0.0, 1.0);
+    const double d = (p - (path[i - 1] + t * ab)).norm();
+    if (d < best) {
+      best = d;
+      arc = run + t * l;
+    }
+    run += l;
+  }
+  return arc;
+}
+
 // rounds a value to a whole stick value limited to 1000..2000 us
 // stick value in us, clamped to 1000..2000 (never 0, which would release the channel)
 inline int stick(double us) { return static_cast<int>(std::lround(clamp(us, 1000.0, 2000.0))); }
