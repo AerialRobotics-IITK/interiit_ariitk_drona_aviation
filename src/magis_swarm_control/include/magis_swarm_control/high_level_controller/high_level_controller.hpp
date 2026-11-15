@@ -37,14 +37,18 @@ class HighLevelController {
   bool planReady();                // a requested plan has finished
   FormationPlan takePlan();        // only after planReady(); an older unfinished plan is dropped by a new request
 
-  // ---- the active move group (one at a time) ----
-  void startMoveGroup(const MoveGroup& group, const SwarmSnapshot& snap);
-  void stopMoveGroup();            // movers hold their CURRENT measured position; the group ends
-  void finishMoveGroup();          // the group ends, hold points stay as the mission set them
-  bool moveGroupActive() const { return static_cast<bool>(transition_); }
-  bool moveGroupFinished() const { return transition_ && finished_; }
-  FreezeDecision lastFreeze() const { return last_freeze_; }
-  double frozenSince() const { return frozen_since_; }   // clock value since which the movers are frozen, -1 if not
+  // ---- the active move groups (more than one when a group starts while the one before it still flies; each has its own progress) ----
+  int startMoveGroup(const MoveGroup& group, const SwarmSnapshot& snap);   // adds a group; returns its key
+  void stopMoveGroup();            // every group ends, the movers hold their CURRENT measured position
+  void finishMoveGroup(int key);   // this group ends, hold points stay as the mission set them
+  bool moveGroupActive() const { return !groups_.empty(); }
+  bool moveGroupFinished(int key) const;   // the reference of this group has reached its end (true also for a key that is not active)
+  int activeMovers() const;                // movers of all active groups that have not finished
+  // metres the drone has travelled along its path in the active group `key`: the smaller of the reference and the measured position
+  // (the drone lags the reference). Infinity when the group is not active (finished), -1 if the drone is not a mover of it
+  double travelled(int key, DroneId drone) const;
+  FreezeDecision lastFreeze() const;       // of the first frozen group
+  double frozenSince() const;              // clock value since which a group is frozen (the earliest), -1 if none
 
   // ---- the wave (one at a time; LinearWave or CircularWave, chosen by the mission from the existing formation) ----
   // checkWave: is this set of drones in the expected formation (line / circle)? "" = yes, otherwise the reason.
@@ -70,8 +74,17 @@ class HighLevelController {
     bool valid = false;
   };
 
-  void advanceGroup(const SwarmSnapshot& snap, double dt, double now);
-  void resetGroup();
+  struct ActiveGroup {
+    int key = 0;
+    MoveGroup group;
+    std::unique_ptr<SynchronisedTransition> transition;
+    TransitionProgress progress;
+    bool finished = false;
+    FreezeDecision freeze;
+    double frozen_since = -1.0;
+  };
+  void advanceGroup(ActiveGroup& g, const SwarmSnapshot& snap, double dt, double now);
+  void rebuildMoverIndex();
 
   SwarmControlParams params_;
   const SeparationChecker& separation_;
@@ -79,13 +92,9 @@ class HighLevelController {
 
   std::future<FormationPlan> plan_;
 
-  MoveGroup group_;
-  std::unique_ptr<SynchronisedTransition> transition_;
-  TransitionProgress progress_;
-  std::vector<int> mover_index_;      // per DroneId: index into transition_->movers(), -1 if not a mover
-  bool finished_ = false;
-  FreezeDecision last_freeze_;
-  double frozen_since_ = -1.0;
+  std::vector<ActiveGroup> groups_;
+  int next_key_ = 0;
+  std::vector<std::pair<int, int>> mover_loc_;   // per DroneId: (index into groups_, mover index in its transition), (-1, -1) if not a mover
   std::vector<bool> collision_blocked_;   // per drone, from the collision filter of the last tick
   double collision_distance_ = 0.0;       // m, centre-to-centre distance of the closest blocked pair
 
