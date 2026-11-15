@@ -100,15 +100,8 @@ void LowLevelController::zUpdate(const DroneState& state, double now, Output& ou
   }
 }
 
-// every tick of an active drone: reference in, four sticks out
-// position and velocity loop -> acceleration -> tilt and yaw sticks, plus the throttle; a lost reference makes it hold the position it had
-LowLevelController::Output LowLevelController::update(const DroneState& state, const DesiredState& desired,
-                                                      double now, double dt) {
-  Output out;
-  dt = clamp(dt, DT_MIN, DT_MAX);
-  last_state_ = state;
-
-  // setpoint lost: hold the position the drone had when it was lost
+// the reference to fly: the high level's, or the position the drone had when the setpoint was lost
+ReferencePoint LowLevelController::selectReference(const DroneState& state, const DesiredState& desired, double now) {
   ReferencePoint ref;
   if (!desired.valid || now - desired.stamp > p_.setpoint_timeout) {
     if (!holding_) {
@@ -122,10 +115,28 @@ LowLevelController::Output LowLevelController::update(const DroneState& state, c
     holding_ = false;
     ref = desired.ref;
   }
+  return ref;
+}
+
+// the velocity setpoint before the collision filter (position P plus the reference velocity)
+Vec3 LowLevelController::nominalVelocity(const DroneState& state, const DesiredState& desired, double now) {
+  return velocity_loop_.velocitySetpoint(state, selectReference(state, desired, now));
+}
+
+// every tick of an active drone: reference in, four sticks out
+// position and velocity loop -> acceleration -> tilt and yaw sticks, plus the throttle; a lost reference makes it hold the position it had
+LowLevelController::Output LowLevelController::update(const DroneState& state, const DesiredState& desired,
+                                                      double now, double dt, const Vec3* vel_override) {
+  Output out;
+  dt = clamp(dt, DT_MIN, DT_MAX);
+  last_state_ = state;
+
+  // setpoint lost: hold the position the drone had when it was lost
+  const ReferencePoint ref = selectReference(state, desired, now);
 
   zUpdate(state, now, out);
 
-  const VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt);
+  const VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt, vel_override);
   const Attitude::Output att = attitude_.update(vl.accel_sp, state.yaw, ref.yaw);
 
   int throttle;

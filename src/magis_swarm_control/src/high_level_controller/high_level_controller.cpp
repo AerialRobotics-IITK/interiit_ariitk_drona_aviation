@@ -92,6 +92,12 @@ void HighLevelController::startMoveGroup(const MoveGroup& group, const SwarmSnap
   last_snap_ = snap;
 }
 
+// remembers which drones the collision filter braked in the last tick (used by advanceGroup)
+void HighLevelController::setCollisionBlocked(const std::vector<bool>& blocked, double distance) {
+  collision_blocked_ = blocked;
+  collision_distance_ = distance;
+}
+
 // stops the move group, every mover holds where it is now
 void HighLevelController::stopMoveGroup() {
   if (!transition_) return;
@@ -115,6 +121,18 @@ void HighLevelController::advanceGroup(const SwarmSnapshot& snap, double dt, dou
     else refs.push_back(g < group_.paths.size() && !group_.paths[g].empty() ? group_.paths[g].front() : Vec3::Zero());
   }
   last_freeze_ = separation_.freezeDecision(group_, refs, snap);
+  // the collision filter holds a mover back: stop the shared progress, or the reference would run away from the drone
+  if (!last_freeze_.freeze) {
+    for (DroneId id : group_.movers) {
+      if (id >= 0 && id < static_cast<int>(collision_blocked_.size()) && collision_blocked_[id]) {
+        last_freeze_.freeze = true;
+        last_freeze_.reason = FaultCode::TOO_CLOSE;
+        last_freeze_.a = id;
+        last_freeze_.value = collision_distance_;
+        break;
+      }
+    }
+  }
   const bool go = !last_freeze_.freeze;
   if (go) frozen_since_ = -1.0;
   else if (frozen_since_ < 0.0) frozen_since_ = now;

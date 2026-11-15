@@ -26,6 +26,9 @@ class HighLevelController {
   // Hold points are set only by the mission: (x0, y0, h) after take-off; the slot when a move group ends;
   // the current position when a command is stopped or a fault occurs.
   void setHold(DroneId drone, const Vec3& point);
+  // from the collision filter (last tick): a mover with blocked[id] true freezes the move group like a TOO_CLOSE;
+  // distance is the centre-to-centre distance of the closest pair, only for the log line
+  void setCollisionBlocked(const std::vector<bool>& blocked, double distance);
   void holdAll(const SwarmSnapshot& snap);   // every drone holds its current measured position
   void clearHold(DroneId drone);             // no reference for this drone (DesiredState.valid = false)
 
@@ -83,6 +86,8 @@ class HighLevelController {
   bool finished_ = false;
   FreezeDecision last_freeze_;
   double frozen_since_ = -1.0;
+  std::vector<bool> collision_blocked_;   // per drone, from the collision filter of the last tick
+  double collision_distance_ = 0.0;       // m, centre-to-centre distance of the closest blocked pair
 
   // wave state: exactly one of linear_ / circular_ exists between checkWave and finishWave
   void dropWave();
