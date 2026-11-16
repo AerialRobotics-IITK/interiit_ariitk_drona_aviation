@@ -47,7 +47,7 @@ bool toDouble(const std::string& s, double& v) {
 
 }  // namespace
 
-// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS) into an OperatorCommand
+// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO) into an OperatorCommand
 // sets error and returns false if the line is wrong; only reads text, changes no state
 bool parseCommand(const std::string& line, double now, OperatorCommand& out, std::string& error) {
   std::istringstream in(line);
@@ -99,6 +99,25 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     }
     cmd.num_drones = n;
     cmd.shape = shape;
+  } else if (word == "GOTO") {   // test command: one drone in HOVER flies to a point, or to where another drone is
+    cmd.type = OperatorCommandType::GOTO;
+    auto number = [](std::string t) {   // "2" or "drone2"
+      if (t.size() > 5 && (t.rfind("drone", 0) == 0 || t.rfind("DRONE", 0) == 0)) t = t.substr(5);
+      return t;
+    };
+    int a = 0, b = 0;
+    if (nargs == 3 || nargs == 4) {
+      double x = 0, y = 0, z = 0;
+      if (nargs != 4 || !toInt(number(w[1]), a) || !toDouble(w[2], x) || !toDouble(w[3], y) || !toDouble(w[4], z))
+        return usage("GOTO <drone> <x> <y> <z>   or   GOTO <drone a> <drone b>");
+      cmd.target = a;
+      cmd.point = Vec3(x, y, z);
+      cmd.has_point = true;
+    } else {
+      if (nargs != 2 || !toInt(number(w[1]), a) || !toInt(number(w[2]), b)) return usage("GOTO <drone> <x> <y> <z>   or   GOTO <drone a> <drone b>");
+      cmd.target = a;
+      cmd.num_drones = b;
+    }
   } else if (word == "KILL") {
     cmd.type = OperatorCommandType::KILL;
     if (nargs > 1) return usage("KILL [drone_number]");
@@ -112,7 +131,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
       cmd.target = id;
     }
   } else {
-    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS)";
+    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
     return false;
   }
   out = cmd;
@@ -239,6 +258,19 @@ void Subscriber::submitLine(const std::string& line, const char* source) {
       return;
     }
     cmd.target = static_cast<int>(it - drone_numbers_.begin());
+  }
+  if (cmd.type == OperatorCommandType::GOTO) {   // drone numbers -> indices
+    auto index = [&](int number) {
+      const auto it = std::find(drone_numbers_.begin(), drone_numbers_.end(), number);
+      return it == drone_numbers_.end() ? -1 : static_cast<int>(it - drone_numbers_.begin());
+    };
+    const int a = index(cmd.target), b = cmd.has_point ? 0 : index(cmd.num_drones);
+    if (a < 0 || b < 0) {
+      RCLCPP_ERROR(node_.get_logger(), "[%s] bad command '%s': no such drone number", source, line.c_str());
+      return;
+    }
+    cmd.target = a;
+    if (!cmd.has_point) cmd.num_drones = b;
   }
   std::lock_guard<std::mutex> lock(mutex_);
   commands_.push_back(cmd);
