@@ -128,6 +128,7 @@ refused the swarm state does not change, and the script stops with an error. A b
 | `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
 | `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
 | `LAND` | releases the sticks and lands every drone: HOVER -> LANDING -> LANDED  | HOVER only |
+| `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: the hold point of one hovering drone moves to the point, or to where drone `b` is; every safety limit stays active (use it to test the geofence / cone limits, the collision filter and its retreat) | HOVER |
 | `KILL [id]` | emergency stop: disarms drone `id` (the number in its name, e.g. `KILL 2`), or all drones without an id  | any time |
 | `STATUS` | prints the swarm state and a table of all drones; not a state change | any time |
 
