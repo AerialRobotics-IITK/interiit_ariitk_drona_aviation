@@ -502,6 +502,23 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
       if (ok) startArming(now, out);
       return;
     }
+    case OperatorCommandType::GOTO: {   // test command: the hold point of one drone in HOVER moves (the drone flies there under all the safety limits)
+      const int a = cmd.target, b = cmd.has_point ? 0 : cmd.num_drones;
+      const int count = static_cast<int>(records_.size());
+      if (state_ != SwarmState::HOVER || a < 0 || b < 0 || a >= count || b >= count || (!cmd.has_point && a == b)) {
+        warn("GOTO refused: needs HOVER and valid drones (two different ones for GOTO <a> <b>)", out);
+        return;
+      }
+      if (records_[a].flight != FlightState::HOVER || records_[a].controller != ControllerState::ACTIVE || records_[a].fault != FaultState::NONE) {
+        warn("GOTO refused: " + names_[a] + " is not hovering under this node's control", out);
+        return;
+      }
+      const Vec3 p = cmd.has_point ? cmd.point : snap_.drones[b].position;
+      high_.setHold(a, p);
+      out.log_lines.push_back("[GOTO] " + names_[a] + " flies to " + (cmd.has_point ? std::string("the point") : "where " + names_[b] + " is") + " (" +
+                              fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " + fmt("%.2f", p.z()) + ")");
+      return;
+    }
     case OperatorCommandType::TAKEOFF:
       startTakeoff(cmd, now, out);
       return;
