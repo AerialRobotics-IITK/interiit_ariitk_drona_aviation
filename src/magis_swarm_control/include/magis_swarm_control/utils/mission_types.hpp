@@ -47,14 +47,16 @@ enum class FaultState {
 
 enum class ControllerState { IDLE, ACTIVE };  // who sends rpty
 
-enum class OperatorCommandType { ARM, TAKEOFF, FORMATION, WAVE, STOP, LAND, KILL, STATUS };
+enum class OperatorCommandType { ARM, TAKEOFF, FORMATION, WAVE, STOP, LAND, KILL, STATUS, GOTO };
 
 struct OperatorCommand {
   OperatorCommandType type = OperatorCommandType::STATUS;
   int         num_drones = 0;   // FORMATION
   std::string shape;            // FORMATION: circle | line
   double      height = 0.0;     // TAKEOFF, 0 = mission.yaml value
-  DroneId     target = -1;      // KILL: one drone, -1 = all
+  DroneId     target = -1;      // KILL: one drone, -1 = all; GOTO: the drone that moves (number, then index)
+  Vec3        point = Vec3::Zero();   // GOTO <drone> <x> <y> <z>
+  bool        has_point = false;      // GOTO: a point (true) or the position of drone `num_drones` (false)
   double      stamp = 0.0;      // s
 };                              // WAVE takes no arguments: wave_parameters.yaml
 

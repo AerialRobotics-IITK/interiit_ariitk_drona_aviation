@@ -70,6 +70,7 @@ const char* toString(OperatorCommandType t) {
     case OperatorCommandType::LAND: return "LAND";
     case OperatorCommandType::KILL: return "KILL";
     case OperatorCommandType::STATUS: return "STATUS";
+    case OperatorCommandType::GOTO: return "GOTO";
   }
   return "?";
 }
