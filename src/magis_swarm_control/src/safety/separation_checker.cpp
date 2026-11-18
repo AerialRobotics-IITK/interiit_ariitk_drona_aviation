@@ -76,7 +76,7 @@ FreezeDecision SeparationChecker::freezeDecision(const MoveGroup& group,
       if (a.stamp < 0.0 || b.stamp < 0.0) continue;
       if (!isMover(group, a.id) && !isMover(group, b.id)) continue;
       const double horizontal = std::hypot(a.position.x() - b.position.x(), a.position.y() - b.position.y());
-      if (horizontal < safety_.d_stop && std::fabs(a.position.z() - b.position.z()) < safety_.dz_layer) {
+      if (safety_.too_close_enabled && horizontal < safety_.d_stop && std::fabs(a.position.z() - b.position.z()) < safety_.dz_layer) {
         decision.freeze = true;
         decision.reason = FaultCode::TOO_CLOSE;
         decision.a = a.id;
@@ -92,7 +92,7 @@ FreezeDecision SeparationChecker::freezeDecision(const MoveGroup& group,
     if (id < 0 || id >= static_cast<int>(snap.drones.size())) continue;
     const Vec3& position = snap.drones[id].position;
     const double off = distToPath(group.paths[k], position);
-    if (off > safety_.tol_path) {
+    if (safety_.off_path_enabled && off > safety_.tol_path) {
       decision.freeze = true;
       decision.reason = FaultCode::OFF_PATH;
       decision.a = id;
@@ -101,7 +101,7 @@ FreezeDecision SeparationChecker::freezeDecision(const MoveGroup& group,
     }
     if (k < reference_positions.size()) {
       const double lag = (position - reference_positions[k]).norm();
-      if (lag > safety_.max_lead) {
+      if (safety_.lagging_enabled && lag > safety_.max_lead) {
         decision.freeze = true;
         decision.reason = FaultCode::LAGGING;
         decision.a = id;

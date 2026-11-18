@@ -15,6 +15,31 @@ std::string fmt(const char* format, double a) {
   return buf;
 }
 
+// says WHICH check froze a move group, with the measured value against its limit (separation checker or collision filter)
+std::string describeFreeze(const FreezeDecision& f, const SafetyParams& s, const std::vector<std::string>& names) {
+  auto name = [&names](DroneId id) { return id >= 0 && id < static_cast<int>(names.size()) ? names[id] : std::string("?"); };
+  char buf[200];
+  switch (f.reason) {
+    case FaultCode::TOO_CLOSE:
+      if (f.b >= 0)   // the separation checker: a pair of drones, centre distance in xy and the vertical offset below dz_layer
+        std::snprintf(buf, sizeof(buf), "TOO_CLOSE: %s and %s are %.3f m apart in xy (< d_stop %.2f m) and less than dz_layer %.2f m apart in z",
+                      name(f.a).c_str(), name(f.b).c_str(), f.value, s.d_stop, s.dz_layer);
+      else            // the collision filter is braking this mover: its velocity was cut because a neighbour is inside the filter zone
+        std::snprintf(buf, sizeof(buf), "TOO_CLOSE: the collision filter is braking %s (neighbour centre distance %.3f m, inside the filter zone)",
+                      name(f.a).c_str(), f.value);
+      break;
+    case FaultCode::OFF_PATH:
+      std::snprintf(buf, sizeof(buf), "OFF_PATH: %s is %.3f m from its planned path (> tol_path %.2f m)", name(f.a).c_str(), f.value, s.tol_path);
+      break;
+    case FaultCode::LAGGING:
+      std::snprintf(buf, sizeof(buf), "LAGGING: %s is %.3f m from its reference position (> max_lead %.2f m)", name(f.a).c_str(), f.value, s.max_lead);
+      break;
+    default:
+      std::snprintf(buf, sizeof(buf), "%s (value %.3f m)", toString(f.reason), f.value);
+  }
+  return buf;
+}
+
 // name of a formation stage for the log
 const char* toString(FormationStage s) {
   switch (s) {
@@ -354,9 +379,11 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
     if (d.takeoff_handoff && r.controller != ControllerState::ACTIVE) {
       high_.setHold(r.id, Vec3(r.start_position.x(), r.start_position.y(), takeoff_height_));
       r.controller = ControllerState::ACTIVE;
+      const Vec3 moved = d.position - r.start_position;   // what the firmware lift-off did (it has no xy position hold)
       out.log_lines.push_back(names_[r.id] + ": take-off hand-off received, controller ACTIVE, hold point (" +
                               fmt("%.2f", r.start_position.x()) + ", " + fmt("%.2f", r.start_position.y()) + ", " +
-                              fmt("%.2f", takeoff_height_) + ")");
+                              fmt("%.2f", takeoff_height_) + "); during the firmware lift-off it drifted " +
+                              fmt("%.1f", 100.0 * moved.head<2>().norm()) + " cm in xy and rose " + fmt("%.1f", 100.0 * moved.z()) + " cm");
     }
     if (r.controller != ControllerState::ACTIVE) {
       all_steady = false;
@@ -475,6 +502,23 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
       if (ok) startArming(now, out);
       return;
     }
+    case OperatorCommandType::GOTO: {   // test command: the hold point of one drone in HOVER moves (the drone flies there under all the safety limits)
+      const int a = cmd.target, b = cmd.has_point ? 0 : cmd.num_drones;
+      const int count = static_cast<int>(records_.size());
+      if (state_ != SwarmState::HOVER || a < 0 || b < 0 || a >= count || b >= count || (!cmd.has_point && a == b)) {
+        warn("GOTO refused: needs HOVER and valid drones (two different ones for GOTO <a> <b>)", out);
+        return;
+      }
+      if (records_[a].flight != FlightState::HOVER || records_[a].controller != ControllerState::ACTIVE || records_[a].fault != FaultState::NONE) {
+        warn("GOTO refused: " + names_[a] + " is not hovering under this node's control", out);
+        return;
+      }
+      const Vec3 p = cmd.has_point ? cmd.point : snap_.drones[b].position;
+      high_.setHold(a, p);
+      out.log_lines.push_back("[GOTO] " + names_[a] + " flies to " + (cmd.has_point ? std::string("the point") : "where " + names_[b] + " is") + " (" +
+                              fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " + fmt("%.2f", p.z()) + ")");
+      return;
+    }
     case OperatorCommandType::TAKEOFF:
       startTakeoff(cmd, now, out);
       return;
@@ -512,11 +556,47 @@ void MissionDecision::queueCommand(const OperatorCommand& cmd, MissionOutput& ou
 }
 
 // the move group the plan cursor points at, nullptr if there is none
-const MoveGroup* MissionDecision::currentGroup() const {
-  if (cursor_.phase < 0 || cursor_.phase >= static_cast<int>(plan_.phases.size())) return nullptr;
-  const auto& groups = plan_.phases[cursor_.phase].groups;
-  if (cursor_.group < 0 || cursor_.group >= static_cast<int>(groups.size())) return nullptr;
-  return &groups[cursor_.group];
+const MoveGroup* MissionDecision::currentGroup() const { return groupAt(cursor_.phase, cursor_.group); }
+
+// the move group of the plan at (phase, group), nullptr if there is none
+const MoveGroup* MissionDecision::groupAt(int phase, int group) const {
+  if (phase < 0 || phase >= static_cast<int>(plan_.phases.size())) return nullptr;
+  const auto& groups = plan_.phases[phase].groups;
+  if (group < 0 || group >= static_cast<int>(groups.size())) return nullptr;
+  return &groups[group];
+}
+
+// the next group of the running phase starts while the groups before it still fly, when
+//   * the movers in the air plus its movers are at most W_max, nothing is frozen,
+//   * every earlier mover it has a conflict with has passed the point beyond which its path is clear (release_margin) - measured, not planned,
+//   * the precheck against the real positions is clear.
+// Otherwise nothing happens: it then starts the usual way once the earlier groups have settled.
+void MissionDecision::tryOverlap(double now, MissionOutput& out) {
+  if (!params_.high_level.planner.overlap_enabled || active_.empty()) return;
+  const MoveGroup* g = currentGroup();
+  if (!g || g->movers.empty()) return;
+  for (const ActiveMove& a : active_)
+    if (a.phase != cursor_.phase) return;                                   // a phase is finished before the next one starts
+  if (high_.frozenSince() >= 0.0) return;
+  if (high_.activeMovers() + static_cast<int>(g->movers.size()) > params_.high_level.planner.W_max) return;
+  for (const GroupRelease& r : g->releases) {
+    const ActiveMove* from = nullptr;
+    for (const ActiveMove& a : active_)
+      if (a.group == r.group) from = &a;
+    if (!from) continue;                                                    // an empty group: nothing to wait for
+    if (!std::isfinite(r.arc)) return;                                      // its end is in the conflict zone: only after it has settled
+    if (!from->done && high_.travelled(from->key, r.drone) < r.arc) return;
+  }
+  if (!separation_.precheck(*g, snap_).clear) return;
+  std::string who;
+  for (size_t i = 0; i < g->movers.size(); ++i) who += (i ? ", " : "") + names_[g->movers[i]];
+  out.log_lines.push_back("[OVERLAP] move group " + std::to_string(cursor_.phase) + "." + std::to_string(cursor_.group) + ": " + who +
+                          " starts while " + std::to_string(active_.size()) + " earlier group(s) still fly (every conflict point is passed by " +
+                          fmt("%.0f", 100.0 * params_.high_level.planner.release_margin) + " cm)");
+  const int key = high_.startMoveGroup(*g, snap_);
+  active_.push_back({key, cursor_.phase, cursor_.group, false});
+  ++cursor_.group;
+  (void)now;
 }
 
 // the formation slot assigned to this drone (its own position if it has none)
@@ -585,6 +665,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
 
   plan_ = FormationPlan();
   cursor_ = PlanCursor();
+  active_.clear();
   precheck_blocked_since_ = -1.0;
   freeze_reported_ = false;
   checker_.reset();
@@ -630,6 +711,7 @@ void MissionDecision::replan(const std::string& why, double now, MissionOutput& 
   warn("replan " + std::to_string(cursor_.replans) + "/" + std::to_string(params_.mission.max_replans) + ": " + why, out);
   cursor_.phase = 0;
   cursor_.group = 0;
+  active_.clear();
   high_.requestPlan(request_, snap_);   // from the current positions
   setStage(FormationStage::PLANNING, "replan", now, out);
 }
@@ -637,6 +719,7 @@ void MissionDecision::replan(const std::string& why, double now, MissionOutput& 
 // the formation state is over: stops any move, participants go back to HOVER and so does the swarm
 void MissionDecision::endFormation(const char* caller, double now, MissionOutput& out) {
   if (high_.moveGroupActive()) high_.stopMoveGroup();
+  active_.clear();
   const FlightState mine = state_ == SwarmState::FORMATION_MAKING_CIRCLE ? FlightState::FORMATION_MAKING_CIRCLE
                                                                          : FlightState::FORMATION_MAKING_LINEAR;
   for (DroneId id : participants_)
@@ -714,7 +797,9 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
       const PrecheckResult pr = separation_.precheck(*g, snap_);
       if (pr.clear) {
         clearExistingFormation("a new formation is moving the drones", out);
-        high_.startMoveGroup(*g, snap_);
+        const int key = high_.startMoveGroup(*g, snap_);
+        active_.push_back({key, cursor_.phase, cursor_.group, false});
+        ++cursor_.group;
         freeze_reported_ = false;
         setStage(FormationStage::FLY_MOVE_GROUP, "precheck clear", now, out);
         break;
@@ -738,21 +823,37 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
         if (!freeze_reported_) {
           freeze_reported_ = true;
           const FreezeDecision f = high_.lastFreeze();
-          warn(std::string("movers frozen: ") + toString(f.reason) + " " + fmt("%.2f", f.value) + " m", out);
+          warn("[SAFETY] move group frozen: " + describeFreeze(f, params_.safety, names_) +
+                   "\n        response: the reference stops (ramp " + fmt("%.1f", params_.high_level.transition.freeze_ramp) + " s) and the drones hold; resumes when the cause clears, " +
+                   "replans after t_freeze_max " + fmt("%.1f", params_.safety.t_freeze_max) + " s",
+               out);
         }
         if (now - high_.frozenSince() > params_.safety.t_freeze_max) {
+          out.log_lines.push_back("WARN [SAFETY] freeze lasted longer than t_freeze_max: the move group is dropped");
           high_.stopMoveGroup();
           replan("frozen longer than t_freeze_max (" + fmt("%.1f", params_.safety.t_freeze_max) + " s)", now, out);
         }
         break;
       }
+      if (freeze_reported_) out.log_lines.push_back("[SAFETY] freeze released: the cause cleared, the move group continues");
       freeze_reported_ = false;
-      if (high_.moveGroupFinished()) {
-        const MoveGroup* g = currentGroup();
+      bool flying = false;
+      for (ActiveMove& a : active_) {
+        if (a.done) continue;
+        if (!high_.moveGroupFinished(a.key)) {
+          flying = true;
+          continue;
+        }
+        const MoveGroup* g = groupAt(a.phase, a.group);
         if (g)   // each mover holds the END of its path (a parking move ends at the park layer, not at the slot)
           for (size_t i = 0; i < g->movers.size() && i < g->paths.size(); ++i)
             if (!g->paths[i].empty()) high_.setHold(g->movers[i], g->paths[i].back());
-        high_.finishMoveGroup();
+        high_.finishMoveGroup(a.key);
+        a.done = true;
+      }
+      if (flying) {
+        tryOverlap(now, out);
+      } else {
         checker_.reset();
         setStage(FormationStage::SETTLE, "move group finished", now, out);
       }
@@ -760,14 +861,19 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
     }
     // SETTLE: every mover within settle_tol of its target for hover_hold_time, then the next group, or HOLD when all are done
     case FormationStage::SETTLE: {
-      const MoveGroup* g = currentGroup();
-      std::vector<DroneId> who = g ? g->movers : std::vector<DroneId>();
-      std::vector<Vec3> targets;   // the end of each mover's path of this group
-      for (size_t i = 0; i < who.size(); ++i)
-        targets.push_back(i < g->paths.size() && !g->paths[i].empty() ? g->paths[i].back() : slotOf(who[i]));
+      std::vector<DroneId> who;
+      std::vector<Vec3> targets;   // the end of each mover's path, of every group that has flown since the last settle
+      for (const ActiveMove& a : active_) {
+        const MoveGroup* g = groupAt(a.phase, a.group);
+        if (!g) continue;
+        for (size_t i = 0; i < g->movers.size(); ++i) {
+          who.push_back(g->movers[i]);
+          targets.push_back(i < g->paths.size() && !g->paths[i].empty() ? g->paths[i].back() : slotOf(g->movers[i]));
+        }
+      }
       const FormationCheck fc = checker_.check(who, targets, snap_, now);
       if (fc.in_tolerance && fc.in_tolerance_since >= 0.0 && now - fc.in_tolerance_since >= m.hover_hold_time) {
-        ++cursor_.group;
+        active_.clear();   // the cursor already points at the next group (it moved on when a group started)
         if (!enterNextGroup(now, out)) {
           for (DroneId id : participants_) high_.setHold(id, slotOf(id));
           checker_.reset();
@@ -908,7 +1014,7 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
         out.log_lines.push_back("[WAVE] circular (the ring turns while the drones bob): A=" + fmt("%.2f", w.amplitude) +
                                 " m, period " + fmt("%.1f", w.period) + " s, " + std::to_string(w.cycles) +
                                 " cycles, phase step " + fmt("%.3f", w.phase_step) + " rad, " + std::to_string(w.laps) +
-                                " lap(s) in " + fmt("%.1f", w.lap_time) + " s, radius " + fmt("%.3f", high_.waveRadius()) +
+                                " lap(s) in the wave time " + fmt("%.1f", w.lap_time) + " s, radius " + fmt("%.3f", high_.waveRadius()) +
                                 " m, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
       }
       setWaveStage(WaveStage::RUNNING, "check passed, wave started", now, out);
@@ -1030,7 +1136,7 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   const std::string what = names_[d.id] + ": " + toString(ev.code) + (ev.detail.empty() ? "" : " (" + ev.detail + ")");
   if (d.fault == FaultState::F1_FALLBACK) {   // one more cause while already in F1: keep the clock, note the cause
     d.fault_cause = ev.code;
-    out.log_lines.push_back("WARN FAULT " + what + " (already in F1_FALLBACK)");
+    out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        already in F1_FALLBACK: the cause changed, the fault_persist_time clock keeps running");
     return;
   }
   const bool participant = isParticipant(d.id);
@@ -1041,7 +1147,9 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   d.previous = d.flight;
   d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
   high_.clearHold(d.id);
-  out.log_lines.push_back("WARN FAULT " + what + " -> F1_FALLBACK, controller released");
+  out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
+                          "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
+                          " s (fault_persist_time), or returns to HOVER if it clears first");
   report_.add("FAULT " + what);
 
   if (inFormationState() && participant) {   // the plan cannot continue without this drone
@@ -1075,7 +1183,7 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_since = -1.0;
   if (ev.drone < static_cast<int>(snap_.drones.size())) high_.setHold(d.id, snap_.drones[d.id].position);
   d.controller = ControllerState::ACTIVE;
-  out.log_lines.push_back("[FAULT] " + names_[d.id] + ": fault cleared, back under control, holding at the current position");
+  out.log_lines.push_back("[SAFETY] " + names_[d.id] + ": cause cleared (" + ev.detail + ")\n        response: back under control, holding the current position, controller ACTIVE");
   if (d.flight == FlightState::FORMATION_MAKING_CIRCLE || d.flight == FlightState::FORMATION_MAKING_LINEAR ||
       d.flight == FlightState::WAVE)
     changeFlight(d, FlightState::HOVER, "fault cleared", now, out);
@@ -1087,8 +1195,8 @@ void MissionDecision::updateFaults(double now, MissionOutput& out) {
     if (d.fault != FaultState::F1_FALLBACK) continue;
     if (d.flight == FlightState::LANDING || d.flight == FlightState::LANDED) continue;
     if (d.fault_since >= 0.0 && now - d.fault_since >= params_.safety.fault_persist_time) {
-      out.log_lines.push_back("WARN " + names_[d.id] + ": " + toString(d.fault_cause) + " persists after " +
-                              fmt("%.1f", params_.safety.fault_persist_time) + " s -> landing this drone");
+      out.log_lines.push_back("WARN [SAFETY] " + names_[d.id] + ": " + toString(d.fault_cause) + " still present after fault_persist_time " +
+                              fmt("%.1f", params_.safety.fault_persist_time) + " s\n        response: landing this drone (land service, controller IDLE)");
       landDrone(d, "fault persisted", now, out);
     }
   }

@@ -48,6 +48,7 @@ std::vector<std::string> validate(const MissionParams& p) {
   positive(o, "arm_timeout", p.arm_timeout);
   positive(o, "initial_settle_pos_tol", p.initial_settle_pos_tol);
   positive(o, "initial_settle_drift_tol", p.initial_settle_drift_tol);
+  nonNegative(o, "script_arm_wait", p.script_arm_wait);
   nonNegative(o, "hover_hold_time", p.hover_hold_time);
   positive(o, "settle_tol", p.settle_tol);
   nonNegative(o, "command_hold", p.command_hold);
@@ -72,6 +73,7 @@ std::vector<std::string> validate(const HighLevelParams& p) {
   if (l.K_max < 1) o.push_back("planner.K_max must be >= 1");
   nonNegative(o, "planner.alpha", l.alpha);
   if (l.W_max < 1) o.push_back("planner.W_max must be >= 1");
+  nonNegative(o, "planner.release_margin", l.release_margin);
   if (l.park_spots.size() < 2 || l.park_spots.size() % 2 != 0)
     o.push_back("planner.park_spots must hold x, y pairs (an even number of values, at least 2)");
   if (std::fabs(l.park_layer_dz) < l.dz_safe + 2.0 * l.e_z + 2.0 * l.ds)
@@ -92,7 +94,6 @@ std::vector<std::string> validate(const WaveParams& p) {
   positive(o, "wave.ramp_time", p.ramp_time);
   positive(o, "wave.line_tol", p.line_tol);
   if (p.laps < 1) o.push_back("wave.laps must be >= 1");
-  positive(o, "wave.lap_time", p.lap_time);
   positive(o, "wave.circle_tol", p.circle_tol);
   positive(o, "wave.max_speed", p.max_speed);
   return o;
@@ -109,6 +110,31 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "max_lead", p.max_lead);
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
+  nonNegative(o, "geofence_limit.stop_margin", p.geo_limit.stop_margin);
+  positive(o, "geofence_limit.a_brake", p.geo_limit.a_brake);
+  nonNegative(o, "geofence_limit.lag", p.geo_limit.lag);
+  positive(o, "camera_cone.base_radius", p.cone.base_radius);
+  if (p.cone.apex_z <= p.cone.base_z) o.push_back("camera_cone.apex_z must be above camera_cone.base_z");
+  nonNegative(o, "camera_cone.stop_margin", p.cone.stop_margin);
+  positive(o, "camera_cone.a_brake", p.cone.a_brake);
+  nonNegative(o, "camera_cone.lag", p.cone.lag);
+  const CollisionFilterParams& c = p.collision;
+  nonNegative(o, "collision_filter.target_gap", c.target_gap);
+  nonNegative(o, "collision_filter.stop_margin", c.stop_margin);
+  nonNegative(o, "collision_filter.z_stop_margin", c.z_stop_margin);
+  nonNegative(o, "collision_filter.z_tau", c.z_tau);
+  nonNegative(o, "collision_filter.z_t_delay", c.z_t_delay);
+  positive(o, "collision_filter.a_brake", c.a_brake);
+  positive(o, "collision_filter.max_jerk", c.max_jerk);
+  nonNegative(o, "collision_filter.tau", c.tau);
+  nonNegative(o, "collision_filter.t_delay", c.t_delay);
+  if (c.approach_fraction <= 0.0 || c.approach_fraction > 1.0) o.push_back("collision_filter.approach_fraction must be in (0, 1]");
+  nonNegative(o, "collision_filter.neighbour_accel", c.neighbour_accel);
+  nonNegative(o, "collision_filter.stale_speed", c.stale_speed);
+  if (c.passes < 1) o.push_back("collision_filter.passes must be >= 1");
+  positive(o, "collision_filter.retreat_after", c.retreat_after);
+  positive(o, "collision_filter.retreat_distance", c.retreat_distance);
+  nonNegative(o, "collision_filter.block_min_change", c.block_min_change);
   return o;
 }
 
@@ -202,6 +228,7 @@ const char* toString(FaultCode v) {
     case FaultCode::FCU_DISARMED: return "FCU_DISARMED";
     case FaultCode::KILL_SWITCH: return "KILL_SWITCH";
     case FaultCode::LINK_LOST: return "LINK_LOST";
+    case FaultCode::CAMERA_CONE: return "CAMERA_CONE";
     case FaultCode::TOO_CLOSE: return "TOO_CLOSE";
     case FaultCode::OFF_PATH: return "OFF_PATH";
     case FaultCode::LAGGING: return "LAGGING";

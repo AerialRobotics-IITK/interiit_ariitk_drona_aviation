@@ -40,6 +40,8 @@ class SynchronisedTransition {
   const std::vector<DroneId>& movers() const { return movers_; }   // only the real movers
   Sample sample(int mover_index, double tau, double rate) const;
   Vec3 endPoint(int mover_index) const;
+  double length(int mover_index) const { return length_[mover_index]; }   // m, path length
+  const Path& path(int mover_index) const { return paths_[mover_index]; }
 
  private:
   std::vector<DroneId> movers_;

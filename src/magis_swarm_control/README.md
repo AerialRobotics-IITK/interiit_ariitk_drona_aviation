@@ -115,7 +115,9 @@ Change a value in the YAML, then run `make build` (or use `profile:=/path/extra.
 
 Sent on `/swarm/command` (`std_msgs/String`, as in section 4), typed on stdin when the node runs with `ros2 run`
 (section 7), or listed under `mission.script` in `config/mission.yaml` (`mission.script_enabled: true`, each entry
-`"<seconds> <COMMAND>"`). A bad line is printed as an error and dropped, never thrown. Words are not case sensitive.
+`"<COMMAND>"`, no times). Script steps run in order and each one starts only when the previous one is finished: ARM waits
+for PREFLIGHT, TAKEOFF for ARMED, FORMATION / WAVE / LAND for HOVER (STOP, KILL, STATUS run at once). If a step is
+refused the swarm state does not change, and the script stops with an error. A bad line is printed as an error and dropped, never thrown. Words are not case sensitive.
 
 | Command | What it does | Works in |
 |---|---|---|
@@ -126,6 +128,7 @@ Sent on `/swarm/command` (`std_msgs/String`, as in section 4), typed on stdin wh
 | `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
 | `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
 | `LAND` | releases the sticks and lands every drone: HOVER -> LANDING -> LANDED  | HOVER only |
+| `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: the hold point of one hovering drone moves to the point, or to where drone `b` is; every safety limit stays active (use it to test the geofence / cone limits, the collision filter and its retreat) | HOVER |
 | `KILL [id]` | emergency stop: disarms drone `id` (the number in its name, e.g. `KILL 2`), or all drones without an id  | any time |
 | `STATUS` | prints the swarm state and a table of all drones; not a state change | any time |
 
@@ -152,6 +155,7 @@ INIT --(every drone connected)--> PREFLIGHT --(ARM)--> ARMING --(all armed)--> A
 
 Inside FORMATION_MAKING_*: PLANNING (worker thread) -> for each move group PRECHECK -> FLY_MOVE_GROUP -> SETTLE -> HOLD
 (`command_hold`) -> HOVER. A refused plan or too many replans (`max_replans`) goes straight back to HOVER.
+(with `planner.overlap_enabled` a move group starts while the one before it still flies, as soon as every earlier mover it conflicts with is `planner.release_margin` past the conflict zone, at most `W_max` movers in the air; each group has its own progress; the SETTLE then covers all of them)
 Inside WAVE: CHECK (a line for `linear`, a circle for `circular`; failure logs `not in the expected formation`) ->
 RUNNING -> HOLD (`command_hold`) -> HOVER.
 
@@ -165,9 +169,10 @@ HOVER <-> FORMATION_MAKING_CIRCLE | FORMATION_MAKING_LINEAR | WAVE          HOVE
 
 Controller per drone: `IDLE` (magisros holds the sticks) or `ACTIVE` (this node sends `rpty`); on ACTIVE -> IDLE the node
 sends one all-zero `rpty`. Faults :
-- **F1_FALLBACK** (odom lost, link lost, geofence (including the ceiling), low battery, crash, signal loss, disarmed in the air): the
-  drone's controller goes IDLE; if the cause is still there after `safety.fault_persist_time` the drone lands. With
-  `safety.fault_response: land_drone` the others carry on, with `swarm_hover` everyone hovers. In a circular wave the
+- **Camera cone** (`safety.camera_cone`): the overhead camera sees a cone with its base circle (`base_radius` 4 m at `base_z`) on the floor and its vertex (radius 0) at `apex_z` (3 m) over the centre of the arena. A drone's velocity setpoint is limited so it can always stop `stop_margin` inside the surface; outside the cone it is a CAMERA_CONE fault (F1).
+- **F1_FALLBACK** (odom lost, link lost, geofence (including the ceiling), outside the camera cone, low battery, crash, signal loss, disarmed in the air): the
+  drone's controller goes IDLE; if the cause is still there after `safety.fault_handling.fault_persist_time` the drone lands. With
+  `safety.fault_handling.fault_response: land_drone` the others carry on, with `swarm_hover` everyone hovers. In a circular wave the
   faulty drone lands at once.
 - **F2_EMERGENCY_STOP**: `KILL [id]`, disarm at once.
 
@@ -205,8 +210,9 @@ issue of the running state.
 - **linear:** the drones are in a line (`line_tol`). Each one bobs in z: `z_j = z_j0 + a(t) sin(2 pi t / period - j phase_step)`,
   x and y fixed; the amplitude ramps up and down with a min-jerk curve and ends at 0.
 - **circular:** the drones are on the circle formation (`circle_tol`). Two parts run together: the ring turns
-  counter-clockwise around its centre (`laps` whole laps in `lap_time`, minimum-jerk, so the drones start from rest
-  and stop on their start points), and the drones bob with the same vertical sine as the linear wave (ordered by
+  counter-clockwise around its centre (`laps` whole laps in the wave time, minimum-jerk, so the drones start from rest
+  and stop on their start points; the wave time `lap_time = 2 ramp_time + cycles period` is one number for the bob and the rotation,
+  there is no separate lap time key, so both end together), and the drones bob with the same vertical sine as the linear wave (ordered by
   angle). `STOP` ramps the amplitude down and finishes the current lap smoothly (never reversing). `phase_step =
   2 pi / n` makes the bob travel exactly once around the ring.
 - Linear is refused when `2 pi A / period` is above `wave.max_speed`; circular when the combined peak speed

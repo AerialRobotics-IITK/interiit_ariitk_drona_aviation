@@ -18,7 +18,9 @@ swarm_control_node:
       z_max: 2.3 # m, maximum geofence in z
       K_max: 30  # Maximum number of trajectories computed or Number of combinations of trajectories or Queue size after Hungarian algorithm Murty candidates
       alpha: 0.3 # trajectory rejection is done by 1+alpha times distance of best
-      W_max: 10 # max drones per move group
+      W_max: 10 # max drones per move group (also the most movers flying at the same time)
+      overlap_enabled: true # a move group starts while the one before it is still flying, as soon as that one has passed every point where their paths conflict
+      release_margin: 0.05 # m, how far beyond the conflict zone (the planner clearance) the passing drone must be before the next group starts
       ds: 0.05 # m, path sampling step of the clearance checks (also sets their safety buffer)
       park_layer_dz: -0.45 # m, parking layer height relative to the formation height (negative = below); at least dz_safe + 2 e_z + 2 ds away
       park_spots: [1.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, -1.0] # x, y pairs (m): the assigned parking spots, tried in this order

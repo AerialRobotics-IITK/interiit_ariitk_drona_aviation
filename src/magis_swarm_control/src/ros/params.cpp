@@ -168,6 +168,7 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.precheck_retry", p.precheck_retry);
   l.get("mission.land_timeout", p.land_timeout);
   l.get("mission.script_enabled", p.script_enabled);
+  l.get("mission.script_arm_wait", p.script_arm_wait);
   l.get("mission.script", p.script);
 }
 
@@ -199,6 +200,8 @@ void load(Loader& l, HighLevelParams& p) {
   l.get("planner.K_max", q.K_max);
   l.get("planner.alpha", q.alpha);
   l.get("planner.W_max", q.W_max);
+  l.get("planner.overlap_enabled", q.overlap_enabled);
+  l.get("planner.release_margin", q.release_margin);
   l.get("planner.ds", q.ds);
   l.get("planner.park_spots", q.park_spots);
   l.get("planner.park_layer_dz", q.park_layer_dz);
@@ -217,25 +220,67 @@ void load(Loader& l, WaveParams& p) {
   l.get("wave.ramp_time", p.ramp_time);
   l.get("wave.line_tol", p.line_tol);
   l.get("wave.laps", p.laps);
-  l.get("wave.lap_time", p.lap_time);
   l.get("wave.circle_tol", p.circle_tol);
   l.get("wave.max_speed", p.max_speed);
+  // one time for both parts of the circular wave: the ring turns during the whole wave (ramp up, cycles, ramp down)
+  p.lap_time = 2.0 * p.ramp_time + p.cycles * p.period;
 }
 
 // safety.* keys: fault timeouts, freeze distances, fault response
 void load(Loader& l, SafetyParams& p) {
-  l.get("safety.t_lost", p.t_lost);
-  l.get("safety.fcu_timeout", p.fcu_timeout);
-  l.get("safety.d_stop", p.d_stop);
-  l.get("safety.dz_layer", p.dz_layer);
-  l.get("safety.tol_path", p.tol_path);
-  l.get("safety.max_lead", p.max_lead);
-  l.get("safety.t_freeze_max", p.t_freeze_max);
-  l.get("safety.check_battery", p.check_battery);
-  l.get("safety.fault_persist_time", p.fault_persist_time);
-  l.getEnum<FaultResponse>("safety.fault_response", p.fault_response,
+  l.get("safety.odometry_lost.enabled", p.odom_lost_enabled);
+  l.get("safety.odometry_lost.timeout", p.t_lost);
+  l.get("safety.link_lost.enabled", p.link_lost_enabled);
+  l.get("safety.link_lost.timeout", p.fcu_timeout);
+  l.get("safety.geofence.enabled", p.geofence_enabled);
+  l.get("safety.crash.enabled", p.crash_enabled);
+  l.get("safety.fcu_disarmed.enabled", p.fcu_disarmed_enabled);
+  l.get("safety.low_battery.enabled", p.low_battery_enabled);
+  l.get("safety.signal_loss.enabled", p.signal_loss_enabled);
+  l.get("safety.freeze.too_close.enabled", p.too_close_enabled);
+  l.get("safety.freeze.too_close.d_stop", p.d_stop);
+  l.get("safety.freeze.too_close.dz_layer", p.dz_layer);
+  l.get("safety.freeze.off_path.enabled", p.off_path_enabled);
+  l.get("safety.freeze.off_path.tol_path", p.tol_path);
+  l.get("safety.freeze.lagging.enabled", p.lagging_enabled);
+  l.get("safety.freeze.lagging.max_lead", p.max_lead);
+  l.get("safety.freeze.t_freeze_max", p.t_freeze_max);
+  l.get("safety.fault_handling.fault_persist_time", p.fault_persist_time);
+  l.getEnum<FaultResponse>("safety.fault_handling.fault_response", p.fault_response,
                            {{"land_drone", FaultResponse::LAND_DRONE},
                             {"swarm_hover", FaultResponse::SWARM_HOVER}});
+  CollisionFilterParams& c = p.collision;
+  CameraConeParams& cc = p.cone;
+  l.get("safety.camera_cone.enabled", cc.enabled);
+  l.get("safety.camera_cone.base_radius", cc.base_radius);
+  l.get("safety.camera_cone.base_z", cc.base_z);
+  l.get("safety.camera_cone.apex_z", cc.apex_z);
+  l.get("safety.camera_cone.stop_margin", cc.stop_margin);
+  l.get("safety.camera_cone.a_brake", cc.a_brake);
+  l.get("safety.camera_cone.lag", cc.lag);
+  p.camera_cone_enabled = cc.enabled;
+  l.get("safety.geofence_limit.enabled", p.geo_limit.enabled);
+  l.get("safety.geofence_limit.stop_margin", p.geo_limit.stop_margin);
+  l.get("safety.geofence_limit.a_brake", p.geo_limit.a_brake);
+  l.get("safety.geofence_limit.lag", p.geo_limit.lag);
+  l.get("safety.collision_filter.enabled", c.enabled);
+  l.get("safety.collision_filter.target_gap", c.target_gap);
+  l.get("safety.collision_filter.stop_margin", c.stop_margin);
+  l.get("safety.collision_filter.z_stop_margin", c.z_stop_margin);
+  l.get("safety.collision_filter.z_tau", c.z_tau);
+  l.get("safety.collision_filter.z_t_delay", c.z_t_delay);
+  l.get("safety.collision_filter.a_brake", c.a_brake);
+  l.get("safety.collision_filter.max_jerk", c.max_jerk);
+  l.get("safety.collision_filter.tau", c.tau);
+  l.get("safety.collision_filter.t_delay", c.t_delay);
+  l.get("safety.collision_filter.approach_fraction", c.approach_fraction);
+  l.get("safety.collision_filter.neighbour_accel", c.neighbour_accel);
+  l.get("safety.collision_filter.stale_speed", c.stale_speed);
+  l.get("safety.collision_filter.passes", c.passes);
+  l.get("safety.collision_filter.retreat_enabled", c.retreat_enabled);
+  l.get("safety.collision_filter.retreat_after", c.retreat_after);
+  l.get("safety.collision_filter.retreat_distance", c.retreat_distance);
+  l.get("safety.collision_filter.block_min_change", c.block_min_change);
 }
 
 // low_level.* keys: all gains, limits, tilt map and throttle settings

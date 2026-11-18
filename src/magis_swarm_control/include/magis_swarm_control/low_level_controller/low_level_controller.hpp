@@ -38,8 +38,12 @@ class LowLevelController {
   void activate(const DroneState& state, double now);
   // The controller went IDLE (the node publishes the one all-zero rpty).
   void deactivate();
+  // the velocity this drone would be asked to fly this tick (the input of the collision filter)
+  Vec3 nominalVelocity(const DroneState& state, const DesiredState& desired, double now);
   // desired.stamp must be the node clock of the tick that produced it (older than setpoint_timeout = lost).
-  Output update(const DroneState& state, const DesiredState& desired, double now, double dt);
+  // vel_override: when not null, the collision filter's velocity setpoint replaces the nominal one.
+  Output update(const DroneState& state, const DesiredState& desired, double now, double dt,
+                const Vec3* vel_override = nullptr);
   // Reply to the SET_MODE_ANGLE request: refused -> back to ALTHOLD, accepted -> DIRECT.
   void onSetModeResult(bool success, double now);
 
@@ -47,6 +51,7 @@ class LowLevelController {
   bool holdingOwnPosition() const { return holding_; }
 
  private:
+  ReferencePoint selectReference(const DroneState& state, const DesiredState& desired, double now);
   void zUpdate(const DroneState& state, double now, Output& out);
   void zToAlthold(const std::string& why, double now);
 

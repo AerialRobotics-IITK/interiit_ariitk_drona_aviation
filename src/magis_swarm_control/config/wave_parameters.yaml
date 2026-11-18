@@ -15,7 +15,7 @@ swarm_control_node:
       line_tol: 0.10 # m, largest distance drone is from line before the wave is refused due to not being in formation
       # circular: the ring turns while the drones bob; both parts run together (needs the xy circle, check circle_tol)
       laps: 1 # whole laps, so the drones end at their start points
-      lap_time: 20.0 # s, min-jerk duration of all laps
+      # the ring turns during the whole wave: the lap time is the wave time, 2 * ramp_time + cycles * period (there is no separate lap_time)
       circle_tol: 0.10 # m, largest distance drone is from circles radius before the wave is refused due to not being in formation
       # both
       max_speed: 0.40 # m/s, refuse to start above this
