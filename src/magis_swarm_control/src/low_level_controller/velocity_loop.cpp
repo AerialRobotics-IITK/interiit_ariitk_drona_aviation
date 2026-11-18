@@ -17,17 +17,27 @@ VelocityLoop::VelocityLoop(const LowLevelParams& params) : p_(params) {}
 // clears the integral, the filtered D term and the last acceleration
 void VelocityLoop::reset() { s_ = VelocityLoopState(); }
 
-// position error -> velocity setpoint (P, capped) plus the reference velocity -> velocity PID with drag feed-forward -> acceleration setpoint, limited by max tilt and a jerk limit
-VelocityLoop::Output VelocityLoop::update(const DroneState& state, const ReferencePoint& ref, double dt) {
-  Output out;
-
-  // position P, capped; then the velocity feed-forward of the reference; the sum is capped again
+// position P (capped) plus the reference velocity (feed-forward), capped again
+Vec3 VelocityLoop::velocitySetpoint(const DroneState& state, const ReferencePoint& ref) const {
   const Vec3 err = ref.position - state.position;
   Vec3 vel_sp = limitNormXY(Vec3(p_.pos_kp_xy * err.x(), p_.pos_kp_xy * err.y(), 0.0), p_.max_vel_xy);
   vel_sp.z() = clamp(p_.pos_kp_z * err.z(), -p_.max_vel_z, p_.max_vel_z);
   vel_sp += ref.velocity;
   vel_sp = limitNormXY(vel_sp, p_.max_vel_xy);
   vel_sp.z() = clamp(vel_sp.z(), -p_.max_vel_z, p_.max_vel_z);
+  return vel_sp;
+}
+
+// velocity setpoint (or the collision filter's replacement of it) -> velocity PID with drag feed-forward -> acceleration setpoint, limited by max tilt and a jerk limit
+VelocityLoop::Output VelocityLoop::update(const DroneState& state, const ReferencePoint& ref, double dt,
+                                          const Vec3* vel_override) {
+  Output out;
+
+  Vec3 vel_sp = velocitySetpoint(state, ref);
+  if (vel_override) {   // the filter only removes or redirects speed; the same caps apply
+    vel_sp = limitNormXY(*vel_override, p_.max_vel_xy);
+    vel_sp.z() = clamp(vel_override->z(), -p_.max_vel_z, p_.max_vel_z);
+  }
   out.vel_sp = vel_sp;
 
   const double a_max = std::min(p_.max_accel_xy, GRAVITY * std::tan(p_.max_tilt_deg * M_PI / 180.0));

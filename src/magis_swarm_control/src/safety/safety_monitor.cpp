@@ -25,7 +25,7 @@ std::string fmt(const char* format, double a, double b) {
 
 // stores the arena, the timeouts and the last cause of every drone
 SafetyMonitor::SafetyMonitor(const SwarmControlParams& params)
-    : swarm_(params.swarm), safety_(params.safety),
+    : swarm_(params.swarm), safety_(params.safety), cone_(params.safety.cone, params.swarm.arena),
       last_(static_cast<size_t>(params.swarm.num_drones), FaultCode::NONE) {}
 
 // finds the one cause that applies to a drone, in this order
@@ -37,33 +37,55 @@ SafetyMonitor::Found SafetyMonitor::evaluate(const DroneState& d, FlightState fl
   const bool status_age_known = f.stamp >= 0.0;
   const double status_age = status_age_known ? now - f.stamp : 0.0;
 
-  if (!f.connected || !status_age_known || status_age > safety_.fcu_timeout) {
-    if (!f.connected) return {FaultCode::LINK_LOST, "magisros reports the FCU not connected"};
-    if (!status_age_known) return {FaultCode::LINK_LOST, "no magisros status received yet"};
-    return {FaultCode::LINK_LOST, fmt("magisros status is %.2f s old (> %.2f s)", status_age, safety_.fcu_timeout)};
+  if (safety_.link_lost_enabled && (!f.connected || !status_age_known || status_age > safety_.fcu_timeout)) {
+    if (!f.connected) return {FaultCode::LINK_LOST, "detected by the magisros state message: connected == false (the FCU link is down)"};
+    if (!status_age_known) return {FaultCode::LINK_LOST, "detected by the magisros state message: none received yet"};
+    return {FaultCode::LINK_LOST, fmt("detected by the magisros state message: last one is %.2f s old > fcu_timeout %.2f s", status_age, safety_.fcu_timeout)};
   }
-  if (!d.odom_fresh) {
+  if (safety_.odom_lost_enabled && !d.odom_fresh) {
     const double age = d.stamp >= 0.0 ? now - d.stamp : -1.0;
     return {FaultCode::ODOM_LOST,
-            age >= 0.0 ? fmt("odom is %.2f s old (> %.2f s)", age, safety_.t_lost) : std::string("no odometry")};
+            age >= 0.0 ? fmt("detected by the odometry topic: last message is %.2f s old > t_lost %.2f s", age, safety_.t_lost)
+                       : std::string("detected by the odometry topic: no message received")};
   }
-  if (f.crash) return {FaultCode::CRASH, "FCU reports a crash"};
-  if (!f.armed) return {FaultCode::FCU_DISARMED, "FCU is disarmed in the air"};
+  if (safety_.crash_enabled && f.crash) return {FaultCode::CRASH, "detected by the magisros state message: crash == true (the FCU crash flag)"};
+  if (safety_.fcu_disarmed_enabled && !f.armed) return {FaultCode::FCU_DISARMED, "detected by the magisros state message: armed == false while the drone is airborne"};
 
   const Vec3& p = d.position;
   const Vec3& lo = swarm_.arena.min;
   const Vec3& hi = swarm_.arena.max;
   // the lower z limit does not apply while climbing out from the ground
   const bool check_floor = flight != FlightState::TAKING_OFF;
-  if (p.x() < lo.x() || p.x() > hi.x() || p.y() < lo.y() || p.y() > hi.y() || p.z() > hi.z() ||
-      (check_floor && p.z() < lo.z())) {
-    char buf[128];
-    std::snprintf(buf, sizeof(buf), "position (%.2f, %.2f, %.2f) m outside the arena [%.2f..%.2f, %.2f..%.2f, %.2f..%.2f]",
-                  p.x(), p.y(), p.z(), lo.x(), hi.x(), lo.y(), hi.y(), lo.z(), hi.z());
-    return {FaultCode::GEOFENCE, buf};
+  if (safety_.geofence_enabled && (p.x() < lo.x() || p.x() > hi.x() || p.y() < lo.y() || p.y() > hi.y() || p.z() > hi.z() ||
+      (check_floor && p.z() < lo.z()))) {
+    // says which axis crossed which arena limit (the odometry position is compared with swarm.arena_min / arena_max)
+    std::string axes;
+    auto add = [&axes](const char* name, double v, double limit, bool above) {
+      char buf[96];
+      std::snprintf(buf, sizeof(buf), "%s%s = %.2f m %s arena %s %.2f m", axes.empty() ? "" : ", ", name, v, above ? ">" : "<",
+                    above ? "max" : "min", limit);
+      axes += buf;
+    };
+    if (p.x() < lo.x()) add("x", p.x(), lo.x(), false);
+    if (p.x() > hi.x()) add("x", p.x(), hi.x(), true);
+    if (p.y() < lo.y()) add("y", p.y(), lo.y(), false);
+    if (p.y() > hi.y()) add("y", p.y(), hi.y(), true);
+    if (p.z() > hi.z()) add("z", p.z(), hi.z(), true);
+    if (check_floor && p.z() < lo.z()) add("z", p.z(), lo.z(), false);
+    return {FaultCode::GEOFENCE, "detected by the odometry position: " + axes};
   }
-  if (safety_.check_battery && f.low_battery) return {FaultCode::LOW_BATTERY, "FCU reports a low battery"};
-  if (f.signal_loss) return {FaultCode::SIGNAL_LOSS, "FCU reports signal loss"};
+  if (safety_.camera_cone_enabled) {   // outside the cone the overhead camera sees: the drone cannot be tracked
+    const double depth = cone_.depth(p);
+    if (depth < 0.0) {
+      char buf[200];
+      std::snprintf(buf, sizeof(buf), "detected by the odometry position: (%.2f, %.2f, %.2f) m is %.2f m outside the camera cone (radius %.2f m at this height)",
+                    p.x(), p.y(), p.z(), -depth, cone_.radiusAt(p.z()));
+      return {FaultCode::CAMERA_CONE, buf};
+    }
+  }
+  if (safety_.low_battery_enabled && f.low_battery)
+    return {FaultCode::LOW_BATTERY, "detected by the magisros state message: low_battery == true (check_battery is on)"};
+  if (safety_.signal_loss_enabled && f.signal_loss) return {FaultCode::SIGNAL_LOSS, "detected by the magisros state message: signal_loss == true (the FCU signal-loss flag)"};
   return {};
 }
 

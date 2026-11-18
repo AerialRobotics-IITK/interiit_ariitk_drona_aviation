@@ -1,14 +1,87 @@
-# Fault and separation tolerances.
+# Every safety measure has its own named section with `enabled: true | false` (false = the check is not made at all).
+# At start the node logs which measures are on. Not switchable here: the KILL switch (F2) and the arming checks
+# (ARM needs every drone ready: connected, ok_to_arm, inside the arena, fresh odometry).
 swarm_control_node:
   ros__parameters:
     safety:
-      t_lost: 0.3 # s, if latest odometry is older than this, odometry is marked as lost
-      fcu_timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
-      d_stop: 0.28 # m, freezing horizontal distance(distance between centers of drones)
-      dz_layer: 0.30 # m, freezing vertical distance(distance between centers of drones)
-      tol_path: 0.30 # m, maximum allowed distance from assigned path
-      max_lead: 0.40 # m, maximum distance to moving reference point
-      t_freeze_max: 5.0 # s, maximum time for which drone is frozen at a place before replanning is triggered
-      check_battery: true
-      fault_persist_time: 2.0 # s, time for which fault exists continuously at which fault_response is carried out.
-      fault_response: land_drone # land_drone (the others carry on) | swarm_hover
+      # ---- faults (F1: the controller of that drone is released, it lands if the cause lasts fault_persist_time)
+      odometry_lost: # no fresh /droneK/odom
+        enabled: true
+        timeout: 0.3 # s, if latest odometry is older than this, odometry is marked as lost
+      link_lost: # magisros state message says not connected, or is too old
+        enabled: true
+        timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
+      geofence: # position outside the arena (limits: swarm.arena_min / arena_max in mission.yaml)
+        enabled: true
+      # geofence_limit: the speed limit that keeps a drone from reaching the geofence (horizontal only). Near a wall the speed OUT through it
+      # is limited so the drone can always stop (a_brake, lag) before it is closer than stop_margin to the wall.
+      geofence_limit:
+        enabled: true
+        stop_margin: 0.10 # m, the drone is stopped this far inside the wall (the GEOFENCE fault is at 0)
+        a_brake: 1.5 # m/s^2, deceleration the stop is planned with
+        lag: 0.5 # s, delay of the velocity loop before the deceleration starts (like camera_cone.lag)
+      crash: # the FCU crash flag
+        enabled: true
+      fcu_disarmed: # the FCU reports disarmed while the drone is airborne
+        enabled: true
+      low_battery: # the FCU low-battery flag
+        enabled: true
+      signal_loss: # the FCU signal-loss flag
+        enabled: true
+      fault_handling:
+        fault_persist_time: 2.0 # s, time for which fault exists continuously at which fault_response is carried out.
+        fault_response: land_drone # land_drone (the others carry on) | swarm_hover
+
+      # ---- freeze of a formation move group (the move stops, the drones hold; after t_freeze_max the plan is made again)
+      freeze:
+        t_freeze_max: 5.0 # s, maximum time for which drone is frozen at a place before replanning is triggered
+        too_close: # two drones closer than d_stop (horizontal, centre to centre) and dz_layer (vertical)
+          enabled: true
+          d_stop: 0.28 # m, freezing horizontal distance(distance between centers of drones)
+          dz_layer: 0.30 # m, freezing vertical distance(distance between centers of drones)
+        off_path: # a mover farther from its planned path than tol_path
+          enabled: true
+          tol_path: 0.30 # m, maximum allowed distance from assigned path
+        lagging: # a mover farther from its moving reference point than max_lead
+          enabled: true
+          max_lead: 0.40 # m, maximum distance to moving reference point
+
+      # ---- camera cone: the overhead camera only sees a drone inside a cone whose base circle (base_radius) is at base_z and whose
+      # vertex (radius 0) is at apex_z over the middle of the arena (swarm.arena_min / arena_max in mission.yaml). A drone is stopped
+      # stop_margin inside the cone surface (its outward speed through the surface is limited so it can always stop in time); outside
+      # the cone it is a CAMERA_CONE fault like any other (F1).
+      camera_cone:
+        enabled: true
+        base_radius: 4.0 # m, radius of the cone at base_z
+        base_z: 0.0 # m, height of the base circle (the floor)
+        apex_z: 3.0 # m, height of the vertex: the cone radius is 0 here (the room ceiling)
+        stop_margin: 0.15 # m, the drone is stopped this far inside the cone surface
+        a_brake: 1.5 # m/s^2, deceleration used to stop it (below what the drone reaches: about 2 in Gazebo)
+        lag: 0.5 # s, lag of the velocity loop (braking dead time + time constant measured in Gazebo, about 0.5 s)
+
+      # ---- collision filter
+      # drone-to-drone brake of ONE drone per pair: the one approaching faster has its closing speed brought to zero (the other drone is
+      # not touched), at the latest when the gap between the circumferences is target_gap. Two channels, braked the same way: along the
+      # horizontal line joining the two drones (xy velocity) and along z (z velocity, when they approach vertically). A pair that is
+      # clear of each other in the other channel (one diameter + the planned gap apart) is not braked in this one.
+      # The brake is a jerk-limited ramp that starts as late as the stop allows, so planned motion (planner clearance 0.35 m centre to
+      # centre) is never touched. It works on the velocity setpoint of the low level, so it also acts in HOVER and in waves.
+      collision_filter:
+        enabled: true
+        target_gap: 0.04 # m, the closing speed (horizontal line, or z) is zero at the latest at this gap between circumferences
+        stop_margin: 0.04 # m, extra gap planned for odometry error and hover wobble (2 to 4 cm in Gazebo): the stop is planned at target_gap + stop_margin (horizontal channel)
+        z_stop_margin: 0.12 # m, the same for the vertical channel: the z hover error is much larger (hover range 6 to 15 cm in Gazebo), rough value
+        z_tau: 0.30 # s, time constant of the vertical velocity loop, ROUGH (not fitted: the z climb is not a clean first order response)
+        z_t_delay: 0.30 # s, dead time of the vertical velocity loop, ROUGH
+        a_brake: 2.0 # m/s^2, largest braking deceleration used (the drone must be able to reach it: measure with a velocity step test)
+        max_jerk: 10.0 # m/s^3, largest change of the braking acceleration (smaller = gentler brake, starts earlier)
+        tau: 0.15 # s, velocity response time constant of the drone (time to 63% of a commanded speed step); fitted to the 1 m/s acceleration step of three Gazebo runs
+        t_delay: 0.35 # s, dead time from odometry to the drone responding to a velocity command. 0.20 s was fitted for speeding up; the brake response measured in Gazebo is slower (the drone has to pitch back through level, about 0.4 s), so this is the braking value
+        approach_fraction: 0.5 # 0..1, after a stop the drone may creep on at the speed whose stop uses this part of the room left: 1 = right up to the planned gap, smaller = stays further away (more conservative)
+        neighbour_accel: 0.5 # m/s^2, how fast the neighbour (which is not braked) may speed up toward the braking drone while it stops; its measured acceleration is used, up to this
+        stale_speed: 0.10 # m/s, a neighbour with stale odometry is assumed to fly straight at the other drone at this speed
+        passes: 5 # sweeps over the limits of all neighbours (3 or more drones close together)
+        retreat_enabled: true # in HOVER only: a drone the filter has held for retreat_after s is moved back from its neighbour, along the joining line
+        retreat_after: 1.0 # s, the filter has braked the same drone this long without a break (it is stuck against its neighbour)
+        retreat_distance: 0.45 # m, centre to centre distance the drone is moved back to (>= planner 0.35 + ds 0.05, so a formation can be planned from there)
+        block_min_change: 0.03 # m/s, the filter only counts as braking (and freezes a formation move) when it changes a drone's setpoint by more than this

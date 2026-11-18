@@ -47,7 +47,7 @@ bool toDouble(const std::string& s, double& v) {
 
 }  // namespace
 
-// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS) into an OperatorCommand
+// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO) into an OperatorCommand
 // sets error and returns false if the line is wrong; only reads text, changes no state
 bool parseCommand(const std::string& line, double now, OperatorCommand& out, std::string& error) {
   std::istringstream in(line);
@@ -99,6 +99,25 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     }
     cmd.num_drones = n;
     cmd.shape = shape;
+  } else if (word == "GOTO") {   // test command: one drone in HOVER flies to a point, or to where another drone is
+    cmd.type = OperatorCommandType::GOTO;
+    auto number = [](std::string t) {   // "2" or "drone2"
+      if (t.size() > 5 && (t.rfind("drone", 0) == 0 || t.rfind("DRONE", 0) == 0)) t = t.substr(5);
+      return t;
+    };
+    int a = 0, b = 0;
+    if (nargs == 3 || nargs == 4) {
+      double x = 0, y = 0, z = 0;
+      if (nargs != 4 || !toInt(number(w[1]), a) || !toDouble(w[2], x) || !toDouble(w[3], y) || !toDouble(w[4], z))
+        return usage("GOTO <drone> <x> <y> <z>   or   GOTO <drone a> <drone b>");
+      cmd.target = a;
+      cmd.point = Vec3(x, y, z);
+      cmd.has_point = true;
+    } else {
+      if (nargs != 2 || !toInt(number(w[1]), a) || !toInt(number(w[2]), b)) return usage("GOTO <drone> <x> <y> <z>   or   GOTO <drone a> <drone b>");
+      cmd.target = a;
+      cmd.num_drones = b;
+    }
   } else if (word == "KILL") {
     cmd.type = OperatorCommandType::KILL;
     if (nargs > 1) return usage("KILL [drone_number]");
@@ -112,7 +131,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
       cmd.target = id;
     }
   } else {
-    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS)";
+    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
     return false;
   }
   out = cmd;
@@ -124,7 +143,6 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
 Subscriber::Subscriber(rclcpp::Node& node, const SwarmControlParams& params,
                        const std::vector<DroneTopics>& topics)
     : node_(node), t_lost_(params.safety.t_lost) {
-  start_time_ = nowSeconds();
   const int n = static_cast<int>(topics.size());
   cache_.resize(n);
   for (int i = 0; i < n; ++i) {
@@ -146,25 +164,17 @@ Subscriber::Subscriber(rclcpp::Node& node, const SwarmControlParams& params,
   command_sub_ = node_.create_subscription<std_msgs::msg::String>(
       "/swarm/command", qos, [this](std_msgs::msg::String::SharedPtr m) { onCommandTopic(m); });
 
-  if (params.mission.script_enabled) {
+  script_arm_wait_ = params.mission.script_arm_wait;
+  if (params.mission.script_enabled) {   // steps run in the written order, each when the previous one is finished
     for (const auto& text : params.mission.script) {
-      std::istringstream in(text);
-      double at = 0.0;
-      std::string rest;
-      if (!(in >> at) || at < 0.0 || !std::getline(in, rest) || rest.find_first_not_of(" \t") == std::string::npos) {
-        RCLCPP_ERROR(node_.get_logger(), "script step '%s' skipped: expected '<seconds> <COMMAND>'", text.c_str());
-        continue;
-      }
       OperatorCommand probe;
       std::string error;
-      if (!parseCommand(rest, 0.0, probe, error)) {
+      if (!parseCommand(text, 0.0, probe, error)) {
         RCLCPP_ERROR(node_.get_logger(), "script step '%s' skipped: %s", text.c_str(), error.c_str());
         continue;
       }
-      script_.push_back({at, rest});
+      script_.push_back({text, probe.type});
     }
-    std::stable_sort(script_.begin(), script_.end(),
-                     [](const ScriptedStep& a, const ScriptedStep& b) { return a.at < b.at; });
   }
 
   console_ = std::thread([this] { consoleLoop(); });
@@ -249,6 +259,19 @@ void Subscriber::submitLine(const std::string& line, const char* source) {
     }
     cmd.target = static_cast<int>(it - drone_numbers_.begin());
   }
+  if (cmd.type == OperatorCommandType::GOTO) {   // drone numbers -> indices
+    auto index = [&](int number) {
+      const auto it = std::find(drone_numbers_.begin(), drone_numbers_.end(), number);
+      return it == drone_numbers_.end() ? -1 : static_cast<int>(it - drone_numbers_.begin());
+    };
+    const int a = index(cmd.target), b = cmd.has_point ? 0 : index(cmd.num_drones);
+    if (a < 0 || b < 0) {
+      RCLCPP_ERROR(node_.get_logger(), "[%s] bad command '%s': no such drone number", source, line.c_str());
+      return;
+    }
+    cmd.target = a;
+    if (!cmd.has_point) cmd.num_drones = b;
+  }
   std::lock_guard<std::mutex> lock(mutex_);
   commands_.push_back(cmd);
 }
@@ -267,20 +290,52 @@ SwarmSnapshot Subscriber::snapshot(double now) {
   return snap;
 }
 
-// adds the scripted steps whose time has come, then hands all queued commands to the mission and empties the queue
-std::vector<OperatorCommand> Subscriber::takeCommands(double now) {
+// the swarm state a scripted command needs; false = it can run any time (STOP, KILL, STATUS)
+static bool scriptGate(OperatorCommandType type, SwarmState& needed) {
+  switch (type) {
+    case OperatorCommandType::ARM: needed = SwarmState::PREFLIGHT; return true;
+    case OperatorCommandType::TAKEOFF: needed = SwarmState::ARMED; return true;
+    case OperatorCommandType::FORMATION:
+    case OperatorCommandType::WAVE:
+    case OperatorCommandType::LAND: needed = SwarmState::HOVER; return true;
+    default: return false;
+  }
+}
+
+// releases the next scripted step once the swarm is in the state it needs (= the previous step has finished),
+// then hands all queued commands to the mission and empties the queue
+std::vector<OperatorCommand> Subscriber::takeCommands(double now, SwarmState state) {
   std::lock_guard<std::mutex> lock(mutex_);
-  while (script_next_ < script_.size() && now - start_time_ >= script_[script_next_].at) {
-    OperatorCommand cmd;
-    std::string error;
-    if (parseCommand(script_[script_next_].line, now, cmd, error)) {
-      if (cmd.type == OperatorCommandType::KILL && cmd.target >= 0) {
-        const auto it = std::find(drone_numbers_.begin(), drone_numbers_.end(), cmd.target);
-        cmd.target = it == drone_numbers_.end() ? -2 : static_cast<int>(it - drone_numbers_.begin());
-      }
-      if (cmd.target != -2) commands_.push_back(cmd);
+  if (script_check_) {   // the mission handled the step in the same tick, so the state must have moved on
+    script_check_ = false;
+    if (state == script_from_) {
+      RCLCPP_ERROR(node_.get_logger(), "script stopped: '%s' was refused (swarm still in %s), see the lines above",
+                   script_[script_next_ - 1].line.c_str(), toString(state));
+      script_next_ = script_.size();
     }
-    ++script_next_;
+  }
+  if (script_next_ < script_.size()) {
+    const ScriptedStep& step = script_[script_next_];
+    SwarmState needed = SwarmState::HOVER;
+    const bool gated = scriptGate(step.type, needed);
+    if (script_t0_ < 0.0) script_t0_ = now;
+    const bool arm_waiting = step.type == OperatorCommandType::ARM && now - script_t0_ < script_arm_wait_;
+    if ((!gated || state == needed) && !arm_waiting) {
+      OperatorCommand cmd;
+      std::string error;
+      if (parseCommand(step.line, now, cmd, error)) {
+        bool send = true;
+        if (cmd.type == OperatorCommandType::KILL && cmd.target >= 0) {
+          const auto it = std::find(drone_numbers_.begin(), drone_numbers_.end(), cmd.target);
+          cmd.target = it == drone_numbers_.end() ? -2 : static_cast<int>(it - drone_numbers_.begin());
+          send = cmd.target != -2;
+        }
+        if (send) commands_.push_back(cmd);
+      }
+      script_check_ = gated;
+      script_from_ = state;
+      ++script_next_;
+    }
   }
   std::vector<OperatorCommand> out;
   out.swap(commands_);

@@ -76,7 +76,7 @@ class MagisRosNode(Node):
         self.declare_parameter("takeoff_alt_max", 2.5)              # m
         self.declare_parameter("arm_timeout", 2.0)                  # s to wait for the FCU to confirm arm / disarm
         self.declare_parameter("takeoff_climb_rate", 0.4)           # m/s
-        self.declare_parameter("liftoff_height", 0.25)              # m: take_off climbs this far itself, then cmd_pos takes over
+        self.declare_parameter("liftoff_height", 0.10)              # m: take_off climbs this far itself, then cmd_pos takes over
                                                                     # (must be above GROUND_ALT)
         self.declare_parameter("odom_timeout", 0.3)                 # s: odom older than this is not fresh
 

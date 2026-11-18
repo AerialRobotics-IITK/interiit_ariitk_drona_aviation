@@ -69,6 +69,7 @@ enum class FaultCode {  // WHAT was detected (the response is FaultState)
   FCU_DISARMED,                       // -> F1 FALLBACK (disarmed in the air)
   KILL_SWITCH,                        // -> F2 EMERGENCY_STOP
   LINK_LOST,                          // -> F1 (connected false / status too old)
+  CAMERA_CONE,                        // -> F1 FALLBACK (outside the cone the camera sees)
   TOO_CLOSE, OFF_PATH, LAGGING        // freeze reasons only, never a fault state
 };
 
@@ -119,6 +120,7 @@ struct MissionParams {  // mission.yaml
   double precheck_retry;    // s
   double land_timeout;      // s, wait for disarm per drone
   bool script_enabled;                // run `script` after start
+  double script_arm_wait;             // s, a scripted ARM is not sent before this long after the node started (drones need time to become ready)
   std::vector<std::string> script;    // "<seconds> <COMMAND...>", e.g. "40 FORMATION 4 circle"
 };
 
@@ -138,7 +140,9 @@ struct PlannerParams {  // high_level_controller.yaml
   double z_min, z_max;                     // m, layer limits
   int K_max;                               // Murty candidates
   double alpha;                            // allowed extra assignment cost
-  int W_max;                               // max movers per move group
+  int W_max;                               // max movers per move group (also the most that fly at the same time)
+  bool overlap_enabled;                    // a move group may start while the one before it is still flying, once it has passed the collision points
+  double release_margin;                   // m, beyond the planner clearance the passing drone must be clear of the later group's paths
   double ds;                               // m, clearance sampling
   std::vector<double> park_spots;          // x0, y0, x1, y1, ...: the assigned parking spots (xy, m)
   double park_layer_dz;                    // m, parking layer height relative to the formation height (negative = below)
@@ -169,7 +173,7 @@ struct WaveParams {  // wave_parameters.yaml
   double line_tol;    // m, max distance from the fitted line
   // circular: the ring turns while the drones bob (the vertical sine is the linear one; needs the xy circle)
   int laps;           // whole laps, so the drones end on their start points
-  double lap_time;    // s, min-jerk duration of all laps
+  double lap_time;    // s, NOT a yaml key: = 2 ramp_time + cycles period, the duration of the whole wave; the ring turns `laps` laps in it (min-jerk)
   double circle_tol;  // m, max radius deviation
   // both
   double max_speed;   // m/s, refuse if the wave would exceed it
@@ -177,17 +181,70 @@ struct WaveParams {  // wave_parameters.yaml
 
 enum class FaultResponse { LAND_DRONE, SWARM_HOVER };  // safety.yaml: fault_response
 
-struct SafetyParams {  // safety.yaml
+struct CollisionFilterParams {  // safety.yaml: collision_filter (drone-to-drone brake of ONE drone per pair)
+  bool enabled;          // false: the filter is not run
+  double target_gap;     // m, the closing speed along the joining line is zero at the latest at this surface-to-surface gap
+  double stop_margin;    // m, extra gap planned for odometry error: the stop is planned at target_gap + stop_margin (horizontal channel)
+  double z_stop_margin;  // m, the same for the vertical channel (z hover error is larger)
+  double z_tau;          // s, response time constant of the vertical velocity loop
+  double z_t_delay;      // s, dead time of the vertical velocity loop
+  double a_brake;        // m/s^2, largest braking deceleration used (the drone must reach it)
+  double max_jerk;       // m/s^3, largest change of the braking acceleration (smoothness of the brake)
+  double tau;            // s, velocity response time constant of the drone
+  double t_delay;        // s, sensing + command latency
+  double approach_fraction; // 0..1, after a stop the drone may creep on at the speed whose stop uses this part of the room left (1 = up to the planned gap, smaller = stays further away)
+  double neighbour_accel;   // m/s^2, how fast the neighbour (which is not braked) may speed up toward this drone while it stops
+  double stale_speed;    // m/s, a neighbour with stale odometry is assumed to fly straight at the other drone at this speed
+  int passes;            // projection sweeps over the neighbour limits (3 or more drones close together)
+  bool retreat_enabled;     // HOVER: a drone held by the filter for retreat_after s gets a new hold point retreat_distance from its neighbour
+  double retreat_after;     // s
+  double retreat_distance;  // m, centre to centre
+  double block_min_change;  // m/s, a setpoint change smaller than this does not count as braking (does not freeze a move group)
+};
+
+struct GeofenceLimitParams {  // safety.yaml: geofence_limit (speed limit toward the arena walls, horizontal)
+  bool enabled;          // false: no limit (the GEOFENCE fault itself is geofence.enabled)
+  double stop_margin;    // m, the drone is stopped this far inside a wall
+  double a_brake;        // m/s^2, deceleration the stop is planned with
+  double lag;            // s, delay of the velocity loop before the deceleration starts
+};
+
+struct CameraConeParams {  // safety.yaml: camera_cone (the drone must stay inside the cone the overhead camera sees)
+  bool enabled;          // false: no limit and no fault
+  double base_radius;    // m, radius of the cone at base_z
+  double base_z;         // m, height of the base circle
+  double apex_z;         // m, height of the vertex (radius 0 there), over the centre of the arena
+  double stop_margin;    // m, the drone is stopped this far inside the cone surface
+  double a_brake;        // m/s^2, deceleration used to stop it
+  double lag;            // s, lag of the velocity loop (dead time + time constant)
+};
+
+struct SafetyParams {  // safety.yaml: every measure has its own section with `enabled`
+  // faults (F1): each one can be switched off on its own
+  bool odom_lost_enabled;     // ODOM_LOST
   double t_lost;              // s, odom age -> ODOM_LOST
+  bool link_lost_enabled;     // LINK_LOST
   double fcu_timeout;         // s, magisros status age -> LINK_LOST
+  bool geofence_enabled;      // GEOFENCE (the limits are swarm.arena_min / arena_max)
+  bool crash_enabled;         // CRASH
+  bool fcu_disarmed_enabled;  // FCU_DISARMED (disarmed in the air)
+  bool low_battery_enabled;   // LOW_BATTERY (fcu.low_battery)
+  bool signal_loss_enabled;   // SIGNAL_LOSS
+  bool camera_cone_enabled;   // CAMERA_CONE fault: outside the camera cone (same switch as camera_cone.enabled)
+  // freeze of a move group
+  bool too_close_enabled;     // TOO_CLOSE (live pair distance)
   double d_stop;              // m, live pair gap -> freeze
   double dz_layer;            // m
+  bool off_path_enabled;      // OFF_PATH
   double tol_path;            // m, off path -> freeze
+  bool lagging_enabled;       // LAGGING
   double max_lead;            // m, behind reference -> freeze
   double t_freeze_max;        // s, frozen longer -> replan
-  bool check_battery;         // use fcu.low_battery
   double fault_persist_time;  // s, F1 still present -> LANDING
   FaultResponse fault_response;
+  CollisionFilterParams collision;
+  CameraConeParams cone;
+  GeofenceLimitParams geo_limit;
 };
 
 struct LowLevelParams {  // low_level_controller.yaml
@@ -261,9 +318,18 @@ enum class PlanLevel { L1_STRAIGHT, L2_LAYERS, L3_PARKING, L4_REFUSED };
 
 enum class PhaseKind { DIRECT, PARK, CLIMB, CROSS, SETTLE };
 
+// the group may start once `drone` (a mover of the earlier group `group` of the same phase) has travelled `arc` metres of its path;
+// from there the rest of that path is clear of every path of this group by release_margin. arc = infinity: only after it has arrived and settled
+struct GroupRelease {
+  int group = 0;
+  DroneId drone = 0;
+  double arc = 0.0;
+};
+
 struct MoveGroup {  // drones that move together
   std::vector<DroneId> movers;
   std::vector<Path> paths;  // one polyline per mover, same order
+  std::vector<GroupRelease> releases;   // filled by the planner when overlap_enabled; empty = starts after the groups before it
 };
 
 struct PlanPhase {
