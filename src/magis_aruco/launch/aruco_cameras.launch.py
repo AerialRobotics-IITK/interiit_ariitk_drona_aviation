@@ -48,7 +48,8 @@ def generate_launch_description():
         DeclareLaunchArgument("exposure", default_value="50", description="exposure_time_absolute, 100 us units"),
         DeclareLaunchArgument("gain", default_value="100"),
         DeclareLaunchArgument("focus", default_value="0", description="focus_absolute (locked; calibrate at this value)"),
-        DeclareLaunchArgument("latency_s", default_value="0.100", description="exposure -> frame in user space (measure it)"),
+        DeclareLaunchArgument("latency_s", default_value="0.040", description="exposure -> frame in user space [s]. 0.040 from the mocap recordings of 2026-11-17: "
+                              "with 0.100 the camera stamps were 60 ms early (stable to 1 ms over 273 s); an LED test would confirm it"),
         DeclareLaunchArgument("publish_fps", default_value="0", description="max publish rate, 0 = every frame (10 with publish_raw)"),
         DeclareLaunchArgument("publish_raw", default_value="false", description="also publish /camK/image_raw (calibration)"),
         OpaqueFunction(function=_nodes),

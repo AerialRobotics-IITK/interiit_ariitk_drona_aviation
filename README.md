@@ -29,6 +29,7 @@ interface, real drones with mocap, tests, troubleshooting.
 | understand or tune the EKF | [src/magis_aruco/docs/EKF.md](src/magis_aruco/docs/EKF.md) |
 | calibrate the real camera and room | [calibration/SETUP.md](calibration/SETUP.md), [calibration/README.md](calibration/README.md) |
 | see how well tracking works (sim and a real recording) | [evaluations/](evaluations/README.md), [bag_analysis/README.md](bag_analysis/README.md) |
+| make the simulated camera behave like the real one, compare them | [evaluations/realism/REPORT.md](evaluations/realism/REPORT.md) |
 | tune the position controller | [src/magis_control/README.md](src/magis_control/README.md) |
 | the ROS <-> flight-controller bridge, mocap | [src/magisros/README.md](src/magisros/README.md) |
 | the drone model, worlds, physics | [src/magis_gazebo/README.md](src/magis_gazebo/README.md), [docs/PHYSICS.md](src/magis_gazebo/docs/PHYSICS.md) |

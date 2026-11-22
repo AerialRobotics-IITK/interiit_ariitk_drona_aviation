@@ -16,6 +16,12 @@
   <xacro:arg name="height" default="1080"/>
   <xacro:arg name="fps" default="30"/>
   <xacro:arg name="hfov" default="1.22871"/>   <!-- 70.4 deg -->
+  <xacro:arg name="topic" default=""/>          <!-- camera_name of the driver (default: name); the degrade node reads /<topic>/image_raw -->
+  <xacro:arg name="lens" default="0"/>          <!-- 1: render this lens (fx, cx, cy below; SDF pixel convention = OpenCV + 0.5) instead of hfov only -->
+  <xacro:arg name="fx" default="1360.9"/>
+  <xacro:arg name="cx" default="960.5"/>
+  <xacro:arg name="cy" default="540.5"/>
+  <xacro:arg name="noise" default="0.004"/>     <!-- Gazebo pixel noise (0 with the degrade node, which adds the measured real noise) -->
   <model name="$(arg name)">
     <static>true</static>
     <link name="link">
@@ -36,12 +42,15 @@
             <format>L8</format>
           </image>
           <clip><near>0.2</near><far>30</far></clip>
-          <noise><type>gaussian</type><mean>0.0</mean><stddev>0.004</stddev></noise>
+          <noise><type>gaussian</type><mean>0.0</mean><stddev>$(arg noise)</stddev></noise>
+          <xacro:if value="$(arg lens)">
+            <lens><type>gnomonical</type><intrinsics><fx>$(arg fx)</fx><fy>$(arg fx)</fy><cx>$(arg cx)</cx><cy>$(arg cy)</cy><s>0</s></intrinsics></lens>
+          </xacro:if>
         </camera>
         <plugin name="$(arg name)_driver" filename="libgazebo_ros_camera.so">
           <!-- topics: /<camera_name>/image_raw, /<camera_name>/camera_info -->
           <ros><namespace>/</namespace></ros>
-          <camera_name>$(arg name)</camera_name>
+          <camera_name>${'$(arg topic)' or '$(arg name)'}</camera_name>
           <frame_name>$(arg name)_optical</frame_name>
           <hack_baseline>0</hack_baseline>
         </plugin>

@@ -36,8 +36,26 @@ MARKER_CM  ?= 5
 MARKER_DICT ?= 3x3
 CAM_FPS    ?= 30
 ODOM       ?= aruco
-ARUCO_WORLD ?= aruco_room
-SPAWN      ?= 0,0
+# Two simulation methods, BOTH with the calibrated camera (the fitted real lens and the calibrated roof pose,
+# src/magis_aruco/config/camera_error_c920.yaml, evaluations/realism/REPORT.md):
+#   make sim_aruco        IDEAL: Gazebo's sharp, noise-free picture; the EKF is told the exact lens and pose (the previous method)
+#   make sim_aruco_real   REAL:  the picture of the real C920x (motion blur, softness, noise, dropped frames, latency) and a lens / pose as a
+#                         calibration gives them; detector and EKF in their real-mode configuration
+# CAM_PROFILE picks the profile: ideal (sim_aruco) | real_calibrated (sim_aruco_real) | real_uncalibrated (the real camera as `make aruco` runs it today
+# without `make aruco_calib`: nominal lens and the calibration output's nominal-lens pose).  make sim_aruco_real CAM_PROFILE=real_uncalibrated
+CAM_PROFILE ?= real_calibrated
+sim_aruco sim_aruco_check sim_aruco_formation_check: CAM_PROFILE := ideal
+sim_aruco_formation_check sim_aruco_real_formation_check: PATTERN := formation
+ARUCO_WORLD ?= $(if $(filter ideal,$(CAM_PROFILE)),aruco_room,aruco_room_real)
+# Spawn grid and flight-pattern centre of the camera simulation: the middle of what the CALIBRATED roof camera sees at 1 m flight height. It looks
+# 6 deg off vertical (toward -x, +y) and its principal point is 30 px above the image centre, so at 1 m it only sees y > -0.45: (0,0) loses drones.
+SPAWN      ?= -0.08,0.23
+comma      := ,
+# The real camera blurs a moving marker (effective exposure ~27 ms, measured on real recordings): above ~0.3-0.4 m/s the marker is lost (the real roof
+# recording loses it 22-34 % of the time above 0.5 m/s). The REAL-camera checks therefore fly the controller slower than its Gazebo-truth defaults.
+CONTROL_ARGS ?= $(if $(filter ideal,$(CAM_PROFILE)),,max_vel_xy:=0.25 max_accel_xy:=0.6)
+# the slow controller needs longer to reach the next shape (circle -> line is the longest move)
+FLIGHT_ARGS ?= $(if $(filter formation,$(PATTERN)),$(if $(filter ideal,$(CAM_PROFILE)),,-p hold_s:=14.0 -p settle_s:=10.0))
 CAM1       ?= /dev/cam1
 CAM_W      ?= 1920
 CAM_H      ?= 1080
@@ -56,14 +74,14 @@ SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 COLCON_PATHS := src/magis_gazebo src/magisros src/magis_control src/magis_aruco_msgs src/magis_aruco src/magis_mocap_udp src/magis_bringup src/pluto_ros2_package
 
 # "make sim 4" / "make sim_aruco 2" / "make sim-lite 3": a trailing number is the drone count
-COUNT_GOALS := sim sim-lite sim_aruco sim_aruco_check aruco mocap mocap_record
+COUNT_GOALS := sim sim-lite sim_aruco sim_aruco_check sim_aruco_real sim_aruco_real_check sim_aruco_formation_check sim_aruco_real_formation_check aruco mocap mocap_record
 ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
   N := $(word 2,$(MAKECMDGOALS))
   ifneq ($(N),)
     $(eval $(N):;@:)
   endif
 endif
-N := $(if $(N),$(N),$(if $(filter sim_aruco,$(firstword $(MAKECMDGOALS))),4,1))
+N := $(if $(N),$(N),$(if $(filter sim_aruco sim_aruco_real,$(firstword $(MAKECMDGOALS))),4,1))
 ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
   ifneq ($(shell echo '$(N)' | grep -Eqx '[0-9]+' && [ $(N) -ge 1 ] && [ $(N) -le $(MAX_DRONES) ] && echo ok),ok)
     $(error drone count must be 1..$(MAX_DRONES), got '$(N)'  (e.g.  make $(firstword $(MAKECMDGOALS)) 4))
@@ -90,7 +108,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(CAM_DIR):/home/magis/.magis/cameras -v $(EVAL_DIR):/home/magis/.magis/aruco_eval \
 	-w $(WS)
 
-.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check sim_aruco sim_aruco_check aruco aruco_selftest aruco_eval aruco_extrinsics aruco_calib aruco_plot aruco_zero aruco_textures test mocap mocap_record mocap_extrinsics mocap_compare mocap_probe ekf_analysis ekf_sweep
+.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check sim_aruco sim_aruco_check sim_aruco_real sim_aruco_real_check aruco aruco_selftest aruco_eval aruco_extrinsics aruco_calib aruco_plot aruco_zero aruco_textures test mocap mocap_record mocap_extrinsics mocap_compare mocap_probe ekf_analysis ekf_sweep
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -115,11 +133,16 @@ help:
 	@echo "  make test                    unit tests (magis_control, magis_aruco) in the container"
 	@echo ""
 	@echo "ArUco camera tracking, simulation (two Gazebo C920x, 5 x 5 x 4 m room, marker on every drone)"
-	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [ODOM=aruco|gazebo] [GUI=false]"
+	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [ODOM=aruco|gazebo] [GUI=false]      IDEAL camera (Gazebo's picture), calibrated lens + roof pose"
+	@echo "  make sim_aruco_real [N] [same options] [CAM_PROFILE=real_calibrated|real_uncalibrated]"
+	@echo "                               REAL camera: the C920x's blur, softness, noise, dropped frames, latency; EKF told a calibration's lens + pose"
 	@echo "                               like make sim, plus cameras + detection + EKF + comparison with Gazebo"
 	@echo "                               ODOM=aruco (default): /droneK/odom comes from the cameras;"
 	@echo "                               ODOM=gazebo: drones fly on Gazebo truth, cameras run in shadow"
-	@echo "  make sim_aruco_check [N]     headless: fly a pattern, compare camera positions with Gazebo, PASS/FAIL"
+	@echo "  make sim_aruco_check [N]     headless: fly a pattern, compare camera positions with Gazebo, PASS/FAIL   (sim_aruco_real_check: the real camera)"
+	@echo "  make sim_aruco_formation_check [N] / sim_aruco_real_formation_check [N]   headless: line -> circle -> rotated circle -> line, one altitude layer"
+	@echo "                               per drone, occlusion-aware slot assignment; prints shape / separation / camera-odometry errors, PASS/FAIL"
+	@echo "                               more than ~4 drones on a loaded machine: ARGS=\"spacing:=0.6 cam_timeout:=0.8\" CONTROL_ARGS=\"... odom_timeout:=0.8\""
 	@echo ""
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
 	@echo "  make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 [MOCAP=false] [CAMERAS=auto|true|false]"
@@ -222,18 +245,18 @@ real: ws-check
 MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100}')
 
 # simulation with cameras: 3 x 3 x 3 m room, ONE C920x on the roof, marker on every drone, detection + EKF + comparison with Gazebo
-sim_aruco: ws-check
+sim_aruco sim_aruco_real: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) \
-		cameras:=true odom_source:=$(ODOM) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) $(if $(filter command line,$(origin CAMERAS_FILE)),cameras_file:=$(abspath $(CAMERAS_FILE))) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
+		cameras:=true cam_profile:=$(CAM_PROFILE) odom_source:=$(ODOM) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) $(if $(filter command line,$(origin CAMERAS_FILE)),cameras_file:=$(abspath $(CAMERAS_FILE))) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
 # the same, headless and scripted: fly a pattern, compare camera positions with Gazebo's pose, PASS / FAIL
-sim_aruco_check: ws-check
+sim_aruco_check sim_aruco_real_check sim_aruco_formation_check sim_aruco_real_formation_check: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
-		$(WS)/src/magis_bringup/scripts/aruco_sim_check.sh $(N) $(ODOM) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) marker_size:=$(MARKER_M) cam_fps:=$(CAM_FPS) $(ARGS)'
+		PATTERN=$(PATTERN) FLIGHT_ARGS="$(FLIGHT_ARGS)" CONTROL_ARGS="$(CONTROL_ARGS)" CENTER_X=$(word 1,$(subst $(comma), ,$(SPAWN))) CENTER_Y=$(word 2,$(subst $(comma), ,$(SPAWN))) $(WS)/src/magis_bringup/scripts/aruco_sim_check.sh $(N) $(ODOM) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) cam_profile:=$(CAM_PROFILE) $(ARGS)'
 
 # real cameras: ArUco detection + EKF -> /droneK/odom_in (the cameras are started by make real)
 # Real camera: detection + EKF -> /droneK/odom_in in metric ENU, using the room calibration (calibration/SETUP.md):

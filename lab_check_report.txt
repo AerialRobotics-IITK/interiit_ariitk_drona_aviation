@@ -1,0 +1,58 @@
+
+================ time / host
+Tue Nov 17 18:53:05 IST 2026
+DESKTOP-CPT0OIG
+192.168.254.1 172.27.176.1 192.168.1.73 
+ROS_MASTER_URI=http://192.168.1.73:11311  ROS_DISTRO=melodic
+
+================ 1. mocap topics
+/qualisys/cam/odom
+/qualisys/cam/pose
+/qualisys/cam/velocity
+/qualisys/marker_1/odom
+/qualisys/marker_1/pose
+/qualisys/marker_1/velocity
+
+================ 2. rates of the 4 topics the lab sender needs (it sends NOTHING until all 4 publish)
+  /qualisys/cam/pose: average rate: 101.351
+  /qualisys/cam/velocity: average rate: 100.258
+  /qualisys/marker_1/pose: average rate: 99.986
+  /qualisys/marker_1/velocity: average rate: 100.100
+
+================ 3. are the two bodies different? (move the plate now)
+listening 5 s to /qualisys/cam/pose and /qualisys/marker_1/pose  -- MOVE THE PLATE NOW
+/qualisys/cam/pose              503 msgs  last (-1.3315, 0.1238, 1.4328)  moved (0.000, 0.000, 0.000) m
+/qualisys/marker_1/pose         503 msgs  last (-0.0182, -0.1464, 0.2090)  moved (0.000, 0.000, 0.000) m
+
+==> the two bodies are DIFFERENT: good. If the PC still receives identical bodies, the sender reads the wrong topics: see below.
+
+
+================ 4. sender processes running (more than one = trouble)
+ 2942       00:36 python /home/qualisys/QROS2/src/motion_capture_system/mocap_qualisys/scripts/rishabh_ros1_udp_sender.py __name:=ros1_udp_sender __log:=/home/qualisys/.ros/log/e6e70090-e27f-11f1-a7a6-84a93e7018a4/ros1_udp_sender-2.log
+  pid 2942 runs in: /home/qualisys/.ros
+/ros1_udp_sender
+
+================ 5. what /ros1_udp_sender actually subscribes to
+Subscriptions: 
+ * /heave_true_predicted [unknown type]
+ * /qualisys/cam/pose [geometry_msgs/PoseStamped]
+ * /qualisys/cam/velocity [geometry_msgs/TwistStamped]
+
+Services: 
+
+================ 6. leftover parameters of the sender (these OVERRIDE the defaults in the .py file)
+{ship_pose_topic: /qualisys/cam/pose, ship_vel_topic: /qualisys/cam/velocity, target_ip: 192.168.1.219}
+
+  -> if this lists *_topic or target_ip values you did not intend: rosparam delete /ros1_udp_sender, restart the sender
+
+================ 7. network to our PC 192.168.1.219
+none 192.168.1.219 dev eth2 proto unspec src 192.168.1.73 
+2 packets transmitted, 2 received, 0% packet loss, time 1000ms
+rtt min/avg/max/mdev = 2.980/3.581/4.182/0.601 ms
+  (no ping reply is OK if the PC's firewall drops ping; the UDP test below is what matters)
+
+================ 8. UDP test packets to 192.168.1.219:5556 (our PC: make mocap_probe MOCAP_PORT=5556 shows body1 (1,2,3) body2 moving)
+sending test packets to 192.168.1.219:5556 for 3 s at 100 Hz (body1 fixed at 1,2,3; body2 circling)
+sent 271 packets, no send errors
+
+================ done - report saved to /home/qualisys/QROS2/src/motion_capture_system/mocap_qualisys/scripts/lab_pc/lab_check_report.txt

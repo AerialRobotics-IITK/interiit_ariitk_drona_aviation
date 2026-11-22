@@ -1,0 +1,70 @@
+{
+ "note": "What was measured on the real recordings (mocap-aligned sessions of 2026-11-17, hand-moved 60 mm marker, side camera) and used as the targets of the simulated camera. Reproduce: ekf_analysis/fit_camera_model.py, ekf_analysis/calibrate_realism.py.",
+ "detection_probability": {
+  "0-0.5": 0.995,
+  "0.5-1": 0.99,
+  "1-1.5": 0.85,
+  "1.5-2.5": 0.4,
+  "2.5-4": 0.08,
+  "4-99": 0.0
+ },
+ "edge_loss_px_relative_to_rest": {
+  "0.37": 0.24,
+  "0.62": 0.69,
+  "0.87": 1.2,
+  "1.12": 1.7,
+  "1.37": 2.0,
+  "1.75": 2.1
+ },
+ "rest": {
+  "corner_jitter_px": 0.22,
+  "edge_rise_10_90_px": 2.4,
+  "edge_loss_px": 0.43,
+  "image_noise_grey": 1.9,
+  "levels_black_white_floor": [
+   91,
+   221,
+   97
+  ]
+ },
+ "timing": {
+  "camera_stamp_early_s": 0.06,
+  "frame_intervals_33_66_100ms": [
+   0.936,
+   0.058,
+   0.006
+  ]
+ },
+ "ekf": {
+  "baseline: refit lens + extrinsics, corner grow 0.84, free tilt  [test session, 270 s]": [
+   38.4,
+   191.6,
+   87.2,
+   23.1
+  ],
+  "+ blur correction 1.5  [test session]": [
+   35.2,
+   122.6,
+   64.7,
+   -14.5
+  ],
+  "+ blur correction 1.5 + tilt prior 8 deg  [test session]": [
+   30.4,
+   132.0,
+   69.6,
+   0.7
+  ],
+  "baseline  [calibration session, 50 s]": [
+   49.3,
+   139.9,
+   78.5,
+   -25.9
+  ],
+  "+ blur correction 1.5 + tilt prior 8 deg  [calibration session]": [
+   46.8,
+   155.0,
+   81.0,
+   -16.4
+  ]
+ }
+}

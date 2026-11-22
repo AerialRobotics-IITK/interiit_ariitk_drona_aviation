@@ -9,6 +9,7 @@ Detection is a separate process (aruco_detector_node), so cameras can run withou
 
   ros2 run magis_aruco aruco_camera_node --ros-args -p device:=/dev/cam1 -p camera_index:=1
 """
+import array
 import os
 import shutil
 import subprocess
@@ -223,7 +224,9 @@ class CameraNode(Node):
                 m = Image()
                 m.header = c.header
                 m.height, m.width, m.encoding, m.step = img.shape[0], img.shape[1], "bgr8", img.shape[1] * 3
-                m.data = img.tobytes()
+                buf = array.array("B")                       # bytes -> Image.data costs ~120 ms per 2 MB in Foxy's rclpy, an array.array ~1 ms
+                buf.frombytes(img.tobytes())
+                m.data = buf
                 self.pub_r.publish(m)
             self.n += 1
 

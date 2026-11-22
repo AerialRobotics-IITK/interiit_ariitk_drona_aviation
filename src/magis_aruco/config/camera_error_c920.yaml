@@ -1,0 +1,52 @@
+# What the real Logitech C920x does that Gazebo's ideal camera does not. Fitted on the real recordings (nothing here is a guess):
+#   ekf_analysis/fit_camera_model.py   lens, timing, marker print size  <- mocap-aligned recordings of 2026-11-17 (side camera, plate moved by hand)
+#   ekf_analysis/calibrate_realism.py  softness, noise, blur            <- roof recordings of 2026-11-12/13 (static noise, edge profile) and the mocap bags
+# Used by `make sim_aruco CAM_PROFILE=...` (sim.launch.py): Gazebo renders the TRUTH lens, the detector and the EKF are told the BELIEF lens.
+profiles:
+  ideal:                     # `make sim_aruco`: Gazebo's pinhole picture, no degradation, the EKF knows the camera exactly. Same calibrated camera.
+    degrade: false
+  real_uncalibrated:         # `make sim_aruco_real CAM_PROFILE=real_uncalibrated`: what `make aruco` does today without `make aruco_calib`:
+                             # nominal fx 1360.9 is published as camera_info and the roof pose is the calibration output as it is
+    degrade: true
+    belief_lens: nominal
+    belief_pose: as_calibrated          # calibration/output/cameras_calibrated.yaml exactly, which was computed with the nominal lens (z = 2.935, true ~3.05)
+  real_calibrated:           # `make sim_aruco_real`: after a good `make aruco_calib` + roof-pose calibration: the lens is known to calibration accuracy
+    degrade: true
+    belief_lens: calibrated
+    belief_pose: calibrated
+
+lens:                        # OpenCV convention: pixel centre = integer; 1920 x 1080, no distortion (k1..k2 were fitted: not significant)
+  truth:      {fx: 1415.72, cx: 966.61, cy: 509.88}    # joint fit of both mocap sessions (reprojection median 0.63-0.79 px)
+  calibrated: {fx: 1412.21, cx: 958.91, cy: 513.30}    # fit of the calibration session alone: what an independent calibration finds (0.25 % fx, 8 px cx off)
+  nominal:    {fx: 1360.887, cx: 960.0, cy: 540.0}     # hfov 70.4 deg, what camera_node publishes without intrinsics_file
+
+roof_pose:                   # THE CALIBRATED ROOF CAMERA of the real room (calibration/output/cameras_calibrated.yaml, 2026-11-14, A1 ChArUco board on the floor).
+                             # It was computed assuming calibration_fx, so the true pose is this scaled by fx_truth / calibration_fx (z 2.935 -> 3.05 m).
+                             # Both sim methods put the Gazebo camera there (looks 6 deg from straight down toward heading 125 deg, image right = heading -167 deg).
+  calibration_fx: 1360.0
+  position: [0.048517682777177606, 0.05133356985399001, 2.934525808909503]
+  R_wc: [-0.97414493747882, -0.21747807195088548, -0.06119582506111907, -0.22224067774312273, 0.9711514779660191, 0.08645165123173564,
+         0.040629077526607486, 0.09781664002071254, -0.994374769890304]
+
+pose_error:                  # belief - truth of the roof pose for real_calibrated: the 1-sigma of the real calibration report (15 / 21 / 1 mm, 0.4 deg)
+  position_m: [0.015, -0.021, 0.001]
+  rotation_deg: [0.3, -0.3, 0.0]
+
+marker:
+  corner_jitter_px: 0.214  # corner noise the pixel noise does not make (JPEG blocks, vibration, flicker): 0.22 px real at rest in total, injected on the detected corners
+  print_scale: 0.972         # the printed black square is ~58.3 mm where the config says 60 (fit; the 1.23 px corner_grow of the calibration report is this + the lens)
+  corner_grow_px: 1.232      # what the real calibration measured and the real run uses
+
+timing:
+  pipeline_latency_s: 0.04   # exposure centre -> frame in user space: the camera stamps (latency_s 0.100) are 60 ms EARLY, stable to 1 ms over 273 s
+  frame_drop_prob: 0.06      # 94 % of frame intervals are 33 ms, 6 % are 66 ms, < 1 % longer
+
+realism:                     # magis_aruco/camera_realism.py, fitted by calibrate_realism.py (evaluations/realism/calibration.json)
+  psf_sigma_px: 0.8          # edge rise 10-90 % = 2.5 px (real 2.4); detected side loss at rest 0.4 px (real 0.43)
+  noise_std: 1.9             # the measured noise of real frames (floor, high-passed). Higher values make the detector 8x slower and invent markers
+  black_level: 91.0          # real printed black / white margin / floor: 91 / 221 / 97
+  white_level: 221.0
+  floor_level: 12            # world floor renders as 12/255 -> 97 after the tone curve
+  jpeg_quality: 95           # /camK/image_raw/compressed as the real camera node: ~380 KB per frame (real ~406 KB). Raw 2 MB frames are dropped by Foxy's UDP transport
+  exposure_s: 0.005          # the configured exposure ...
+  blur_scale: 5.5            # ... but the blur and the detection loss are those of 5.5 x longer: effective exposure ~ 27 ms (nearly one frame period)

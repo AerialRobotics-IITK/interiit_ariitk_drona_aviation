@@ -1,0 +1,46 @@
+<launch>
+  <arg name="server_address" default="qtm-pc.local"/>
+  <arg name="server_base_port" default="22222"/>
+  <arg name="frame_rate" default="0"/>
+  <arg name="max_accel" default="10.0"/>
+  <arg name="publish_tf" default="true"/>
+  <arg name="fixed_frame_id" default="odom"/>
+  <arg name="udp_port" default="0"
+    doc="UDP port can be set to -1 to request a TCP stream,
+    setting 0 requests a random port, any other positive value 
+    requests that specific port" />
+  <arg name="qtm_protocol_version" default="18"/> 
+  <!-- remap from="/qualisys/millennium_falcon/pose" to="/mavros/vision_pose/pose"/--> 
+
+  <!--remap from="/qualisys/drone/odom" to="/mavros/odometry/out" /-->
+  <node pkg="mocap_qualisys"
+    type="mocap_qualisys_node"
+    name="qualisys"
+    output="screen">
+    <param name="server_address" value="$(arg server_address)"/>
+    <param name="server_base_port" value="$(arg server_base_port)"/>
+    <param name="frame_rate" value="$(arg frame_rate)"/>
+    <param name="max_accel" value="$(arg max_accel)"/>
+    <param name="publish_tf" value="$(arg publish_tf)"/>
+    <param name="fixed_frame_id" value="$(arg fixed_frame_id)"/>
+    <param name="udp_port" value="$(arg udp_port)"/>
+    <param name="qtm_protocol_version" value="$(arg qtm_protocol_version)"/>
+    <!--param name="/mavros/conn/timesync_rate" value="0.7"/--> 
+    <rosparam param="model_list">[]</rosparam>
+    <!--remap from="qualisys/F450/odom" to="/f450/odom"/-->
+  </node>
+  <!-- clear_params: delete this node's old parameters first. roslaunch never removes a parameter whose line was
+       commented out; it stays on the parameter server until roscore restarts (that kept ship_* = /qualisys/cam). -->
+  <node pkg="mocap_qualisys" type="rishabh_ros1_udp_sender.py" name="ros1_udp_sender" output="screen" clear_params="true">
+    <param name="target_ip" value="192.168.1.219" />
+    <!-- body 1 = camera, body 2 = ArUco plate (the ROS 2 receiver's defaults: MOCAP_CAMERA=1 MOCAP_PLATE=2) -->
+    <param name="mf_pose_topic"   value="/qualisys/cam/pose" />
+    <param name="mf_vel_topic"    value="/qualisys/cam/velocity" />
+    <param name="ship_pose_topic" value="/qualisys/marker_1/pose" />
+    <param name="ship_vel_topic"  value="/qualisys/marker_1/velocity" />
+    <!--param name="ship_pose_topic" value="/qualisys/ground_fractal_marker/pose" /-->
+    <!--param name="ship_vel_topic" value="/qualisys/ground_fractal_marker/velocity" /-->
+    <!--param name="ship_pose_topic" value="/qualisys/cam/pose" /-->
+    <!--param name="ship_vel_topic" value="/qualisys/cam/velocity" /-->
+  </node>
+</launch>

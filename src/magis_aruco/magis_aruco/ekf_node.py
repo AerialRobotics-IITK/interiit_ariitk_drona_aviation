@@ -48,7 +48,9 @@ EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_acc", "sigma_a
               "reinit_after", "coast_time", "reacquire_after", "coast_tau", "min_updates_to_track",
               "max_track_sigma", "rp_tau", "rp_tau_rest", "adaptive_q", "sigma_acc_rest", "sigma_angacc_rest", "move_px_rest", "move_px_move",
               "move_speed_rest", "move_speed_move", "rest_damp_tau", "z_q_scale", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window",
-              "estimate_tilt", "sigma_tilt", "sigma_tilt_rest", "tilt_sigma0_deg"]
+              "estimate_tilt", "sigma_tilt", "sigma_tilt_rest", "tilt_sigma0_deg",
+              "tilt_prior_deg", "tilt_prior_rest_deg", "tilt_tau", "blur_edge_gain", "blur_edge_onset", "blur_exposure_s",
+              "reinit_jump_m", "reinit_jump_window", "reinit_jump_confirm"]
 
 
 class EkfNode(Node):

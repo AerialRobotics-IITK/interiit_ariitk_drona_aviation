@@ -7,6 +7,7 @@ The same code runs in both; only the parameters differ (compressed, cameras_file
 
   ros2 run magis_aruco aruco_detector_node --ros-args -p camera_index:=1 -p cameras_file:=... -p compressed:=true
 """
+import array
 import math
 import time
 
@@ -199,7 +200,10 @@ class DetectorNode(Node):
         if self.dbg_raw_pub.get_subscription_count():
             r = Image()
             r.header.stamp, r.header.frame_id = stamp, self.frame_id
-            r.height, r.width, r.encoding, r.step, r.data = img.shape[0], img.shape[1], "bgr8", img.shape[1] * 3, img.tobytes()
+            r.height, r.width, r.encoding, r.step = img.shape[0], img.shape[1], "bgr8", img.shape[1] * 3
+            buf = array.array("B")                       # array.array: ~1 ms, bytes would cost ~30 ms per debug frame in Foxy's rclpy
+            buf.frombytes(img.tobytes())
+            r.data = buf
             self.dbg_raw_pub.publish(r)
         ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ok:

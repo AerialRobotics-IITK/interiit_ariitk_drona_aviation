@@ -53,7 +53,7 @@ def pnp_series(t, sols, R_WC, t_WC):
 
 
 def ekf_config(size, overrides):
-    """EkfConfig as make aruco runs it on the real camera: ekf.yaml, adaptive_q on, r_px_x 1.5, estimate_tilt on, then `overrides`."""
+    """EkfConfig as make aruco runs it on the real camera: ekf.yaml, adaptive_q on, r_px_x 1.5, estimate_tilt on (8 deg level prior), blur_edge_gain 1.5, then `overrides`."""
     import dataclasses
     import yaml
     from ament_index_python.packages import get_package_share_directory
@@ -64,7 +64,7 @@ def ekf_config(size, overrides):
         doc = yaml.safe_load(f)
     for node in doc.values():
         vals.update({k: v for k, v in (node.get("ros__parameters") or {}).items() if k in names})
-    vals.update(adaptive_q=True, r_px_x=1.5, estimate_tilt=True, marker_size=size)
+    vals.update(adaptive_q=True, r_px_x=1.5, estimate_tilt=True, tilt_prior_deg=8.0, blur_edge_gain=1.5, marker_size=size)   # as aruco_detect.launch.py mode:=real
     for kv in overrides or []:
         k, v = kv.split("=", 1)
         if k not in names:

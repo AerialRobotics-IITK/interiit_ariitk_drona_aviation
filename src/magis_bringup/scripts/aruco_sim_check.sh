@@ -5,7 +5,7 @@
 #   -> fly N drones through a pattern (arm, take off, 9 waypoints, land)
 #   -> aruco_eval compares the camera odometry (/droneK/odom_in) with Gazebo's pose (/droneK/gz/odom)
 #
-# Run inside the workspace container (the Makefile does):  aruco_sim_check.sh <N> <odom_source> [extra launch args]
+# CONTROL_ARGS: extra magis_control launch arguments (e.g. max_vel_xy:=0.25). Run inside the workspace container (the Makefile does):  aruco_sim_check.sh <N> <odom_source> [extra launch args]
 # Exit code 0 = PASS (position / yaw error and availability within the limits of aruco_eval_node).
 
 N=${1:-1}
@@ -45,7 +45,7 @@ for k in $(seq 1 "$N"); do
 done
 echo "[check] drones connected"
 for k in $(seq 1 "$N"); do
-  ros2 launch magis_control control.launch.py namespace:=drone$k use_sim_time:=true plot:=false > "$LOG/control$k.log" 2>&1 &
+  ros2 launch magis_control control.launch.py namespace:=drone$k use_sim_time:=true plot:=false $CONTROL_ARGS > "$LOG/control$k.log" 2>&1 &
   pids+=($!)
 done
 python3 -u -m magis_aruco.eval_node --ros-args -p use_sim_time:=true -p drones:="[$DRONES]" -p report_period:=10.0 $EVAL_ARGS \
@@ -53,13 +53,18 @@ python3 -u -m magis_aruco.eval_node --ros-args -p use_sim_time:=true -p drones:=
 EVAL=$!
 sleep 5
 echo "[check] flying the pattern ..."
-ros2 run magis_aruco aruco_flight_check --ros-args -p use_sim_time:=true -p drones:="[$DRONES]" $FLIGHT_ARGS
-FLIGHT=$?
+if [ "${PATTERN:-waypoints}" = formation ]; then
+  # line -> circle -> rotated circle -> line, one altitude layer per drone: shape errors, separations and camera-odometry errors are printed
+  ros2 run magis_aruco aruco_formation_check --ros-args -p use_sim_time:=true -p drones:="[$DRONES]" -p center_x:=${CENTER_X:-0.0} -p center_y:=${CENTER_Y:-0.0} $FLIGHT_ARGS | tee "$LOG/formation.txt"
+else
+  ros2 run magis_aruco aruco_flight_check --ros-args -p use_sim_time:=true -p drones:="[$DRONES]" -p center_x:=${CENTER_X:-0.0} -p center_y:=${CENTER_Y:-0.0} $FLIGHT_ARGS
+fi
+FLIGHT=${PIPESTATUS[0]}
 sleep 1
 kill -TERM "$EVAL" 2>/dev/null
 wait "$EVAL"
 RES=$?
-cat "$LOG/eval.log" | tail -n 20
+tail -n $((8 * N + 4)) "$LOG/eval.log"            # the whole summary: 5-8 lines per drone (tail -n 20 hid the first drones of a big swarm)
 if [ "$FLIGHT" != 0 ]; then echo "[check] FAIL: the flight did not complete (exit $FLIGHT)"; exit 2; fi
 if [ "$RES" = 0 ]; then echo "[check] PASS"; else echo "[check] FAIL: camera odometry out of limits"; fi
 exit "$RES"

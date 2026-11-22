@@ -47,6 +47,12 @@ class EkfConfig:
     reinit_after: int = 15
     coast_time: float = 0.2
     reacquire_after: float = 1.0
+    # A (re-)initialisation from one detection is only accepted if the new position is reachable from the last good estimate: within reinit_jump_m
+    # plus 1 m/s for the time since (a drone cannot be 1.3 m away from where it was 0.3 s ago); a persistent new position is accepted after
+    # reinit_jump_confirm consecutive attempts. Guards against a false marker / a wrong IPPE solution replacing a good track. 0 = off.
+    reinit_jump_m: float = 0.0
+    reinit_jump_window: float = 3.0
+    reinit_jump_confirm: int = 30
     coast_tau: float = 0.7
     min_updates_to_track: int = 3
     max_track_sigma: float = 0.10
@@ -73,6 +79,19 @@ class EkfConfig:
     sigma_tilt: float = 1.0
     sigma_tilt_rest: float = 0.05
     tilt_sigma0_deg: float = 10.0        # prior sigma added to the PnP tilt at (re)init
+    # A DRONE is nearly level: roll / pitch revert to 0 (Ornstein-Uhlenbeck, time constant tilt_tau) with a stationary sigma of tilt_prior_deg while
+    # manoeuvring and tilt_prior_rest_deg at rest (adaptive_q). Without it (0) they are free random walks, which a 25-35 px marker cannot pin down
+    # (6-12 deg of tilt sigma = 2-6 cm of depth sigma, so the position sigma hovers around max_track_sigma and the drone is "not tracked").
+    # Leave 0 for a hand-held / upright plate (the lab mocap bags).
+    tilt_prior_deg: float = 0.0
+    tilt_prior_rest_deg: float = 2.0
+    tilt_tau: float = 1.0
+    # Motion blur makes the detected marker smaller (the corner finder loses ~1.5 px of edge per px of blur beyond ~0.2 px: measured on the real
+    # camera, evaluations/realism). The image speed of the marker between two detections gives the blur (speed * blur_exposure_s, the nominal
+    # 5 ms), and the corners are grown by the expected loss before they are used. 0 = off.
+    blur_edge_gain: float = 0.0
+    blur_edge_onset: float = 0.2
+    blur_exposure_s: float = 0.005
     corner_bias_sigma0: float = 0.3      # prior sigma of the residual bias [px] (after corner_grow_px compensation)
     corner_bias_walk: float = 0.01       # random walk [px / sqrt(s)]
     stereo_window: float = 0.15          # both cameras updated within this long = stereo [s]
@@ -224,6 +243,8 @@ class Ekf:
         self.size_ema = 0.0                           # smoothed |innovation of the marker's apparent size| [px] (= depth motion)
         self.cen_ema = 0.0                            # smoothed |innovation of the marker's centre| [px]
         self.rpf = RpSmoother(cfg)                    # roll, pitch of the output (smoothed PnP tilt, not EKF states)
+        self._prev = None                             # (stamp, marker centre px) of the previous detection, for the blur correction
+        self.n_init_rejected = 0                      # consecutive implausible (re-)initialisations
         self.move = 0.0                               # 0 at rest ... 1 manoeuvring (adaptive_q)
 
     def motion_level(self):
@@ -246,6 +267,13 @@ class Ekf:
         if res is None:
             return
         z, Rz, rpy = res[:3]
+        if self.x is not None and self.t_good is not None and self.cfg.reinit_jump_m > 0 and t - self.t_good < self.cfg.reinit_jump_window:
+            gap = max(t - self.t_good, 0.0)
+            if float(np.linalg.norm(z[:3] - self.x[IP])) > self.cfg.reinit_jump_m + 1.0 * gap:
+                self.n_init_rejected += 1
+                if self.n_init_rejected < self.cfg.reinit_jump_confirm:
+                    return                                    # not plausible (yet): keep the old track, which coasts and stops being published
+        self.n_init_rejected = 0
         self.rpf.reset(t, rpy[:2])
         old_x, old_P = self.x, self.P
         self.n_reinit += old_x is not None
@@ -313,7 +341,14 @@ class Ekf:
             d = math.exp(-dt * (1.0 - self.move) / self.cfg.rest_damp_tau)
             F[IV, IV] = np.eye(3) * d
         Q[np.ix_([IYAW, IR], [IYAW, IR])] = np.array([[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]]) * sa ** 2
-        if self.cfg.estimate_tilt:
+        if self.cfg.estimate_tilt and self.cfg.tilt_prior_deg > 0:
+            a = math.exp(-dt / max(self.cfg.tilt_tau, 1e-3))                  # revert to level, bounded variance
+            ss = self.cfg.tilt_prior_deg
+            if self.cfg.adaptive_q:
+                ss = self.cfg.tilt_prior_rest_deg + (ss - self.cfg.tilt_prior_rest_deg) * self.move
+            F[IRP, IRP] = np.eye(2) * a
+            Q[IRP, IRP] = np.eye(2) * (1.0 - a * a) * math.radians(ss) ** 2
+        elif self.cfg.estimate_tilt:
             st = self.cfg.sigma_tilt
             if self.cfg.adaptive_q:
                 st = self.cfg.sigma_tilt_rest + (st - self.cfg.sigma_tilt_rest) * self.move
@@ -394,8 +429,26 @@ class Ekf:
             self.rpf.set_motion(self.move)
             self.rpf.update(t, res[2][:2])
 
+    def _unblur(self, t, uv):
+        """Grow the corners by the edge loss that the marker's image speed (= motion blur) is expected to cause (cfg.blur_edge_gain)."""
+        c = self.cfg
+        if c.blur_edge_gain <= 0:
+            return uv
+        cen = uv.mean(axis=0)
+        prev, self._prev = self._prev, (t, cen)
+        if prev is None or not 0.0 < t - prev[0] < 0.25:
+            return uv
+        blur = float(np.linalg.norm(cen - prev[1])) / (t - prev[0]) * c.blur_exposure_s
+        g = c.blur_edge_gain * max(0.0, blur - c.blur_edge_onset)
+        if g <= 0:
+            return uv
+        d = uv - cen
+        return uv + d / np.linalg.norm(d, axis=1, keepdims=True) * (g / math.sqrt(2.0))
+
     def step(self, t, ci, uv=None):
         """One camera frame at stamp t (uv = (4,2) corners or None for 'camera alive, no detection')."""
+        if uv is not None:
+            uv = self._unblur(t, uv)
         if not self.initialised():
             if uv is not None:
                 self.init_from(t, ci, uv)
