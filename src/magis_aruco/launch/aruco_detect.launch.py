@@ -32,6 +32,7 @@ def _nodes(context):
     det_yaml = os.path.join(share, "config", "detector.yaml")
     ekf_yaml = os.path.join(share, "config", "ekf.yaml")
     marker = LC("marker_size").perform(context)
+    sizes = [float(v) for v in LC("marker_sizes").perform(context).replace(" ", "").split(",") if v]
     base = {"use_sim_time": sim, "use_camera_info": True, "camera_info_shift_px": -1.0 if sim else 0.0}
     nodes = []
     from magis_aruco.geometry import load_cameras
@@ -43,13 +44,18 @@ def _nodes(context):
                       inject_sigma_px=float(LC("inject_sigma_px").perform(context)),
                       roi_tracking=LC("roi_tracking").perform(context).lower() == "true",
                       dictionary=LC("dictionary").perform(context) or "DICT_4X4_50",
-                      corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else (grow_cal or 0.0))))
+                      corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else (grow_cal or 0.0))),
+                      draw_axes=LC("draw_axes").perform(context).lower() == "true")
+        if marker:                               # sizes for the axes drawn on the debug image (the EKF gets them below)
+            params["marker_size"] = float(marker)
+        if sizes:
+            params["marker_size_ids"] = drones[:len(sizes)]
+            params["marker_size_values"] = sizes[:len(drones)]
         nodes.append(Node(package="magis_aruco", executable="aruco_detector_node", name="detector_cam%d" % idx,
                           output="screen", parameters=[det_yaml, params]))
     ekf_params = dict(base, drones=drones, cameras_file=cams)
     if marker:
         ekf_params["marker_size"] = float(marker)
-    sizes = [float(v) for v in LC("marker_sizes").perform(context).replace(" ", "").split(",") if v]
     if sizes:                                    # per-drone marker sizes [m], in the order of `drones`
         ekf_params["marker_sizes"] = sizes
         if len(sizes) != len(drones):
@@ -63,6 +69,8 @@ def _nodes(context):
         ekf_params["r_px_x"] = 1.5                # real camera: markers are only 18-60 px, be honest about the corner noise
     adaptive = LC("adaptive_q").perform(context).lower()
     ekf_params["adaptive_q"] = (adaptive == "true") if adaptive else not sim       # real: quiet when still, agile when moving
+    tilt = LC("estimate_tilt").perform(context).lower()
+    ekf_params["estimate_tilt"] = (tilt == "true") if tilt else not sim       # real: roll / pitch as EKF states (hand-held / tilted markers)
     corner_bias = LC("corner_bias").perform(context).lower()
     if corner_bias:                              # default: ekf.yaml (estimate_corner_bias: true)
         ekf_params["estimate_corner_bias"] = corner_bias == "true"
@@ -104,8 +112,12 @@ def generate_launch_description():
         DeclareLaunchArgument("r_px_x", default_value="", description="EKF corner noise [px] (default ekf.yaml 0.6; sim 1.0)"),
         DeclareLaunchArgument("adaptive_q", default_value="",
                               description="true / false: process noise follows the motion (still marker = much less jitter); default real true, sim false"),
+        DeclareLaunchArgument("draw_axes", default_value="true",
+                              description="draw each marker's x (red) y (green) z (blue) axes on /camK/debug_image"),
         DeclareLaunchArgument("corner_grow_px", default_value="",
                               description="grow every detected marker edge by this many px (default: sim 0.25 = Gazebo's rendering bias, real 0)"),
+        DeclareLaunchArgument("estimate_tilt", default_value="",
+                              description="true / false: roll / pitch are EKF states (a tilted marker no longer biases depth / gets rejected); default real true, sim false"),
         DeclareLaunchArgument("corner_bias", default_value="",
                               description="true / false: the EKF estimates the residual detector corner bias (z accuracy); default ekf.yaml (on)"),
         OpaqueFunction(function=_nodes),

@@ -8,3 +8,8 @@ calibration/output/
 
 rosbag2_*/
 *.db3
+
+# mocap recordings (make mocap_record)
+mocap_bags/
+lab_pc_debug.zip
+ekf_analysis/results/

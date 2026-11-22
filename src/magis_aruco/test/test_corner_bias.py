@@ -8,7 +8,7 @@ import math
 
 import numpy as np
 
-from magis_aruco.ekf_core import Ekf, EkfConfig
+from magis_aruco.ekf_core import NX, Ekf, EkfConfig
 from magis_aruco.geometry import CameraModel, attitude_from_acc, camera_from_spec, marker_corners_body, intrinsics_matrix, fx_from_hfov
 
 K = intrinsics_matrix(dict(fx=fx_from_hfov(1920, 70.4), width=1920, height=1080, cx=959.5, cy=539.5))
@@ -57,7 +57,7 @@ def fly(estimate, g_true, seed=0, T=45.0, sigma=0.7):
 
 def test_off_by_default_has_no_extra_state():
     f = Ekf(EkfConfig(), two_cameras())
-    assert f.ig is None and f.nx == 8 + 6 and f.corner_bias_px() is None
+    assert f.ig is None and f.nx == NX + 6 and f.corner_bias_px() is None
 
 
 def test_bias_state_removes_the_depth_bias():

@@ -36,6 +36,11 @@ class DetectorNode(Node):
         decl("roi_full_every", 10)
         decl("roi_margin_px", 80)
         decl("debug_image_hz", 2.0)
+        # debug image: draw each marker's frame (x red, y green, z blue = out of the marker), from PnP with these sizes
+        decl("draw_axes", True)
+        decl("marker_size", 0.05)               # [m] every marker
+        decl("marker_size_ids", [0])            # per-id sizes (parallel lists), e.g. from make aruco MARKER_MM=60,50
+        decl("marker_size_values", [0.0])
         decl("readout_s", 0.030)
         decl("exposure_s", 0.005)
         decl("inject_latency_s", 0.0)
@@ -80,6 +85,10 @@ class DetectorNode(Node):
         self.dbg_raw_pub = self.create_publisher(Image, "/cam%d/debug_image" % self.idx, 1)   # raw bgr8 for rqt_image_view
         self.dbg_period = 1.0 / max(1e-3, float(self.get_parameter("debug_image_hz").value))
         self.dbg_t = 0.0
+        self.draw_axes = bool(self.get_parameter("draw_axes").value)
+        self.size_default = float(self.get_parameter("marker_size").value)
+        self.sizes = {int(i): float(v) for i, v in zip(self.get_parameter("marker_size_ids").value,
+                                                        self.get_parameter("marker_size_values").value) if v > 0}
         self.delayed = []          # (release wall time, msg) for inject_latency_s
         self.n_in = self.n_det = self.n_frames_with = 0
         self.t_proc = 0.0
@@ -185,6 +194,8 @@ class DetectorNode(Node):
             pts = (c * scale).astype(np.int32).reshape(-1, 1, 2)
             cv2.polylines(img, [pts], True, (0, 255, 0), 1)
             cv2.putText(img, str(mid), tuple(pts[0, 0]), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+            if self.draw_axes:
+                self._draw_axes(img, scale, int(mid), c)
         if self.dbg_raw_pub.get_subscription_count():
             r = Image()
             r.header.stamp, r.header.frame_id = stamp, self.frame_id
@@ -195,6 +206,32 @@ class DetectorNode(Node):
             m = CompressedImage()
             m.header.stamp, m.header.frame_id, m.format, m.data = stamp, self.frame_id, "jpeg", jpg.tobytes()
             self.dbg_pub.publish(m)
+
+    def _draw_axes(self, img, scale, mid, corners):
+        """Marker frame (OpenCV marker convention: x right, y toward the top edge, z out of the marker) from PnP on the raw
+        corners with the real lens (K + distortion), axes 1.5 marker sides long, and the distance to the camera."""
+        size = self.sizes.get(mid, self.size_default)
+        h = size / 2.0
+        obj = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], dtype=np.float64)
+        dist = self.dist if self.dist is not None else np.zeros(5)
+        try:
+            ok, rvec, tvec = cv2.solvePnP(obj, np.asarray(corners, np.float64).reshape(4, 1, 2), self.K, dist,
+                                          flags=cv2.SOLVEPNP_IPPE_SQUARE)
+        except cv2.error:
+            return
+        if not ok or not np.all(np.isfinite(rvec)) or not np.all(np.isfinite(tvec)):
+            return
+        L = 1.5 * size
+        axes = np.array([[0, 0, 0], [L, 0, 0], [0, L, 0], [0, 0, L]], dtype=np.float64)
+        uv, _ = cv2.projectPoints(axes, rvec, tvec, self.K, dist)
+        uv = uv.reshape(-1, 2) * scale
+        if not np.all(np.isfinite(uv)) or np.abs(uv).max() > 1e5:
+            return
+        o = tuple(int(round(v)) for v in uv[0])
+        for k, col in ((3, (255, 0, 0)), (2, (0, 255, 0)), (1, (0, 0, 255))):     # z, y, x (BGR) - x drawn on top
+            cv2.line(img, o, tuple(int(round(v)) for v in uv[k]), col, 2, cv2.LINE_AA)
+        cv2.putText(img, "%.2fm" % float(np.linalg.norm(tvec)), (o[0] + 6, o[1] + 14), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.4, (0, 255, 255), 1, cv2.LINE_AA)
 
     def _report(self):
         dt = time.monotonic() - self.t0

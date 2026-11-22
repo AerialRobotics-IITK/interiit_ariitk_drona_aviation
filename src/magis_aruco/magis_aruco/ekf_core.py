@@ -1,11 +1,13 @@
 """TIGHT+X EKF (no ROS), CONSTANT-VELOCITY model (the old constant-jerk model is in git history).
 
-State  x = [p(3), v(3), yaw, yaw_rate]  (world, ENU)  + dtheta_cam(3) per camera.
+State  x = [p(3), v(3), yaw, yaw_rate, roll, pitch]  (world, ENU)  + dtheta_cam(3) per camera.
 The drone only flies lines and circles, so velocity is a random walk driven by white acceleration (sigma_acc).
-Roll / pitch are not states: inside the filter the drone is taken as level, R_wb = attitude_from_acc(0, yaw). The published
-attitude takes roll / pitch from the per-frame PnP pose instead, smoothed by RpSmoother (rp_tau, rp_tau_rest). The measurement is the 8 corner
-pixels of one camera, h(x) projects the marker corners (body frame) through
-Exp(dtheta_cam) * R_wc.
+Roll / pitch (EkfConfig.estimate_tilt):
+  false (default): they are held at 0 with zero covariance: inside the filter the drone is level, R_wb = rot_zyx(0, 0, yaw), and the
+         published roll / pitch come from the per-frame PnP pose, smoothed by RpSmoother (rp_tau, rp_tau_rest).
+  true:  random-walk states (sigma_tilt) seen through the corners like everything else. A tilted marker is foreshortened: a level model
+         reads that as distance (+4 % depth at 5 deg, +12 % at 20-30 deg on the lab bags) and, past ~20 deg, rejects every frame.
+The measurement is the 8 corner pixels of one camera, h(x) projects the marker corners (body frame) through Exp(dtheta_cam) * R_wc.
 
 Optional extra state (EkfConfig.estimate_corner_bias, default OFF): the CORNER BIAS g [px], the
 amount by which the detector's marker edges come out too short (blur, anti-aliasing: the corners sit g / sqrt(2) inside
@@ -22,8 +24,8 @@ import numpy as np
 from .geometry import (R_BM, attitude_from_acc, marker_corners_body, marker_corners_marker,
                        rot_zyx, rpy_from_R, wrap)
 
-NX = 8
-IP, IV, IYAW, IR = slice(0, 3), slice(3, 6), 6, 7
+NX = 10
+IP, IV, IYAW, IR, IRP = slice(0, 3), slice(3, 6), 6, 7, slice(8, 10)
 A0 = np.zeros(3)
 CHI2_999_8DOF = 26.124
 
@@ -66,6 +68,11 @@ class EkfConfig:
     z_q_scale: float = 0.3               # the depth is seen only through the marker's apparent size (noisy): its process noise is scaled by this
     # shared corner-bias state (see the module doc)
     estimate_corner_bias: bool = False
+    # roll / pitch as EKF states (module doc). sigma_tilt: random walk [rad / sqrt(s)] while manoeuvring, sigma_tilt_rest at rest (adaptive_q)
+    estimate_tilt: bool = False
+    sigma_tilt: float = 1.0
+    sigma_tilt_rest: float = 0.05
+    tilt_sigma0_deg: float = 10.0        # prior sigma added to the PnP tilt at (re)init
     corner_bias_sigma0: float = 0.3      # prior sigma of the residual bias [px] (after corner_grow_px compensation)
     corner_bias_walk: float = 0.01       # random walk [px / sqrt(s)]
     stereo_window: float = 0.15          # both cameras updated within this long = stereo [s]
@@ -244,7 +251,10 @@ class Ekf:
         self.n_reinit += old_x is not None
         self.x = np.zeros(self.nx)
         self.x[IP], self.x[IYAW] = z[:3], z[3]
-        P = np.diag([0.10 ** 2] * 3 + [1.0 ** 2] * 3 + [math.radians(10) ** 2, 1.0 ** 2])
+        P = np.diag([0.10 ** 2] * 3 + [1.0 ** 2] * 3 + [math.radians(10) ** 2, 1.0 ** 2, 0.0, 0.0])
+        if self.cfg.estimate_tilt:
+            self.x[IRP] = rpy[:2]
+            P[IRP, IRP] = res[3] + np.eye(2) * math.radians(self.cfg.tilt_sigma0_deg) ** 2
         P[:3, :3] = 4.0 * Rz[:3, :3] + np.eye(3) * 0.03 ** 2
         P[IYAW, IYAW] = 4.0 * Rz[3, 3] + math.radians(3) ** 2
         self.P = np.zeros((self.nx, self.nx))
@@ -274,6 +284,8 @@ class Ekf:
 
     def rotation(self, x=None):
         x = self.x if x is None else x
+        if self.cfg.estimate_tilt:
+            return rot_zyx(x[8], x[9], x[IYAW])
         return attitude_from_acc(A0, x[IYAW])
 
     # ---- predict ----------------------------------------------------------
@@ -301,6 +313,11 @@ class Ekf:
             d = math.exp(-dt * (1.0 - self.move) / self.cfg.rest_damp_tau)
             F[IV, IV] = np.eye(3) * d
         Q[np.ix_([IYAW, IR], [IYAW, IR])] = np.array([[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]]) * sa ** 2
+        if self.cfg.estimate_tilt:
+            st = self.cfg.sigma_tilt
+            if self.cfg.adaptive_q:
+                st = self.cfg.sigma_tilt_rest + (st - self.cfg.sigma_tilt_rest) * self.move
+            Q[IRP, IRP] = np.eye(2) * st ** 2 * dt
         if not self.recent_update():
             # coasting: decay v and yaw rate toward zero instead of flying out of the room
             d = math.exp(-dt / self.cfg.coast_tau)
@@ -310,6 +327,7 @@ class Ekf:
             F[IR, IR] = d
         self.x = F @ self.x
         self.x[IYAW] = wrap(self.x[IYAW])
+        self.x[IRP] = wrap(self.x[IRP])
         self.P = F @ self.P @ F.T + Q
         self.t = t
 
@@ -344,6 +362,7 @@ class Ekf:
             K[self.ig, :] = 0.0                       # a single camera cannot tell the bias from the depth
         self.x = self.x + K @ y
         self.x[IYAW] = wrap(self.x[IYAW])
+        self.x[IRP] = wrap(self.x[IRP])
         I_KH = np.eye(self.nx) - K @ H
         self.P = I_KH @ self.P @ I_KH.T + K @ R @ K.T
         return True
@@ -397,7 +416,10 @@ class Ekf:
         v = self.x[IV]
         a = np.zeros(3)
         yaw = float(wrap(self.x[IYAW] + self.x[IR] * L))
-        rp, var_rp = self.rpf.output()
+        if self.cfg.estimate_tilt:
+            rp, var_rp = self.x[IRP], np.diag(self.P[IRP, IRP]).copy()
+        else:
+            rp, var_rp = self.rpf.output()
         roll, pitch = float(rp[0]), float(rp[1])
         return dict(p=p, v=v, a=a, roll=roll, pitch=pitch, yaw=yaw, yaw_rate=float(self.x[IR]), R=rot_zyx(roll, pitch, yaw),
                     var_rp=var_rp, cov_p=self.P[IP, IP] + np.eye(3) * 0.0, var_yaw=float(self.P[IYAW, IYAW]),
