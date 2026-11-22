@@ -105,7 +105,7 @@ class CameraModel:
         """(N,3) world points -> (N,2) pixels, (N,) depth."""
         pc = (np.asarray(pw) - self.c) @ self.R_wc
         z = pc[:, 2]
-        uv = (pc[:, :2] / z[:, None]) * self.K[0, 0] + self.K[:2, 2]
+        uv = (pc[:, :2] / z[:, None]) * np.array([self.K[0, 0], self.K[1, 1]]) + self.K[:2, 2]
         return uv, z
 
 

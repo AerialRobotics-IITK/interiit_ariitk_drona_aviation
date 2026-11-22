@@ -141,7 +141,7 @@ def pnp_world(cfg, cam, uv, full=False):
     def proj(x6):
         R_cm, _ = cv2.Rodrigues(x6[:3])
         pc = cm @ R_cm.T + x6[3:]
-        return (pc[:, :2] / pc[:, 2:3] * cam.K[0, 0] + cam.K[:2, 2]).ravel()
+        return (pc[:, :2] / pc[:, 2:3] * np.array([cam.K[0, 0], cam.K[1, 1]]) + cam.K[:2, 2]).ravel()
 
     J = numerical_jac(proj, x6)
     try:
@@ -337,7 +337,7 @@ class Ekf:
         pw = x[IP] + self.cb @ self.rotation(x).T
         dR, _ = cv2.Rodrigues(x[iext(ci)])
         pc = (pw - cam.c) @ (dR @ cam.R_wc)
-        uv = pc[:, :2] / pc[:, 2:3] * cam.K[0, 0] + cam.K[:2, 2]
+        uv = pc[:, :2] / pc[:, 2:3] * np.array([cam.K[0, 0], cam.K[1, 1]]) + cam.K[:2, 2]
         if self.ig is not None:                       # the detector's corners sit g / sqrt(2) inside, along the diagonals
             d = uv - uv.mean(axis=0)
             uv = uv - d / np.linalg.norm(d, axis=1, keepdims=True) * (x[self.ig] / math.sqrt(2.0))
@@ -422,8 +422,27 @@ class Ekf:
             rp, var_rp = self.rpf.output()
         roll, pitch = float(rp[0]), float(rp[1])
         return dict(p=p, v=v, a=a, roll=roll, pitch=pitch, yaw=yaw, yaw_rate=float(self.x[IR]), R=rot_zyx(roll, pitch, yaw),
-                    var_rp=var_rp, cov_p=self.P[IP, IP] + np.eye(3) * 0.0, var_yaw=float(self.P[IYAW, IYAW]),
+                    var_rp=var_rp, cov_p=self._cov_ahead(L), var_yaw=float(self.P[IYAW, IYAW] + L * 2 * self.P[IYAW, IR] + L * L * self.P[IR, IR]
+                                                                           + L ** 3 / 3 * self.cfg.sigma_angacc ** 2),
                     age=max(0.0, t_out - self.t_good))
+
+    def _cov_ahead(self, L):
+        """Position covariance after predicting L seconds past the last update (F P F^T + Q): the output used to carry the covariance of the
+        last update however far ahead it was extrapolated."""
+        P = self.P
+        c = P[IP, IP] + L * (P[IP, IV] + P[IV, IP]) + L * L * P[IV, IV]
+        if L > 0:
+            sj = self.cfg.sigma_acc
+            if self.cfg.adaptive_q:
+                sj = self.cfg.sigma_acc_rest + (sj - self.cfg.sigma_acc_rest) * self.move
+            c = c + np.diag([1.0, 1.0, self.cfg.z_q_scale ** 2]) * (sj ** 2 * L ** 3 / 3.0)
+        return c
+
+    def reset(self):
+        """Forget the track (a clock jump, a restarted camera): the next detection initialises the filter again."""
+        self.x = self.P = self.t = self.t_good = None
+        self.rejects = 0
+        self.n_since_init = 0
 
     def corner_bias_px(self):
         """(estimate, sigma) of the shared corner bias [px], or None when it is not estimated."""
@@ -433,3 +452,26 @@ class Ekf:
 
     def camera_corrections_deg(self):
         return [np.degrees(np.linalg.norm(self.x[iext(i)])) for i in range(len(self.cams))]
+
+
+class InputWatch:
+    """Is the camera input alive, and did its clock jump? (pure logic, the node feeds it its clock)
+
+    `fresh(now)`: a message arrived within `timeout` s of node time. Without it the filter's own clock stands still when the camera or the
+    detector stops, so `tracking()` stayed true and the last position was re-published at 100 Hz with fresh stamps for ever: the
+    consumer's odometry timeout never fired.
+    `jumped(stamp, filter_t)`: a stamp more than `gap` s BEHIND the filter time (simulation reset, camera restarted, clock step). Such
+    detections used to be dropped as 'late' for ever."""
+
+    def __init__(self, timeout=0.3, gap=1.0):
+        self.timeout, self.gap = float(timeout), float(gap)
+        self.last_rx = None
+
+    def seen(self, now):
+        self.last_rx = now
+
+    def fresh(self, now):
+        return self.last_rx is not None and 0.0 <= now - self.last_rx <= self.timeout
+
+    def jumped(self, stamp, filter_t):
+        return filter_t is not None and stamp < filter_t - self.gap
