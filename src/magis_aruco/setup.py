@@ -24,7 +24,6 @@ setup(
     entry_points={"console_scripts": [
         "aruco_camera_node = magis_aruco.camera_node:main",
         "aruco_detector_node = magis_aruco.detector_node:main",
-        "aruco_camera_degrade_node = magis_aruco.camera_degrade_node:main",
         "aruco_ekf_node = magis_aruco.ekf_node:main",
         "aruco_eval_node = magis_aruco.eval_node:main",
         "aruco_flight_check = magis_aruco.flight_check:main",

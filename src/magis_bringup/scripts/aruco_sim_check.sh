@@ -51,6 +51,11 @@ done
 python3 -u -m magis_aruco.eval_node --ros-args -p use_sim_time:=true -p drones:="[$DRONES]" -p report_period:=10.0 $EVAL_ARGS \
   -p out_dir:="$HOME/.magis/aruco_eval" > "$LOG/eval.log" 2>&1 &
 EVAL=$!
+# RECORD=<file.npz>: also record Gazebo truth / detections (odom_in) / EKF (odom_filtered), see ekf_analysis/record_run.py
+if [ -n "${RECORD:-}" ]; then
+  python3 -u "$(dirname "$0")/../../../ekf_analysis/record_run.py" --drones "$N" --out "$RECORD" > "$LOG/record.log" 2>&1 &
+  REC=$!
+fi
 sleep 5
 echo "[check] flying the pattern ..."
 if [ "${PATTERN:-waypoints}" = formation ]; then
@@ -61,6 +66,7 @@ else
 fi
 FLIGHT=${PIPESTATUS[0]}
 sleep 1
+if [ -n "${REC:-}" ]; then kill -TERM "$REC" 2>/dev/null; wait "$REC"; cat "$LOG/record.log"; fi
 kill -TERM "$EVAL" 2>/dev/null
 wait "$EVAL"
 RES=$?

@@ -66,9 +66,8 @@ or force `FRAME=mocap|plate_up`) and rotates the results back.
   +70 mm at 20-30 deg): mocap extrinsics / marker-on-body offset, not the filter. Recalibrate as described above.
 
 
-## Camera-model tools (2026-11-22): how the simulated camera was made realistic
+## Simulation recording
+
 | tool | what |
 |---|---|
-| `fit_camera_model.py CAL_BAG TEST_BAG` | lens (fx, principal point), time offset, rolling shutter, corner loss, marker size, fitted on the mocap sessions; each model is scored on the OTHER session (held out). Provenance of `src/magis_aruco/config/camera_error_c920.yaml` -> `evaluations/realism/lens_fit.json` |
-| `calibrate_realism.py` | fits the picture degradation (`magis_aruco/camera_realism.py`: softness, noise, blur factor, JPEG) so that the real detector sees what it sees on the real camera: edge rise, corner jitter, detection and edge loss against blur -> `evaluations/realism/calibration.json` |
-| `record_sim.py` + `analyze_sim_run.py` | record a simulation run (`make sim_aruco_real_check 4 ODOM=gazebo`) and compare it with the real camera: detection against blur, EKF error by speed, with and without the 2026-11 EKF changes -> `evaluations/realism/sim_vs_real.md` |
+| `record_run.py` | records Gazebo truth (`gz/odom`), detections (`odom_in`) and the EKF (`odom_filtered`) of a run; started by `make sim_aruco_check 4 RECORD=run.npz` |

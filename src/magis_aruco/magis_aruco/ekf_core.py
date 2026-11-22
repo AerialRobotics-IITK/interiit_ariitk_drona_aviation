@@ -87,7 +87,7 @@ class EkfConfig:
     tilt_prior_rest_deg: float = 2.0
     tilt_tau: float = 1.0
     # Motion blur makes the detected marker smaller (the corner finder loses ~1.5 px of edge per px of blur beyond ~0.2 px: measured on the real
-    # camera, evaluations/realism). The image speed of the marker between two detections gives the blur (speed * blur_exposure_s, the nominal
+    # camera). The image speed of the marker between two detections gives the blur (speed * blur_exposure_s, the nominal
     # 5 ms), and the corners are grown by the expected loss before they are used. 0 = off.
     blur_edge_gain: float = 0.0
     blur_edge_onset: float = 0.2

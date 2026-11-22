@@ -33,14 +33,14 @@ def _nodes(context):
     ekf_yaml = os.path.join(share, "config", "ekf.yaml")
     marker = LC("marker_size").perform(context)
     sizes = [float(v) for v in LC("marker_sizes").perform(context).replace(" ", "").split(",") if v]
-    shift = LC("info_shift_px").perform(context)      # Gazebo's own camera_info is 1 px off OpenCV's; the degrade node's is not (0)
+    shift = LC("info_shift_px").perform(context)      # Gazebo's own camera_info is 1 px off OpenCV's; a calibrated camera file's is not (0)
     base = {"use_sim_time": sim, "use_camera_info": LC("use_camera_info").perform(context).lower() != "false", "camera_info_shift_px": float(shift) if shift else (-1.0 if sim else 0.0)}
     nodes = []
     from magis_aruco.geometry import load_cameras
     cal = load_cameras(cams)
     grow_cal = (cal.get("marker") or {}).get("corner_grow_px")      # measured by calibration/locate_roof_camera.py
     for idx in sorted(c["index"] for c in cal["cameras"]):       # one detector per camera in the file
-        comp = LC("compressed").perform(context).lower()           # sim with the camera degrade node reads its JPEG stream, like the real run
+        comp = LC("compressed").perform(context).lower()           # read the JPEG stream, like the real run
         params = dict(base, camera_index=idx, cameras_file=cams, compressed=(comp == "true") if comp else not sim,
                       inject_latency_s=float(LC("inject_latency_s").perform(context)),
                       inject_sigma_px=float(LC("inject_sigma_px").perform(context)),
@@ -48,7 +48,7 @@ def _nodes(context):
                       dictionary=LC("dictionary").perform(context) or "DICT_4X4_50",
                       corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else (grow_cal or 0.0))),
                       draw_axes=LC("draw_axes").perform(context).lower() == "true")
-        if LC("readout_s").perform(context):      # sim with the degrade node: stamps are exact, no rolling-shutter re-stamp
+        if LC("readout_s").perform(context):      # sim: stamps are exact, no rolling-shutter re-stamp
             params["readout_s"] = float(LC("readout_s").perform(context))
         if marker:                               # sizes for the axes drawn on the debug image (the EKF gets them below)
             params["marker_size"] = float(marker)

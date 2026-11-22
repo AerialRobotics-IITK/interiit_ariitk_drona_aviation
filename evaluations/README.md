@@ -8,7 +8,7 @@
 
 ## Results
 
-* `realism/` - **the simulated camera against the real one** (2026-11-22): how the simulation was made to behave like the real C920x, what was found about the real system, closed-loop results of `make sim_aruco[_real]_check`: [`realism/REPORT.md`](realism/REPORT.md). The numbers below were measured with the ideal camera.
+* `sim_runs_2026-11-22/` - **all simulation checks** (waypoints and formation, ideal camera with the calibrated intrinsics / extrinsics): data, statistics and plots of Gazebo truth vs detected (`odom_in`) vs EKF (`odom_filtered`): [`REPORT.md`](sim_runs_2026-11-22/REPORT.md).
 
 * `final_roof_camera/` - the final setup (camera flat on the roof centre of the 3x3x3 m room, flight at ~1 m): `summary.txt` and one
   graph per drone (position / yaw error against Gazebo truth over the flight), from `make sim_aruco_check`-style run

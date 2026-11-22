@@ -16,12 +16,12 @@
   <xacro:arg name="height" default="1080"/>
   <xacro:arg name="fps" default="30"/>
   <xacro:arg name="hfov" default="1.22871"/>   <!-- 70.4 deg -->
-  <xacro:arg name="topic" default=""/>          <!-- camera_name of the driver (default: name); the degrade node reads /<topic>/image_raw -->
+  <xacro:arg name="topic" default=""/>          <!-- camera_name of the driver (default: name) -->
   <xacro:arg name="lens" default="0"/>          <!-- 1: render this lens (fx, cx, cy below; SDF pixel convention = OpenCV + 0.5) instead of hfov only -->
   <xacro:arg name="fx" default="1360.9"/>
   <xacro:arg name="cx" default="960.5"/>
   <xacro:arg name="cy" default="540.5"/>
-  <xacro:arg name="noise" default="0.004"/>     <!-- Gazebo pixel noise (0 with the degrade node, which adds the measured real noise) -->
+  <xacro:arg name="noise" default="0.004"/>     <!-- Gazebo pixel noise -->
   <model name="$(arg name)">
     <static>true</static>
     <link name="link">

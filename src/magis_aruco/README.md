@@ -47,7 +47,7 @@ The EKF is tightly coupled (it uses the corner pixels, not the raw pose), see [d
 | What | Command |
 |---|---|
 | Simulation, **no cameras** (as always) | `make sim 4` |
-| Simulation **with cameras**, drones fly on the camera odometry (ideal camera / the real camera's picture) | `make sim_aruco 2` / `make sim_aruco_real 2` |
+| Simulation **with cameras**, drones fly on the camera odometry | `make sim_aruco 2` |
 | Same, the drones fly on Gazebo truth and the cameras only run in shadow | `make sim_aruco 2 ODOM=gazebo` |
 | Scripted headless check against Gazebo, prints PASS / FAIL | `make sim_aruco_check 2` |
 | Real software path without any hardware (fake cameras), PASS / FAIL | `make aruco_selftest` |
@@ -66,29 +66,26 @@ start the camera node, default true), `CAMERAS` (`make real`: `auto` | `true` | 
 
 ## 3. Simulation with cameras
 
-### Two simulation methods, one calibrated camera
+### One ideal camera, your calibration
 
-Both use the camera of the real room: the **fitted lens** (fx 1415.7, principal point 966.6 / 509.9, 4 % longer than the nominal C920x) and the **calibrated roof pose**
-(6 deg off vertical, toward -x / +y, corrected for the lens it was computed with). Nothing about it is guessed: [`config/camera_error_c920.yaml`](config/camera_error_c920.yaml),
-provenance in [`evaluations/realism/REPORT.md`](../../evaluations/realism/REPORT.md).
+Gazebo renders the lens and pose of a camera file and the detector / EKF are told the same file: exact intrinsics and extrinsics, Gazebo's sharp noise-free picture.
+Default [`config/cameras_sim_calibrated.yaml`](config/cameras_sim_calibrated.yaml): the camera of the real room (**fitted lens** fx 1415.7, principal point 966.6 / 509.9, 4 % longer
+than the nominal C920x, and the **calibrated roof pose**, 6 deg off vertical toward -x / +y, corrected for the lens it was computed with). Your own calibration, either method:
 
-| | `make sim_aruco [N]` + `make sim_aruco_check [N]` | `make sim_aruco_real [N]` + `make sim_aruco_real_check [N]` |
-|---|---|---|
-| picture | Gazebo's: sharp, noise-free, full contrast, exact stamp | the real C920x's: motion blur (effective exposure ~27 ms), softness, noise, grey "black", JPEG, 6 % dropped frames, 40 ms latency |
-| what the detector / EKF are told | the exact lens and pose | a calibration's lens and pose (`CAM_PROFILE=real_calibrated`), or the nominal lens that `make aruco` uses without `make aruco_calib` (`CAM_PROFILE=real_uncalibrated`) |
-| detector / EKF configuration | simulation (level marker, fixed noise) | as on the real drones (adaptive noise, tilt states with a level prior, blur correction, corner jitter) |
-| check controller | default limits (1 m/s) | 0.25 m/s, 0.6 m/s^2 (`CONTROL_ARGS=`): above ~0.4 m/s this camera loses the marker |
-| typical result (4 drones, closed loop) | 100 %, 13-15 mm | 100 %, 44-50 mm (hover 26-29 mm); `real_uncalibrated`: ~91 mm, FAIL (limit 60) |
+| | |
+|---|---|
+| ChArUco / chessboard | `make sim_aruco CAMERAS_FILE=calibration/output/cameras_calibrated.yaml` |
+| mocap | `make sim_aruco CAMERAS_FILE=calibration/output/cameras_mocap.yaml` (pose in the mocap frame) |
 
-`CAM_PROFILE=ideal|real_calibrated|real_uncalibrated` overrides the profile of either target. `SPAWN` (default `-0.08,0.23`) is the middle of what the tilted roof
+`SPAWN` (default `-0.08,0.23`) is the middle of what the tilted roof
 camera sees at 1 m flight height: at (0, 0) the lower edge of the room is outside the picture for a flying drone. `ODOM=gazebo` runs the camera chain in shadow (the drones fly on
-Gazebo truth), which is how the simulated camera is compared with the real one: [`ekf_analysis/analyze_sim_run.py`](../../ekf_analysis/analyze_sim_run.py).
+Gazebo truth). `RECORD=run.npz` on the checks records Gazebo truth, the detections (`odom_in`) and the EKF (`odom_filtered`): [`ekf_analysis/record_run.py`](../../ekf_analysis/record_run.py).
 
-**Formation flights** (`make sim_aruco_formation_check [N]`, `make sim_aruco_real_formation_check [N]`, headless): the drones take off to their own altitude layers (0.8 m + 0.15 m each) and fly
+**Formation flights** (`make sim_aruco_formation_check [N]`, headless): the drones take off to their own altitude layers (0.8 m + 0.15 m each) and fly
 line along x -> circle -> circle rotated 45 deg -> line along y -> line along x, centred on `SPAWN`. Per shape it prints the error against the slots, the shape's own error (spread of the radii / of the
 line), the camera-odometry error and every drone's distance to its slot every 2 s; at the end the minimum separation and PASS / FAIL (`formation_check.py`, limits are parameters). Slots are assigned
 so that the straight-line transitions keep >= 0.18 m of horizontal clearance: altitude layers prevent collisions, but a drone passing above another **hides its marker from the roof camera**
-(the first version lost a drone that way). Results: [`evaluations/realism/REPORT.md`](../../evaluations/realism/REPORT.md#9-formation-flights).
+(the first version lost a drone that way).
 
 ### `make sim_aruco N`
 

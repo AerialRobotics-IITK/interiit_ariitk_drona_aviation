@@ -16,7 +16,7 @@ Task that drove the work: the simulation took its odometry from an ideal camera.
 
 | | before | now |
 |---|---|---|
-| simulation methods | one: Gazebo's ideal pinhole, nominal lens fx 1360.9, roof camera at (0,0,3) | two `make` targets, both with the calibrated camera: `sim_aruco` (ideal picture) and `sim_aruco_real` (real C920x picture) |
+| simulation methods | one: Gazebo's ideal pinhole, nominal lens fx 1360.9, roof camera at (0,0,3) | one: `sim_aruco`, ideal picture, lens + pose from a camera file (default: the calibrated camera; or a ChArUco / mocap calibration) |
 | lens in the simulation | nominal, 4 % too short | fitted on mocap recordings: fx 1415.7, principal point (966.6, 509.9); held-out reprojection 2.2 -> 1.0 px |
 | camera pose | (0,0,3.0), 0.5 deg tilt | calibrated roof pose of the real room (z 3.05, 6 deg off vertical) |
 | EKF on the real session (held out, mocap) | 3D median 38.4 mm, p95 192, tracked 92.6 % | 30.4 mm, p95 132, tracked 95.3 %, depth bias +23 -> +0.7 mm |
@@ -40,28 +40,27 @@ Uncommitted:
 10. **Re-init guard** (`reinit_jump_m` 0.4, `reinit_jump_window` 3 s, `reinit_jump_confirm` 30): a re-initialisation from one detection is refused if it is farther from the last good estimate than the drone could have flown, unless 30 consecutive attempts agree. Neutral on available data; its benefit is not demonstrated.
 11. Test: `test_blur_tilt.py`.
 
-## 3. The realistic camera simulation (new)
+## 3. Camera simulation: ideal camera from a calibration file
+
+The realistic-camera simulation (degrade node, `camera_error_c920.yaml`, `aruco_room_real.world`, `sim_aruco_real*`, `CAM_PROFILE`) was removed. What is left is one ideal camera:
 
 | file | role |
 |---|---|
-| `src/magis_aruco/config/camera_error_c920.yaml` | the fitted error model: profiles, three lenses (truth / calibrated / nominal), roof pose, pose error, marker print scale, timing, image realism |
-| `src/magis_aruco/magis_aruco/camera_realism.py` | the degradation functions (motion blur, softness, tone curve, noise, JPEG) |
-| `src/magis_aruco/magis_aruco/camera_degrade_node.py` | node between Gazebo and the unchanged detector; drops frames, adds latency, publishes the *belief* `camera_info`. Executable `aruco_camera_degrade_node` |
-| `src/magis_gazebo/worlds/aruco_room_real.world` | world used by the real-camera profiles |
-| `src/magis_gazebo/models/c920_camera/model.sdf.xacro` | new args `lens`, `fx`, `cx`, `cy`, `noise`, `topic`: Gazebo renders the true lens; noise 0 when the degrade node adds the measured noise |
-| `src/magis_bringup/launch/sim.launch.py` | `cam_profile` argument, truth vs belief files (`cameras_truth.yaml`, `cameras_sim.yaml`), degrade node, real-mode detector/EKF config, marker print scale; new args `cam_timeout`, `cam_latency_s`, `cam_drop`, `ekf_adaptive_q`, `ekf_tilt`, `ekf_tilt_prior`, `ekf_blur_gain` |
-| `src/magis_bringup/Makefile` | targets `sim_aruco_real`, `sim_aruco_real_check`, `*_formation_check`; `CAM_PROFILE`, `CONTROL_ARGS`, `FLIGHT_ARGS`, `SPAWN` default changed `0,0` -> `-0.08,0.23` |
+| `src/magis_aruco/config/cameras_sim_calibrated.yaml` | default sim camera: fitted lens (fx 1415.72) + calibrated roof pose; replace with a ChArUco (`cameras_calibrated.yaml`) or mocap (`cameras_mocap.yaml`) calibration via `CAMERAS_FILE=` |
+| `src/magis_gazebo/models/c920_camera/model.sdf.xacro` | new args `lens`, `fx`, `cx`, `cy`, `noise`, `topic`: Gazebo renders the lens of the camera file |
+| `src/magis_bringup/launch/sim.launch.py` | `cameras_file` gives intrinsics + pose to Gazebo AND to the detector / EKF (`cameras_sim.yaml`); new arg `cam_timeout` |
+| `src/magis_bringup/Makefile` | `sim_aruco`, `sim_aruco_check`, `sim_aruco_formation_check` (all pass `CAMERAS_FILE` to the launch), `RECORD=`, `SPAWN` default changed `0,0` -> `-0.08,0.23` |
 | `src/magis_aruco/launch/aruco_detect.launch.py` | new args `tilt_prior_deg`, `blur_edge_gain`, `camera_timeout_s`, `compressed`, `use_camera_info`, `info_shift_px`, `readout_s` |
 
-## 4. Fitting and analysis tools (new, `ekf_analysis/`)
+## 4. Analysis tools (`ekf_analysis/`)
 
 | tool | does |
 |---|---|
-| `fit_camera_model.py` | fits lens, time offset, rolling shutter, corner loss and marker size by robust least squares on corner pixels vs mocap; scores each model on the *other* session -> `evaluations/realism/lens_fit.json` |
-| `calibrate_realism.py` | fits softness, noise and blur so the real detector sees what it sees on the real camera -> `calibration.json` |
-| `record_sim.py` / `analyze_sim_run.py` | record a simulated run and compare it to the real reference -> `sim_vs_real.md` |
+| `record_run.py` | records Gazebo truth, detections (`odom_in`) and EKF (`odom_filtered`) of a run (`RECORD=file.npz` on the checks) |
 
-Results and write-ups: `evaluations/realism/` (`REPORT.md`, `sim_vs_real.md`, three json files).
+Results: `evaluations/sim_runs_2026-11-22/` (`REPORT.md`, `analyze.py`, data, plots).
+
+Documentation added: `documentation/09-ros-architecture.md` (nodes, topics, services, what runs when, simulation and real).
 
 ## 5. Checks, controller usage and small fixes
 

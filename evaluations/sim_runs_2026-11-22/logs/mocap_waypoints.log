@@ -1,0 +1,47 @@
+docker --context default run --rm --init -i  --network host --ipc host --gpus all -e DISPLAY=:1 -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix:rw --device /dev/dri -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia --user $(id -u):$(id -g) -e HOME=/home/magis -e ROS_DOMAIN_ID=0 -e MAGIS_WS=/home/tanmay/drona/interiit_ariitk_drona_aviation -e MAGIS_FW=/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2 -e MAGIS_SITL_BIN=/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2/Build/foxy/SITL/magis_sitl -v /home/tanmay/drona/interiit_ariitk_drona_aviation:/home/tanmay/drona/interiit_ariitk_drona_aviation -v /home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2:/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2 -v /home/tanmay/.magis/sitl:/home/magis/.magis/sitl -v /home/tanmay/.magis/cameras:/home/magis/.magis/cameras -v /home/tanmay/.magis/aruco_eval:/home/magis/.magis/aruco_eval -w /home/tanmay/drona/interiit_ariitk_drona_aviation --name magis-sim magis-sim:foxy bash -c '\
+	RECORD=/home/tanmay/drona/interiit_ariitk_drona_aviation/evaluations/sim_runs_2026-11-22/data/mocap_waypoints.npz PATTERN= FLIGHT_ARGS="" CONTROL_ARGS="" CENTER_X=-0.08 CENTER_Y=0.23 /home/tanmay/drona/interiit_ariitk_drona_aviation/src/magis_bringup/scripts/aruco_sim_check.sh 4 aruco world:=aruco_room spawn_center:=-0.08,0.23 marker_size:=0.05 marker_dict:=3x3 cam_fps:=30 cameras_file:=/home/tanmay/drona/interiit_ariitk_drona_aviation/calibration/output/cameras_mocap.yaml '
+[check] starting the simulation: 4 drone(s), odometry from: aruco  (log: /tmp/aruco_check/sim.log)
+[check] drones connected
+[check] flying the pattern ...
+[INFO] [1795358155.685440824] [aruco_flight_check]: waiting for /droneK/odom ...
+[ERROR] [1795358245.822756897] [aruco_flight_check]: no /droneK/odom for [1, 2, 3, 4] after 90 s
+saved /home/tanmay/drona/interiit_ariitk_drona_aviation/evaluations/sim_runs_2026-11-22/data/mocap_waypoints.npz: gz_1 7889, det_1 0, ekf_1 0, gz_2 7890, det_2 1599, ekf_2 0, gz_3 7887, det_3 0, ekf_3 0, gz_4 7886, det_4 0, ekf_4 0
+[INFO] [1795358175.466987665] [aruco_eval]: drone1: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358175.472716429] [aruco_eval]: drone2: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358175.477282236] [aruco_eval]: drone3: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358175.481371548] [aruco_eval]: drone4: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358187.582990332] [aruco_eval]: drone1: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358187.592985651] [aruco_eval]: drone2: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358187.602061013] [aruco_eval]: drone3: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358187.608213010] [aruco_eval]: drone4: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358199.898310598] [aruco_eval]: drone1: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358199.907344638] [aruco_eval]: drone2: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358199.915997682] [aruco_eval]: drone3: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358199.926068216] [aruco_eval]: drone4: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358212.194374756] [aruco_eval]: drone1: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358212.212262889] [aruco_eval]: drone2: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358212.228409426] [aruco_eval]: drone3: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358212.243551128] [aruco_eval]: drone4: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358224.473243170] [aruco_eval]: drone1: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358224.487363449] [aruco_eval]: drone2: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358224.503929952] [aruco_eval]: drone3: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358224.515607007] [aruco_eval]: drone4: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358236.753332003] [aruco_eval]: drone1: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358236.776800490] [aruco_eval]: drone2: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358236.797728792] [aruco_eval]: drone3: no estimate yet (truth samples in flight: 0)
+[INFO] [1795358236.816445157] [aruco_eval]: drone4: no estimate yet (truth samples in flight: 0)
+
+=== ArUco odometry vs Gazebo truth ===
+drone1: no estimate yet (truth samples in flight: 0)
+drone1: FAIL (only 0 estimates in flight (need 200): the cameras never tracked the drone)
+drone2: no estimate yet (truth samples in flight: 0)
+drone2: FAIL (only 0 estimates in flight (need 200): the cameras never tracked the drone)
+drone3: no estimate yet (truth samples in flight: 0)
+drone3: FAIL (only 0 estimates in flight (need 200): the cameras never tracked the drone)
+drone4: no estimate yet (truth samples in flight: 0)
+drone4: FAIL (only 0 estimates in flight (need 200): the cameras never tracked the drone)
+files: /home/magis/.magis/aruco_eval/*_20261122_143727.*
+
+[check] FAIL: the flight did not complete (exit 2)
+make: *** [/home/tanmay/drona/interiit_ariitk_drona_aviation/src/magis_bringup/Makefile:246: sim_aruco_check] Error 2
+exit 2

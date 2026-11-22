@@ -1,46 +1,19 @@
-# 4. The real camera, measured and modelled
+# 4. Camera model: intrinsics and extrinsics
 
-All values live in `src/magis_aruco/config/camera_error_c920.yaml`. Nothing is a guess: each came from a fit on recordings (two mocap sessions of 2026-11-17, roof recordings of 2026-11-12/13, real frames).
+The simulated camera is a Gazebo C920x (1920x1080, pinhole, no distortion) described by a camera file: per camera `intrinsics` (fx fy cx cy width height) and `position` + `R_wc` (extrinsics, ENU world). Gazebo renders exactly that camera and the detector / EKF are given the same file (see `03-simulation.md`).
 
-## What was fitted, and by which tool
+## Where the numbers come from
 
-| quantity | value | tool |
+| source | file | tools |
 |---|---|---|
-| lens | fx 1415.72, cx 966.61, cy 509.88, no distortion | `ekf_analysis/fit_camera_model.py` |
-| lens an independent calibration would find | fx 1412.21, cx 958.91, cy 513.30 | same (calibration session alone) |
-| camera latency | 0.040 s (camera stamps 60 ms early, stable to 1 ms over 273 s) | same |
-| rolling-shutter readout | detector `readout_s` 0.030 | same |
-| printed marker size | ~58.3 mm for 60 (`print_scale` 0.972; degenerate with corner loss) | same |
-| image softness | PSF sigma 0.8 px (edge rise 2.5 px, real 2.4) | `ekf_analysis/calibrate_realism.py` |
-| noise | std 1.9 grey levels | same |
-| tone | black 91, white margin 221, floor 97 | same |
-| JPEG | quality 95, ~380 KB/frame (real ~406 KB) | same |
-| blur | configured exposure 5 ms, effective ~27 ms (`blur_scale` 5.5) | same |
-| corner jitter at rest | 0.22 px (0.06 from image + 0.21 injected) | same |
-| frame drops | 6 % of intervals are 66 ms | timing statistics |
+| default (calibrated room camera) | `src/magis_aruco/config/cameras_sim_calibrated.yaml` | lens fitted on the mocap recordings: fx 1415.72, cx 966.61, cy 509.88; roof pose of the ChArUco calibration, scaled by 1415.72/1360 because it was computed with the nominal lens (z 3.055 m, 6 deg off vertical) |
+| ChArUco / chessboard | `calibration/output/cameras_calibrated.yaml` | `make aruco_calib` (intrinsics), `calibration/calibrate_environment.py`, `locate_roof_camera.py` (pose in ENU) |
+| mocap | `calibration/output/cameras_mocap.yaml` | `make mocap_record`, `make mocap_extrinsics` (camera pose in the mocap frame), `make mocap_compare` (accuracy) |
 
-Distortion terms did not generalise (held-out 1.02 -> 1.15 px) and are not used; the principal point did (1.11 -> 1.02 px). Held-out lens reprojection improved from 2.2 to 1.0 px.
+Use one of the last two with `make sim_aruco CAMERAS_FILE=<file>`. Both methods are kept; see `calibration/SETUP.md` and `src/magis_mocap_udp/README.md`.
 
-## How the simulation applies it
+## Conventions
 
-1. Gazebo renders the *truth* lens through SDF `<lens>` intrinsics (SDF pixel convention = OpenCV + 0.5).
-2. `camera_degrade_node` (using `camera_realism.py`) reads `/<cam>_gz/image_raw`, blurs each marker from its ground-truth image velocity, adds softness, tone curve, noise, JPEG, drops frames, delays by the latency, and publishes `/<cam>/image_raw/compressed` plus the *belief* `camera_info`.
-3. Detector and EKF run unchanged, configured as on the real drones.
-
-## Profiles
-
-- `ideal`: no degradation, exact lens and pose.
-- `real_calibrated`: belief lens = a good calibration's result; belief pose = truth plus the real calibration report's 1-sigma error (15 / 21 / 1 mm, 0.4 deg). This shows as a hover bias of about +15 / -17 mm in x / y, by design.
-- `real_uncalibrated`: nominal lens and nominal-lens pose (z 2.935, truth ~3.05). Fails the closed-loop check at ~91 mm.
-
-## Re-running the fits
-
-```bash
-make run CMD="python3 ekf_analysis/fit_camera_model.py mocap_bags/calib_20261117_134936 mocap_bags/test_20261117_135757"
-make run CMD="python3 ekf_analysis/calibrate_realism.py"
-```
-Outputs: `evaluations/realism/lens_fit.json`, `calibration.json`; the real reference in `real_reference.json`.
-
-## Not modelled
-
-Rolling-shutter skew, lighting changes, glare, propeller vibration, auto-exposure drift.
+- Pixel centre = integer (OpenCV). Gazebo's SDF `<lens>` intrinsics use OpenCV + 0.5, which `sim.launch.py` applies.
+- Gazebo renders a pinhole picture, so distortion is written as zero into the run's copy of the file.
+- The camera looks 6 deg off vertical in the calibrated pose; exactly vertical is a Gazebo roll/pitch/yaw gimbal lock.

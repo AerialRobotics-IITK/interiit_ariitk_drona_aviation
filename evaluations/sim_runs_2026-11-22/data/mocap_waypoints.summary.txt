@@ -1,0 +1,8 @@
+drone1: no estimate yet (truth samples in flight: 0)
+drone1: FAIL (only 0 estimates in flight (need 200): the cameras never tracked the drone)
+drone2: no estimate yet (truth samples in flight: 0)
+drone2: FAIL (only 0 estimates in flight (need 200): the cameras never tracked the drone)
+drone3: no estimate yet (truth samples in flight: 0)
+drone3: FAIL (only 0 estimates in flight (need 200): the cameras never tracked the drone)
+drone4: no estimate yet (truth samples in flight: 0)
+drone4: FAIL (only 0 estimates in flight (need 200): the cameras never tracked the drone)

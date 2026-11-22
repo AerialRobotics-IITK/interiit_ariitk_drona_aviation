@@ -19,7 +19,7 @@ Measurement: eight marker corner pixels per frame. State: position, velocity, pl
 | clock reset | | always | stamp > 1 s behind resets the filter |
 | `set_origin` | | always | refused while the drone moves |
 
-Real mode (`make aruco`, `sim_aruco_real`) also uses `adaptive_q`, `r_px_x` 1.5, `estimate_tilt`, and the injected corner jitter. Plain `make sim_aruco` leaves tilt prior, blur correction and the re-init guard off.
+Real mode (`make aruco`) also uses `adaptive_q`, `r_px_x` 1.5, `estimate_tilt`, and the injected corner jitter. `make sim_aruco` (ideal camera) leaves adaptive Q, tilt states, the tilt prior, blur correction and the re-init guard off.
 
 ## Effect
 
@@ -27,13 +27,11 @@ Real mode (`make aruco`, `sim_aruco_real`) also uses `adaptive_q`, `r_px_x` 1.5,
 |---|---|---|
 | real held-out session, 3D median / p95 / tracked | 38.4 / 191.6 mm / 92.6 % | 30.4 / 132 mm / 95.3 % |
 | real depth bias | +23.1 mm | +0.7 mm |
-| simulated real camera, fast motion median | 168 mm | 68 mm |
-| simulated, slow motion median | 52 mm | 29 mm |
 | velocity RMSE | 0.20 m/s | 0.08 m/s |
 
 ## Tuning pointers
 
-- Override per run: `ekf_tilt_prior:=0`, `ekf_blur_gain:=0`, `cam_timeout:=0.8`.
+- Override per run: `cam_timeout:=0.8` (sim), `tilt_prior_deg:=0`, `blur_edge_gain:=0` (`aruco_detect.launch.py`, real mode).
 - The 60 mm closed-loop limit was set for the ideal camera and unchanged.
 - Single-frame depth spikes of 11-28 cm (~0.15 % of samples) remain in replays.
 - The `magis_control` velocity gains were not retuned for 15-25 Hz camera odometry; only speed limits were lowered.
