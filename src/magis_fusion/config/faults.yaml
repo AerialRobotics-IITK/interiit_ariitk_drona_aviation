@@ -1,0 +1,55 @@
+# faults.yaml: sensor fault injection (faults/fault_injector). OFF by default. Times in seconds after the fault clock
+# starts: in the node, on a std_msgs/Empty on node.fault_start_topic (/ekf2/fault_start); in ekf2_replay, --fault-t0.
+# Lists must keep their length; "no dropout" = [0.0, 0.0] (an empty window).
+#
+#   dropouts [start, end, ...]  no samples inside the windows       off_after   dies for good (< 0: never)
+#   extra_delay                 later arrival (telemetry: unmodelled, the stamp moves too)
+#   noise                       extra white noise per channel: camera [x, y, z, yaw], imu [gyro, accel],
+#                               tof [range], fc_attitude [roll/pitch]
+#   outlier_rate / outlier_size share of samples replaced by an outlier of that size (camera m, tof m, imu m/s^2,
+#                               fc_attitude rad)
+#   bias / bias_at              constant offset from bias_at on: camera [x, y, z], imu [gx, gy, gz, ax, ay, az],
+#                               tof [range], fc_attitude [roll, pitch]
+ekf2_node:
+  ros__parameters:
+    faults:
+      enabled: false
+      seed: 1
+      camera_yaw_flip_rate: 0.0         # share of camera yaws turned by 180 deg
+      imu_decimate: 1                   # keep every n-th IMU sample (a slower link)
+      camera:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0, 0.0, 0.0, 0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0, 0.0, 0.0]
+        bias_at: -1.0
+      imu:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0, 0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        bias_at: -1.0
+      tof:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0]
+        bias_at: -1.0
+      fc_attitude:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0, 0.0]
+        bias_at: -1.0

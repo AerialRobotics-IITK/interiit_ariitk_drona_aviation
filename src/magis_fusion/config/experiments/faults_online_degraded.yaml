@@ -1,0 +1,45 @@
+# Online fault demo 1 (flown on ekf2_px4): a much worse camera and a ToF that sees other drones, from 3 s after
+# take-off to the end. The mission must complete. Same keys as config/faults.yaml.
+ekf2_node:
+  ros__parameters:
+    faults:
+      enabled: true
+      seed: 1
+      camera_yaw_flip_rate: 0.03         # share of camera yaws turned by 180 deg
+      imu_decimate: 1                   # keep every n-th IMU sample (a slower link)
+      camera:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.08
+        noise: [0.004, 0.004, 0.015, 0.02]
+        outlier_rate: 0.03
+        outlier_size: 0.3
+        bias: [0.0, 0.0, 0.0]
+        bias_at: -1.0
+      imu:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0, 0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        bias_at: -1.0
+      tof:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0]
+        outlier_rate: 0.1
+        outlier_size: -0.5
+        bias: [0.0]
+        bias_at: -1.0
+      fc_attitude:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0, 0.0]
+        bias_at: -1.0
