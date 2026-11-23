@@ -1,0 +1,33 @@
+# node.yaml: the ROS side of ekf2_node (topics, rates). node.drones and node.mode are set by the launch file (one
+# process per drone and mode); pnp.camera_* come from magis_aruco's cameras_*.yaml, also via the launch file.
+# Topic patterns: {k} = drone id, {mode} = px4 | cascade | gazebo, {c} = camera index.
+ekf2_node:
+  ros__parameters:
+    node:
+      drones: [1]
+      mode: px4
+      output_rate: 100.0                # Hz, /droneK/ekf2/<mode>/odom
+      diag_rate: 1.0                    # Hz, /droneK/ekf2/<mode>/diag
+      imu_topic: /drone{k}/magisros/imu/data
+      attitude_topic: /drone{k}/magisros/attitude
+      altitude_topic: /drone{k}/magisros/altitude
+      tof_topic: /drone{k}/magisros/tof
+      markers_topic: /cam{c}/markers           # px4 mode: magis_aruco detector output
+      pnp_topic: /drone{k}/ekf2/camera_pnp     # px4 mode: the per-frame PnP, published for analysis
+      cascade_topic: /drone{k}/odom_in         # cascade mode: magis_aruco EKF output
+      gazebo_topic: /drone{k}/gz/odom          # gazebo mode
+      out_topic: /drone{k}/ekf2/{mode}/odom
+      diag_topic: /drone{k}/ekf2/{mode}/diag
+      fault_start_topic: /ekf2/fault_start     # std_msgs/Empty: starts the fault clock of faults.yaml
+    gazebo_camera:                      # gazebo mode: synthetic camera from truth
+      noise_xy: 0.003
+      noise_z: 0.010
+      noise_yaw: 0.01
+      delay: 0.08
+      rate: 30.0
+    pnp:                                # px4 mode
+      marker_size: 0.05                 # m, sim.launch.py marker_size (MARKER_CM=5)
+      r_px: 0.8                         # px, magis_aruco ekf.yaml r_px
+      camera_indices: [1]               # replaced by the launch file from the cameras file
+      camera_R_wc: [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0]
+      camera_c: [0.0, 0.0, 3.0]

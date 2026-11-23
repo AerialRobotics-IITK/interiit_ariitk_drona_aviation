@@ -161,6 +161,24 @@ real camera): `nadir_tilt_deg` + `tilt_toward`, `yaw_deg` + `pitch_deg`, or `for
   environment calibration (camera poses, marker size, the detector's corner bias) and a camera connection checker.
 * z is the weak axis (depth only through the marker's apparent size); `corner_bias:=true` exists but is best left off.
 
+## State estimation: IMU + camera + ToF (magis_fusion)
+
+`src/magis_fusion` is a PX4-ekf2-style error-state EKF (C++), one per drone. It fuses the IMU telemetry, the overhead
+camera, a downward ToF and the flight controller's attitude into position, velocity, roll / pitch / yaw and body
+rates at 100 Hz, on `/droneK/ekf2/<mode>/odom`. In simulation it reaches 3.6 mm 3D position error (raw camera
+7.5 mm, magis_aruco EKF 8.5 mm) and 0.16 / 0.20° roll / pitch. It goes silent when the camera track is lost, so the
+controller's odometry timeout lands the drone.
+
+Mode `px4` uses the raw per-frame camera; mode `cascade` runs on top of the magis_aruco EKF. What the drones fly on,
+which filters run, the IMU rate, the simulated ToF, fault injection and recording are all set in
+`src/magis_bringup/config/estimation.yaml`:
+
+```bash
+make sim_aruco 4 ODOM=ekf2_px4                   # fly on the PX4-only filter (gazebo | aruco | ekf2_px4 | ekf2_cascade)
+```
+
+Full description, parameters and results: **[src/magis_fusion/README.md](src/magis_fusion/README.md)**.
+
 ## Where is everything
 
 ```
@@ -199,6 +217,10 @@ magis_ws/                               the repo = a colcon workspace (run make 
     │   ├── test/                            unit tests (make test)
     │   └── udev/99-c920.rules               stable /dev/cam1, /dev/cam2
     ├── magis_aruco_msgs/               MarkerDetections message (corner pixels of one camera frame)
+    ├── magis_fusion/                   STATE ESTIMATION: PX4-ekf2-style EKF, C++ (README.md = what, how, parameters, results)
+    │   ├── include/, src/                   core (no ROS) + ros/ nodes: ekf2_node, tof_sim_node, ekf2_recorder; ekf2_replay
+    │   ├── config/                          ekf2.yaml, modes.yaml, node.yaml, faults.yaml, ... (every number)
+    │   └── scripts/, test/, docs/           experiment / analysis / tuning / fault tools, 37 gtests, design + results
     ├── magis_gazebo/                   GAZEBO SIDE
     │   ├── src/, include/              MagisPlugin: motors -> forces, state -> SITL
     │   ├── models/magis_x2/            Pluto model, hardware.yaml (airframe, drift, aruco marker), ArUco textures
@@ -234,5 +256,6 @@ created when you run things (not in git):  build/ install/ log/            colco
 | [`src/magisros`](src/magisros) | ROS 2 ⇄ MSP bridge (pluto_ros2_package `plutonode` compatible), mocap odometry bridge |
 | [`src/magis_swarm_control`](src/magis_swarm_control) | C++ swarm controller: operator commands in (`ARM`, `TAKEOFF`, `FORMATION`, `WAVE`, `LAND`), `rpty` sticks out |
 | [`src/magis_aruco`](src/magis_aruco), [`magis_aruco_msgs`](src/magis_aruco_msgs) | Odometry from two cameras (Gazebo or two C920x): ArUco detection + EKF |
+| [`src/magis_fusion`](src/magis_fusion) | State estimation: PX4-ekf2-style EKF (IMU + camera + ToF + FC attitude), modes PX4-only and cascade |
 | [`src/magis_bringup`](src/magis_bringup) | `make sim`, `make real`, Docker image, Makefile, user guide, design docs |
 | [`src/pluto_ros2_package`](src/pluto_ros2_package) | Pluto teleop and messages (`custom_msgs`, `plutodrone`, `plutoserver`), from DronaAviation/pluto_ros2_package |

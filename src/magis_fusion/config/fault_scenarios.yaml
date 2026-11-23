@@ -1,0 +1,123 @@
+# fault_scenarios.yaml: the offline fault campaign (scripts/ekf2_fault_campaign.py). Each scenario = overrides of
+# config/faults.yaml for ekf2_replay; the fault clock starts 5 s after the drone is first above 0.5 m, every time below
+# is seconds after that. The whole recorded flight after the start is graded (formations + waves + landing).
+# Not a ROS parameter file: read only by the campaign script.
+scenarios:
+  - name: baseline
+    what: no fault
+    sets: []
+  # ---------------------------------------------------------------- the camera goes off
+  - name: cam_drop_0.3s
+    what: camera blind 0.3 s, 5 times (motion blur, occlusion)
+    sets:
+      - "faults.camera.dropouts=[5,5.3,15,15.3,25,25.3,35,35.3,45,45.3]"
+  - name: cam_drop_1s
+    what: camera blind 1 s, 3 times (longer than coast_time = LOST, then re-acquired)
+    sets:
+      - "faults.camera.dropouts=[5,6,20,21,35,36]"
+  - name: cam_off
+    what: camera dies for good at 10 s
+    sets:
+      - "faults.camera.off_after=10"
+  # ---------------------------------------------------------------- the camera is worse
+  - name: cam_noise_x2
+    what: extra camera noise 3/3/10 mm, yaw 1 deg (doubles the sim PnP noise; like the real C920)
+    sets:
+      - "faults.camera.noise=[0.003,0.003,0.01,0.017]"
+  - name: cam_noise_x5
+    what: extra camera noise 6/6/30 mm, yaw 3 deg
+    sets:
+      - "faults.camera.noise=[0.006,0.006,0.03,0.05]"
+  - name: cam_outliers
+    what: 5 % of camera frames 0.3 m off (wrong marker / bad corners)
+    sets:
+      - "faults.camera.outlier_rate=0.05"
+      - "faults.camera.outlier_size=0.3"
+  - name: cam_yaw_flips
+    what: 5 % of camera yaws turned by 180 deg (ArUco ambiguity)
+    sets:
+      - "faults.camera_yaw_flip_rate=0.05"
+  - name: cam_bias_2cm
+    what: camera x offset of 2 cm from 10 s on (calibration error)
+    sets:
+      - "faults.camera.bias=[0.02,0,0]"
+      - "faults.camera.bias_at=10"
+  # ---------------------------------------------------------------- the camera is late
+  - name: cam_delay_+100ms
+    what: camera 100 ms later (real C920 latency is ~120 ms, sim ~25 ms)
+    sets:
+      - "faults.camera.extra_delay=0.1"
+  - name: cam_delay_+200ms
+    what: camera 200 ms later
+    sets:
+      - "faults.camera.extra_delay=0.2"
+  # ---------------------------------------------------------------- IMU
+  - name: imu_25hz
+    what: IMU link 4x slower (100 -> 25 Hz)
+    sets:
+      - "faults.imu_decimate=4"
+      - "imu.nominal_rate=25.0"
+  - name: imu_noise_x3
+    what: extra IMU noise 0.03 rad/s, 0.3 m/s^2 (motor vibration)
+    sets:
+      - "faults.imu.noise=[0.03,0.3]"
+  - name: imu_gyro_bias_step
+    what: gyro bias step of 2 deg/s on every axis at 10 s
+    sets:
+      - "faults.imu.bias=[0.035,-0.035,0.035,0,0,0]"
+      - "faults.imu.bias_at=10"
+  - name: imu_accel_bias_step
+    what: accelerometer bias step of 0.2 m/s^2 (x, y) at 10 s
+    sets:
+      - "faults.imu.bias=[0,0,0,0.2,-0.2,0]"
+      - "faults.imu.bias_at=10"
+  - name: imu_delay_+20ms
+    what: IMU 20 ms older than the filter assumes (unmodelled Wi-Fi delay)
+    sets:
+      - "faults.imu.extra_delay=0.02"
+  - name: imu_drop_0.3s
+    what: IMU silent 0.3 s, 3 times (Wi-Fi hiccup)
+    sets:
+      - "faults.imu.dropouts=[10,10.3,30,30.3,50,50.3]"
+  # ---------------------------------------------------------------- ToF
+  - name: tof_off
+    what: no ToF at all (as on the real drone today)
+    sets:
+      - "faults.tof.off_after=0"
+  - name: tof_underneath
+    what: 10 % of ToF readings 0.5 m short (another drone underneath)
+    sets:
+      - "faults.tof.outlier_rate=0.1"
+      - "faults.tof.outlier_size=-0.5"
+  - name: tof_bias_5cm
+    what: ToF reads 5 cm long from 10 s on (mounting / floor)
+    sets:
+      - "faults.tof.bias=[0.05]"
+      - "faults.tof.bias_at=10"
+  - name: tof_noise_2cm
+    what: extra ToF noise 2 cm
+    sets:
+      - "faults.tof.noise=[0.02]"
+  # ---------------------------------------------------------------- FC attitude
+  - name: fc_att_off
+    what: no FC attitude telemetry
+    sets:
+      - "faults.fc_attitude.off_after=0"
+  - name: fc_att_bias_2deg
+    what: FC roll / pitch 2 deg off from 10 s on (accelerometer trim)
+    sets:
+      - "faults.fc_attitude.bias=[0.035,-0.035]"
+      - "faults.fc_attitude.bias_at=10"
+  # ---------------------------------------------------------------- everything at once
+  - name: real_world_mix
+    what: camera noise x2 + 100 ms more delay + 2 % outliers + yaw flips, IMU at 25 Hz with vibration, no ToF
+    sets:
+      - "faults.camera.noise=[0.003,0.003,0.01,0.017]"
+      - "faults.camera.extra_delay=0.1"
+      - "faults.camera.outlier_rate=0.02"
+      - "faults.camera.outlier_size=0.3"
+      - "faults.camera_yaw_flip_rate=0.02"
+      - "faults.imu_decimate=4"
+      - "imu.nominal_rate=25.0"
+      - "faults.imu.noise=[0.03,0.3]"
+      - "faults.tof.off_after=0"

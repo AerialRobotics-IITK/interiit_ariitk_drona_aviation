@@ -1,0 +1,46 @@
+# Online fault demo 2 (flown on ekf2_px4): the camera goes blind for 0.3 s at 10 s (bridged by the IMU) and for 2.0 s
+# at 25 s after take-off (> coast_time: the filter must go LOST and silent, magis_swarm_control's odometry timeout must
+# fire and handle the drones; MoM rule "never fly without reliable position feedback"). Same keys as faults.yaml.
+ekf2_node:
+  ros__parameters:
+    faults:
+      enabled: true
+      seed: 1
+      camera_yaw_flip_rate: 0.0         # share of camera yaws turned by 180 deg
+      imu_decimate: 1                   # keep every n-th IMU sample (a slower link)
+      camera:
+        dropouts: [10.0, 10.3, 25.0, 27.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0, 0.0, 0.0, 0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0, 0.0, 0.0]
+        bias_at: -1.0
+      imu:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0, 0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        bias_at: -1.0
+      tof:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0]
+        bias_at: -1.0
+      fc_attitude:
+        dropouts: [0.0, 0.0]
+        off_after: -1.0
+        extra_delay: 0.0
+        noise: [0.0]
+        outlier_rate: 0.0
+        outlier_size: 0.0
+        bias: [0.0, 0.0]
+        bias_at: -1.0
