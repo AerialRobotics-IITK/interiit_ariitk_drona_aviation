@@ -4,3 +4,10 @@
 /log/
 __pycache__/
 *.pyc
+
+# mocap recordings (make mocap_record) and lab-PC debug dumps
+mocap_bags/
+lab_pc_debug.zip
+calibration/output/
+rosbag2_*/
+*.db3
