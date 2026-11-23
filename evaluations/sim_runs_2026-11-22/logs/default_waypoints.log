@@ -1,0 +1,66 @@
+docker --context default run --rm --init -i  --network host --ipc host --gpus all -e DISPLAY=:1 -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix:rw --device /dev/dri -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia --user $(id -u):$(id -g) -e HOME=/home/magis -e ROS_DOMAIN_ID=0 -e MAGIS_WS=/home/tanmay/drona/interiit_ariitk_drona_aviation -e MAGIS_FW=/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2 -e MAGIS_SITL_BIN=/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2/Build/foxy/SITL/magis_sitl -v /home/tanmay/drona/interiit_ariitk_drona_aviation:/home/tanmay/drona/interiit_ariitk_drona_aviation -v /home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2:/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2 -v /home/tanmay/.magis/sitl:/home/magis/.magis/sitl -v /home/tanmay/.magis/cameras:/home/magis/.magis/cameras -v /home/tanmay/.magis/aruco_eval:/home/magis/.magis/aruco_eval -w /home/tanmay/drona/interiit_ariitk_drona_aviation --name magis-sim magis-sim:foxy bash -c '\
+	RECORD=/home/tanmay/drona/interiit_ariitk_drona_aviation/evaluations/sim_runs_2026-11-22/data/default_waypoints.npz PATTERN= FLIGHT_ARGS="" CONTROL_ARGS="" CENTER_X=-0.08 CENTER_Y=0.23 /home/tanmay/drona/interiit_ariitk_drona_aviation/src/magis_bringup/scripts/aruco_sim_check.sh 4 aruco world:=aruco_room spawn_center:=-0.08,0.23 marker_size:=0.05 marker_dict:=3x3 cam_fps:=30 '
+[check] starting the simulation: 4 drone(s), odometry from: aruco  (log: /tmp/aruco_check/sim.log)
+[check] drones connected
+[check] flying the pattern ...
+[INFO] [1795356946.182012135] [aruco_flight_check]: waiting for /droneK/odom ...
+[INFO] [1795356956.783138402] [aruco_flight_check]: drone1 arm: True armed
+[INFO] [1795356956.889950532] [aruco_flight_check]: drone2 arm: True armed
+[INFO] [1795356957.080223628] [aruco_flight_check]: drone3 arm: True armed
+[INFO] [1795356957.143059542] [aruco_flight_check]: drone4 arm: True armed
+[INFO] [1795356957.164655245] [aruco_flight_check]: drone1 take_off: True lifting off, then cmd_pos to z=1.00 m
+[INFO] [1795356957.179165208] [aruco_flight_check]: drone2 take_off: True lifting off, then cmd_pos to z=1.00 m
+[INFO] [1795356957.185914585] [aruco_flight_check]: drone3 take_off: True lifting off, then cmd_pos to z=1.00 m
+[INFO] [1795356957.203578905] [aruco_flight_check]: drone4 take_off: True lifting off, then cmd_pos to z=1.01 m
+[INFO] [1795356966.998146927] [aruco_flight_check]: waypoint 1/9: (0.0, 0.0, 1.0)
+[INFO] [1795356975.679966645] [aruco_flight_check]: waypoint 2/9: (1.0, 0.8, 1.1)
+[INFO] [1795356984.412794974] [aruco_flight_check]: waypoint 3/9: (-1.0, 0.8, 0.9)
+[INFO] [1795356992.864178474] [aruco_flight_check]: waypoint 4/9: (-1.0, -0.8, 1.1)
+[INFO] [1795357001.365528136] [aruco_flight_check]: waypoint 5/9: (1.0, -0.8, 0.9)
+[INFO] [1795357009.910569999] [aruco_flight_check]: waypoint 6/9: (0.0, 0.0, 1.0)
+[INFO] [1795357018.280051300] [aruco_flight_check]: waypoint 7/9: (0.0, 1.2, 1.2)
+[INFO] [1795357026.785485729] [aruco_flight_check]: waypoint 8/9: (0.0, -1.2, 0.8)
+[INFO] [1795357035.325396700] [aruco_flight_check]: waypoint 9/9: (0.0, 0.0, 1.0)
+[INFO] [1795357043.852517551] [aruco_flight_check]: drone1 land: True landing
+[INFO] [1795357043.877882925] [aruco_flight_check]: drone2 land: True landing
+[INFO] [1795357043.889301212] [aruco_flight_check]: drone3 land: True landing
+[INFO] [1795357043.902179268] [aruco_flight_check]: drone4 land: True landing
+saved /home/tanmay/drona/interiit_ariitk_drona_aviation/evaluations/sim_runs_2026-11-22/data/default_waypoints.npz: gz_1 9116, det_1 1697, ekf_1 8678, gz_2 9116, det_2 1697, ekf_2 8677, gz_3 9120, det_3 1697, ekf_3 8677, gz_4 9118, det_4 1697, ekf_4 8677
+[INFO] [1795357041.871034027] [aruco_eval]: drone2: 6405 estimates in flight, availability 100 %, position RMSE 14.0 mm (x 3.3 y 3.2 z 13.2), p95 30.5 mm, max 97.7 mm, bias (-0.3, 0.0, -1.2) mm, yaw RMSE 0.51 deg (bias -0.25)
+   on the ground: tracked 100 %, RMSE 11.2 mm, bias (1.3, -1.1, -10.7)
+   hovering: tracked 100 %, RMSE 7.0 mm, bias (-0.5, 0.1, -2.1)
+   moving: tracked 100 %, RMSE 22.4 mm, bias (0.1, -0.4, 0.1)
+[INFO] [1795357041.923212527] [aruco_eval]: drone3: 6392 estimates in flight, availability 100 %, position RMSE 13.9 mm (x 3.3 y 3.6 z 13.0), p95 25.8 mm, max 112.4 mm, bias (0.2, -0.3, -0.7) mm, yaw RMSE 0.50 deg (bias -0.26)
+   on the ground: tracked 100 %, RMSE 7.9 mm, bias (-1.3, 1.3, -6.1)
+   hovering: tracked 100 %, RMSE 6.5 mm, bias (-0.1, -0.0, -1.9)
+   moving: tracked 100 %, RMSE 22.1 mm, bias (0.9, -1.2, 1.6)
+[INFO] [1795357041.967756945] [aruco_eval]: drone4: 6390 estimates in flight, availability 100 %, position RMSE 15.5 mm (x 3.7 y 3.4 z 14.7), p95 33.3 mm, max 98.8 mm, bias (0.1, -0.2, -0.6) mm, yaw RMSE 0.57 deg (bias -0.27)
+   on the ground: tracked 100 %, RMSE 5.9 mm, bias (-0.0, 0.3, -0.9)
+   hovering: tracked 100 %, RMSE 6.2 mm, bias (0.4, -0.0, -1.6)
+   moving: tracked 100 %, RMSE 27.5 mm, bias (-0.5, -1.1, 2.7)
+
+=== ArUco odometry vs Gazebo truth ===
+drone1: 6740 estimates in flight, availability 100 %, position RMSE 20.1 mm (x 6.4 y 4.0 z 18.7), p95 38.0 mm, max 150.9 mm, bias (0.3, 0.1, -0.4) mm, yaw RMSE 0.70 deg (bias -0.31)
+   on the ground: tracked 100 %, RMSE 12.3 mm, bias (-2.1, -0.7, -9.5)
+   hovering: tracked 100 %, RMSE 9.2 mm, bias (0.0, 0.2, -0.8)
+   moving: tracked 100 %, RMSE 34.2 mm, bias (1.9, -0.6, 2.2)
+drone1: PASS (ok)
+drone2: 6703 estimates in flight, availability 100 %, position RMSE 13.8 mm (x 3.2 y 3.1 z 13.1), p95 30.0 mm, max 97.7 mm, bias (-0.3, -0.0, -1.2) mm, yaw RMSE 0.51 deg (bias -0.25)
+   on the ground: tracked 100 %, RMSE 14.2 mm, bias (0.6, -0.5, -11.0)
+   hovering: tracked 100 %, RMSE 6.9 mm, bias (-0.5, 0.1, -2.1)
+   moving: tracked 100 %, RMSE 21.9 mm, bias (0.1, -0.4, 0.1)
+drone2: PASS (ok)
+drone3: 6709 estimates in flight, availability 100 %, position RMSE 13.7 mm (x 3.2 y 3.6 z 12.9), p95 25.8 mm, max 112.4 mm, bias (0.2, -0.3, -0.7) mm, yaw RMSE 0.50 deg (bias -0.26)
+   on the ground: tracked 100 %, RMSE 10.9 mm, bias (-0.9, 0.9, -6.1)
+   hovering: tracked 100 %, RMSE 6.3 mm, bias (-0.1, 0.0, -1.9)
+   moving: tracked 100 %, RMSE 21.6 mm, bias (0.8, -1.1, 1.5)
+drone3: PASS (ok)
+drone4: 6714 estimates in flight, availability 100 %, position RMSE 15.4 mm (x 3.7 y 3.3 z 14.6), p95 33.2 mm, max 98.8 mm, bias (0.1, -0.2, -0.7) mm, yaw RMSE 0.56 deg (bias -0.27)
+   on the ground: tracked 100 %, RMSE 10.2 mm, bias (0.3, 0.4, -2.5)
+   hovering: tracked 100 %, RMSE 6.2 mm, bias (0.4, 0.0, -1.7)
+   moving: tracked 100 %, RMSE 26.6 mm, bias (-0.4, -1.0, 2.3)
+drone4: PASS (ok)
+files: /home/magis/.magis/aruco_eval/*_20261122_141734.*
+
+[check] PASS
+exit 0

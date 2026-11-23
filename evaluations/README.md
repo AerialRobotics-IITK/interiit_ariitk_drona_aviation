@@ -8,6 +8,8 @@
 
 ## Results
 
+* `sim_runs_2026-11-22/` - **all simulation checks** (waypoints and formation, ideal camera with the calibrated intrinsics / extrinsics): data, statistics and plots of Gazebo truth vs detected (`odom_in`) vs EKF (`odom_filtered`): [`REPORT.md`](sim_runs_2026-11-22/REPORT.md).
+
 * `final_roof_camera/` - the final setup (camera flat on the roof centre of the 3x3x3 m room, flight at ~1 m): `summary.txt` and one
   graph per drone (position / yaw error against Gazebo truth over the flight), from `make sim_aruco_check`-style run
   (`aruco_sim_check.sh`, GUI + rqt). Result: 4/4 drones PASS, 100 % tracked, position RMSE 10-11 mm, yaw 0.14-0.19 deg.

@@ -66,6 +66,27 @@ start the camera node, default true), `CAMERAS` (`make real`: `auto` | `true` | 
 
 ## 3. Simulation with cameras
 
+### One ideal camera, your calibration
+
+Gazebo renders the lens and pose of a camera file and the detector / EKF are told the same file: exact intrinsics and extrinsics, Gazebo's sharp noise-free picture.
+Default [`config/cameras_sim_calibrated.yaml`](config/cameras_sim_calibrated.yaml): the camera of the real room (**fitted lens** fx 1415.7, principal point 966.6 / 509.9, 4 % longer
+than the nominal C920x, and the **calibrated roof pose**, 6 deg off vertical toward -x / +y, corrected for the lens it was computed with). Your own calibration, either method:
+
+| | |
+|---|---|
+| ChArUco / chessboard | `make sim_aruco CAMERAS_FILE=calibration/output/cameras_calibrated.yaml` |
+| mocap | `make sim_aruco CAMERAS_FILE=calibration/output/cameras_mocap.yaml` (pose in the mocap frame) |
+
+`SPAWN` (default `-0.08,0.23`) is the middle of what the tilted roof
+camera sees at 1 m flight height: at (0, 0) the lower edge of the room is outside the picture for a flying drone. `ODOM=gazebo` runs the camera chain in shadow (the drones fly on
+Gazebo truth). `RECORD=run.npz` on the checks records Gazebo truth, the detections (`odom_in`) and the EKF (`odom_filtered`): [`ekf_analysis/record_run.py`](../../ekf_analysis/record_run.py).
+
+**Formation flights** (`make sim_aruco_formation_check [N]`, headless): the drones take off to their own altitude layers (0.8 m + 0.15 m each) and fly
+line along x -> circle -> circle rotated 45 deg -> line along y -> line along x, centred on `SPAWN`. Per shape it prints the error against the slots, the shape's own error (spread of the radii / of the
+line), the camera-odometry error and every drone's distance to its slot every 2 s; at the end the minimum separation and PASS / FAIL (`formation_check.py`, limits are parameters). Slots are assigned
+so that the straight-line transitions keep >= 0.18 m of horizontal clearance: altitude layers prevent collisions, but a drone passing above another **hides its marker from the roof camera**
+(the first version lost a drone that way).
+
 ### `make sim_aruco N`
 
 Starts everything of `make sim` plus, in the 3 x 3 x 3 m `aruco_room` world (origin = centre of the

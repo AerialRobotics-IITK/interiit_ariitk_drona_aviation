@@ -77,6 +77,22 @@ by predicting the *copy* of the state forward from the last update to "now" (`la
   by the small `Q`, and the position drifts along it.
 * **z scaling** (`z_q_scale`): the process noise on the z axis is multiplied by it (0.3). Since z measurements are much noisier, z should lean much more on the model.
 
+### 7. Added 2026-11: blur correction, level prior, camera watchdog
+
+* **Blur correction** (`blur_edge_gain` 1.5, `blur_edge_onset` 0.2, `blur_exposure_s` 0.005; real mode): a moving marker is blurred, and the corner finder then loses ~1.5 px of edge per px of
+  blur beyond ~0.2 px (measured on the real camera). The marker's image speed between two detections gives the blur, and the corners are grown by the expected loss before the
+  update. Real mocap session (held out): 3D median 38 -> 35 mm, p95 192 -> 123 mm, depth bias +23 -> -15 mm. Use it with `corner_grow_px` ~0.8 (the rest value), not 1.2.
+* **Level prior** (`tilt_prior_deg` 8, `tilt_prior_rest_deg` 2, `tilt_tau` 1 s; real mode): with `estimate_tilt` the roll / pitch are free random walks, which a 25-35 px marker cannot pin down (6-12 deg of
+  tilt sigma = 2-6 cm of depth sigma, so the position sigma sat at the 0.10 m `max_track_sigma` gate: drones on the floor were intermittently "not tracked"). Roll / pitch now revert to level
+  (Ornstein-Uhlenbeck) with a bounded stationary sigma. A tilt of 11 deg is estimated as ~4 deg (weakly observable), the position is right. Leave it 0 for a hand-held or upright plate.
+  Together: 3D median 38 -> 30 mm on the real session, tracking 92.6 -> 95.3 %.
+* **Camera watchdog** (`camera_timeout_s` 0.3): the filter's clock only advances with detection messages, so when the camera or detector stopped the last pose was re-published at 100 Hz with fresh stamps for ever
+  and the controller's odometry timeout never fired. No message (not even an empty one) for 0.3 s now stops `odom_filtered`. A stamp more than 1 s behind the filter (simulation reset, camera restart)
+  resets the filter instead of being dropped as late for ever. `set_origin` refuses while the drone moves (`origin_max_speed`). The output covariance now grows with the prediction horizon.
+* **Re-initialisation gate** (`reinit_jump_m` 0.4, `reinit_jump_window` 3 s, `reinit_jump_confirm` 30; real mode): a re-init from one detection is refused if it is further from the last good estimate than the drone could have
+  flown (0.4 m + 1 m/s x the time since); 30 consecutive attempts at the same new place are accepted. A guard against a false marker or a wrong IPPE solution replacing a good track; neutral on the data available.
+* `fy` is used as well as `fx` (a camera_info with fy != fx was treated as square).
+
 ## 2. How to tune it
 
 Order matters: fix the *inputs* first (geometry, marker, lens), then the filter. No filter setting fixes a biased input.

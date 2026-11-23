@@ -13,7 +13,7 @@ Drone i (0-based) is /drone<i+1>:
   magis_mocap (source gazebo): /drone<i+1>/odom, /drone<i+1>/pose, TF world -> drone<i+1>/base_link
 <run_dir>/swarm.yaml lists every drone's spawn position and ports.
 
-With cameras:=true (make sim_aruco) the same simulation also gets two C920x Gazebo cameras on the ceiling of the
+With cameras:=true (make sim_aruco) the same simulation also gets a C920x Gazebo camera on the ceiling of the
 3 x 3 x 3 m aruco_room, an ArUco marker on every drone, and the magis_aruco detection + EKF
 (/droneK/odom_in). odom_source:=aruco (default with cameras) then feeds the drones' /droneK/odom from the
 cameras; odom_source:=gazebo keeps the Gazebo ground truth as /droneK/odom and runs the cameras in
@@ -43,51 +43,53 @@ def _true(name, context):
 
 
 def _cameras(context, run_dir, count):
-    """Gazebo C920x cameras + magis_aruco detection / EKF / evaluation. Returns launch actions."""
+    """Gazebo C920x camera + magis_aruco detection / EKF / evaluation. Returns launch actions.
+
+    One ideal camera: Gazebo renders the lens and pose of the camera file and the detector / EKF are given the same file (exact intrinsics and
+    extrinsics). cameras_file:= is a calibration output (calibration/output/cameras_calibrated.yaml = ChArUco, cameras_mocap.yaml = mocap);
+    default config/cameras_sim_calibrated.yaml (the calibrated camera of the real room)."""
     import xacro
     from magis_aruco.geometry import gazebo_camera_rpy, load_cameras
     share = get_package_share_directory("magis_aruco")
-    # The simulated camera uses the REAL camera file (config/cameras_real.yaml, or cameras_file:= e.g. calibration/output/cameras_calibrated.yaml):
-    # its pose (roof height, tilt, heading) is taken as is; the lens is the nominal block of cameras_real.yaml (Gazebo renders an ideal pinhole,
-    # so a calibrated lens / distortion file is not applied).
-    real_cfg = os.path.join(share, "config", "cameras_real.yaml")
-    cfg = os.path.expanduser(LaunchConfiguration("cameras_file").perform(context)) or real_cfg
-    with open(cfg) as f:
-        doc = yaml.safe_load(f)
-    with open(real_cfg) as f:
-        nominal = yaml.safe_load(f)["intrinsics"]
-    intr = {k: nominal[k] for k in ("width", "height", "hfov_deg")}
-    intr["cx"], intr["cy"] = intr["width"] / 2.0 - 0.5, intr["height"] / 2.0 - 0.5       # Gazebo renders symmetric about this pixel
-    cams_spec = []
-    for c in doc["cameras"]:
-        c = {k: v for k, v in c.items() if k not in ("intrinsics_file", "intrinsics")}
-        cams_spec.append(c)
-    doc = {"intrinsics": intr, "cameras": cams_spec}
-    print("[magis_bringup] simulated camera from %s" % cfg)
-    cfg_run = os.path.join(run_dir, "cameras_sim.yaml")
+    given = os.path.expanduser(LaunchConfiguration("cameras_file").perform(context))
+    src_file = given or os.path.join(share, "config", "cameras_sim_calibrated.yaml")
+    cams = load_cameras(src_file)["cameras"]
+    cfg_run = os.path.join(run_dir, "cameras_sim.yaml")       # what Gazebo renders AND what the detector / EKF are told (resolved copy of src_file)
+    spec = []
+    for c in cams:
+        K = c["K"]
+        spec.append({"index": c["index"], "name": c["name"], "position": [float(v) for v in c["c"]],
+                     "R_wc": [float(v) for v in c["R_wc"].ravel()],
+                     "intrinsics": {"fx": float(K[0, 0]), "fy": float(K[1, 1]), "cx": float(K[0, 2]), "cy": float(K[1, 2]),
+                                    "width": c["width"], "height": c["height"],
+                                    "distortion": [0.0]}})        # Gazebo renders a pinhole image: no distortion, whatever the calibration found
+        print("[magis_bringup] %s from %s: lens fx %.1f cx %.1f cy %.1f, at (%.3f, %.3f, %.3f)" % (
+            c["name"], src_file, K[0, 0], K[0, 2], K[1, 2], *c["c"]))
     with open(cfg_run, "w") as f:
-        yaml.safe_dump(doc, f, sort_keys=False)
+        yaml.safe_dump({"cameras": spec}, f, sort_keys=False)
     cams = load_cameras(cfg_run)["cameras"]
     xacro_file = os.path.join(get_package_share_directory("magis_gazebo"), "models", "c920_camera", "model.sdf.xacro")
     actions = []
     for c in cams:
         name = c["name"]
-        sdf = xacro.process_file(xacro_file, mappings={
-            "name": name, "width": str(c["width"]), "height": str(c["height"]),
-            "fps": LaunchConfiguration("cam_fps").perform(context),
-            "hfov": str(2 * math.atan(c["width"] / 2.0 / c["K"][0, 0]))}).toxml()
+        mappings = {"name": name, "width": str(c["width"]), "height": str(c["height"]),
+                    "fps": LaunchConfiguration("cam_fps").perform(context),
+                    "hfov": str(2 * math.atan(c["width"] / 2.0 / c["K"][0, 0])),
+                    "lens": "1", "fx": str(c["K"][0, 0]), "cx": str(c["K"][0, 2] + 0.5), "cy": str(c["K"][1, 2] + 0.5)}
+        sdf = xacro.process_file(xacro_file, mappings=mappings).toxml()
         path = os.path.join(run_dir, name + ".sdf")
         with open(path, "w") as f:
             f.write(sdf)
         x, y, z = c["position"]
         roll, pitch, yaw = gazebo_camera_rpy(c["R_wc"])
-        print("[magis_bringup] %s (roof): (%.2f, %.2f, %.2f), rpy (%.1f, %.1f, %.1f) deg" % (
+        print("[magis_bringup] %s (roof): (%.3f, %.3f, %.3f), rpy (%.1f, %.1f, %.1f) deg" % (
             name, x, y, z, math.degrees(roll), math.degrees(pitch), math.degrees(yaw)))
         actions.append(Node(package="gazebo_ros", executable="spawn_entity.py", name="spawn_" + name, output="log",
                             arguments=["-entity", name, "-file", path, "-timeout", "120", "-x", str(x), "-y", str(y),
                                        "-z", str(z), "-R", str(roll), "-P", str(pitch), "-Y", str(yaw)]))
     aruco_launch = os.path.join(share, "launch", "aruco_detect.launch.py")
-    actions.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(aruco_launch), launch_arguments={
+    args = {
+        "camera_timeout_s": LaunchConfiguration("cam_timeout").perform(context),
         "mode": "sim", "drones": ",".join(str(i + 1) for i in range(count)), "cameras_file": cfg_run,
         "marker_size": LaunchConfiguration("marker_size").perform(context),
         "dictionary": "CUSTOM_3X3" if LaunchConfiguration("marker_dict").perform(context) == "3x3" else "DICT_4X4_50",
@@ -95,13 +97,14 @@ def _cameras(context, run_dir, count):
         "inject_sigma_px": LaunchConfiguration("inject_sigma_px").perform(context),
         "corner_grow_px": LaunchConfiguration("corner_grow_px").perform(context),
         "corner_bias": LaunchConfiguration("corner_bias").perform(context),
-        "r_px_x": LaunchConfiguration("r_px_x").perform(context)}.items()))
+        "r_px_x": LaunchConfiguration("r_px_x").perform(context),
+        "use_camera_info": "false", "info_shift_px": "0.0", "readout_s": "0.0"}   # Gazebo's camera_info has the wrong principal point for a rendered lens
+    actions.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(aruco_launch), launch_arguments=args.items()))
     if _true("aruco_eval", context):
         actions.append(Node(package="magis_aruco", executable="aruco_eval_node", name="aruco_eval", output="screen",
                             parameters=[{"use_sim_time": True, "drones": list(range(1, count + 1)),
                                          "report_period": 10.0}]))
     return actions
-
 
 
 def _spawn_with_retry(name, sdf_path, x, y, tries=4):
@@ -261,10 +264,11 @@ def generate_launch_description():
                               description="gazebo = /droneK/odom is Gazebo ground truth (default); aruco = from the cameras "
                                           "(default with cameras:=true; gazebo then runs the cameras in shadow)"),
         DeclareLaunchArgument("marker_size", default_value="0.05", description="cameras: marker black-border side [m]"),
-        DeclareLaunchArgument("cameras_file", default_value="", description="cameras: camera pose file (default config/cameras_real.yaml; e.g. calibration/output/cameras_calibrated.yaml)"),
+        DeclareLaunchArgument("cameras_file", default_value="", description="cameras: camera file with intrinsics + pose, rendered by Gazebo and given to the EKF (default config/cameras_sim_calibrated.yaml; e.g. calibration/output/cameras_calibrated.yaml or cameras_mocap.yaml)"),
         DeclareLaunchArgument("marker_dict", default_value="4x4", description="cameras: marker family, 4x4 (DICT_4X4_50) or 3x3 (custom, bigger cells)"),
         DeclareLaunchArgument("marker_yaw", default_value="", description="cameras: yaw of the marker texture plane [rad] (default hardware.yaml aruco.yaw)"),
         DeclareLaunchArgument("cam_fps", default_value="30", description="cameras: Gazebo camera rate"),
+        DeclareLaunchArgument("cam_timeout", default_value="", description="cameras: EKF camera watchdog [s] (default 0.3; raise it for many drones on a loaded machine)"),
         DeclareLaunchArgument("aruco_eval", default_value="true", description="cameras: compare odom_in with Gazebo truth"),
         DeclareLaunchArgument("corner_grow_px", default_value="", description="cameras: detector corner bias compensation [px] (default: sim value of magis_aruco)"),
         DeclareLaunchArgument("r_px_x", default_value="", description="cameras: EKF corner noise [px] (default: sim value of magis_aruco)"),

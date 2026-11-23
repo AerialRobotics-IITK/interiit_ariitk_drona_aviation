@@ -34,6 +34,14 @@
     # roll / pitch on odom_filtered: exponential low-pass of the per-frame PnP tilt (RpSmoother in ekf_core.py), tuned on the real bag
     rp_tau: 0.05             # s, time constant while moving (and always when adaptive_q is off, i.e. in the sim)
     rp_tau_rest: 1.0         # s, ... while still (adaptive_q: blended by the EKF motion level)
+    # roll / pitch as EKF STATES, seen through the corners (ekf_core.py). Without them the filter models the marker as level: a tilted marker is
+    # foreshortened and read as farther away (+146 mm depth bias on the lab mocap bags, plate tilted up to ~40 deg from facing the camera),
+    # and a marker far from level (side camera, plate held up) is rejected on every frame (odom_filtered empty).
+    # The launch file turns it on for mode:=real. With it, rp_tau / rp_tau_rest are unused (roll / pitch come from the states).
+    estimate_tilt: false
+    sigma_tilt: 1.0          # rad / sqrt(s), random walk of roll / pitch while manoeuvring
+    sigma_tilt_rest: 0.05    # ... at rest (adaptive_q)
+    tilt_sigma0_deg: 10.0    # prior sigma added to the PnP tilt at (re)init
     # OPT-IN shared corner-bias state (see ekf_core.py). It learns the residual detector bias only when BOTH cameras see the marker;
     # where stereo is rare it can learn a wrong value (Gazebo, 4 drones, previous layout: -40 mm z bias, check FAILS): use it with CAM_LAYOUT=wide.
     estimate_corner_bias: false

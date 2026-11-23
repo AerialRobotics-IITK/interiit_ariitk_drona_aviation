@@ -1,0 +1,89 @@
+docker --context default run --rm --init -i  --network host --ipc host --gpus all -e DISPLAY=:1 -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix:rw --device /dev/dri -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia --user $(id -u):$(id -g) -e HOME=/home/magis -e ROS_DOMAIN_ID=0 -e MAGIS_WS=/home/tanmay/drona/interiit_ariitk_drona_aviation -e MAGIS_FW=/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2 -e MAGIS_SITL_BIN=/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2/Build/foxy/SITL/magis_sitl -v /home/tanmay/drona/interiit_ariitk_drona_aviation:/home/tanmay/drona/interiit_ariitk_drona_aviation -v /home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2:/home/tanmay/drona/interiit_ariitk_drona_aviation/src/MagisV2 -v /home/tanmay/.magis/sitl:/home/magis/.magis/sitl -v /home/tanmay/.magis/cameras:/home/magis/.magis/cameras -v /home/tanmay/.magis/aruco_eval:/home/magis/.magis/aruco_eval -w /home/tanmay/drona/interiit_ariitk_drona_aviation --name magis-sim magis-sim:foxy bash -c '\
+	RECORD=/home/tanmay/drona/interiit_ariitk_drona_aviation/evaluations/sim_runs_2026-11-22/data/charuco_formation.npz PATTERN=formation FLIGHT_ARGS="" CONTROL_ARGS="" CENTER_X=-0.08 CENTER_Y=0.23 /home/tanmay/drona/interiit_ariitk_drona_aviation/src/magis_bringup/scripts/aruco_sim_check.sh 4 aruco world:=aruco_room spawn_center:=-0.08,0.23 marker_size:=0.05 marker_dict:=3x3 cam_fps:=30 cameras_file:=/home/tanmay/drona/interiit_ariitk_drona_aviation/calibration/output/cameras_calibrated.yaml '
+[check] starting the simulation: 4 drone(s), odometry from: aruco  (log: /tmp/aruco_check/sim.log)
+[check] drones connected
+[check] flying the pattern ...
+[INFO] [1795358042.495960514] [aruco_formation_check]: drone1 take_off to 0.80 m: True lifting off, then cmd_pos to z=0.80 m
+[INFO] [1795358042.504236111] [aruco_formation_check]: drone2 take_off to 0.95 m: True lifting off, then cmd_pos to z=0.95 m
+[INFO] [1795358042.513628569] [aruco_formation_check]: drone3 take_off to 1.10 m: True lifting off, then cmd_pos to z=1.10 m
+[INFO] [1795358042.523766924] [aruco_formation_check]: drone4 take_off to 1.25 m: True lifting off, then cmd_pos to z=1.25 m
+[INFO] [1795358053.334773121] [aruco_formation_check]: formation line_x
+[INFO] [1795358055.668234784] [aruco_formation_check]:   line_x + 2 s distance to slot: d1 0.03  d2 0.02  d3 0.01  d4 0.03
+[INFO] [1795358058.048495244] [aruco_formation_check]:   line_x + 4 s distance to slot: d1 0.01  d2 0.01  d3 0.03  d4 0.02
+[INFO] [1795358060.407427949] [aruco_formation_check]:   line_x + 6 s distance to slot: d1 0.03  d2 0.02  d3 0.01  d4 0.02
+[INFO] [1795358062.843084648] [aruco_formation_check]:   line_x + 8 s distance to slot: d1 0.02  d2 0.03  d3 0.03  d4 0.02
+[INFO] [1795358065.178771992] [aruco_formation_check]:   line_x +10 s distance to slot: d1 0.02  d2 0.00  d3 0.03  d4 0.01
+[INFO] [1795358065.274558017] [aruco_formation_check]: formation circle
+[INFO] [1795358067.557595823] [aruco_formation_check]:   circle + 2 s distance to slot: d1 0.01  d2 0.04  d3 0.05  d4 0.01
+[INFO] [1795358069.901704983] [aruco_formation_check]:   circle + 4 s distance to slot: d1 0.02  d2 0.01  d3 0.02  d4 0.01
+[INFO] [1795358073.013172689] [aruco_formation_check]:   circle + 6 s distance to slot: d1 0.02  d2 0.04  d3 0.02  d4 0.02
+[INFO] [1795358075.617604982] [aruco_formation_check]:   circle + 8 s distance to slot: d1 0.03  d2 0.04  d3 0.03  d4 0.03
+[INFO] [1795358078.217760096] [aruco_formation_check]:   circle +10 s distance to slot: d1 0.02  d2 0.03  d3 0.01  d4 0.01
+[INFO] [1795358078.304399300] [aruco_formation_check]: formation circle_45
+[INFO] [1795358081.077871740] [aruco_formation_check]:   circle_45 + 2 s distance to slot: d1 0.02  d2 0.05  d3 0.02  d4 0.03
+[INFO] [1795358083.788497847] [aruco_formation_check]:   circle_45 + 4 s distance to slot: d1 0.03  d2 0.04  d3 0.01  d4 0.03
+[INFO] [1795358086.257117523] [aruco_formation_check]:   circle_45 + 6 s distance to slot: d1 0.04  d2 0.01  d3 0.02  d4 0.01
+[INFO] [1795358088.703030058] [aruco_formation_check]:   circle_45 + 8 s distance to slot: d1 0.02  d2 0.02  d3 0.02  d4 0.03
+[INFO] [1795358092.192098293] [aruco_formation_check]:   circle_45 +10 s distance to slot: d1 0.04  d2 0.03  d3 0.03  d4 0.01
+[INFO] [1795358092.287839369] [aruco_formation_check]: formation line_y
+[INFO] [1795358095.426536778] [aruco_formation_check]:   line_y + 2 s distance to slot: d1 0.02  d2 0.02  d3 0.04  d4 0.03
+[INFO] [1795358098.400123318] [aruco_formation_check]:   line_y + 4 s distance to slot: d1 0.02  d2 0.04  d3 0.04  d4 0.01
+[INFO] [1795358100.921271025] [aruco_formation_check]:   line_y + 6 s distance to slot: d1 0.03  d2 0.03  d3 0.02  d4 0.01
+[INFO] [1795358103.999131110] [aruco_formation_check]:   line_y + 8 s distance to slot: d1 0.03  d2 0.02  d3 0.02  d4 0.03
+[INFO] [1795358107.191852799] [aruco_formation_check]:   line_y +10 s distance to slot: d1 0.04  d2 0.01  d3 0.03  d4 0.02
+[INFO] [1795358107.324269619] [aruco_formation_check]: formation line_x
+[INFO] [1795358110.408715517] [aruco_formation_check]:   line_x + 2 s distance to slot: d1 0.08  d2 0.07  d3 0.04  d4 0.05
+[INFO] [1795358112.845138497] [aruco_formation_check]:   line_x + 4 s distance to slot: d1 0.04  d2 0.05  d3 0.03  d4 0.01
+[INFO] [1795358115.203191292] [aruco_formation_check]:   line_x + 6 s distance to slot: d1 0.01  d2 0.01  d3 0.02  d4 0.03
+[INFO] [1795358117.704135922] [aruco_formation_check]:   line_x + 8 s distance to slot: d1 0.02  d2 0.02  d3 0.01  d4 0.04
+[INFO] [1795358120.035672769] [aruco_formation_check]:   line_x +10 s distance to slot: d1 0.02  d2 0.01  d3 0.03  d4 0.03
+
+=== formation flight: 4 drones, centre (-0.08, 0.23), layers z 0.80..1.25 ===
+shape       samples  formation RMS    shape error     odom RMS
+line_x         4003        0.021 m        0.010 m      0.007 m  worst drone1 0.024 m  ok
+circle         4046        0.022 m        0.009 m      0.007 m  worst drone2 0.026 m  ok
+circle_45      4128        0.025 m        0.010 m      0.009 m  worst drone2 0.028 m  ok
+line_y         4199        0.026 m        0.006 m      0.009 m  worst drone1 0.029 m  ok
+line_x         3996        0.022 m        0.007 m      0.009 m  worst drone4 0.025 m  ok
+planned clearance of the transitions (horizontal): line_x 0.25 m, circle 0.43 m, circle_45 0.59 m, line_y 0.27 m
+minimum separation: 3D 0.31 m, horizontal 0.24 m (limit 0.12 m 3D)  ok
+FORMATION PASS
+saved /home/tanmay/drona/interiit_ariitk_drona_aviation/evaluations/sim_runs_2026-11-22/data/charuco_formation.npz: gz_1 7995, det_1 1374, ekf_1 7714, gz_2 7998, det_2 1374, ekf_2 7714, gz_3 7988, det_3 1374, ekf_3 7714, gz_4 7986, det_4 1374, ekf_4 7714
+[INFO] [1795358118.589704293] [aruco_eval]: drone2: 5399 estimates in flight, availability 100 %, position RMSE 18.1 mm (x 5.3 y 2.8 z 17.0), p95 31.7 mm, max 169.6 mm, bias (-0.5, -0.1, -1.7) mm, yaw RMSE 0.55 deg (bias -0.32)
+   on the ground: tracked 100 %, RMSE 8.7 mm, bias (1.0, -0.8, -8.1)
+   hovering: tracked 100 %, RMSE 6.7 mm, bias (-0.5, -0.2, -2.4)
+   moving: tracked 100 %, RMSE 37.5 mm, bias (-0.9, -0.2, -1.0)
+[INFO] [1795358118.626550318] [aruco_eval]: drone3: 5394 estimates in flight, availability 100 %, position RMSE 11.2 mm (x 3.0 y 2.8 z 10.4), p95 20.5 mm, max 92.2 mm, bias (0.0, -0.0, -1.0) mm, yaw RMSE 0.48 deg (bias -0.27)
+   on the ground: tracked 100 %, RMSE 10.2 mm, bias (-2.0, 2.2, -9.2)
+   hovering: tracked 100 %, RMSE 6.0 mm, bias (-0.1, 0.3, -1.7)
+   moving: tracked 100 %, RMSE 22.2 mm, bias (1.0, -1.2, 2.4)
+[INFO] [1795358118.662750658] [aruco_eval]: drone4: 5396 estimates in flight, availability 100 %, position RMSE 8.0 mm (x 2.3 y 1.7 z 7.4), p95 17.5 mm, max 44.7 mm, bias (-0.2, -0.1, -0.7) mm, yaw RMSE 0.44 deg (bias -0.29)
+   on the ground: tracked 100 %, RMSE 8.3 mm, bias (1.0, 1.5, -6.9)
+   hovering: tracked 100 %, RMSE 5.1 mm, bias (0.0, 0.1, -2.0)
+   moving: tracked 100 %, RMSE 13.4 mm, bias (-0.9, -0.8, 1.9)
+
+=== ArUco odometry vs Gazebo truth ===
+drone1: 5633 estimates in flight, availability 100 %, position RMSE 13.7 mm (x 4.6 y 3.1 z 12.5), p95 27.6 mm, max 103.3 mm, bias (0.1, 0.2, 0.1) mm, yaw RMSE 0.71 deg (bias -0.34)
+   on the ground: tracked 100 %, RMSE 8.4 mm, bias (-0.8, -0.5, -5.9)
+   hovering: tracked 100 %, RMSE 7.0 mm, bias (0.0, 0.3, -0.7)
+   moving: tracked 100 %, RMSE 26.5 mm, bias (0.4, -0.3, 3.1)
+drone1: PASS (ok)
+drone2: 5661 estimates in flight, availability 100 %, position RMSE 18.3 mm (x 5.3 y 2.7 z 17.2), p95 32.6 mm, max 169.6 mm, bias (-0.5, -0.1, -1.7) mm, yaw RMSE 0.55 deg (bias -0.31)
+   on the ground: tracked 100 %, RMSE 9.0 mm, bias (0.3, -0.4, -7.0)
+   hovering: tracked 100 %, RMSE 7.2 mm, bias (-0.6, -0.1, -2.7)
+   moving: tracked 100 %, RMSE 36.1 mm, bias (-0.8, -0.2, -0.1)
+drone2: PASS (ok)
+drone3: 5695 estimates in flight, availability 100 %, position RMSE 11.2 mm (x 2.9 y 2.7 z 10.5), p95 20.7 mm, max 92.2 mm, bias (0.0, -0.0, -1.0) mm, yaw RMSE 0.48 deg (bias -0.27)
+   on the ground: tracked 100 %, RMSE 11.3 mm, bias (-1.4, 1.6, -7.5)
+   hovering: tracked 100 %, RMSE 6.0 mm, bias (-0.1, 0.3, -1.8)
+   moving: tracked 100 %, RMSE 21.0 mm, bias (0.8, -1.0, 2.5)
+drone3: PASS (ok)
+drone4: 5748 estimates in flight, availability 100 %, position RMSE 8.2 mm (x 2.3 y 1.7 z 7.7), p95 17.7 mm, max 68.7 mm, bias (-0.2, -0.1, -0.7) mm, yaw RMSE 0.45 deg (bias -0.29)
+   on the ground: tracked 100 %, RMSE 12.4 mm, bias (0.4, 1.6, -9.2)
+   hovering: tracked 100 %, RMSE 5.0 mm, bias (0.0, 0.1, -2.0)
+   moving: tracked 100 %, RMSE 13.4 mm, bias (-0.7, -0.6, 1.6)
+drone4: PASS (ok)
+files: /home/magis/.magis/aruco_eval/*_20261122_143529.*
+
+[check] PASS
+exit 0

@@ -40,14 +40,17 @@ from sensor_msgs.msg import CameraInfo
 
 from magis_aruco_msgs.msg import MarkerDetections
 
-from .ekf_core import Ekf, EkfConfig, pnp_world
+from .ekf_core import Ekf, EkfConfig, InputWatch, pnp_world
 from .geometry import CameraModel, load_cameras, quat_from_R, rot_zyx, wrap
 from .nodes_common import DETECTION_QOS, SENSOR_QOS, stamp_to_sec, sec_to_stamp
 
 EKF_FIELDS = ["marker_size", "marker_dz", "calib_rot_deg", "sigma_acc", "sigma_angacc", "r_px", "r_px_x",
               "reinit_after", "coast_time", "reacquire_after", "coast_tau", "min_updates_to_track",
               "max_track_sigma", "rp_tau", "rp_tau_rest", "adaptive_q", "sigma_acc_rest", "sigma_angacc_rest", "move_px_rest", "move_px_move",
-              "move_speed_rest", "move_speed_move", "rest_damp_tau", "z_q_scale", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window"]
+              "move_speed_rest", "move_speed_move", "rest_damp_tau", "z_q_scale", "estimate_corner_bias", "corner_bias_sigma0", "corner_bias_walk", "stereo_window",
+              "estimate_tilt", "sigma_tilt", "sigma_tilt_rest", "tilt_sigma0_deg",
+              "tilt_prior_deg", "tilt_prior_rest_deg", "tilt_tau", "blur_edge_gain", "blur_edge_onset", "blur_exposure_s",
+              "reinit_jump_m", "reinit_jump_window", "reinit_jump_confirm"]
 
 
 class EkfNode(Node):
@@ -65,6 +68,8 @@ class EkfNode(Node):
         self.declare_parameter("output_rate", 100.0)
         self.declare_parameter("latency_compensation", True)
         self.declare_parameter("max_prediction_s", 0.3)
+        self.declare_parameter("camera_timeout_s", 0.3)   # no detection message (not even an empty one) for this long: stop publishing
+        self.declare_parameter("origin_max_speed", 0.1)   # set_origin refuses while the drone moves faster than this [m/s]
         self.declare_parameter("publish_camera_tf", True)
         self.declare_parameter("world_offset", [0.0, 0.0, 0.0])
         self.declare_parameter("attitude_offset_deg", [0.0, 0.0, 0.0])
@@ -82,6 +87,8 @@ class EkfNode(Node):
         self.predict_fwd = bool(self.get_parameter("latency_compensation").value)
         self.max_pred = float(self.get_parameter("max_prediction_s").value)
         self.buffer = []                  # (stamp, arrival, camera_index, {id: corners})
+        self.watch = InputWatch(float(self.get_parameter("camera_timeout_s").value))
+        self.n_resets = 0
         self.stats = {d: dict(pub=0, late=0, was_tracking=False) for d in self.drones}
         self.n_late = 0
         self.n_msgs = 0
@@ -152,6 +159,11 @@ class EkfNode(Node):
             res.success, res.message = False, "drone%d is not tracked: origin not changed" % d
             self.get_logger().warn(res.message)
             return res
+        vmax = float(self.get_parameter("origin_max_speed").value)
+        if float(np.linalg.norm(f.x[3:6])) > vmax:       # moving: the published position would jump under a flying controller
+            res.success, res.message = False, "drone%d moves at %.2f m/s (> %.2f): origin not changed" % (d, float(np.linalg.norm(f.x[3:6])), vmax)
+            self.get_logger().warn(res.message)
+            return res
         o = f.output(f.t)
         pos = [float(v) for v in o["p"]]
         att = [float(math.degrees(v)) for v in (o["roll"], o["pitch"], o["yaw"])]
@@ -204,6 +216,7 @@ class EkfNode(Node):
         if msg.camera_index not in self.cam_index:
             return
         self.n_msgs += 1
+        self.watch.seen(self._now())
         found = {m.id: np.array(m.corners, dtype=float).reshape(4, 2) for m in msg.markers if m.id in self.filters}
         self.buffer.append((stamp_to_sec(msg.header.stamp), time.monotonic(), msg.camera_index, found))
         cam = self.cams[self.cam_index[msg.camera_index]]
@@ -244,6 +257,11 @@ class EkfNode(Node):
         for stamp, _, cam, found in ready:
             slot = self.cam_index[cam]
             for d, f in self.filters.items():
+                if self.watch.jumped(stamp, f.t):          # the clock went backwards (sim reset, camera restart): start over
+                    self.n_resets += 1
+                    self.get_logger().warn("drone%d: detection stamp %.2f s is %.2f s behind the filter: clock jump, filter reset" % (
+                        d, stamp, f.t - stamp))
+                    f.reset()
                 if f.initialised() and stamp < f.t - 1e-6:
                     self.n_late += 1
                     self.stats[d]["late"] += 1
@@ -259,12 +277,19 @@ class EkfNode(Node):
             if tr != st["was_tracking"]:
                 st["was_tracking"] = tr
                 self.get_logger().info("drone%d: %s" % (d, "tracking" if tr else "tracking lost (no odom_filtered)"))
+            if tr and not self.watch.fresh(now):                 # camera / detector stopped: never re-publish a frozen pose
+                if not st.get("starved"):
+                    self.get_logger().warn("drone%d: no camera input for %.2f s: not publishing odom_filtered" % (
+                        d, now - (self.watch.last_rx if self.watch.last_rx is not None else now)))
+                st["starved"] = True
+                continue
+            st["starved"] = False
             if not tr:
                 continue
             target = f.t + min(max(now - f.t, 0.0), self.max_pred) if self.predict_fwd else f.t
             o = f.output(target)
             msg = Odometry()
-            sec_to_stamp(msg.header.stamp, now if self.predict_fwd else f.t)
+            sec_to_stamp(msg.header.stamp, target if self.predict_fwd else f.t)      # the time the pose is predicted to (not 'now' when capped)
             msg.header.frame_id = "world"
             msg.child_frame_id = "drone%d/base_link" % d
             p, v = o["p"], o["v"]
@@ -283,7 +308,7 @@ class EkfNode(Node):
                 for j in range(3):
                     cov[6 * i + j] = float(o["cov_p"][i, j])
             cov[35] = o["var_yaw"]
-            cov[21], cov[28] = float(o["var_rp"][0]), float(o["var_rp"][1])     # roll / pitch: smoothed per-frame PnP tilt (nominal 3 deg)
+            cov[21], cov[28] = float(o["var_rp"][0]), float(o["var_rp"][1])     # roll / pitch: EKF states (estimate_tilt) or smoothed PnP tilt (nominal 3 deg)
             msg.pose.covariance = cov
             self.odom_pub[d].publish(msg)
             st["pub"] += 1
@@ -300,7 +325,8 @@ class EkfNode(Node):
             s.message = "tracking" if tr else "not tracking"
             kv = {"tracking": tr, "updates": f.n_upd, "rejected": f.n_rej, "reinits": f.n_reinit,
                   "late_dropped": self.stats[d]["late"], "published": self.stats[d]["pub"],
-                  "nonfinite_dropped": self.stats[d].get("nonfinite", 0)}
+                  "nonfinite_dropped": self.stats[d].get("nonfinite", 0), "clock_resets": self.n_resets,
+                  "input_age_s": "%.2f" % (self._now() - self.watch.last_rx) if self.watch.last_rx is not None else "none"}
             if f.initialised():
                 kv["pos_sigma_m"] = "%.4f" % math.sqrt(np.linalg.eigvalsh(f.P[0:3, 0:3]).max())
                 kv["nis_last"] = "%.1f" % (f.last_nis or 0.0)

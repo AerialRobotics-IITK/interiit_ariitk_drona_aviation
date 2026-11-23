@@ -32,24 +32,34 @@ def _nodes(context):
     det_yaml = os.path.join(share, "config", "detector.yaml")
     ekf_yaml = os.path.join(share, "config", "ekf.yaml")
     marker = LC("marker_size").perform(context)
-    base = {"use_sim_time": sim, "use_camera_info": True, "camera_info_shift_px": -1.0 if sim else 0.0}
+    sizes = [float(v) for v in LC("marker_sizes").perform(context).replace(" ", "").split(",") if v]
+    shift = LC("info_shift_px").perform(context)      # Gazebo's own camera_info is 1 px off OpenCV's; a calibrated camera file's is not (0)
+    base = {"use_sim_time": sim, "use_camera_info": LC("use_camera_info").perform(context).lower() != "false", "camera_info_shift_px": float(shift) if shift else (-1.0 if sim else 0.0)}
     nodes = []
     from magis_aruco.geometry import load_cameras
     cal = load_cameras(cams)
     grow_cal = (cal.get("marker") or {}).get("corner_grow_px")      # measured by calibration/locate_roof_camera.py
     for idx in sorted(c["index"] for c in cal["cameras"]):       # one detector per camera in the file
-        params = dict(base, camera_index=idx, cameras_file=cams, compressed=not sim,
+        comp = LC("compressed").perform(context).lower()           # read the JPEG stream, like the real run
+        params = dict(base, camera_index=idx, cameras_file=cams, compressed=(comp == "true") if comp else not sim,
                       inject_latency_s=float(LC("inject_latency_s").perform(context)),
                       inject_sigma_px=float(LC("inject_sigma_px").perform(context)),
                       roi_tracking=LC("roi_tracking").perform(context).lower() == "true",
                       dictionary=LC("dictionary").perform(context) or "DICT_4X4_50",
-                      corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else (grow_cal or 0.0))))
+                      corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else (grow_cal or 0.0))),
+                      draw_axes=LC("draw_axes").perform(context).lower() == "true")
+        if LC("readout_s").perform(context):      # sim: stamps are exact, no rolling-shutter re-stamp
+            params["readout_s"] = float(LC("readout_s").perform(context))
+        if marker:                               # sizes for the axes drawn on the debug image (the EKF gets them below)
+            params["marker_size"] = float(marker)
+        if sizes:
+            params["marker_size_ids"] = drones[:len(sizes)]
+            params["marker_size_values"] = sizes[:len(drones)]
         nodes.append(Node(package="magis_aruco", executable="aruco_detector_node", name="detector_cam%d" % idx,
                           output="screen", parameters=[det_yaml, params]))
     ekf_params = dict(base, drones=drones, cameras_file=cams)
     if marker:
         ekf_params["marker_size"] = float(marker)
-    sizes = [float(v) for v in LC("marker_sizes").perform(context).replace(" ", "").split(",") if v]
     if sizes:                                    # per-drone marker sizes [m], in the order of `drones`
         ekf_params["marker_sizes"] = sizes
         if len(sizes) != len(drones):
@@ -63,7 +73,17 @@ def _nodes(context):
         ekf_params["r_px_x"] = 1.5                # real camera: markers are only 18-60 px, be honest about the corner noise
     adaptive = LC("adaptive_q").perform(context).lower()
     ekf_params["adaptive_q"] = (adaptive == "true") if adaptive else not sim       # real: quiet when still, agile when moving
-    corner_bias = LC("corner_bias").perform(context).lower()
+    tilt = LC("estimate_tilt").perform(context).lower()
+    ekf_params["estimate_tilt"] = (tilt == "true") if tilt else not sim       # real: roll / pitch as EKF states (hand-held / tilted markers)
+    cto = LC("camera_timeout_s").perform(context)
+    if cto:                                                                                # no detection message for this long: stop publishing odom_filtered
+        ekf_params["camera_timeout_s"] = float(cto)
+    prior = LC("tilt_prior_deg").perform(context)
+    ekf_params["tilt_prior_deg"] = float(prior) if prior else (0.0 if sim else 8.0)        # real: a drone is nearly level (bounded tilt, faster / surer tracking)
+    ekf_params["reinit_jump_m"] = 0.0 if sim and not LC("tilt_prior_deg").perform(context) else 0.4    # real mode and the real sim profiles: refuse implausible re-inits
+    blur = LC("blur_edge_gain").perform(context)
+    ekf_params["blur_edge_gain"] = float(blur) if blur else (0.0 if sim else 1.5)          # real: motion blur shrinks the detected marker (measured 1.5 px per px)
+    corner_bias = LC("corner_bias").perform(context)
     if corner_bias:                              # default: ekf.yaml (estimate_corner_bias: true)
         ekf_params["estimate_corner_bias"] = corner_bias == "true"
     offset = [float(v) for v in LC("world_offset").perform(context).replace(" ", "").split(",") if v]
@@ -104,8 +124,19 @@ def generate_launch_description():
         DeclareLaunchArgument("r_px_x", default_value="", description="EKF corner noise [px] (default ekf.yaml 0.6; sim 1.0)"),
         DeclareLaunchArgument("adaptive_q", default_value="",
                               description="true / false: process noise follows the motion (still marker = much less jitter); default real true, sim false"),
+        DeclareLaunchArgument("tilt_prior_deg", default_value="", description="EKF: roll / pitch revert to level with this stationary sigma [deg] (default real 8, sim 0 = free)"),
+        DeclareLaunchArgument("blur_edge_gain", default_value="", description="EKF: marker edge loss per px of motion blur (default real 1.5, sim 0 = off)"),
+        DeclareLaunchArgument("camera_timeout_s", default_value="", description="EKF camera watchdog [s] (default 0.3; an overloaded simulation with many drones needs more)"),
+        DeclareLaunchArgument("compressed", default_value="", description="true: read /camK/image_raw/compressed (default: real true, sim false)"),
+        DeclareLaunchArgument("use_camera_info", default_value="true", description="false: K from the cameras file, not from /camK/camera_info"),
+        DeclareLaunchArgument("info_shift_px", default_value="", description="shift of camera_info's principal point [px] (default: sim -1, real 0)"),
+        DeclareLaunchArgument("readout_s", default_value="", description="rolling-shutter readout used to re-stamp detections (default: detector.yaml 0.030)"),
+        DeclareLaunchArgument("draw_axes", default_value="true",
+                              description="draw each marker's x (red) y (green) z (blue) axes on /camK/debug_image"),
         DeclareLaunchArgument("corner_grow_px", default_value="",
                               description="grow every detected marker edge by this many px (default: sim 0.25 = Gazebo's rendering bias, real 0)"),
+        DeclareLaunchArgument("estimate_tilt", default_value="",
+                              description="true / false: roll / pitch are EKF states (a tilted marker no longer biases depth / gets rejected); default real true, sim false"),
         DeclareLaunchArgument("corner_bias", default_value="",
                               description="true / false: the EKF estimates the residual detector corner bias (z accuracy); default ekf.yaml (on)"),
         OpaqueFunction(function=_nodes),
