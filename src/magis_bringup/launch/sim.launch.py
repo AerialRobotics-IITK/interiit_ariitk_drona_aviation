@@ -21,6 +21,10 @@ shadow. aruco_eval compares /droneK/odom_in with /droneK/gz/odom either way.
 
   ros2 launch magis_bringup sim.launch.py count:=2 cameras:=true
   ros2 launch magis_bringup sim.launch.py count:=1 cameras:=true odom_source:=gazebo
+
+State estimation (what /droneK/odom comes from, which magis_fusion ekf2 filters run, IMU poll rate, simulated ToF,
+recording) is set in config/estimation.yaml; a launch argument of the same name overrides it for one run:
+  ros2 launch magis_bringup sim.launch.py count:=4 cameras:=true odom_source:=ekf2_px4 ekf2_modes:=px4,cascade
 """
 import importlib.util
 import math
@@ -108,6 +112,52 @@ def _spawn_with_retry(name, sdf_path, x, y, tries=4):
     return [spawner, RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=on_exit))]
 
 
+ODOM_SOURCES = {          # odom_source -> (magis_mocap source, its input_topic or None, needs cameras)
+    "gazebo": ("gazebo", None, False),
+    "aruco": ("odom", "/{name}/odom_in", True),
+    "ekf2_px4": ("odom", "/{name}/ekf2/px4/odom", True),
+    "ekf2_cascade": ("odom", "/{name}/ekf2/cascade/odom", True),
+    "ekf2_gazebo": ("odom", "/{name}/ekf2/gazebo/odom", False),
+}
+ESTIMATION_KEYS = ("odom_source", "ekf2_modes", "imu_rate", "attitude_rate", "tof_sim", "ekf2_profile", "faults",
+                   "record")
+
+
+def _estimation(context, cameras):
+    """config/estimation.yaml (or estimation:=<file>), every key required, overridden by non-empty launch args."""
+    path = LaunchConfiguration("estimation").perform(context) or os.path.join(
+        get_package_share_directory("magis_bringup"), "config", "estimation.yaml")
+    with open(os.path.expanduser(path)) as f:
+        est = yaml.safe_load(f) or {}
+    missing = [k for k in ESTIMATION_KEYS if k not in est]
+    unknown = [k for k in est if k not in ESTIMATION_KEYS]
+    if missing or unknown:
+        raise RuntimeError("%s: missing keys %s, unknown keys %s" % (path, missing, unknown))
+    for k in ESTIMATION_KEYS:
+        v = LaunchConfiguration(k).perform(context)
+        if v != "":
+            est[k] = [m for m in v.split(",") if m.strip()] if k == "ekf2_modes" else v
+    if est["odom_source"] == "auto":
+        est["odom_source"] = "aruco" if cameras else "gazebo"
+    if est["odom_source"] not in ODOM_SOURCES:
+        raise RuntimeError("odom_source must be one of %s (got '%s')" % (", ".join(ODOM_SOURCES), est["odom_source"]))
+    if ODOM_SOURCES[est["odom_source"]][2] and not cameras:
+        raise RuntimeError("odom_source:=%s needs cameras:=true" % est["odom_source"])
+    modes = [str(m).strip() for m in (est["ekf2_modes"] or [])]
+    if est["odom_source"].startswith("ekf2_") and est["odom_source"][5:] not in modes:
+        modes.append(est["odom_source"][5:])
+    if not cameras:
+        modes = [m for m in modes if m == "gazebo"]          # px4 / cascade need the camera pipeline
+    est["ekf2_modes"] = modes
+    est["imu_rate"] = float(est["imu_rate"])
+    est["attitude_rate"] = float(est["attitude_rate"])
+    est["tof_sim"] = str(est["tof_sim"]).lower() in ("1", "true", "yes", "on")
+    print("[magis_bringup] estimation (%s): /droneK/odom from %s, ekf2 filters %s, IMU %.0f Hz, ToF sim %s%s" % (
+        path, est["odom_source"], modes or "off", est["imu_rate"], est["tof_sim"],
+        ", recording " + est["record"] if est["record"] else ""))
+    return est
+
+
 def _drones(context):
     count = int(LaunchConfiguration("count").perform(context))
     spacing = float(LaunchConfiguration("spacing").perform(context))
@@ -122,11 +172,9 @@ def _drones(context):
     hw_file = LaunchConfiguration("hardware").perform(context) or None
     render = _render_module().render
     cameras = _true("cameras", context)
-    odom_source = LaunchConfiguration("odom_source").perform(context) or ("aruco" if cameras else "gazebo")
-    if odom_source not in ("gazebo", "aruco"):
-        raise RuntimeError("odom_source must be gazebo or aruco (got '%s')" % odom_source)
-    if odom_source == "aruco" and not cameras:
-        raise RuntimeError("odom_source:=aruco needs cameras:=true")
+    est = _estimation(context, cameras)
+    odom_source = est["odom_source"]
+    magisros_params = dict(magisros_params, imu_rate=est["imu_rate"], attitude_rate=est["attitude_rate"])
     aruco = {"enabled": True, "size": float(LaunchConfiguration("marker_size").perform(context))} if cameras else None
     if aruco:
         aruco["dict"] = LaunchConfiguration("marker_dict").perform(context)
@@ -177,13 +225,23 @@ def _drones(context):
                                    "msp": "tcp://127.0.0.1:%d" % (5761 + 10 * i), "physics_udp": 9002 + 10 * i})
         print("[magis_bringup] %s: spawn (%.1f, %.1f)  MSP tcp://127.0.0.1:%d  physics udp 9002+10*%d" % (
             name, x, y, 5761 + 10 * i, i))
+    mocap_source, mocap_input, _ = ODOM_SOURCES[odom_source]
+    mocap = {"count": count, "source": mocap_source, "use_sim_time": True}
+    if mocap_input:
+        mocap["input_topic"] = mocap_input
     actions.append(Node(package="magisros", executable="magis_mocap", name="magis_mocap", output="screen",
-                        parameters=[{"count": count, "source": "odom" if odom_source == "aruco" else "gazebo",
-                                     "use_sim_time": True}]))
+                        parameters=[mocap]))
     if cameras:
         actions.extend(_cameras(context, run_dir, count))
-        print("[magis_bringup] cameras: /droneK/odom comes from %s" % (
-            "the ArUco cameras (/droneK/odom_in)" if odom_source == "aruco" else "Gazebo truth (cameras run in shadow)"))
+    if est["ekf2_modes"] or est["record"]:
+        launch_args = {"drones": ",".join(str(i + 1) for i in range(count)), "use_sim_time": "true",
+                       "modes": ",".join(est["ekf2_modes"]), "imu_rate": str(est["imu_rate"]),
+                       "sim_tof": str(est["tof_sim"]).lower(), "profile": est["ekf2_profile"] or "",
+                       "faults": est["faults"] or "", "record": est["record"] or "",
+                       "cameras_file": os.path.join(run_dir, "cameras_sim.yaml") if cameras else ""}
+        actions.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(
+            get_package_share_directory("magis_fusion"), "launch", "ekf2.launch.py")),
+            launch_arguments=launch_args.items()))
     with open(os.path.join(run_dir, "swarm.yaml"), "w") as f:
         yaml.safe_dump(manifest, f, sort_keys=False)
     # spawn after gzserver is up
@@ -243,9 +301,19 @@ def generate_launch_description():
                                           "default mocap_arena, aruco_room with cameras:=true"),
         DeclareLaunchArgument("cameras", default_value="false",
                               description="two Gazebo C920x cameras + ArUco markers + magis_aruco (make sim_aruco)"),
+        DeclareLaunchArgument("estimation", default_value="",
+                              description="state-estimation settings file (default magis_bringup/config/estimation.yaml)"),
         DeclareLaunchArgument("odom_source", default_value="",
-                              description="gazebo = /droneK/odom is Gazebo ground truth (default); aruco = from the cameras "
-                                          "(default with cameras:=true; gazebo then runs the cameras in shadow)"),
+                              description="override estimation.yaml: auto | gazebo | aruco | ekf2_px4 | "
+                                          "ekf2_cascade | ekf2_gazebo (what /droneK/odom comes from)"),
+        DeclareLaunchArgument("ekf2_modes", default_value="",
+                              description="override estimation.yaml: magis_fusion filters to run, e.g. px4,cascade"),
+        DeclareLaunchArgument("imu_rate", default_value="", description="override estimation.yaml: magisros IMU poll [Hz]"),
+        DeclareLaunchArgument("attitude_rate", default_value="", description="override estimation.yaml [Hz]"),
+        DeclareLaunchArgument("tof_sim", default_value="", description="override estimation.yaml: true / false"),
+        DeclareLaunchArgument("ekf2_profile", default_value="", description="override estimation.yaml: extra ekf2 YAML on top"),
+        DeclareLaunchArgument("faults", default_value="", description="override estimation.yaml: fault-injection YAML"),
+        DeclareLaunchArgument("record", default_value="", description="override estimation.yaml: CSV recording folder"),
         DeclareLaunchArgument("marker_size", default_value="0.05", description="cameras: marker black-border side [m]"),
         DeclareLaunchArgument("marker_dict", default_value="4x4", description="cameras: marker family, 4x4 (DICT_4X4_50) or 3x3 (custom, bigger cells)"),
         DeclareLaunchArgument("marker_yaw", default_value="", description="cameras: yaw of the marker texture plane [rad] (default hardware.yaml aruco.yaw)"),

@@ -1,0 +1,40 @@
+# State estimation in simulation: WHAT the drones fly on and WHICH estimators run. Read by launch/sim.launch.py.
+# Every key is required. A launch argument with the same name (e.g. odom_source:=ekf2_px4) overrides the file for
+# one run; to change the default, edit this file.
+#
+#   make sim_aruco 4                                   -> this file as is
+#   make sim_aruco 4 ODOM=ekf2_px4                     -> fly on the PX4-only ekf2 filter
+#   ros2 launch magis_bringup sim.launch.py count:=4 cameras:=true odom_source:=ekf2_cascade ekf2_modes:=px4,cascade
+
+# What /droneK/odom (the controller's input, via magis_mocap) comes from:
+#   auto             aruco with cameras:=true, gazebo without (the behaviour before this file existed)
+#   gazebo           Gazebo ground truth (ideal, the old behaviour)
+#   aruco            /droneK/odom_in: the magis_aruco EKF (camera only: position, velocity, yaw)
+#   ekf2_px4         /droneK/ekf2/px4/odom      (magis_fusion "PX4-only": IMU + per-frame camera PnP + ToF + FC attitude)
+#   ekf2_cascade     /droneK/ekf2/cascade/odom  (magis_fusion "cascade":  IMU + magis_aruco's odom_in + ToF + FC attitude)
+#   ekf2_gazebo      /droneK/ekf2/gazebo/odom   (magis_fusion with a synthetic camera from truth; no cameras needed)
+# aruco, ekf2_px4 and ekf2_cascade need cameras:=true (make sim_aruco).
+odom_source: auto
+
+# magis_fusion filters to run (in shadow unless odom_source selects one; the selected one is added automatically).
+# Any of: px4, cascade, gazebo. Empty list = magis_fusion off.
+ekf2_modes: [px4, cascade]
+
+# magisros MSP_RAW_IMU / MSP_ATTITUDE poll rates [Hz]. The ekf2 filters integrate the IMU, so higher is better
+# (the SITL link easily does 100; real Wi-Fi: measure). The filters' imu.nominal_rate follows imu_rate.
+imu_rate: 100.0
+attitude_rate: 25.0
+
+# Simulated downward ToF from Gazebo truth (the SITL firmware does not send the VL53L1X yet).
+tof_sim: true
+
+# An extra YAML layered on top of magis_fusion's config/*.yaml (e.g. real-drone delays); empty = none.
+ekf2_profile: ""
+
+# Sensor fault injection: a YAML used instead of magis_fusion/config/faults.yaml (empty = that file, faults off).
+# The faults start when a std_msgs/Empty arrives on /ekf2/fault_start.
+faults: ""
+
+# Record every estimator input / output as CSV into this folder for offline analysis and replay (empty = off).
+# Analyse with: ros2 run magis_fusion ekf2_analyse.py <folder>
+record: ""

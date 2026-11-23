@@ -7,13 +7,14 @@ Camera-based (ArUco) indoor tracking of Pluto/Magis drones. Read the package REA
 - `magis_gazebo/` — models (`magis_x2`, `c920_camera`), worlds (`worlds/aruco_room.world` = camera room), render_model.py.
 - `magis_aruco/` — ArUco detection + EKF + camera intrinsics/poses (`config/cameras_{sim,real}*.yaml`), `geometry.py`.
 - `magis_aruco_msgs/` — messages. `magisros/` — ROS node per drone (MSP bridge) + `magis_mocap`.
+- `magis_fusion/` — C++ PX4-ekf2-style EKF per drone (IMU + camera + ToF + FC attitude) -> `/droneK/ekf2/<mode>/odom`, modes `px4` / `cascade`; every number in `config/*.yaml`; switches in `magis_bringup/config/estimation.yaml`.
 - `magis_swarm_control/` — C++ swarm controller (one node: mission FSM, formations, waves, low level; `ros2 launch magis_swarm_control swarm_control.launch.py count:=4 use_sim_time:=true`, commands on `/swarm/command`; replaces the old Python `magis_control`). `magis_bringup/` — launch (`launch/sim.launch.py`, `real.launch.py`), Docker, **the Makefile**.
 - `pluto_ros2_package/` — original Pluto ROS package. `calibration/`.
 
 ## Commands (run from repo root; everything runs in Docker)
 - `make build` build workspace; `make sim 4` plain sim; `make sim_aruco [N]` camera sim (default 4 drones);
   `make real FCU=...`; `make aruco`; `make help`; `make stop`.
-- Tests: `src/magis_aruco/test` (pytest), `make sim_aruco_check`. `make test` runs only the magis_aruco tests (`magis_swarm_control` has no test folder).
+- Tests: `src/magis_aruco/test` (pytest), `src/magis_fusion/test` (gtest), `make sim_aruco_check`. `make test` runs both (`magis_swarm_control` has no test folder).
 - On the `feature/magis-swarm-control` branch odometry comes from Gazebo (`make sim 4 WORLD=aruco_room`, no ArUco), and `make sim_aruco_check` still starts the old `magis_control` controller path: it is broken until `aruco_sim_check.sh` and `flight_check.py` are moved to `/swarm/command`.
 
 ## Conventions / gotchas

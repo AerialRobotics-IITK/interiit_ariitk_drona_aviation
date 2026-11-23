@@ -35,7 +35,7 @@ ROS_DOMAIN_ID ?= 0
 MARKER_CM  ?= 5
 MARKER_DICT ?= 3x3
 CAM_FPS    ?= 30
-ODOM       ?= aruco
+ODOM       ?=
 ARUCO_WORLD ?= aruco_room
 SPAWN      ?= 0,0
 CAM1       ?= /dev/cam1
@@ -51,7 +51,7 @@ FW_FOXY_BUILD := $(FW)/Build/foxy
 SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
-COLCON_PATHS := src/magis_gazebo src/magisros src/magis_swarm_control src/magis_aruco_msgs src/magis_aruco src/magis_bringup src/pluto_ros2_package
+COLCON_PATHS := src/magis_gazebo src/magisros src/magis_swarm_control src/magis_aruco_msgs src/magis_aruco src/magis_fusion src/magis_bringup src/pluto_ros2_package
 
 # "make sim 4" / "make sim_aruco 2" / "make sim-lite 3": a trailing number is the drone count
 COUNT_GOALS := sim sim-lite sim_aruco sim_aruco_check aruco
@@ -113,10 +113,12 @@ help:
 	@echo "  make test                    unit tests (magis_aruco) in the container"
 	@echo ""
 	@echo "ArUco camera tracking, simulation (two Gazebo C920x, 5 x 5 x 4 m room, marker on every drone)"
-	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [ODOM=aruco|gazebo] [GUI=false]"
+	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [ODOM=...] [EKF2=px4,cascade] [IMU_RATE=100] [RECORD=f.npz] [GUI=false]"
 	@echo "                               like make sim, plus cameras + detection + EKF + comparison with Gazebo"
-	@echo "                               ODOM=aruco (default): /droneK/odom comes from the cameras;"
-	@echo "                               ODOM=gazebo: drones fly on Gazebo truth, cameras run in shadow"
+	@echo "                               defaults: src/magis_bringup/config/estimation.yaml (edit it, or override):"
+	@echo "                               ODOM = what the drones fly on: aruco (magis_aruco EKF) | ekf2_px4 |"
+	@echo "                                      ekf2_cascade | gazebo (truth, cameras in shadow)"
+	@echo "                               EKF2 = magis_fusion filters to run (px4, cascade, gazebo)"
 	@echo "  make sim_aruco_check [N]     headless: fly a pattern, compare camera positions with Gazebo, PASS/FAIL"
 	@echo ""
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
@@ -208,13 +210,13 @@ sim_aruco: ws-check
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) \
-		cameras:=true odom_source:=$(ODOM) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
+		cameras:=true $(if $(ODOM),odom_source:=$(ODOM)) $(if $(EKF2),ekf2_modes:=$(EKF2)) $(if $(IMU_RATE),imu_rate:=$(IMU_RATE)) $(if $(RECORD),record:=$(RECORD)) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
 # the same, headless and scripted: fly a pattern, compare camera positions with Gazebo's pose, PASS / FAIL
 sim_aruco_check: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
-		$(WS)/src/magis_bringup/scripts/aruco_sim_check.sh $(N) $(ODOM) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) marker_size:=$(MARKER_M) cam_fps:=$(CAM_FPS) $(ARGS)'
+		$(WS)/src/magis_bringup/scripts/aruco_sim_check.sh $(N) $(or $(ODOM),aruco) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) marker_size:=$(MARKER_M) cam_fps:=$(CAM_FPS) $(ARGS)'
 
 # real cameras: ArUco detection + EKF -> /droneK/odom_in (the cameras are started by make real)
 aruco: ws-check
@@ -264,7 +266,9 @@ test: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-run-$$$$ -e PYTHONDONTWRITEBYTECODE=1 $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		(cd $(WS)/src/magis_aruco && python3 -m pytest -q -p no:cacheprovider test)'
+		(cd $(WS)/src/magis_aruco && python3 -m pytest -q -p no:cacheprovider test); ARUCO=$$?; \
+		build/magis_fusion/magis_fusion_tests; FUSION=$$?; \
+		test $$ARUCO -eq 0 && test $$FUSION -eq 0'
 
 dev: ws-check
 	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev --group-add dialout \
