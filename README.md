@@ -161,6 +161,12 @@ real camera): `nadir_tilt_deg` + `tilt_toward`, `yaw_deg` + `pitch_deg`, or `for
   environment calibration (camera poses, marker size, the detector's corner bias) and a camera connection checker.
 * z is the weak axis (depth only through the marker's apparent size); `corner_bias:=true` exists but is best left off.
 
+## Mocap: odometry bridge and ground truth over UDP
+
+Two mocap paths, fully documented in **[docs/mocap/](docs/mocap/README.md)**: `magis_mocap` (pose source -> `/droneK/odom`, used by
+`make real`) and the lab's ROS 1 mocap over UDP (`make mocap_probe`, `make mocap`, `make mocap_record`, `make mocap_extrinsics`,
+`make mocap_compare`; lab-PC senders in `src/magis_mocap_udp/lab_pc/`, `ros1_udp_sender.py`, `ros2_udp_receiver.py`).
+
 ## State estimation: IMU + camera + ToF (magis_fusion)
 
 `src/magis_fusion` is a PX4-ekf2-style error-state EKF (C++), one per drone. It fuses the IMU telemetry, the overhead
@@ -256,6 +262,7 @@ created when you run things (not in git):  build/ install/ log/            colco
 | [`src/magisros`](src/magisros) | ROS 2 ⇄ MSP bridge (pluto_ros2_package `plutonode` compatible), mocap odometry bridge |
 | [`src/magis_swarm_control`](src/magis_swarm_control) | C++ swarm controller: operator commands in (`ARM`, `TAKEOFF`, `FORMATION`, `WAVE`, `LAND`), `rpty` sticks out |
 | [`src/magis_aruco`](src/magis_aruco), [`magis_aruco_msgs`](src/magis_aruco_msgs) | Odometry from two cameras (Gazebo or two C920x): ArUco detection + EKF |
+| [`src/magis_mocap_udp`](src/magis_mocap_udp) | Lab ROS 1 mocap over UDP into ROS 2 (`/mocap/plate/*`, `/mocap/camera/*`), camera extrinsics in the mocap frame, camera-vs-mocap accuracy. Docs: [docs/mocap](docs/mocap/README.md) |
 | [`src/magis_fusion`](src/magis_fusion) | State estimation: PX4-ekf2-style EKF (IMU + camera + ToF + FC attitude), modes PX4-only and cascade |
 | [`src/magis_bringup`](src/magis_bringup) | `make sim`, `make real`, Docker image, Makefile, user guide, design docs |
 | [`src/pluto_ros2_package`](src/pluto_ros2_package) | Pluto teleop and messages (`custom_msgs`, `plutodrone`, `plutoserver`), from DronaAviation/pluto_ros2_package |

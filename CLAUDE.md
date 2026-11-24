@@ -9,6 +9,7 @@ Camera-based (ArUco) indoor tracking of Pluto/Magis drones. Read the package REA
 - `magis_aruco_msgs/` — messages. `magisros/` — ROS node per drone (MSP bridge) + `magis_mocap`.
 - `magis_fusion/` — C++ PX4-ekf2-style EKF per drone (IMU + camera + ToF + FC attitude) -> `/droneK/ekf2/<mode>/odom`, modes `px4` / `cascade`; every number in `config/*.yaml`; switches in `magis_bringup/config/estimation.yaml`.
 - `magis_swarm_control/` — C++ swarm controller (one node: mission FSM, formations, waves, low level; `ros2 launch magis_swarm_control swarm_control.launch.py count:=4 use_sim_time:=true`, commands on `/swarm/command`; replaces the old Python `magis_control`). `magis_bringup/` — launch (`launch/sim.launch.py`, `real.launch.py`), Docker, **the Makefile**.
+- `magis_mocap_udp/` — lab ROS 1 mocap over UDP -> `/mocap/plate/*` (ArUco plate) + `/mocap/camera/*` (camera body); `make mocap` / `mocap_record` / `mocap_extrinsics` (camera pose in the mocap frame -> `calibration/output/cameras_mocap.yaml`) / `mocap_compare` / `mocap_probe`. Lab-PC senders in `lab_pc/`, root `ros1_udp_sender.py` / `ros2_udp_receiver.py`. Docs: `docs/mocap/`.
 - `pluto_ros2_package/` — original Pluto ROS package. `calibration/`.
 
 ## Commands (run from repo root; everything runs in Docker)
