@@ -3,7 +3,7 @@
 <package format="3">
   <name>magis_mocap_udp</name>
   <version>0.1.0</version>
-  <description>ROS 1 mocap pose over UDP into ROS 2 (/mocap/pose), camera extrinsics in the mocap frame, camera vs mocap accuracy.</description>
+  <description>ROS 1 mocap pose over UDP into ROS 2 (/real/mocap/BODY/pose and /velocity), camera extrinsics in the mocap frame, camera vs mocap accuracy.</description>
   <maintainer email="tanmaybardia@users.noreply.github.com">tanmaybardia</maintainer>
   <license>GPL-3.0-or-later</license>
 

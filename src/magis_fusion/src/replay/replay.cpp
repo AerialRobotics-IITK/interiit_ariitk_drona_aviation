@@ -65,12 +65,11 @@ ReplayResult replayDrone(const std::string& dir, int drone, const Ekf2Params& pa
   const Table att = readCsv(recordingPath(dir, drone, "att"));
   const Table tof = readCsv(recordingPath(dir, drone, "tof"));
   const Table baro = readCsv(recordingPath(dir, drone, "baro"));
-  const bool raw = params.camera.input == CameraInput::kRaw;
-  if (params.camera.input == CameraInput::kGazebo) {
-    res.message = "replay supports camera.input raw and cascade";
+  if (params.camera.input != CameraInput::kRaw) {
+    res.message = "replay supports camera.input raw only";
     return res;
   }
-  const Table cam = readCsv(recordingPath(dir, drone, raw ? "pnp" : "aruco_ekf"));
+  const Table cam = readCsv(recordingPath(dir, drone, "pnp"));
   if (imu.size() < 100 || cam.size() < 10) {
     res.message = "recording has too few imu / camera rows for drone " + std::to_string(drone);
     return res;
@@ -157,11 +156,6 @@ ReplayResult replayDrone(const std::string& dir, int drone, const Ekf2Params& pa
         s.yaw = yawFromQuat(Quat(r[5], r[6], r[7], r[8]).normalized());
         s.has_yaw = true;
         s.var_yaw = r[24];
-        if (!raw && params.camera.use_velocity) {
-          s.has_velocity = true;
-          s.velocity = Vec3(r[9], r[10], r[11]);
-          s.var_velocity = std::max({r[25], r[26], r[27]});
-        }
         inj.feedCamera(s);
         break;
       }

@@ -1,11 +1,13 @@
-"""ArUco detection + EKF: camera images -> /camK/markers -> /droneK/odom_in.
+"""ArUco detection: camera images -> /camera/markers (the corner pixels of every marker). No EKF here.
 
-  ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=2     # real C920x (make aruco)
-  ros2 launch magis_aruco aruco_detect.launch.py mode:=sim drones:=4      # Gazebo cameras (started by make sim_aruco)
+  ros2 launch magis_aruco aruco_detect.launch.py mode:=real      # real C920x (make aruco)
+  ros2 launch magis_aruco aruco_detect.launch.py mode:=sim       # Gazebo cameras (started by make sim_aruco)
 
-mode:=real  reads /camK/image_raw/compressed (aruco_cameras.launch.py / make real), wall clock
-mode:=sim   reads Gazebo /camK/image_raw, simulation time
-Feed the result to the drones with  magis_mocap source:=odom  (/droneK/odom_in -> /droneK/odom).
+mode:=real  HARDWARE: reads /real/camera/image_raw/compressed + /real/camera/camera_info (aruco_cameras.launch.py /
+            make real), publishes /real/camera/markers (camera 2: /real/camera2/...), wall clock
+mode:=sim   SIMULATION: reads Gazebo /camK/image_raw, publishes /camK/markers, simulation time
+The markers are the input of magis_fusion (mode px4): it does the PnP per marker and the filtering. Which ids are kept
+(drones 1..10, floor references 40..43) is `ids` in config/detector.yaml.
 """
 import os
 
@@ -26,14 +28,17 @@ def _nodes(context):
     cams = os.path.expanduser(cams)
     if not os.path.isfile(cams):
         raise RuntimeError("cameras file not found: %s" % cams)
-    drones = [int(d) for d in LC("drones").perform(context).split(",") if d.strip()]
-    if len(drones) == 1 and LC("drones").perform(context).strip().isdigit() and int(LC("drones").perform(context)) > 1:
-        drones = list(range(1, int(LC("drones").perform(context)) + 1))      # drones:=4 -> 1..4
     det_yaml = os.path.join(share, "config", "detector.yaml")
-    ekf_yaml = os.path.join(share, "config", "ekf.yaml")
-    marker = LC("marker_size").perform(context)
     base = {"use_sim_time": sim, "use_camera_info": True, "camera_info_shift_px": -1.0 if sim else 0.0}
     nodes = []
+
+    def remap(idx):
+        """Hardware only: /camK/... -> /real/camera/... (camera 2: /real/camera2/...). Simulation keeps /camK."""
+        if sim:
+            return []
+        pre = "/real/camera" if idx == 1 else "/real/camera%d" % idx
+        return [("/cam%d/%s" % (idx, t), "%s/%s" % (pre, t))
+                for t in ("image_raw/compressed", "camera_info", "markers", "debug/compressed", "debug_image")]
     from magis_aruco.geometry import load_cameras
     for idx in sorted(c["index"] for c in load_cameras(cams)["cameras"]):       # one detector per camera in the file
         params = dict(base, camera_index=idx, cameras_file=cams, compressed=not sim,
@@ -43,39 +48,21 @@ def _nodes(context):
                       dictionary=LC("dictionary").perform(context) or "DICT_4X4_50",
                       corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else 0.0)))
         nodes.append(Node(package="magis_aruco", executable="aruco_detector_node", name="detector_cam%d" % idx,
-                          output="screen", parameters=[det_yaml, params]))
-    ekf_params = dict(base, drones=drones, cameras_file=cams)
-    if marker:
-        ekf_params["marker_size"] = float(marker)
-    # corner noise the EKF assumes [px]: 0.6 in the report's simulation (0.5 px detector noise); Gazebo's
-    # renderer gives about 1 px at the 15-20 px these markers have (measured against ground truth)
-    r_px_x = LC("r_px_x").perform(context)
-    if r_px_x or sim:
-        ekf_params["r_px_x"] = float(r_px_x or 1.0)
-    corner_bias = LC("corner_bias").perform(context).lower()
-    if corner_bias:                              # default: ekf.yaml (estimate_corner_bias: true)
-        ekf_params["estimate_corner_bias"] = corner_bias == "true"
-    nodes.append(Node(package="magis_aruco", executable="aruco_ekf_node", name="aruco_ekf", output="screen",
-                      parameters=[ekf_yaml, ekf_params]))
-    print("[magis_aruco] %s: drones %s, cameras %s%s" % (mode, drones, cams, ", marker %s m" % marker if marker else ""))
+                          output="screen", parameters=[det_yaml, params], remappings=remap(idx)))
+    print("[magis_aruco] %s: detectors for cameras %s" % (mode, cams))
     return nodes
 
 
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("mode", default_value="real", description="sim (Gazebo cameras) or real (C920x)"),
-        DeclareLaunchArgument("drones", default_value="1", description="N (1..N) or a comma list: marker ids = drone numbers"),
         DeclareLaunchArgument("cameras_file", default_value="", description="default config/cameras_<mode>[_wall].yaml"),
         DeclareLaunchArgument("dictionary", default_value="", description="DICT_4X4_50 (default) or CUSTOM_3X3 (magis_aruco/marker_dict.py)"),
-        DeclareLaunchArgument("marker_size", default_value="", description="black-border side in m (default ekf.yaml 0.05)"),
         DeclareLaunchArgument("inject_latency_s", default_value="0.0", description="sim: delay the detections"),
         DeclareLaunchArgument("inject_sigma_px", default_value="0.0", description="sim: add corner pixel noise"),
         DeclareLaunchArgument("roi_tracking", default_value="true",
                               description="search near the last detection (full frame every 10th); false for aruco_extrinsics"),
-        DeclareLaunchArgument("r_px_x", default_value="", description="EKF corner noise [px] (default ekf.yaml 0.6; sim 1.0)"),
         DeclareLaunchArgument("corner_grow_px", default_value="",
                               description="grow every detected marker edge by this many px (default: sim 0.25 = Gazebo's rendering bias, real 0)"),
-        DeclareLaunchArgument("corner_bias", default_value="",
-                              description="true / false: the EKF estimates the residual detector corner bias (z accuracy); default ekf.yaml (on)"),
         OpaqueFunction(function=_nodes),
     ])

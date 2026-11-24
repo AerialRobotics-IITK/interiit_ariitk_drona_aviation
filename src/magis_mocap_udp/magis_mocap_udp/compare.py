@@ -3,17 +3,13 @@
   ros2 run magis_mocap_udp mocap_compare BAG [--extrinsics calibration/output/cameras_mocap.yaml] [--drone 1]
   (make mocap_compare BAG=...)
 
-Truth = /mocap/plate/pose moved to the drone's base_link with T_BM (from mocap_extrinsics) at camera stamp + dt.
+Truth = /real/mocap/aruco_marker1/pose moved to the drone's base_link with T_BM (from mocap_extrinsics) at camera stamp + dt.
 Compared, all in the mocap frame:
-  pnp            single-frame PnP recomputed from /camK/markers with the mocap extrinsics (pure measurement accuracy)
-  odom_in        /droneK/odom_in        as published (runtime cameras file -> mocap frame)
-  odom_filtered  /droneK/odom_filtered  (EKF as it ran live; only meaningful if make aruco ran with the mocap cameras file)
-  ekf_replay     the same EKF core re-run offline on the recorded /camK/markers, with the mocap extrinsics and the
-                 make-aruco real-camera config (ekf.yaml + adaptive_q, r_px_x 1.5); `--ekf key=value ...` overrides
-                 EkfConfig fields to tune it on the same data. Estimate at each frame's exposure time (no forward
-                 prediction), so its "lag" is the filter's own smoothing lag.
+  pnp            single-frame PnP recomputed from /real/camera/markers with the mocap extrinsics (pure measurement accuracy)
+  ekf2_px4       /droneK/ekf2/px4/odom  the PX4-style EKF of magis_fusion as it ran live (runtime cameras file -> mocap frame;
+                 only meaningful if magis_fusion ran with the mocap cameras file)
 The runtime cameras file is <bag>/cameras_runtime.yaml (saved by make mocap_record) or --runtime-cameras; if it is the mocap
-extrinsics file itself, nothing is converted. WORLD_OFFSET / ATT_OFFSET must have been 0 during the recording.
+extrinsics file itself, nothing is converted.
 Writes <bag>/compare/: report.txt, <source>.csv (t, aruco x y z roll pitch yaw, mocap ..., errors), plots.
 """
 import argparse
@@ -52,53 +48,6 @@ def pnp_series(t, sols, R_WC, t_WC):
     return np.asarray(t), np.array(P), np.array(R)
 
 
-def ekf_config(size, overrides):
-    """EkfConfig as make aruco runs it on the real camera: ekf.yaml, adaptive_q on, r_px_x 1.5, estimate_tilt on (8 deg level prior), blur_edge_gain 1.5, then `overrides`."""
-    import dataclasses
-    import yaml
-    from ament_index_python.packages import get_package_share_directory
-    from magis_aruco.ekf_core import EkfConfig
-    names = {f.name: f.type for f in dataclasses.fields(EkfConfig)}
-    vals = {}
-    with open(os.path.join(get_package_share_directory("magis_aruco"), "config", "ekf.yaml")) as f:
-        doc = yaml.safe_load(f)
-    for node in doc.values():
-        vals.update({k: v for k, v in (node.get("ros__parameters") or {}).items() if k in names})
-    # as aruco_detect.launch.py mode:=real; fields this magis_aruco's EkfConfig does not have (older versions) are skipped
-    real = dict(adaptive_q=True, r_px_x=1.5, estimate_tilt=True, tilt_prior_deg=8.0, blur_edge_gain=1.5, marker_size=size)
-    vals.update({k: v for k, v in real.items() if k in names})
-    for kv in overrides or []:
-        k, v = kv.split("=", 1)
-        if k not in names:
-            raise SystemExit("--ekf %s: not an EkfConfig field (%s)" % (k, ", ".join(sorted(names))))
-        vals[k] = yaml.safe_load(v)
-    base = EkfConfig()
-    return EkfConfig(**{k: type(getattr(base, k))(v) for k, v in vals.items()})
-
-
-def ekf_replay(msgs, drone, cfg, R_WC, t_WC):
-    """Run the EKF core over the recorded detections (all frames, also those without the marker) -> t, p, R."""
-    from magis_aruco.ekf_core import Ekf
-    from magis_aruco.geometry import CameraModel
-    f, cam = None, None
-    T, P, R = [], [], []
-    for _, m in sorted(msgs, key=lambda x: stamp(x[1].header)):
-        if f is None:
-            K = np.array([[m.k[0], 0, m.k[2]], [0, m.k[1], m.k[3]], [0, 0, 1.0]])
-            cam = CameraModel(K, R_WC, t_WC, "cam1")
-            f = Ekf(cfg, [cam])
-        t = stamp(m.header)
-        uv = next((np.array(mk.corners, float).reshape(4, 2) for mk in m.markers if mk.id == drone), None)
-        if f.initialised() and t < f.t - 1e-6:
-            continue
-        f.step(t, 0, uv)
-        if f.initialised() and f.tracking():
-            o = f.output(f.t)
-            if np.all(np.isfinite(o["p"])) and np.all(np.isfinite(o["R"])):
-                T.append(f.t); P.append(np.asarray(o["p"], float)); R.append(np.asarray(o["R"], float))
-    return np.array(T), np.array(P), np.array(R)
-
-
 def stats(e):
     e = np.asarray(e, float)
     return dict(mean=e.mean(0), std=e.std(0), rmse=np.sqrt(np.mean(e ** 2, 0)), p95=np.percentile(np.abs(e), 95, 0),
@@ -112,14 +61,14 @@ def main(argv=None):
     ap.add_argument("--runtime-cameras", default="", help="cameras file make aruco ran with (default: <bag>/cameras_runtime.yaml)")
     ap.add_argument("--drone", type=int, default=1)
     ap.add_argument("--camera", type=int, default=1)
+    ap.add_argument("--markers-topic", default="",
+                    help="camera marker detections (default /real/camera/markers, camera 2: /real/camera2/markers; old bags: /cam1/markers)")
     ap.add_argument("--marker-size", type=float, default=0.05)
     ap.add_argument("--marker-sizes", default="")
-    ap.add_argument("--mocap-topic", default="/mocap/plate/pose")
+    ap.add_argument("--mocap-topic", default="/real/mocap/aruco_marker1/pose",
+                    help="mocap body carrying the ArUco plate (old bags: /mocap/plate/pose)")
     ap.add_argument("--time-offset", type=float, default=None, help="override dt from the extrinsics file [s]")
     ap.add_argument("--out", default="")
-    ap.add_argument("--ekf", nargs="*", default=[], metavar="KEY=VALUE",
-                    help="EkfConfig overrides for ekf_replay, e.g. --ekf r_px_x=2.0 adaptive_q=false")
-    ap.add_argument("--no-replay", action="store_true", help="skip ekf_replay")
     a = ap.parse_args(argv)
 
     if not os.path.isfile(a.extrinsics):
@@ -141,29 +90,18 @@ def main(argv=None):
     same = np.allclose(R_WF, np.eye(3), atol=1e-9) and np.allclose(t_WF, 0, atol=1e-9)
 
     d = a.drone
-    topics = {"odom_in": "/drone%d/odom_in" % d, "odom_filtered": "/drone%d/odom_filtered" % d}
-    mk_topic = "/cam%d/markers" % a.camera
+    topics = {"ekf2_px4": "/drone%d/ekf2/px4/odom" % d}
+    mk_topic = a.markers_topic or ("/real/camera/markers" if a.camera == 1 else "/real/camera%d/markers" % a.camera)
     data, types = read_bag(a.bag, [a.mocap_topic, mk_topic] + list(topics.values()))
     if not data.get(a.mocap_topic):
         sys.exit("ERROR: no %s in the bag" % a.mocap_topic)
     t_m, p_m, q_m = mocap_series(data[a.mocap_topic])
 
     series = {}
-    ekf_note = None
     if data.get(mk_topic):
         t_c, _, sols, _ = marker_observations(data[mk_topic], d, size)
         if len(t_c):
             series["pnp"] = pnp_series(t_c, sols, ex["R_WC"], ex["t_WC"])
-            if not a.no_replay:
-                cfg = ekf_config(size, a.ekf)
-                rt = ekf_replay(data[mk_topic], d, cfg, ex["R_WC"], ex["t_WC"])
-                if len(rt[0]):
-                    series["ekf_replay"] = rt
-                ekf_note = "ekf_replay config: %s" % ", ".join("%s=%s" % kv for kv in sorted(
-                    {k: getattr(cfg, k) for k in ("adaptive_q", "r_px_x", "sigma_acc", "sigma_angacc", "marker_size",
-                                                  "estimate_corner_bias")}.items()))
-                if a.ekf:
-                    ekf_note += "  (overrides: %s)" % " ".join(a.ekf)
         n_frames = len(data[mk_topic])
     else:
         n_frames = 0
@@ -178,15 +116,15 @@ def main(argv=None):
         import yaml
         meta_cf = (yaml.safe_load(open(meta_path)) or {}).get("cameras_file") or ""
     live_note = None
-    if "odom_filtered" in series and meta_cf and os.path.basename(meta_cf) != os.path.basename(a.extrinsics):
-        live_note = ("NOTE: make aruco ran with %s, not the mocap extrinsics: odom_filtered (live EKF) ran in that frame, so "
-                     "its numbers are NOT meaningful if that frame is not z-up like the mocap. Use ekf_replay, or record "
-                     "again with CAMERAS_FILE=%s" % (os.path.basename(meta_cf), a.extrinsics))
+    if "ekf2_px4" in series and meta_cf and os.path.basename(meta_cf) != os.path.basename(a.extrinsics):
+        live_note = ("NOTE: magis_fusion ran with %s, not the mocap extrinsics: ekf2_px4 (live) ran in that frame, so "
+                     "its numbers are NOT meaningful if that frame is not z-up like the mocap. Record again with "
+                     "CAMERAS_FILE=%s" % (os.path.basename(meta_cf), a.extrinsics))
     lines = ["bag %s" % a.bag, "extrinsics %s (dt %+.1f ms)" % (a.extrinsics, dt * 1e3),
              "runtime cameras %s%s" % (runtime, " (= extrinsics, no conversion)" if same else " -> converted to the mocap frame"),
              "drone %d, marker %.1f mm; camera frames %d; mocap %d poses (%.0f Hz)"
              % (d, size * 1e3, n_frames, len(t_m), (len(t_m) - 1) / max(t_m[-1] - t_m[0], 1e-9))]
-    lines += [x for x in (ekf_note, live_note) if x] + [""]
+    lines += [x for x in (live_note,) if x] + [""]
     try:
         import matplotlib
         matplotlib.use("Agg")

@@ -1,9 +1,9 @@
 """magis_fusion: the ekf2 filters (one process per drone and mode) + simulated ToF + recorder.
 
-  ros2 launch magis_fusion ekf2.launch.py drones:=1,2,3,4 modes:=px4,cascade use_sim_time:=true sim_tof:=true \
+  ros2 launch magis_fusion ekf2.launch.py drones:=1,2,3,4 modes:=px4 use_sim_time:=true sim_tof:=true \
       imu_rate:=100 cameras_file:=~/.magis/sitl/cameras_sim.yaml record:=~/.magis/ekf2/run1
 
-  modes         comma list of px4 (camera = per-frame PnP of /camC/markers), cascade (camera = magis_aruco's /droneK/odom_in), gazebo (camera = Gazebo truth + noise). Node /droneK/ekf2_<mode>, output
+  modes         comma list of px4 (camera = per-frame PnP of /camC/markers), gazebo (camera = Gazebo truth + noise). Node /droneK/ekf2_<mode>, output
                 /droneK/ekf2/<mode>/odom.
   imu_rate      [Hz] must equal magisros' imu_rate: sets imu.nominal_rate
   cameras_file  magis_aruco cameras_*.yaml: the camera poses for the px4 mode's PnP
@@ -27,7 +27,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 PACKAGE = "magis_fusion"
-MODES = ("px4", "cascade", "gazebo")
+MODES = ("px4", "gazebo")
 EKF2_FILES = ["ekf2.yaml", "modes.yaml", "node.yaml"]       # + faults.yaml (or faults:=)
 
 
@@ -125,7 +125,7 @@ def _spawn(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("drones", default_value="1"),
-        DeclareLaunchArgument("modes", default_value="px4,cascade"),
+        DeclareLaunchArgument("modes", default_value="px4"),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("imu_rate", default_value="", description="Hz, = magisros imu_rate (empty: YAML)"),
         DeclareLaunchArgument("cameras_file", default_value="", description="magis_aruco cameras_*.yaml (px4 mode)"),

@@ -50,7 +50,7 @@ void Ekf2::addImu(const ImuSample& s_in) {
 void Ekf2::addCamera(const CameraSample& s) {
   if (s.arrival > 0.0) trackCameraDelay(s.arrival - s.t);
   const double rl = prm_.camera.rate_limit;
-  if (rl > 0.0 && s.t - last_camera_rate_t_ < 1.0 / rl - 1e-6) return;  // cascade input: 100 Hz -> rate_limit
+  if (rl > 0.0 && s.t - last_camera_rate_t_ < 1.0 / rl - 1e-6) return;  // a faster camera input: rate_limit
   last_camera_rate_t_ = s.t;
   if (!initialised_) {
     pending_camera_.push_back(s);

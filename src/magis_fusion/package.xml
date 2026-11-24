@@ -4,8 +4,7 @@
   <name>magis_fusion</name>
   <version>0.3.0</version>
   <description>PX4-ekf2-style error-state EKF for the Pluto swarm: IMU + overhead ArUco camera + ToF (+ FC attitude,
-    baro) -> position, velocity, roll / pitch / yaw and rates. Modes PX4-only (per-frame PnP) and cascade (magis_aruco
-    EKF -> ekf2), fault injection, C++ recorder, offline replay, tuning and analysis tools (C++17, ROS 2 Foxy).</description>
+    baro) -> position, velocity, roll / pitch / yaw and rates. Mode PX4-only (per-frame PnP), fault injection, C++ recorder, offline replay, tuning and analysis tools (C++17, ROS 2 Foxy).</description>
   <maintainer email="noreply@example.com">ARIITK</maintainer>
   <license>Apache-2.0</license>
 

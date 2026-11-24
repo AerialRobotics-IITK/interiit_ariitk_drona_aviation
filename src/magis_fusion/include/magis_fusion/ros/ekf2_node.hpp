@@ -8,13 +8,12 @@
 //     /droneK/magisros/altitude   magisros_msgs/Altitude        stamp - baro.delay
 //     camera, by camera.input (modes.yaml):
 //       raw      /camC/markers  magis_aruco_msgs/MarkerDetections -> per-frame PnP here (camera/pnp_camera)
-//       cascade  /droneK/odom_in  the magis_aruco EKF (100 Hz, stamped "now", world velocity)
 //       gazebo   /droneK/gz/odom  ground truth + gazebo_camera noise / rate / delay (no camera rendering needed)
 //     node.fault_start_topic (std_msgs/Empty): starts the fault clock of faults.yaml
 //   outputs
 //     /droneK/ekf2/<mode>/odom    nav_msgs/Odometry at node.output_rate, ONLY while TRACKING / COASTING (silent when
 //                                 LOST, so magis_swarm_control's odometry timeout lands the drone): pose + covariance,
-//                                 twist.linear = WORLD-frame velocity (as magis_aruco's odom_in, which the controller
+//                                 twist.linear = WORLD-frame velocity (which the controller
 //                                 expects), twist.angular = body rates (gyro - estimated bias)
 //     /droneK/ekf2/<mode>/diag    diagnostic_msgs/DiagnosticArray: status, biases, horizon, counters
 //     /droneK/ekf2/camera_pnp     nav_msgs/Odometry, raw mode only: the per-frame PnP (marker centre, stamp = exposure)
@@ -67,7 +66,6 @@ class Ekf2Node : public rclcpp::Node {
   void onAttitude(int id, const geometry_msgs::msg::Vector3Stamped::SharedPtr m);
   void onRange(int id, const sensor_msgs::msg::Range::SharedPtr m);
   void onAltitude(int id, const magisros_msgs::msg::Altitude::SharedPtr m);
-  void onCascade(int id, const nav_msgs::msg::Odometry::SharedPtr m);
   void onTruth(int id, const nav_msgs::msg::Odometry::SharedPtr m);
   void onMarkers(const magis_aruco_msgs::msg::MarkerDetections::SharedPtr m);
   void onFaultStart();

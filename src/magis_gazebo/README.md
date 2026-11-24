@@ -17,7 +17,7 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
   Front props red, rear blue. Rotors in MagisV2 mixer order.
   Render per drone: `xacro model.sdf.xacro instance:=0 namespace:=drone1`.
   Ground truth: `libgazebo_ros_p3d` on `/<ns>/gz/odom` (100 Hz), re-published by
-  `magis_mocap` as the mocap-style `/<ns>/odom`.
+  `drone_odom_publisher` as the mocap-style `/<ns>/odom`.
 - `MagisPropVisual` (`libMagisPropVisual.so`): visual plugin inside each prop `<visual>` that
   spins the prop mesh from MagisPlugin's rotor commands (`~/<model>/rotor_<ch>`, 30 Hz).
   Visual only: the physics is unchanged. Speed is scaled down (`max_speed`, default 80 rad/s

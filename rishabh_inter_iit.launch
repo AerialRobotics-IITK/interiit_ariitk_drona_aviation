@@ -29,18 +29,17 @@
     <rosparam param="model_list">[]</rosparam>
     <!--remap from="qualisys/F450/odom" to="/f450/odom"/-->
   </node>
-  <!-- clear_params: delete this node's old parameters first. roslaunch never removes a parameter whose line was
-       commented out; it stays on the parameter server until roscore restarts (that kept ship_* = /qualisys/cam). -->
-  <node pkg="mocap_qualisys" type="rishabh_ros1_udp_sender.py" name="ros1_udp_sender" output="screen" clear_params="true">
-    <param name="target_ip" value="192.168.1.219" />
-    <!-- body 1 = camera, body 2 = ArUco plate (the ROS 2 receiver's defaults: MOCAP_CAMERA=1 MOCAP_PLATE=2) -->
-    <param name="mf_pose_topic"   value="/qualisys/cam/pose" />
-    <param name="mf_vel_topic"    value="/qualisys/cam/velocity" />
-    <param name="ship_pose_topic" value="/qualisys/marker_1/pose" />
-    <param name="ship_vel_topic"  value="/qualisys/marker_1/velocity" />
-    <!--param name="ship_pose_topic" value="/qualisys/ground_fractal_marker/pose" /-->
-    <!--param name="ship_vel_topic" value="/qualisys/ground_fractal_marker/velocity" /-->
-    <!--param name="ship_pose_topic" value="/qualisys/cam/pose" /-->
-    <!--param name="ship_vel_topic" value="/qualisys/cam/velocity" /-->
+  <!-- The UDP sender: the POSE and the VELOCITY of each rigid body, both in the inertial frame, to the ROS 2 PC (make mocap).
+       The qualisys `odom` is not used: its twist is in the body frame.
+       Packet slot 1, 2, 3 = bodies[0], [1], [2]  ->  /real/mocap/camera, /real/mocap/aruco_marker1, /real/mocap/drone1 on the ROS 2
+       side (body_names in magis_bringup/config/real.yaml). Topics read: /qualisys/<body>/pose and /qualisys/<body>/velocity.
+       clear_params: delete this node's old parameters first. roslaunch never removes a parameter whose line was
+       commented out; it stays on the parameter server until roscore restarts (that kept old topic names). -->
+  <!-- no default: the IP of the ROS 2 PC (the one that runs make mocap) must be given on the command line: target_ip:=<IP> -->
+  <arg name="target_ip" doc="IP of the ROS 2 PC that runs make mocap (required)"/>
+  <node pkg="mocap_qualisys" type="ros1_udp_sender_pose_velocity.py" name="ros1_udp_sender" output="screen" clear_params="true">
+    <param name="target_ip" value="$(arg target_ip)" />
+    <param name="body_port" value="5555" />
+    <rosparam param="bodies">[cam, marker_1, pluto_1]</rosparam>
   </node>
 </launch>

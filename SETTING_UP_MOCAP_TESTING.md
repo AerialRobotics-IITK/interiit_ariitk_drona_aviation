@@ -21,7 +21,7 @@ this file is the operating manual.
                                                           |-- /mocap/plate/odom     (body 2, ArUco plate)
                                                           |-- /mocap/camera/odom    (body 1, camera)
                                                           '-- /drone1/odom_in       (drone body -> flight)
-                                                        magis_mocap (magisros): odom_in -> /drone1/odom, TF
+                                                        drone_odom_publisher (magisros): odom_in -> /drone1/odom, TF
                                                         swarm_control: /drone1/odom -> commands  <- /swarm/command
                                                         magisros_node <== MSP over TCP port 23 ==> Pluto drone (WiFi)
 ```
@@ -334,7 +334,7 @@ Quick isolation order: `udp_test_send.py` (network + format) -> `make mocap_prob
 | Plate is the body near the ceiling | `MOCAP_PLATE=1 MOCAP_CAMERA=2` |
 | `packets stopped N s ago` | sender stopped or network down: restart the sender, check WiFi |
 | Cannot reach drone / `FCU` never connects | laptop on the wrong WiFi, wrong IP: redo `nmap -p 23 --open 192.168.1.0/24` |
-| `/drone1/odom` very noisy | lower `velocity_lpf_hz` in `magis_mocap` |
+| `/drone1/odom` very noisy | lower `velocity_lpf_hz` in `drone_odom_publisher` |
 | Odometry rotated | rigid body axes not FLU or mocap world not z-up |
 | `make mocap_extrinsics` WARNING / RMS > 1 px | too little coverage: more area/heights/tilt, full yaw turn, slower, record again |
 | Build fails half-way | never leave `__pycache__` in `src/magis_mocap_udp/lab_pc/`; delete it and `make build` again |

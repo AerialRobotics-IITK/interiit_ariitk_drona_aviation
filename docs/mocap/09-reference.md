@@ -4,24 +4,26 @@
 
 | Command | What |
 |---|---|
-| `make mocap [N]` | receiver + rpy node, live only |
+| `make mocap` | the UDP receiver (options: `config/real.yaml`), live only |
+| `make real mocap` | the drones + `drone_odom_publisher` on `/real/mocap/{name}/{pose,velocity}` (options: `config/real.yaml`) |
 | `make mocap_record [N] NAME=x [IMAGES=1]` | receiver + bag -> `mocap_bags/x_<date>_<time>/` |
 | `make mocap_extrinsics BAG=... [DRONE=1] [MARKER_MM=50] [ARGS="--pivot 0,0,0.01"]` | -> `calibration/output/cameras_mocap.yaml` |
 | `make mocap_compare BAG=... [DRONE=1] [MARKER_MM=50] [EKF="k=v ..."]` | -> `<bag>/compare/` |
 | `make mocap_probe` | raw UDP check, no ROS |
-| `make run CMD="..."` | any command in a workspace container (e.g. `ros2 topic echo /mocap/plate/rpy_deg`) |
+| `make run CMD="..."` | any command in a workspace container (e.g. `ros2 topic echo /real/mocap/aruco_marker1/pose`) |
 | `make stop` | stop all `magis-*` containers (frees the UDP port) |
-| `make real FCU=... [MOCAP=false]` | real drones + `magis_mocap` |
+| `make real FCU=... [MOCAP=false]` | real drones + `drone_odom_publisher` |
 
-`mocap`, `mocap_record` accept a trailing drone count (`make mocap 3`).
+`mocap_record` accepts a trailing drone count (`make mocap_record 3`); `make mocap` and `make real mocap` take no count.
 
 ## Variables
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `MOCAP_PORT` | 5555 | UDP port |
-| `MOCAP_PLATE` | 2 | packet body that is the plate |
-| `MOCAP_CAMERA` | 1 | packet body that is the camera (0 = none) |
+| `MOCAP_NAMES` | camera,aruco_marker1,drone1 | name per packet slot 1,2,3 -> `/real/mocap/<name>/{pose,velocity}` |
+| `MOCAP_WORLD` | 0,0,0 | m, mocap frame -> room frame offset |
+| `MOCAP_WORLD_YAW` | 0 | deg, mocap frame -> room frame yaw |
 | `MOCAP_STAMP` | auto | `auto`, `receive`, `sender` |
 | `MOCAP_YUP` | false | mocap world is Y-up |
 | `MOCAP_FILE` | `calibration/output/cameras_mocap.yaml` | extrinsics file written/read |
@@ -35,11 +37,10 @@
 
 | Node | Package | Topics |
 |---|---|---|
-| `mocap_udp_receiver` | `magis_mocap_udp` | out: `/mocap/{plate,camera}/{pose,velocity,rpy_deg}`, `/mocap/plate/{drone_pose,drone_rpy_deg}` |
-| `aruco_rpy` | `magis_mocap_udp` | in: `/droneK/odom_in`, `/droneK/odom_filtered`; out: `.../rpy_deg` |
+| `mocap_udp_receiver` | `magis_mocap_udp` | out: `/real/mocap/camera/pose`, `/real/mocap/aruco_marker1/pose`, `/real/mocap/drone1/pose` (Odometry, nothing else) |
 | `mocap_extrinsics` | `magis_mocap_udp` | offline CLI on a bag |
 | `mocap_compare` | `magis_mocap_udp` | offline CLI on a bag |
-| `magis_mocap` | `magisros` | in: `/vrpn_mocap/{name}/pose` or `/{name}/gz/odom` or `/{name}/odom_in`; out: `/{name}/odom`, `/{name}/pose`, TF |
+| `drone_odom_publisher` | `magisros` | in: `/vrpn_mocap/{name}/pose` or `/{name}/gz/odom` or `/{name}/ekf2/px4/odom`; out: `/{name}/odom`, `/{name}/pose`, TF |
 
 Run the CLIs directly: `ros2 run magis_mocap_udp mocap_extrinsics <bag> --drone 1 --marker-size 0.05 --out calibration/output/cameras_mocap.yaml`.
 
@@ -50,16 +51,15 @@ Run the CLIs directly: `ros2 run magis_mocap_udp mocap_extrinsics <bag> --drone 
 | `src/magis_mocap_udp/magis_mocap_udp/protocol.py` | packet formats, `decode`, `encode_two_body` |
 | `.../udp_receiver_node.py` | `mocap_udp_receiver` |
 | `.../probe.py` | raw UDP probe (`python3 -I probe.py [port]`) |
-| `.../rpy_node.py` | `aruco_rpy` |
 | `.../extrinsics.py` | hand-eye calibration + time offset |
 | `.../compare.py` | accuracy report |
 | `.../common.py` | bag reading, mocap series, `MARKER_DZ = 0.032`, `R_BM_DRONE`, `body_to_drone` |
 | `.../se3.py` | SE(3) / quaternion / PnP / Umeyama / Levenberg-Marquardt helpers |
-| `src/magis_mocap_udp/launch/mocap.launch.py` | receiver + `aruco_rpy` |
-| `src/magis_mocap_udp/lab_pc/` | lab PC files: senders, `check_bodies.py`, `udp_test_send.py`, `run_all_checks.sh`, README.txt |
+| `src/magis_mocap_udp/launch/mocap.launch.py` | the receiver (options from `config/real.yaml`) |
+| `src/magis_mocap_udp/lab_pc/` | lab PC files: `ros1_udp_sender_pose_velocity.py`, `udp_test_send.py`, README.txt |
 | `src/magis_mocap_udp/test/` | `test_protocol.py`, `test_extrinsics.py`, `make_synthetic_bag.py` |
-| `ros1_udp_sender.py`, `rishabh_ros1_udp_sender.py`, `ros2_udp_receiver.py`, `rishabh_inter_iit.launch` | lab originals (repo root) |
-| `src/magisros/magisros/magisros/mocap.py` | `magis_mocap` |
+| `rishabh_inter_iit.launch` | lab PC roslaunch: the Qualisys driver + the sender (repo root) |
+| `src/magisros/magisros/magisros/drone_odom_publisher.py` | `drone_odom_publisher` |
 
 ## Dependencies
 

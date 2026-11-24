@@ -1,6 +1,6 @@
-# 02. `magis_mocap`: the odometry bridge
+# 02. `drone_odom_publisher`: the odometry bridge
 
-Source: `src/magisros/magisros/magisros/mocap.py` (executable `magis_mocap` in package `magisros`).
+Source: `src/magisros/magisros/magisros/drone_odom_publisher.py` (executable `drone_odom_publisher` in package `magisros`).
 
 It produces the same output on every platform, so controllers do not care where the pose comes from:
 
@@ -16,9 +16,16 @@ It produces the same output on every platform, so controllers do not care where 
 |---|---|---|---|
 | `gazebo` | `nav_msgs/Odometry` ground truth from the Gazebo p3d plugin | `/{name}/gz/odom` | from the message |
 | `pose` | `geometry_msgs/PoseStamped` from a mocap system (OptiTrack / Vicon via `vrpn_mocap`, `mocap4r2`, ...) | `/vrpn_mocap/{name}/pose` | estimated by differencing + first-order low-pass (`velocity_lpf_hz`); angular velocity from `dq = q * q_prev^-1` |
-| `odom` | `nav_msgs/Odometry` from another estimator (UWB, VIO, the ArUco camera EKF) | `/{name}/odom_in` (this repo) | from the message, re-framed only |
+| `odom` | `nav_msgs/Odometry` from another estimator (UWB, VIO, magis_fusion) | `/{name}/ekf2/px4/odom` (this repo) | from the message, re-framed only |
+| `pose_velocity` | the lab mocap: `geometry_msgs/PoseStamped` + `geometry_msgs/TwistStamped`, **both in the inertial frame** | `/real/mocap/{name}/pose` and (`velocity_topic`) `/real/mocap/{name}/velocity` | the velocity topic (linear + angular), not estimated |
 
-`{name}` in `input_topic` is replaced by the drone name.
+`{name}` in `input_topic` / `velocity_topic` is replaced by the drone name.
+
+**`pose_velocity`** is for the lab mocap (Qualisys). The Qualisys `odom` is not used, because its twist is in the body frame. The two topics are
+combined into one `Odometry` (`frame_id: world`, `child_frame_id: <name>/base_link`): on every pose the newest velocity is attached. If no
+velocity arrived for `velocity_timeout` seconds (default 0.2) nothing is published and a warning says so, so the controller's odometry
+timeout lands the drone instead of flying on a stale velocity. Only the drone bodies (`{name}` = `drone1`, ...) are read; the `camera`
+and `aruco_marker` bodies are left alone for analysis.
 
 ## Parameters
 
@@ -39,31 +46,31 @@ Duplicate or out-of-order stamps are dropped in the `pose` source.
 ## Running it
 
 ```bash
-ros2 run magisros magis_mocap --ros-args -p count:=4 -p source:=gazebo -p use_sim_time:=true
-ros2 run magisros magis_mocap --ros-args -p drones:="[drone1, drone2]" -p source:=pose \
+ros2 run magisros drone_odom_publisher --ros-args -p count:=4 -p source:=gazebo -p use_sim_time:=true
+ros2 run magisros drone_odom_publisher --ros-args -p drones:="[drone1, drone2]" -p source:=pose \
     -p input_topic:="/vrpn_mocap/{name}/pose"
 ```
 
 * `make sim N` starts it with `source:=gazebo`.
-* `make real FCU=url1,url2` starts one `magisros` per flight controller and `magis_mocap` with `source:=pose`
+* `make real FCU=url1,url2` starts one `magisros` per flight controller and `drone_odom_publisher` with `source:=pose`
   (`real.launch.py` arguments `mocap`, `mocap_source`, `mocap_topic`; `MOCAP=false` turns it off).
-* With cameras instead of a mocap system: `make real ... CAMERAS=true` runs `magis_mocap` with `source:=odom` so the ArUco
-  `odom_in` becomes `/droneK/odom`.
+* With cameras instead of a mocap system: `make real ... CAMERAS=true` runs `drone_odom_publisher` with `source:=odom` so the magis_fusion
+  output `/droneK/ekf2/px4/odom` becomes `/droneK/odom`.
 
 ## Rigid-body rules (real drones)
 
 1. Name the Qualisys / OptiTrack rigid bodies `drone1`, `drone2`, ... (or set `mocap_topic`).
 2. Define the body axes **x forward, y left, z up** with the origin at the drone centre.
-3. The mocap world must be **z up (ENU)**. For a Y-up world, fix the world frame in the mocap software; `magis_mocap` does not
+3. The mocap world must be **z up (ENU)**. For a Y-up world, fix the world frame in the mocap software; `drone_odom_publisher` does not
    convert axes. (`mocap_udp_receiver` can, via `y_up`, but that is the ground-truth path, not this one.)
 4. Use `/<name>/odom` as feedback; `magisros` never feeds odom into the firmware.
 
-## Feeding `magis_mocap` from the lab's ROS 1 mocap
+## Feeding `drone_odom_publisher` from the lab's ROS 1 mocap
 
-`magis_mocap` expects `PoseStamped` on `/vrpn_mocap/{name}/pose`. The lab's mocap lives in ROS 1, so there are two options:
+`drone_odom_publisher` expects `PoseStamped` on `/vrpn_mocap/{name}/pose`. The lab's mocap lives in ROS 1, so there are two options:
 
-* run `mocap_udp_receiver` (path B) and point `magis_mocap` at its topic:
-  `-p source:=pose -p input_topic:=/mocap/plate/pose` (single drone; the plate body is the drone), or
+* run `mocap_udp_receiver` (path B) and point `drone_odom_publisher` at its topic:
+  `-p source:=odom -p input_topic:=/real/mocap/drone1/pose` (single drone; the plate body is the drone), or
 * for several drones, give each its own `PoseStamped` topic (Foxy has no `topic_tools` relay, so republish with a small node).
 
 The plate pose is the raw rigid-body pose in the mocap frame (`frame_id: mocap`), so its body axes must follow rule 2.

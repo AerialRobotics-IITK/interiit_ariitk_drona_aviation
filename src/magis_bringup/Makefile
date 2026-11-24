@@ -8,7 +8,7 @@
 #   make sim 4        Gazebo + 4 drones (SITL + magisros each), in Docker
 #   make sim_aruco 2 the same with two Gazebo cameras + ArUco markers: odometry from the cameras
 #   make real FCU=... the same ROS interface on real Plutos over MSP (+ mocap), starts the C920x cameras if present
-#   make aruco        ArUco detection + EKF on the real cameras: /droneK/odom_in (run next to make real)
+#   make aruco        ArUco detection on the real camera: /real/camera/markers (the input of magis_fusion)
 #   (or start the pieces yourself from your own swarm manager: README section 4)
 #   make fw           hardware firmware .hex          make flash   flash it
 #   make help         everything else
@@ -25,7 +25,10 @@ WORLD   ?= mocap_arena
 DRIFT   ?= 1
 HW      ?=
 PLUGINS ?=
-FCU     ?= tcp://192.168.4.1:23
+# real drones: FCU=... on the command line, else every enabled drone in DRONES (drone K = K-th entry),
+# else the one Pluto on its own WiFi (tcp://192.168.4.1:23)
+DRONES  ?= $(WS)/src/magis_bringup/config/drones.yaml
+FCU     ?= $(shell python3 $(WS)/src/magis_bringup/scripts/drones.py fcu $(DRONES) 2>/dev/null || echo tcp://192.168.4.1:23)
 MOCAP   ?= true
 MAX_DRONES ?= 10
 GPU     ?= auto
@@ -39,6 +42,8 @@ ODOM       ?=
 ARUCO_WORLD ?= aruco_room
 SPAWN      ?= 0,0
 CAM1       ?= /dev/cam1
+# CAM1=browser: the webcam is captured by a web page (http://localhost:$(WEBCAM_PORT)), for containers without /dev/video
+WEBCAM_PORT ?= 8080
 CAM2       ?= none
 CAMERAS    ?= auto
 MOCAP_SOURCE ?=
@@ -54,13 +59,26 @@ SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 COLCON_PATHS := src/magis_gazebo src/magisros src/magis_swarm_control src/magis_aruco_msgs src/magis_aruco src/magis_fusion src/magis_mocap_udp src/magis_bringup src/pluto_ros2_package
 
 # "make sim 4" / "make sim_aruco 2" / "make sim-lite 3": a trailing number is the drone count
-COUNT_GOALS := sim sim-lite sim_aruco sim_aruco_check aruco mocap mocap_record
+COUNT_GOALS := sim sim-lite sim_aruco mocap_record
 ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
   N := $(word 2,$(MAKECMDGOALS))
   ifneq ($(N),)
     $(eval $(N):;@:)
   endif
 endif
+# "make real mocap": the word after real is the test mode (mocap = fly on the lab mocap). Its options and every topic name
+# are in config/real.yaml. The word is turned into a no-op goal, and the `mocap` receiver target is not defined then.
+REAL_CONFIG ?= $(WS)/src/magis_bringup/config/real.yaml
+REAL_MODES  := mocap
+ifeq ($(firstword $(MAKECMDGOALS)),real)
+  REAL_MODE := $(filter $(REAL_MODES),$(word 2,$(MAKECMDGOALS)))
+  ifneq ($(REAL_MODE),)
+    $(eval $(REAL_MODE):;@:)
+    CAMERAS := false
+  endif
+endif
+# one value of config/real.yaml (default when the file or key is missing)
+RC = $(or $(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py $(1) $(REAL_CONFIG) 2>/dev/null),$(2))
 N := $(if $(N),$(N),$(if $(filter sim_aruco,$(firstword $(MAKECMDGOALS))),4,1))
 ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
   ifneq ($(shell echo '$(N)' | grep -Eqx '[0-9]+' && [ $(N) -ge 1 ] && [ $(N) -le $(MAX_DRONES) ] && echo ok),ok)
@@ -88,7 +106,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(CAM_DIR):/home/magis/.magis/cameras -v $(EVAL_DIR):/home/magis/.magis/aruco_eval \
 	-w $(WS)
 
-.PHONY: sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check sim_aruco sim_aruco_check aruco aruco_selftest aruco_eval aruco_extrinsics aruco_calib aruco_textures test mocap mocap_record mocap_extrinsics mocap_compare mocap_probe
+.PHONY: docker_app drones webcam sim real preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check sim_aruco aruco aruco_extrinsics aruco_calib aruco_textures test mocap mocap_record mocap_extrinsics mocap_compare mocap_probe
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -105,38 +123,43 @@ help:
 	@echo ""
 	@echo "ROS 2 Foxy + Gazebo 11 (Docker image $(IMAGE))"
 	@echo "  make docker                  build the image"
+	@echo "  make docker_app              standalone image from ./Dockerfile: docker run -p 8080:8080 $(APP_IMAGE)"
 	@echo "  make build                   colcon build + container SITL build"
 	@echo "  make sim [N] [GUI=false] [WORLD=$(WORLD)] [DRIFT=0] [HW=profile.yaml] [MODEL=$(MODEL)]"
 	@echo "                               Gazebo + N = 1..$(MAX_DRONES) drones: SITL + magisros in /drone1../droneN,"
-	@echo "                               magis_mocap -> /droneK/odom (world frame)"
+	@echo "                               drone_odom_publisher -> /droneK/odom (world frame)"
 	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
 	@echo "  make test                    unit tests (magis_aruco) in the container"
 	@echo ""
 	@echo "ArUco camera tracking, simulation (two Gazebo C920x, 5 x 5 x 4 m room, marker on every drone)"
-	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [ODOM=...] [EKF2=px4,cascade] [IMU_RATE=100] [RECORD=f.npz] [GUI=false]"
-	@echo "                               like make sim, plus cameras + detection + EKF + comparison with Gazebo"
+	@echo "  make sim_aruco [N] [MARKER_CM=$(MARKER_CM)] [ODOM=...] [EKF2=px4] [IMU_RATE=100] [RECORD=f.npz] [GUI=false]"
+	@echo "                               like make sim, plus cameras + detection + the PX4-style EKF (magis_fusion)"
 	@echo "                               defaults: src/magis_bringup/config/estimation.yaml (edit it, or override):"
-	@echo "                               ODOM = what the drones fly on: aruco (magis_aruco EKF) | ekf2_px4 |"
-	@echo "                                      ekf2_cascade | gazebo (truth, cameras in shadow)"
-	@echo "                               EKF2 = magis_fusion filters to run (px4, cascade, gazebo)"
-	@echo "  make sim_aruco_check [N]     headless: fly a pattern, compare camera positions with Gazebo, PASS/FAIL"
+	@echo "                               ODOM = what the drones fly on: ekf2_px4 (default with cameras) |"
+	@echo "                                      gazebo (truth, cameras in shadow)"
+	@echo "                               EKF2 = magis_fusion filters to run (px4, gazebo)"
 	@echo ""
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
-	@echo "  make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 [MOCAP=false] [CAMERAS=auto|true|false]"
-	@echo "                               magisros per drone (drone1, drone2, ... in FCU order)"
-	@echo "                               + magis_mocap from /vrpn_mocap/droneK/pose, or from the cameras"
+	@echo "  make real mocap              the drones + drone_odom_publisher reading the lab mocap (/real/mocap/{name}/pose + /velocity -> /droneK/odom);"
+	@echo "                               every topic from config/real.yaml; start the receiver first: make mocap"
+	@echo "  make real [FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23] [MOCAP=false] [CAMERAS=auto|true|false] [CAM1=browser]"
+	@echo "                               magisros per drone (drone1, drone2, ... in FCU order);"
+	@echo "                               no FCU: the enabled drones of $(DRONES)"
+	@echo "  make drones                  check the drones of drones.yaml (reachable, IP moved)"
+	@echo "  make webcam                  webcam via the browser (http://localhost:$(WEBCAM_PORT)) -> /real/camera/... (CAM1=browser in make real)"
+	@echo "                               + drone_odom_publisher from /vrpn_mocap/droneK/pose, or from the cameras"
 	@echo "                               + the C920x ($(CAM1)) when they exist (CAMERAS=auto)"
-	@echo "  make aruco [N] [MARKER_CM=$(MARKER_CM)]   ArUco detection + EKF on the cameras: /droneK/odom_in"
+	@echo "  make aruco                   ArUco detection on the real camera: /real/camera/markers"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
 	@echo "  make aruco_calib             intrinsics of the camera (camera_calibration, checkerboard)"
 	@echo ""
 	@echo "Mocap ground truth (lab ROS 1 mocap over UDP, docs/mocap/README.md)"
-	@echo "  make mocap [N]                       receiver: /mocap/plate/{pose,velocity,rpy_deg}, /mocap/camera/{...}"
+	@echo "  make mocap                           receiver (terminal A): /real/mocap/<body>/pose + /velocity for the bodies of config/real.yaml"
 	@echo "  make mocap_record [N] NAME=run1      receiver + bag of mocap, markers, odom, rpy -> mocap_bags/ (IMAGES=1 adds images)"
 	@echo "  make mocap_extrinsics BAG=...        camera pose in the mocap frame -> calibration/output/cameras_mocap.yaml"
 	@echo "  make mocap_compare BAG=...           camera vs mocap: errors, csv, plots -> <bag>/compare/"
 	@echo "  make mocap_probe                     raw UDP check: does anything arrive from the lab PC, which format?"
-	@echo "                                       MOCAP_PORT=5555 MOCAP_PLATE=2 MOCAP_CAMERA=1 (packet bodies, lab convention) MOCAP_STAMP=auto|receive|sender MOCAP_YUP=false DRONE=1"
+	@echo "                                       options live in config/real.yaml; one run: MOCAP_PORT=.. MOCAP_NAMES=.. MOCAP_STAMP=.. MOCAP_YUP=.. MOCAP_WORLD=.. MOCAP_WORLD_YAW=.."
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
 	@echo "  make run CMD=\"...\"           one command in a workspace container"
 	@echo "  make stop                    stop all magis containers"
@@ -176,8 +199,13 @@ ws-check:
 	@xhost +local: >/dev/null 2>&1 || true
 
 docker:
-	docker --context $(CONTEXT) build -t $(IMAGE) \
-		--build-arg USER_UID=$$(id -u) --build-arg USER_GID=$$(id -g) $(WS)/src/magis_bringup/docker
+	docker --context $(CONTEXT) build -t $(IMAGE) --target dev -f $(WS)/Dockerfile \
+		--build-arg USER_UID=$$(id -u) --build-arg USER_GID=$$(id -g) $(WS)
+
+# the standalone image (workspace built in, webcam page on 8080):  docker run --rm -p 8080:8080 $(APP_IMAGE)
+APP_IMAGE ?= magis:latest
+docker_app:
+	docker --context $(CONTEXT) build -t $(APP_IMAGE) -f $(WS)/Dockerfile $(WS)
 
 build: ws-check
 	$(DOCKER_RUN) $(IMAGE) bash -c '\
@@ -192,27 +220,44 @@ sim: ws-check
 
 # real drones: one magisros per FCU url (drone1, drone2, ... in order) + mocap bridge
 # + the two C920x cameras when CAMERAS=true, or CAMERAS=auto (default) and the devices exist.
-# With cameras the drones' /droneK/odom comes from the camera EKF (make aruco) unless MOCAP_SOURCE says otherwise.
+# With cameras the drones' /droneK/odom comes from magis_fusion (/droneK/ekf2/px4/odom) unless MOCAP_SOURCE says otherwise.
 CAM_DEVS := $(wildcard $(CAM1))
+CAM_BROWSER := $(filter browser,$(CAM1))
+CAM1_ARG := $(or $(CAM_BROWSER),$(CAM_DEVS),none)
 ifeq ($(CAMERAS),auto)
-  CAMERAS_ON := $(if $(CAM_DEVS),true,false)
+  CAMERAS_ON := $(if $(CAM_DEVS)$(CAM_BROWSER),true,false)
 else
   CAMERAS_ON := $(CAMERAS)
 endif
 real: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
-	@echo "cameras: $(CAMERAS_ON) $(if $(filter true,$(CAMERAS_ON)),($(or $(CAM_DEVS),no $(CAM1) / $(CAM2) found))) ; mocap source: $(or $(MOCAP_SOURCE),$(if $(filter true,$(CAMERAS_ON)),odom (cameras: run make aruco),pose))"
+	@echo "drones: $(FCU)"
+	$(if $(REAL_MODE),@echo "mode: $(REAL_MODE)  (every topic from $(REAL_CONFIG))")
+	@echo "cameras: $(CAMERAS_ON) $(if $(filter true,$(CAMERAS_ON)),($(or $(if $(CAM_BROWSER),browser: open http://localhost:$(WEBCAM_PORT)),$(CAM_DEVS),no $(CAM1) / $(CAM2) found))) ; mocap source: $(or $(MOCAP_SOURCE),$(if $(filter true,$(CAMERAS_ON)),odom (magis_fusion: /droneK/ekf2/px4/odom),pose))"
 	$(DOCKER_RUN) --name magis-real --group-add dialout $(if $(filter true,$(CAMERAS_ON)),--group-add video) \
 		$(foreach d,$(wildcard /dev/ttyUSB* /dev/ttyACM*),--device $(d)) \
 		$(if $(filter true,$(CAMERAS_ON)),$(foreach d,$(CAM_DEVS),--device $(d))) $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) \
-		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam1_device:=$(if $(wildcard $(CAM1)),$(CAM1),none) cam2_device:=none mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
+		$(if $(REAL_MODE),mode:=$(REAL_MODE) config:=$(REAL_CONFIG)) \
+		$(if $(filter true,$(CAMERAS_ON)),cameras:=true cam1_device:=$(CAM1_ARG) cam2_device:=none $(if $(CAM_BROWSER),browser_port:=$(WEBCAM_PORT)) mocap_source:=$(or $(MOCAP_SOURCE),odom),$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE))) $(ARGS)'
+
+# the drones of $(DRONES): reachable? (laptop must be on their router)
+drones:
+	@python3 $(WS)/src/magis_bringup/scripts/drones.py check $(DRONES)
+
+# the webcam alone, through the browser (open http://localhost:$(WEBCAM_PORT), press Start): /real/camera/image_raw/compressed
+# + /real/camera/camera_info. Host networking, so the page is on localhost; any `docker run -p $(WEBCAM_PORT):$(WEBCAM_PORT)` works too.
+webcam: ws-check
+	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
+	$(DOCKER_RUN) --name magis-webcam $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=browser browser_port:=$(WEBCAM_PORT) $(ARGS)'
 
 # ---- ArUco camera tracking (magis_aruco) ---------------------------------------------------
 MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100}')
 
-# simulation with cameras: 3 x 3 x 3 m room, ONE C920x on the roof, marker on every drone, detection + EKF + comparison with Gazebo
+# simulation with cameras: 3 x 3 x 3 m room, ONE C920x on the roof, marker on every drone, detection + magis_fusion
 sim_aruco: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
@@ -220,30 +265,12 @@ sim_aruco: ws-check
 		ros2 launch magis_bringup sim.launch.py count:=$(N) max_count:=$(MAX_DRONES) gui:=$(GUI) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) model:=$(MODEL) drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) \
 		cameras:=true $(if $(ODOM),odom_source:=$(ODOM)) $(if $(EKF2),ekf2_modes:=$(EKF2)) $(if $(IMU_RATE),imu_rate:=$(IMU_RATE)) $(if $(RECORD),record:=$(RECORD)) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) cam_fps:=$(CAM_FPS) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 
-# the same, headless and scripted: fly a pattern, compare camera positions with Gazebo's pose, PASS / FAIL
-sim_aruco_check: ws-check
-	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
-	$(DOCKER_RUN) --name magis-sim $(IMAGE) bash -c '\
-		$(WS)/src/magis_bringup/scripts/aruco_sim_check.sh $(N) $(or $(ODOM),aruco) world:=$(ARUCO_WORLD) spawn_center:=$(SPAWN) marker_size:=$(MARKER_M) cam_fps:=$(CAM_FPS) $(ARGS)'
-
-# real cameras: ArUco detection + EKF -> /droneK/odom_in (the cameras are started by make real)
+# real camera: ArUco detection -> /real/camera/markers (the camera is started by make real; magis_fusion reads the markers)
 aruco: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-aruco $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_aruco aruco_detect.launch.py mode:=real drones:=$(N) marker_size:=$(MARKER_M) $(ARGS)'
-
-# the real software path without hardware: fake cameras -> detector -> EKF -> compare with the truth, PASS / FAIL
-aruco_selftest: ws-check
-	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c '$(WS)/src/magis_bringup/scripts/aruco_selftest.sh $(or $(SECS),40) $(CAMERAS_FILE_ARG)'
-CAMERAS_FILE_ARG = $(if $(filter command line,$(origin CAMERAS_FILE)),$(CAMERAS_FILE))
-
-# compare /droneK/odom_in with /droneK/gz/odom of a running make sim_aruco (extra terminal; Ctrl-C prints the summary)
-aruco_eval: ws-check
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
-		ros2 run magis_aruco aruco_eval_node --ros-args -p use_sim_time:=true -p drones:="[$(DRONES)]" $(ARGS)'
-DRONES ?= 1
+		ros2 launch magis_aruco aruco_detect.launch.py mode:=real $(ARGS)'
 
 # camera poses from floor reference markers: make aruco_extrinsics REFS=path/to/refs.yaml [CAMERAS_FILE=...]
 REFS ?= $(WS)/src/magis_aruco/config/references_example.yaml
@@ -251,7 +278,9 @@ CAMERAS_FILE ?= $(WS)/src/magis_aruco/config/cameras_real.yaml
 aruco_extrinsics: ws-check
 	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
 		ros2 run magis_aruco aruco_extrinsics --ros-args -p cameras_file:=$(CAMERAS_FILE) -p reference_file:=$(REFS) \
-		-p out:=/home/magis/.magis/cameras/cameras_refined.yaml $(ARGS)'
+		-p out:=/home/magis/.magis/cameras/cameras_refined.yaml \
+		-r /cam1/markers:=/real/camera/markers -r /cam1/camera_info:=/real/camera/camera_info \
+		-r /cam2/markers:=/real/camera2/markers -r /cam2/camera_info:=/real/camera2/camera_info $(ARGS)'
 
 # intrinsics of one camera (CAM=1|2) with a checkerboard (inner corners 9x6, 25 mm squares): result -> $(CAM_DIR)/camK_c920.yaml
 CAM ?= 1
@@ -260,7 +289,7 @@ aruco_calib: ws-check
 		source install/setup.bash && \
 		ros2 launch magis_aruco aruco_cameras.launch.py cam1_device:=$(CAM$(CAM)) cam2_device:=none publish_raw:=true strict:=false >/dev/null 2>&1 & \
 		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
-		ros2 run camera_calibration cameracalibrator --size 9x6 --square 0.025 --no-service-check --ros-args -r image:=/cam1/image_raw; \
+		ros2 run camera_calibration cameracalibrator --size 9x6 --square 0.025 --no-service-check --ros-args -r image:=/real/camera/image_raw; \
 		kill %1 2>/dev/null; \
 		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && cp ost.yaml /home/magis/.magis/cameras/cam$(CAM)_c920.yaml && \
 		echo "wrote $(CAM_DIR)/cam$(CAM)_c920.yaml (record the locked focus in it)"'
@@ -303,40 +332,46 @@ preview: ws-check
 DRONE       ?= 1
 MARKER_SIZES := $(if $(MARKER_MM),$(shell echo '$(MARKER_MM)' | awk -F, '{for(i=1;i<=NF;i++) printf "%s%g",(i>1?",":""),$$i/1000}'))
 MOCAP_MARKER_M = $(if $(MARKER_MM),$(shell echo '$(MARKER_MM)' | awk -F, '{printf "%g",$$1/1000}'),$(MARKER_M))
-MOCAP_PORT  ?= 5555
-MOCAP_STAMP ?= auto
-MOCAP_YUP   ?= false
-MOCAP_PLATE  ?= 2
-MOCAP_CAMERA ?= 1
+# the receiver's options come from config/real.yaml (mocap.receiver); MOCAP_PORT=... etc. on the command line override one run
+MOCAP_PORT  ?= $(call RC,mocap.receiver.port,5555)
+MOCAP_STAMP ?= $(call RC,mocap.receiver.stamp,auto)
+MOCAP_YUP   ?= $(call RC,mocap.receiver.y_up,false)
+MOCAP_NAMES ?= $(call RC,mocap.receiver.body_names,camera,aruco_marker1,drone1)
+MOCAP_WORLD ?= $(call RC,mocap.receiver.world_offset,0.0,0.0,0.0)
+MOCAP_WORLD_YAW ?= $(call RC,mocap.receiver.world_yaw_deg,0.0)
+override_arg = $(if $(filter command line environment,$(origin $(1))),$(2):=$($(1)))
+comma := ,
 MOCAP_FILE  ?= $(WS)/calibration/output/cameras_mocap.yaml
 MOCAP_BAGS  ?= $(WS)/mocap_bags
 NAME        ?= run
 IMAGES      ?= 0
-MOCAP_LAUNCH = ros2 launch magis_mocap_udp mocap.launch.py port:=$(MOCAP_PORT) plate_body:=$(MOCAP_PLATE) camera_body:=$(MOCAP_CAMERA) stamp:=$(MOCAP_STAMP) y_up:=$(MOCAP_YUP) \
-	drones:=$(N) $(if $(wildcard $(MOCAP_FILE)),extrinsics_file:=$(MOCAP_FILE))
-MOCAP_TOPICS = /mocap/plate/pose /mocap/plate/velocity /mocap/plate/rpy_deg /mocap/plate/drone_pose /mocap/plate/drone_rpy_deg \
-	/mocap/camera/pose /mocap/camera/velocity /mocap/camera/rpy_deg /cam1/markers /cam1/camera_info /tf_static \
-	$(foreach d,$(shell seq 1 $(N)),/drone$(d)/odom_in /drone$(d)/odom_filtered /drone$(d)/odom \
-	/drone$(d)/odom_in/rpy_deg /drone$(d)/odom_filtered/rpy_deg /drone$(d)/aruco_ekf/diag) \
-	$(if $(filter 1 true,$(IMAGES)),/cam1/image_raw/compressed /cam1/debug/compressed)
+MOCAP_LAUNCH = ros2 launch magis_mocap_udp mocap.launch.py config:=$(REAL_CONFIG) $(call override_arg,MOCAP_PORT,port) \
+	$(call override_arg,MOCAP_STAMP,stamp) $(call override_arg,MOCAP_YUP,y_up) $(call override_arg,MOCAP_NAMES,body_names) \
+	$(call override_arg,MOCAP_WORLD,world_offset) $(call override_arg,MOCAP_WORLD_YAW,world_yaw_deg)
+MOCAP_BODIES = $(filter-out -,$(subst $(comma), ,$(MOCAP_NAMES)))
+MOCAP_TOPICS = $(foreach b,$(MOCAP_BODIES),/real/mocap/$(b)/pose /real/mocap/$(b)/velocity) /real/camera/markers /real/camera/camera_info /tf_static \
+	$(foreach d,$(shell seq 1 $(N)),/drone$(d)/ekf2/px4/odom /drone$(d)/ekf2/px4/diag /drone$(d)/ekf2/camera_pnp /drone$(d)/odom) \
+	$(if $(filter 1 true,$(IMAGES)),/real/camera/image_raw/compressed /real/camera/debug/compressed)
 
+# terminal A of the mocap test: the UDP receiver -> /real/mocap/<body>/pose + /velocity (options: config/real.yaml). Not defined for
+# `make real mocap`, where the word `mocap` only selects the mode.
+ifneq ($(REAL_MODE),mocap)
 mocap: ws-check
 	@test -f $(WS)/install/magis_mocap_udp/share/magis_mocap_udp/package.xml || $(MAKE) --no-print-directory build
 	$(DOCKER_RUN) --name magis-mocap $(IMAGE) bash -c 'source install/setup.bash && $(MOCAP_LAUNCH)'
+endif
 
-# receiver + bag; the cameras file make aruco runs with, and its offsets, are saved next to the bag (mocap_compare needs them)
+# receiver + bag; the cameras file magis_fusion runs with (CAMERAS_FILE) is saved next to the bag (mocap_compare needs it)
 mocap_record: ws-check
 	@test -f $(WS)/install/magis_mocap_udp/share/magis_mocap_udp/package.xml || $(MAKE) --no-print-directory build
 	@mkdir -p $(MOCAP_BAGS)
 	$(DOCKER_RUN) --name magis-mocap $(IMAGE) bash -c 'source install/setup.bash && set -m && \
 		BAG=$(MOCAP_BAGS)/$(NAME)_$$(date +%Y%m%d_%H%M%S); \
 		$(MOCAP_LAUNCH) > /tmp/mocap_rx.log 2>&1 & RX=$$!; sleep 3; \
-		CF=$$(timeout 10 ros2 param get /aruco_ekf cameras_file 2>/dev/null | sed -n "s/^String value is: //p"); \
-		WO=$$(timeout 10 ros2 param get /aruco_ekf world_offset 2>/dev/null | tail -n +2 | tr -d "\n "); \
-		AO=$$(timeout 10 ros2 param get /aruco_ekf attitude_offset_deg 2>/dev/null | tail -n +2 | tr -d "\n "); \
-		if [ -z "$$CF" ]; then echo "WARNING: make aruco is not running (no /aruco_ekf): only the mocap will be recorded"; fi; \
-		if ! timeout 4 ros2 topic echo --once /mocap/plate/pose >/dev/null 2>&1; then \
-			echo "WARNING: no /mocap/plate/pose yet - recording anyway. Receiver says:"; grep -a "WARN\|ERROR" /tmp/mocap_rx.log | tail -2; fi; \
+		CF=$(CAMERAS_FILE); \
+		if ! timeout 6 ros2 topic list 2>/dev/null | grep -q "/ekf2/px4/odom"; then echo "WARNING: magis_fusion (mode px4) is not running: only the mocap and the markers will be recorded"; fi; \
+		if ! timeout 4 ros2 topic echo /real/mocap/aruco_marker1/pose 2>/dev/null | grep -q .; then \
+			echo "WARNING: no /real/mocap/aruco_marker1/pose yet - recording anyway. Receiver says:"; grep -a "WARN\|ERROR" /tmp/mocap_rx.log | tail -2; fi; \
 		echo "recording -> $$BAG   (Ctrl-C to stop)"; \
 		ros2 bag record -o $$BAG $(MOCAP_TOPICS) & REC=$$!; set +m; \
 		trap "kill -INT -- -$$REC 2>/dev/null" INT TERM; \
@@ -344,8 +379,8 @@ mocap_record: ws-check
 		kill -INT -- -$$RX 2>/dev/null; timeout 5 tail --pid=$$RX -f /dev/null || kill -9 -- -$$RX 2>/dev/null; \
 		if [ -d "$$BAG" ]; then \
 			test -n "$$CF" && cp "$$CF" $$BAG/cameras_runtime.yaml; \
-			printf "name: $(NAME)\ndate: %s\ncameras_file: %s\nworld_offset: %s\nattitude_offset_deg: %s\ndrones: $(N)\nmocap_port: $(MOCAP_PORT)\nmocap_plate_body: $(MOCAP_PLATE)\nmocap_camera_body: $(MOCAP_CAMERA)\nmocap_stamp: $(MOCAP_STAMP)\n" \
-				"$$(date -Iseconds)" "$$CF" "$$WO" "$$AO" > $$BAG/meta.yaml; \
+			printf "name: $(NAME)\ndate: %s\ncameras_file: %s\ndrones: $(N)\nmocap_port: $(MOCAP_PORT)\nmocap_bodies: $(MOCAP_NAMES)\nmocap_world_offset: [$(MOCAP_WORLD)]\nmocap_world_yaw_deg: $(MOCAP_WORLD_YAW)\nmocap_stamp: $(MOCAP_STAMP)\n" \
+				"$$(date -Iseconds)" "$$CF" > $$BAG/meta.yaml; \
 			cp /tmp/mocap_rx.log $$BAG/receiver.log; \
 			ros2 bag info $$BAG | sed -n "/Duration/,\$$p"; \
 			echo; echo "bag: $$BAG"; \
@@ -365,7 +400,7 @@ mocap_compare: ws-check
 	@test -n "$(BAG)" || { echo "usage: make mocap_compare BAG=mocap_bags/<test bag> [DRONE=1] [MARKER_MM=50]"; exit 1; }
 	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
 		ros2 run magis_mocap_udp mocap_compare $(abspath $(BAG)) --extrinsics $(MOCAP_FILE) --drone $(DRONE) \
-		--marker-size $(MOCAP_MARKER_M) $(if $(MARKER_SIZES),--marker-sizes $(MARKER_SIZES)) $(if $(EKF),--ekf $(EKF)) $(ARGS)'
+		--marker-size $(MOCAP_MARKER_M) $(if $(MARKER_SIZES),--marker-sizes $(MARKER_SIZES)) $(ARGS)'
 
 # run one command in a workspace container, e.g.  make run CMD="ros2 topic list"
 run: ws-check

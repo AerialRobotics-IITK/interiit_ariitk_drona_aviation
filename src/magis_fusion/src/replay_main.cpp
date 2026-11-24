@@ -1,6 +1,6 @@
 // ekf2_replay: re-run the filter offline on a recording (no ROS needed), optionally with injected sensor faults.
 //
-//   ekf2_replay --recording DIR --drone K --mode px4|cascade --config CONFIG_DIR
+//   ekf2_replay --recording DIR --drone K --mode px4 --config CONFIG_DIR
 //               [--set key=value ...] [--faults FAULTS_YAML] [--fault-t0 none|auto|SECONDS] [--out FILE.csv]
 //
 //   CONFIG_DIR     the package's config/ (ekf2.yaml, modes.yaml, faults.yaml are read from it)
@@ -23,7 +23,7 @@ using namespace magis_fusion;
 namespace {
 
 void usage() {
-  std::cerr << "usage: ekf2_replay --recording DIR --drone K --mode px4|cascade --config CONFIG_DIR\n"
+  std::cerr << "usage: ekf2_replay --recording DIR --drone K --mode px4 --config CONFIG_DIR\n"
                "                   [--set key=value ...] [--faults FILE] [--fault-t0 none|auto|SECONDS] [--out FILE]\n";
 }
 

@@ -1,5 +1,7 @@
 # magis_fusion development log
 
+> Note: the `cascade` mode (the magis_aruco EKF fed into this filter) was removed from the code; the results below that mention it are the record of the comparison.
+
 What was looked at, built, tuned and tested for the state-estimation task, in order. Newest work at the bottom of
 each section; the final numbers are in RESULTS.md, the design in DESIGN.md.
 
@@ -23,7 +25,7 @@ each section; the final numbers are in RESULTS.md, the design in DESIGN.md.
 | MoM (InterIIT-2) | +-10 cm accuracy, 3x3 m arena, ONE overhead camera, "never continue autonomous flight without reliable position feedback" | the filter goes SILENT when it has no camera for `coast_time` -> the controller's odometry timeout lands the drone |
 | `magis_aruco` on `professional_repo` | the EKF was rewritten: tightly coupled on the corner pixels, constant ACCELERATION, publishes `/droneK/odom_in` at 100 Hz stamped "now" with velocity; there is NO raw per-frame topic anymore (`odom_filtered` is gone) | "cascade" = its `odom_in` -> ekf2; "PX4-only" = ekf2 does the per-frame PnP itself from `/camK/markers` (same geometry code as his) |
 | `magis_swarm_control` (team C++ style) | one core library without ROS (CMake checks it), `ros/` layer, all headers in `include/`, every parameter struct in one header with NO defaults + `validate()`, strict loader that refuses to start, launch merges `config/*.yaml` into one dict | the package follows exactly this style (section 3) |
-| `magisros/mocap.py` on this branch | `source: odom` reads `/{name}/odom_in` | the drones flew on the magis_aruco raw output with zero velocity in the old A/B runs |
+| `magisros/drone_odom_publisher.py` on this branch | `source: odom` reads `/{name}/odom_in` | the drones flew on the magis_aruco raw output with zero velocity in the old A/B runs |
 
 ## 2. First version (Python) and what the first simulations showed
 

@@ -3,11 +3,11 @@
   ros2 run magis_mocap_udp mocap_extrinsics BAG [--drone 1] [--marker-size 0.05] [--base-cameras FILE] [--out FILE]
   (make mocap_extrinsics BAG=...)
 
-The bag needs /mocap/plate/pose (mocap_udp_receiver) and /cam1/markers (make aruco). Per camera frame that saw the marker:
+The bag needs /real/mocap/aruco_marker1/pose (mocap_udp_receiver) and /real/camera/markers (make aruco). Per camera frame that saw the marker:
 PnP gives the marker in the camera, the mocap gives the rigid body in the world; solve
     T_WC * T_CM(i) = T_WB(i) * T_BM
 for T_WC (camera in mocap) and T_BM (marker centre/axes on the rigid body), after finding the time offset between the
-two streams. Writes a normal cameras file (make aruco CAMERAS_FILE=... then publishes /droneK/odom_in in the mocap frame)
+two streams. Writes a normal cameras file (magis_fusion with that cameras file then estimates in the mocap frame)
 with an extra `mocap:` section (time offset, T_BM, residuals), plus a text report and a residual plot.
 """
 import argparse
@@ -121,9 +121,12 @@ def main(argv=None):
     ap.add_argument("bag")
     ap.add_argument("--drone", type=int, default=1, help="marker id on the plate (= drone number), default 1")
     ap.add_argument("--marker-size", type=float, default=0.05, help="printed marker side [m] (black square)")
-    ap.add_argument("--marker-sizes", default="", help="per-drone sizes [m] like make aruco MARKER_MM (comma list); wins")
+    ap.add_argument("--marker-sizes", default="", help="per-drone sizes [m] like make mocap_extrinsics MARKER_MM (comma list); wins")
     ap.add_argument("--camera", type=int, default=1)
-    ap.add_argument("--mocap-topic", default="/mocap/plate/pose")
+    ap.add_argument("--markers-topic", default="",
+                    help="camera marker detections (default /real/camera/markers, camera 2: /real/camera2/markers; old bags: /cam1/markers)")
+    ap.add_argument("--mocap-topic", default="/real/mocap/aruco_marker1/pose",
+                    help="mocap body carrying the ArUco plate (old bags: /mocap/plate/pose)")
     ap.add_argument("--base-cameras", default=default_base(), help="cameras file whose intrinsics / marker section are kept")
     ap.add_argument("--out", default=os.path.join(WS, "calibration/output/cameras_mocap.yaml"))
     ap.add_argument("--pivot", default="0,0,0", help="expected marker centre in the rigid body frame [m] (0,0,0 = pivot set on "
@@ -134,7 +137,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     size = pick_marker_size(a.marker_size, a.marker_sizes, a.drone)
-    mk_topic = "/cam%d/markers" % a.camera
+    mk_topic = a.markers_topic or ("/real/camera/markers" if a.camera == 1 else "/real/camera%d/markers" % a.camera)
     print("bag %s\n  marker id %d, size %.1f mm, %s + %s" % (a.bag, a.drone, size * 1e3, mk_topic, a.mocap_topic))
     data, types = read_bag(a.bag, [a.mocap_topic, mk_topic])
     for t in (a.mocap_topic, mk_topic):
@@ -230,8 +233,8 @@ def main(argv=None):
     }
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w") as f:
-        f.write("# camera pose in the MOCAP frame, written by mocap_extrinsics. Use: make aruco ... CAMERAS_FILE=%s\n"
-                "# (/droneK/odom_in, odom_filtered are then in the mocap frame and match /mocap/plate/drone_pose)\n" % a.out)
+        f.write("# camera pose in the MOCAP frame, written by mocap_extrinsics. Use: magis_fusion cameras_file:=%s\n"
+                "# (/droneK/ekf2/px4/odom is then in the mocap frame and matches the mocap /real/mocap/aruco_marker1/pose moved by T_BM)\n" % a.out)
         yaml.safe_dump(doc, f, sort_keys=False)
     stem = os.path.splitext(a.out)[0]
     with open(stem + "_report.txt", "w") as f:

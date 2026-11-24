@@ -9,9 +9,7 @@ Recording = the CSV files of ekf2_recorder (include/magis_fusion/io/recording.hp
 SOURCES (whatever the recording contains), per drone:
   pnp           raw camera: per-frame PnP of the MARKER CENTRE   position (graded against truth base_link + R (0,0,dz)),
                 (published by the px4 filter)                    yaw
-  aruco_ekf     the magis_aruco EKF (/droneK/odom_in)       position, velocity, yaw (+ roll/pitch from its accel)
   ekf2_px4      this package, PX4-only                           position, velocity, roll / pitch / yaw, body rates
-  ekf2_cascade  this package, cascade                            idem
   odom          what the controller flew on (/droneK/odom)       position, velocity
   fc_att        the flight controller's MSP_ATTITUDE             roll / pitch (yaw is magnetic: offset removed)
   imu_gyro      raw MSP_RAW_IMU gyro                             body rates
@@ -36,7 +34,7 @@ import numpy as np
 AIRBORNE_Z = 0.15
 HOVER_V, MOVING_V = 0.05, 0.15
 MARKER_DZ = 0.032
-ODOM_SOURCES = ("pnp", "aruco_ekf", "ekf2_px4", "ekf2_cascade", "odom")
+ODOM_SOURCES = ("pnp", "ekf2_px4", "odom")
 
 
 # ------------------------------------------------------------------------------------------------ maths
@@ -213,8 +211,8 @@ def grade_drone(rec, extra=None):
     for src in srcs:
         if src in rec:
             ekf = src.startswith("ekf2")
-            res[src] = grade_odom(rec[src], truth, has_vel=ekf or src in ("aruco_ekf", "odom"),
-                                  has_rp=ekf or src == "aruco_ekf", has_rate=ekf,
+            res[src] = grade_odom(rec[src], truth, has_vel=ekf or src == "odom",
+                                  has_rp=ekf, has_rate=ekf,
                                   marker_dz=MARKER_DZ if src == "pnp" else 0.0)
     for name, rows in (extra or {}).items():
         res[name] = grade_odom(rows, truth, True, True, True)
@@ -315,7 +313,7 @@ def plots(results, out_dir):
         import matplotlib.pyplot as plt
     except ImportError:
         return []
-    colors = {"pnp": "#9aa0a6", "aruco_ekf": "#e8710a", "ekf2_px4": "#1a73e8", "ekf2_cascade": "#188038",
+    colors = {"pnp": "#9aa0a6", "ekf2_px4": "#1a73e8",
               "fc_att": "#a142f4", "odom": "#202124"}
     files = []
     for d, res in results.items():
@@ -332,7 +330,7 @@ def plots(results, out_dir):
                 for i in range(3):
                     ax[i].plot(t, np.where(s["air"], s["ep"][:, i] * 1e3, np.nan), lw=0.6, label=src, color=col)
             for i in range(3):
-                if src in ("pnp", "aruco_ekf") and i < 2:
+                if src == "pnp" and i < 2:
                     continue                  # no roll / pitch measurement
                 ax[3 + i].plot(t, np.where(s["air"], s["erpy"][:, i], np.nan), lw=0.6, label=src, color=col)
         for a, n in zip(ax, names):
@@ -374,7 +372,7 @@ def main(argv=None):
     for d, r in sorted(rec.items()):
         ex = {n: read_csv(p.format(k=d)) for n, p in extra.items()}
         results[d] = grade_drone(r, {n: v for n, v in ex.items() if v is not None})
-        lat[d] = {k: latency(r.get(k)) for k in ("pnp", "aruco_ekf", "imu", "att", "tof", "ekf2_px4", "ekf2_cascade")}
+        lat[d] = {k: latency(r.get(k)) for k in ("pnp", "imu", "att", "tof", "ekf2_px4")}
     title = a.title or "ekf2 evaluation: %s" % os.path.basename(os.path.normpath(a.recording))
     text = report(results, lat, os.path.join(out, "report.md"), title)
     with open(os.path.join(out, "metrics.json"), "w") as f:

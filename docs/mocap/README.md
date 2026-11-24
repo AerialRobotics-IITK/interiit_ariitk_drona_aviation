@@ -8,18 +8,17 @@ There are **two separate mocap paths**. They are independent and can be used tog
 
 | Path | Packages | Purpose | Doc |
 |---|---|---|---|
-| **A. `magis_mocap`** (odometry bridge) | `magisros` (`magisros/mocap.py`) | Turns any pose source into the drone's world-frame `/droneK/odom`, `/droneK/pose` and TF. This is what the controllers fly on. | [02](02-magis-mocap-bridge.md) |
-| **B. Mocap over UDP** (ground truth) | `magis_mocap_udp`, `ros1_udp_sender.py`, `ros2_udp_receiver.py` | Brings the lab's **ROS 1** mocap into ROS 2 over plain UDP (no `ros1_bridge`) as `/mocap/plate/*` and `/mocap/camera/*`. Used to calibrate the camera extrinsics and to measure the accuracy of the ArUco tracking. | [03](03-udp-protocol.md) to [07](07-recording-analysis.md) |
+| **A. `drone_odom_publisher`** (odometry bridge) | `magisros` (`magisros/drone_odom_publisher.py`) | Turns any pose source into the drone's world-frame `/droneK/odom`, `/droneK/pose` and TF. This is what the controllers fly on. | [02](02-drone-odom-publisher.md) |
+| **B. Mocap over UDP** (ground truth) | `magis_mocap_udp`, `lab_pc/ros1_udp_sender_pose_velocity.py` | Brings the lab's **ROS 1** mocap into ROS 2 over plain UDP (no `ros1_bridge`) as `/real/mocap/<body>/{pose,velocity}`. Used to calibrate the camera extrinsics and to measure the accuracy of the ArUco tracking. | [03](03-udp-protocol.md) to [07](07-recording-analysis.md) |
 
 ```
  LAB PC (ROS 1)                                      OUR PC (ROS 2 Foxy, Docker)
  Qualisys driver /qualisys/<body>/pose
         |
- ros1_udp_sender*.py --- UDP :5555, 244 B, 100 Hz --> mocap_udp_receiver --> /mocap/plate/{pose,velocity,rpy_deg}
-                                                                         \-> /mocap/camera/{pose,velocity,rpy_deg}
+ ros1_udp_sender_pose_velocity.py --- UDP :5555, 364 B, 100 Hz --> mocap_udp_receiver --> /real/mocap/{camera,aruco_marker1,drone1}/{pose,velocity}
                                                       (path B: ground truth, calibration, accuracy)
 
- vrpn_mocap / mocap4r2 / Gazebo / ArUco EKF --> magis_mocap --> /droneK/odom, /droneK/pose, TF world->droneK/base_link
+ vrpn_mocap / mocap4r2 / Gazebo / ArUco EKF --> drone_odom_publisher --> /droneK/odom, /droneK/pose, TF world->droneK/base_link
                                                       (path A: feedback for the controllers)
 ```
 
@@ -28,7 +27,7 @@ There are **two separate mocap paths**. They are independent and can be used tog
 | Page | Contents |
 |---|---|
 | [01-architecture.md](01-architecture.md) | the whole picture: nodes, topics, frames, timing, file map |
-| [02-magis-mocap-bridge.md](02-magis-mocap-bridge.md) | `magis_mocap`: sources, parameters, frames, `make real`, rigid-body rules |
+| [02-drone-odom-publisher.md](02-drone-odom-publisher.md) | `drone_odom_publisher`: sources, parameters, frames, `make real`, rigid-body rules |
 | [03-udp-protocol.md](03-udp-protocol.md) | the UDP packet formats, byte layout, the sender/receiver scripts in the repo root |
 | [04-lab-pc-setup.md](04-lab-pc-setup.md) | the lab PC side: ROS 1 senders, the debug kit, the launch file |
 | [05-receiver.md](05-receiver.md) | `mocap_udp_receiver`: topics, parameters, time stamps, health messages, `make mocap`, `make mocap_probe` |
@@ -50,13 +49,12 @@ hostname -I                      # note our IP, e.g. 192.168.1.219
 sudo ufw allow 5555/udp          # if ufw is on
 make mocap_probe
 
-# 2. lab PC (ROS 1): start a sender that targets our IP
-python rishabh_ros1_udp_sender.py _target_ip:=192.168.1.219
-#    or  python ros1_udp_sender_mocap.py _target_ip:=192.168.1.219 _plate_pose:=/qualisys/marker_1/pose _camera_pose:=/qualisys/cam/pose
+# 2. lab PC (ROS 1): the Qualisys driver + the sender, targeting our IP (see 04)
+roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM IP> udp_port:=-1 target_ip:=192.168.1.219
 
 # 3. our PC: the ROS 2 receiver
 make mocap                       # logs every 5 s
-make run CMD="ros2 topic echo /mocap/plate/rpy_deg"
+make run CMD="ros2 topic echo /real/mocap/aruco_marker1/pose"
 
 # 4. calibrate the camera in the mocap frame, then record and compare
 make aruco 1 ARGS="dictionary:=CUSTOM_3X3"   # terminal A (camera node running, see 06)
@@ -67,20 +65,32 @@ make mocap_compare   BAG=mocap_bags/<test bag> MARKER_MM=50
 
 ## Quick start (path A, drones flying on mocap)
 
+**Mocap topic contract (target):** two topics per rigid body, both in the inertial frame: `/real/mocap/<body>/pose` (`PoseStamped`) and
+`/real/mocap/<body>/velocity` (`TwistStamped`), since the Qualisys `odom` twist is in the body frame. The lab sender
+(`lab_pc/ros1_udp_sender_pose_velocity.py`) sends both in the 3-body `!I45d` packet, the receiver publishes them, and
+`drone_odom_publisher` (`source: pose_velocity`) combines the drone's two into `/droneK/odom`.
+
+Every topic name and option is in `src/magis_bringup/config/real.yaml` (edit it there, not on the command line). One terminal
+per command; each `make` target is its own Docker container, all on the host network and the same `ROS_DOMAIN_ID`:
+
 ```bash
-make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23     # magisros per drone + magis_mocap on /vrpn_mocap/droneK/pose
+make mocap            # terminal A: the UDP receiver -> /real/mocap/{camera,aruco_marker1,drone1}/{pose,velocity}
+make real mocap       # terminal B: connect the drones (config/drones.yaml or FCU=...) + drone_odom_publisher:
+                      #             /real/mocap/{name}/{pose,velocity} -> /droneK/odom  (only the droneK bodies; camera and plate untouched)
+make dev              # terminal D: a shell to look: ros2 topic list / hz / echo
+                      # terminal C: the controller (magis_swarm_control) on /droneK/odom
 ```
 
-See [02-magis-mocap-bridge.md](02-magis-mocap-bridge.md).
+`make real mocap` and `make mocap` both run in the foreground (Ctrl-C stops them); `make stop` stops every `magis-*` container.
+
+See [02-drone-odom-publisher.md](02-drone-odom-publisher.md).
 
 ## Status of this port
 
-These pieces were ported from the `interiit_ariitk_drona_aviation` working repo into this repo. The tools are unchanged; two
-differences come from this repo's older `magis_aruco`:
+These pieces were ported from the `interiit_ariitk_drona_aviation` working repo into this repo. Two things differ:
 
-* `magis_aruco` here has no `world_offset` / `attitude_offset_deg` parameters and publishes no `/droneK/odom_filtered`. The
-  recorder and the tools tolerate that (the topics are simply absent); the comparison then uses `odom_in` and the recomputed
-  single-frame PnP. Details in [07](07-recording-analysis.md).
-* `make aruco` here only starts the detector + EKF (options through `ARGS="cameras_file:=... dictionary:=CUSTOM_3X3"`, marker size
-  `MARKER_CM`); it has no `CAM1`, `MARKER_MM`, `CAMERAS_FILE` or `WORLD_OFFSET` options. `MARKER_MM` works for the mocap tools only.
-* `magis_mocap` with `source:=odom` reads `/droneK/odom_in` here (it reads `odom_filtered` in the working repo).
+* There is no first-stage camera EKF any more (no `/droneK/odom_in`, `odom_filtered`): the detector publishes the marker corners
+  (`/real/camera/markers`) and `magis_fusion` (mode px4) does the PnP and the filtering: `/droneK/ekf2/px4/odom`. `mocap_compare`
+  compares that output and the recomputed single-frame PnP with the mocap. Details in [07](07-recording-analysis.md).
+* `make aruco` only starts the detector (options through `ARGS="cameras_file:=... dictionary:=CUSTOM_3X3"`).
+* `drone_odom_publisher` with `source:=odom` reads `/droneK/ekf2/px4/odom` by default.

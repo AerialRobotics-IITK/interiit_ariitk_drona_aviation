@@ -102,7 +102,7 @@ The firmware has one mixer, so a model for MagisV2 must be a quad X with this ch
 
 - the MagisPlugin `<plugin>` block: `fdm_port_in` = `9002 + 10 * instance` (one UDP port per
   drone), `lock_step`, `timeout_ms`;
-- the ground-truth `libgazebo_ros_p3d.so` plugin publishing `/<ns>/gz/odom` (`magis_mocap`
+- the ground-truth `libgazebo_ros_p3d.so` plugin publishing `/<ns>/gz/odom` (`drone_odom_publisher`
   turns it into `/<ns>/odom`);
 - the first `<link>` must be the body (name `base_link`, with `<inertial>`): the launch writes
   mass and inertia there.

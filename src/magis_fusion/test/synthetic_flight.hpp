@@ -23,7 +23,7 @@ struct FlightOptions {
   Vec3 cam_noise = Vec3(0.003, 0.003, 0.01);
   double cam_z_bias = 0.0;
   double marker_dz = 0.032;    // the camera measures the marker centre
-  bool cam_velocity = false;   // also give the true velocity (cascade-like input)
+  bool cam_velocity = false;   // also give the true velocity (an input with velocity)
 };
 
 struct Truth {

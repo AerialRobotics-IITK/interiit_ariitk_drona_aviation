@@ -22,7 +22,7 @@ Terminal A, camera and detector (any cameras file works, only raw detections are
 make aruco 1 MARKER_CM=5 ARGS="dictionary:=CUSTOM_3X3"     # marker side 5 cm; the camera node must already run
 ```
 
-The camera node and the detector are separate here: the C920 node (`/cam1/image_raw`, `/cam1/camera_info`) is started by
+The camera node and the detector are separate here: the C920 node (`/real/camera/image_raw`, `/real/camera/camera_info`) is started by
 `make real` (`CAM1=/dev/video0`, see `src/magis_bringup/README.md`) or by `ros2 launch magis_aruco aruco_cameras.launch.py
 cam1_device:=/dev/video0 cam2_device:=none` on the host; `make aruco` then runs the detector + EKF on it.
 
@@ -32,7 +32,7 @@ Terminal B:
 make mocap_record NAME=calib
 ```
 
-Watch `/cam1/debug_image` (`make run CMD="ros2 run rqt_image_view rqt_image_view /cam1/debug_image"`): steady axes mean a
+Watch `/real/camera/debug_image` (`make run CMD="ros2 run rqt_image_view rqt_image_view /real/camera/debug_image"`): steady axes mean a
 good detection; flipping axes mean PnP ambiguity of a small or far marker.
 
 Move the plate under the camera for **60-120 s**:
@@ -80,7 +80,7 @@ Options via `ARGS=`: `--pivot x,y,z` and `--pivot-sigma` (where you think the ma
 | `cameras_mocap_residuals.png` | residuals over time, coverage map, time-offset curve |
 
 Use it with `make aruco 1 ARGS="cameras_file:=$PWD/calibration/output/cameras_mocap.yaml dictionary:=CUSTOM_3X3"` so every camera topic is in the
-mocap frame. If `cameras_mocap.yaml` exists, `make mocap*` automatically passes it to the receiver (adds `/mocap/plate/drone_pose`).
+mocap frame.
 
 ## How the fit works
 
@@ -100,6 +100,6 @@ For every frame *i* that saw the marker (C camera, M marker, W mocap world, B ri
 
 ## Notes
 
-* The camera's own mocap body (`/mocap/camera/pose`) is recorded too: a sanity check. Expect a fixed offset of a few cm and degrees (the balls are not at the optical centre).
-* Mocap IR strobes can flicker in the C920 image: check `/cam1/debug/compressed`.
+* The camera's own mocap body (`/real/mocap/camera/pose`) is recorded too: a sanity check. Expect a fixed offset of a few cm and degrees (the balls are not at the optical centre).
+* Mocap IR strobes can flicker in the C920 image: check `/real/camera/debug/compressed`.
 * Do not shift the camera output origin during calibration or test runs (see [07](07-recording-analysis.md)).

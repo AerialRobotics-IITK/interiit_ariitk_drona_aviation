@@ -6,7 +6,7 @@
 
 World = ENU, origin at the CENTRE of the floor, x east (room breadth), y north (the image's up side), z up. The board's top edge
 points to +y when its heading is 0. The result, output/cameras_calibrated.yaml, holds the camera's exact position (x, y, height)
-and full rotation (tilt + heading) in that frame; `make aruco ARGS="cameras_file:=<that file>"` then reports /droneK/odom_in in
+and full rotation (tilt + heading) in that frame; magis_fusion (cameras_file:=<that file>) then reports /droneK/ekf2/px4/odom in
 metric ENU. Needs the intrinsics first (calibrate_intrinsics.py --camera 1 --install, chessboard, locked focus).
 
 Placements (default board: A2 7 x 5 x 70 mm, 49 mm markers: 32 px squares from 3 m, still 22 px from the 3 m camera at the floor edge):

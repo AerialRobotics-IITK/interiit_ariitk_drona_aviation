@@ -131,8 +131,7 @@ Ekf2Params readEkf2Params(ParamReader& r) {
 
   CameraParams& c = p.camera;
   r.getEnum<CameraInput>("camera.input", c.input,
-                         {{"raw", CameraInput::kRaw}, {"cascade", CameraInput::kCascade},
-                          {"gazebo", CameraInput::kGazebo}});
+                         {{"raw", CameraInput::kRaw}, {"gazebo", CameraInput::kGazebo}});
   r.get("camera.rate_limit", c.rate_limit);
   r.get("camera.pos_noise_xy", c.pos_noise_xy);
   r.get("camera.pos_noise_z", c.pos_noise_z);
@@ -249,7 +248,6 @@ NodeParams readNodeParams(ParamReader& r) {
   r.get("node.tof_topic", p.tof_topic);
   r.get("node.markers_topic", p.markers_topic);
   r.get("node.pnp_topic", p.pnp_topic);
-  r.get("node.cascade_topic", p.cascade_topic);
   r.get("node.gazebo_topic", p.gazebo_topic);
   r.get("node.out_topic", p.out_topic);
   r.get("node.diag_topic", p.diag_topic);

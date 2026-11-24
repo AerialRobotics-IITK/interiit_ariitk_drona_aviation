@@ -157,7 +157,7 @@ def current_value(config, mode, key):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("recordings", nargs="+")
-    ap.add_argument("--mode", required=True, choices=("px4", "cascade"))
+    ap.add_argument("--mode", required=True, choices=("px4",))
     ap.add_argument("--config", default=None)
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--grid", nargs="*", default=[])

@@ -49,7 +49,7 @@ magisros has no position or velocity controller. It exposes the sticks (`drone_c
 `ros2 run magisros plutonode` starts it as a drop-in for pluto_ros2_package's `plutonode`:
 no namespace, `tcp://192.168.4.1:23`, `/drone_command` (pluto_index 0), `/pluto_service`.
 
-## magis_mocap: world-frame odometry, same topics in sim and on hardware
+## drone_odom_publisher: world-frame odometry, same topics in sim and on hardware
 
 One node serves every drone and publishes, per drone `<name>`:
 
@@ -63,11 +63,12 @@ One node serves every drone and publishes, per drone `<name>`:
 |---|---|---|
 | `gazebo` | `nav_msgs/Odometry` `/{name}/gz/odom` | sim (Gazebo ground truth) |
 | `pose` | `geometry_msgs/PoseStamped` `/vrpn_mocap/{name}/pose` | OptiTrack / Vicon (vrpn_mocap, mocap4r2, ...); velocity by differencing + low-pass (`velocity_lpf_hz`) |
-| `odom` | `nav_msgs/Odometry` `/{name}/odom_in` | any other estimator (UWB, VIO), re-framed. The ArUco camera EKF (`magis_aruco`: `make sim_aruco`, `make real` + `make aruco`) publishes this |
+| `odom` | `nav_msgs/Odometry` `/{name}/ekf2/px4/odom` | any estimator (magis_fusion, UWB, VIO), re-framed. magis_fusion (mode px4: `make sim_aruco`) publishes this |
+| `pose_velocity` | `PoseStamped` `/real/mocap/{name}/pose` + `TwistStamped` `/real/mocap/{name}/velocity`, both in the inertial frame (`velocity_topic`, `velocity_timeout`) | the lab mocap (Qualisys): combined into one `/droneK/odom`; no odom while the velocity is older than `velocity_timeout` |
 
 ```bash
-ros2 run magisros magis_mocap --ros-args -p count:=4 -p source:=gazebo
-ros2 run magisros magis_mocap --ros-args -p drones:="[drone1, drone2]" -p source:=pose -p input_topic:="/vrpn_mocap/{name}/pose"
+ros2 run magisros drone_odom_publisher --ros-args -p count:=4 -p source:=gazebo
+ros2 run magisros drone_odom_publisher --ros-args -p drones:="[drone1, drone2]" -p source:=pose -p input_topic:="/vrpn_mocap/{name}/pose"
 ```
 
 Define the mocap rigid bodies with x forward, y left, z up and the origin at the drone

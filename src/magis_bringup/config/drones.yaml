@@ -1,0 +1,22 @@
+# Real Pluto drones on the WiFi router (station mode). `make real` reads this file when FCU is not given:
+# drone K is the K-th entry with `enabled: true` (namespace /droneK), connected at tcp://<ip>:<port>.
+#
+#   make drones              check every drone here (reachable? MSP port open? IP moved?)
+#   make real                fly the enabled drones          make real FCU=...   ignore this file
+#
+# Put a Pluto on the router (laptop on the Pluto's own WiFi, `telnet 192.168.4.1 23`):
+#   +++AT MODE 3                        (AP + station: the Pluto hotspot stays up as a way back in)
+#   +++AT STA <router ssid> <password>  (wait for OK, leave telnet with Ctrl+] then quit), power-cycle
+# then find it from the router network: `nmap -p 23 --open 192.168.1.0/24` (or `make drones`, by MAC).
+# Reserve each IP for the drone's MAC in the router (DHCP reservation) so it does not move.
+
+router:
+  ssid: Qualisys
+  subnet: 192.168.1.0/24
+
+drones:
+  - name: drone1
+    ip: 192.168.1.173
+    port: 23
+    mac: "2c:f4:32:51:af:3b"
+    enabled: true

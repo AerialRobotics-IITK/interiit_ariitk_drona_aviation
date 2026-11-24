@@ -2,7 +2,7 @@
 """Offline fault campaign: every scenario of config/fault_scenarios.yaml, replayed with ekf2_replay on every drone of
 the recordings, for each filter mode, graded against Gazebo truth after the fault clock starts.
 
-  ekf2_fault_campaign.py <recording dir> [more] [--modes px4 cascade] [--only NAME ...] [--out report.md]
+  ekf2_fault_campaign.py <recording dir> [more] [--modes px4] [--only NAME ...] [--out report.md]
 
 The fault clock starts 5 s after the drone first rises above 0.5 m (ekf2_replay --fault-t0 auto); everything after
 that (formations, waves, landing) is graded. Columns (mean over drones): 3D position RMSE all / moving and the max
@@ -53,7 +53,7 @@ def run(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("recordings", nargs="+")
-    ap.add_argument("--modes", nargs="*", default=["px4", "cascade"])
+    ap.add_argument("--modes", nargs="*", default=["px4"])
     ap.add_argument("--only", nargs="*", default=[])
     ap.add_argument("--config", default=None)
     ap.add_argument("--out", default=None)
