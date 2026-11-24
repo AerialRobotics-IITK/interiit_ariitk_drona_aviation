@@ -3,8 +3,8 @@
 The lab's motion capture (Qualisys / OptiTrack) runs on a **ROS 1** PC. This package:
 
 1. **brings the mocap into ROS 2.** A small ROS 1 script on the lab PC sends the mocap pose over UDP, and
-   `mocap_udp_receiver` (our PC, Foxy) publishes it as `/mocap/plate/*` (the ArUco plate) and `/mocap/camera/*` (the camera's mocap body). No `ros1_bridge` is needed.
-   It uses the lab's own packet format (`ros1_udp_sender.py` / `ros2_udp_receiver.py`).
+   `mocap_udp_receiver` (our PC, Foxy) publishes it as `/real/mocap/camera/pose`, `/real/mocap/aruco_marker1/pose` (the ArUco plate) and `/real/mocap/drone1/pose` (PoseStamped) with their `/velocity` (TwistStamped). No `ros1_bridge` is needed.
+   The packet is the 3-body `!I45d` (pose + inertial velocity per body, see `protocol.py`).
 2. **finds the camera's extrinsics in the mocap frame** (`mocap_extrinsics`). You move one ArUco plate that also carries
    mocap balls under the camera. The tool syncs the two streams in time, then solves for the camera pose in the
    mocap world and for where the marker sits on the mocap rigid body.
@@ -14,10 +14,9 @@ The lab's motion capture (Qualisys / OptiTrack) runs on a **ROS 1** PC. This pac
 
 ```
  LAB PC (ROS 1)                                   OUR PC (ROS 2 Foxy, Docker)
- mocap driver ─ /qualisys/<body>/pose             C920 ─ make aruco ─ /cam1/markers ─ /drone1/odom_in, /odom_filtered
+ mocap driver ─ /qualisys/<body>/pose             C920 ─ make aruco ─ /real/camera/markers ─ magis_fusion ─ /drone1/ekf2/px4/odom
         │                                                                                  │
- ros1_udp_sender_mocap.py ─ UDP :5555 (244 B) ─► mocap_udp_receiver ─ /mocap/plate/pose ───┤
-                                                   aruco_rpy ─ /droneK/odom_*/rpy_deg ──────┤
+ ros1_udp_sender_pose_velocity.py ─ UDP :5555 (364 B) ─► mocap_udp_receiver ─ /real/mocap/aruco_marker1/pose ┤
                                                                                     ros2 bag record
                                                                                             │
                          mocap_extrinsics (calibration bag) ──► calibration/output/cameras_mocap.yaml
@@ -39,40 +38,21 @@ The lab's motion capture (Qualisys / OptiTrack) runs on a **ROS 1** PC. This pac
 
 ## 1. Lab PC (ROS 1): start the sender
 
-Copy **`lab_pc/ros1_udp_sender_mocap.py`** to the lab PC (a USB stick is fine; it needs only `rospy`, Python 2 or 3):
+Copy **`lab_pc/ros1_udp_sender_pose_velocity.py`** into the `mocap_qualisys` package (`scripts/`, then `chmod +x`) and
+**`rishabh_inter_iit.launch`** (repo root) into its `launch/` folder (a USB stick is fine; the sender needs only `rospy`, Python 2 or 3).
+Then, with roscore running:
 
 ```bash
-rostopic list | grep -i pose                    # find the two bodies, e.g. /qualisys/aruco_plate/pose, /qualisys/c920/pose
-rostopic echo -n 1 /qualisys/aruco_plate/pose   # the plate and the camera must show DIFFERENT positions
-python ros1_udp_sender_mocap.py _target_ip:=<OUR PC IP> \
-       _plate_pose:=/qualisys/aruco_plate/pose _camera_pose:=/qualisys/c920/pose
+rostopic list | grep -i qualisys      # cam, marker_1, pluto_1: each with pose, velocity (and odom, which is NOT used)
+roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> udp_port:=-1 target_ip:=<OUR PC IP>
 ```
 
-`<OUR PC IP>` is what `hostname -I` prints on our PC (e.g. `192.168.1.219`). Both PCs must be on the **same network**.
-Every 5 s the sender prints what it does:
-`sent 120 Hz to 192.168.1.219:5555 (/qualisys/aruco_plate/pose 120 Hz, at 0.143 -0.479 1.000)`. If it says
-**"NO messages on ..."**, the topic name is wrong or the mocap isn't tracking the plate.
-
-Optional: `_plate_vel:=...`, `_camera_vel:=...` (velocities), `_port:=5555`. Like the lab's sender, it puts the camera in packet
-body 1 and the plate in body 2, which is what the receiver expects by default (`MOCAP_PLATE=2 MOCAP_CAMERA=1`).
-
-**With the lab's sender (`rishabh_ros1_udp_sender.py`):** it uses the same packet. Its defaults are already right:
-body 1 ("mf" slot) = `/qualisys/cam`, body 2 ("ship" slot) = `/qualisys/marker_1` (the plate). Run it **without**
-topic arguments:
-
-```bash
-rosparam delete /ros1_udp_sender      # remove old _param:= values: they stay on the parameter server and override the code
-python rishabh_ros1_udp_sender.py
-rosnode info /ros1_udp_sender         # "Subscriptions" must list /qualisys/cam/... AND /qualisys/marker_1/...
-```
-
-If **both bodies show the same pose**, the sender was given the same topic for both. The receiver detects this and
-prints `PROBLEM: body 1 and body 2 are IDENTICAL`. Fix it on the lab PC with the line above; our PC can't separate them.
-
-**Why our sender rather than the lab's?** The lab's **sends nothing until
-all four of its topics publish** (millennium_falcon pose and velocity, ship_deck_platform pose and velocity). With only our
-plate tracked it waits forever and prints "Waiting for all 4 body topics before sending." That is why no data arrived.
-It also resends the last pose at a fixed 100 Hz, so stale poses repeat; the receiver drops those repeats. 
+`<OUR PC IP>` is what `hostname -I` prints on our PC (e.g. `192.168.1.23`); it has no default and must be given. Both PCs must
+be on the **same network**. The sender reads `/qualisys/<body>/pose` and `/qualisys/<body>/velocity` (both inertial) of the bodies
+`[cam, marker_1, pluto_1]` and sends them as packet slot 1, 2, 3 (`camera`, `aruco_marker1`, `drone1` on our PC, `body_names` in
+`config/real.yaml`). To use other bodies change the `bodies` list in the launch file. At start it logs `slot 1 = cam: ...` and the
+`frame_id` of every velocity; a warning says when a velocity looks like a body frame.
+If it logs **"No pose received yet"**, the driver is not publishing yet.
 
 ## 2. Our PC: check the mocap arrives
 
@@ -98,7 +78,7 @@ listening on UDP 5555. This PC's IPs: 192.168.1.219 172.17.0.1  <- the lab sende
 
 ```bash
 make mocap                                             # logs every 5 s, see below
-make run CMD="ros2 topic echo /mocap/plate/rpy_deg"    # second terminal: lift the plate -> /mocap/plate/pose z must INCREASE
+make run CMD="ros2 topic echo /real/mocap/aruco_marker1/pose"    # second terminal: lift the plate -> pose.pose.position.z must INCREASE
 ```
 
 A healthy log shows **two different positions**: the plate where you hold it, and the camera near the ceiling:
@@ -107,7 +87,7 @@ lab 2-body from 192.168.1.73 | camera = body 1: 100 Hz at (0.040, 0.050, 2.930) 
 ```
 
 * The receiver also explains failures: "NOTHING received", "packets stopped", "PROBLEM: body 1 and body 2 are IDENTICAL", or "plate pose not updating". If the plate is the
-  one near the ceiling, the bodies are swapped: use `MOCAP_PLATE=1 MOCAP_CAMERA=2`.
+  one near the ceiling, the bodies are swapped: use `MOCAP_NAMES=camera,aruco_marker1,drone1`.
 * `clock offset` is how far the lab PC's clock is off from ours (here 24.6 s). It is corrected automatically.
 * **z doesn't increase when you lift the plate**: the mocap world is Y-up. Add `MOCAP_YUP=true` to every `make mocap*` command.
 * Stop it with Ctrl-C. `make mocap_record` starts its own receiver, and the probe, receiver and recorder can't run at the
@@ -127,7 +107,7 @@ make aruco 1 CAM1=/dev/video0 MARKER_MM=50
 make mocap_record NAME=calib
 ```
 
-Watch `/cam1/debug_image` (`make run CMD="ros2 run rqt_image_view rqt_image_view /cam1/debug_image"`). Each detected
+Watch `/real/camera/debug_image` (`make run CMD="ros2 run rqt_image_view rqt_image_view /real/camera/debug_image"`). Each detected
 marker has its **axes** drawn (x red, y green, z blue = out of the marker) and its distance to the camera. Steady axes
 mean a good detection; axes flipping around show the PnP ambiguity of a small or far marker.
 
@@ -192,21 +172,19 @@ sweeps; yaw turns; fast moves (lag); real flight; covering the marker for a mome
 
 | Topic | Type | What |
 |---|---|---|
-| `/mocap/plate/pose`, `/mocap/plate/velocity`, `/mocap/plate/rpy_deg` | PoseStamped, TwistStamped, Vector3Stamped | The ArUco plate's mocap rigid body (raw), its velocity, roll / pitch / yaw in deg |
-| `/mocap/camera/pose`, `/mocap/camera/velocity`, `/mocap/camera/rpy_deg` | same | The camera's mocap rigid body |
-| `/mocap/plate/drone_pose`, `/mocap/plate/drone_rpy_deg` | PoseStamped, Vector3Stamped | The mocap moved to **exactly the point and axes `/drone1/odom_in` reports** (marker centre − 32 mm, FLU, nose = marker top). Present once `cameras_mocap.yaml` exists. Compare these directly, live or in the bag. |
-| `/cam1/markers` | magis_aruco_msgs/MarkerDetections | Corner pixels of every detection (lets you redo everything offline) |
-| `/cam1/camera_info` | CameraInfo | Intrinsics |
-| `/droneK/odom_in`, `/droneK/odom_filtered`, `/droneK/odom` | Odometry | Raw per-frame PnP, EKF output, what the drone uses |
-| `/droneK/odom_in/rpy_deg`, `/droneK/odom_filtered/rpy_deg` | Vector3Stamped | Their roll / pitch / yaw in deg |
-| `/droneK/aruco_ekf/diag` | DiagnosticArray | EKF state |
-| `/cam1/image_raw/compressed`, `/cam1/debug/compressed` | CompressedImage | Only with `IMAGES=1` |
+| `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
+| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2: the ArUco plate's rigid body (what `mocap_extrinsics` / `mocap_compare` use) |
+| `/real/mocap/drone1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 3 (3-body `!I45d` packets): the drone's rigid body |
+| `/real/camera/markers` | magis_aruco_msgs/MarkerDetections | Corner pixels of every detection (lets you redo everything offline) |
+| `/real/camera/camera_info` | CameraInfo | Intrinsics |
+| `/droneK/ekf2/px4/odom`, `/droneK/ekf2/camera_pnp`, `/droneK/odom` | Odometry | EKF output, its raw per-frame PnP, what the drone uses |
+| `/droneK/ekf2/px4/diag` | DiagnosticArray | EKF state |
+| `/real/camera/image_raw/compressed`, `/real/camera/debug/compressed` | CompressedImage | Only with `IMAGES=1` |
 
 Next to the bag: `meta.yaml` (cameras file, offsets, drones, port), `cameras_runtime.yaml` (a copy of the cameras file
 `make aruco` was running with) and `receiver.log`.
 
-Live view: `make run CMD="ros2 run rqt_plot rqt_plot /mocap/plate/drone_rpy_deg/vector/z /drone1/odom_filtered/rpy_deg/vector/z"`,
-or the same for `pose.position.x` and the other fields.
+Live view: `make run CMD="ros2 run rqt_plot rqt_plot /real/mocap/aruco_marker1/pose/pose/position/x /drone1/ekf2/px4/odom/pose/pose/position/x"`.
 
 ## 5. Analyse
 
@@ -214,14 +192,13 @@ or the same for `pose.position.x` and the other fields.
 make mocap_compare BAG=mocap_bags/hand_sweep_20261118_103000 MARKER_MM=50
 ```
 
-It compares three sources against the mocap (moved to base_link with T_BM, shifted by the calibrated `dt`):
+It compares two sources against the mocap (moved to base_link with T_BM, shifted by the calibrated `dt`):
 
-* `pnp`: single-frame PnP recomputed from `/cam1/markers` with the mocap extrinsics. This is the pure measurement accuracy.
-* `odom_in`: what the EKF node published raw.
-* `odom_filtered`: the EKF output.
+* `pnp`: single-frame PnP recomputed from `/real/camera/markers` with the mocap extrinsics. This is the pure measurement accuracy.
+* `ekf2_px4`: the live PX4-style EKF output of magis_fusion.
 
 For each source it reports the bias, std, RMSE, p95 and max of x / y / z and roll / pitch / yaw, plus the **lag** against
-the mocap. Output goes to `<bag>/compare/`: `report.txt`, `pnp.csv`, `odom_in.csv`, `odom_filtered.csv` (columns:
+the mocap. Output goes to `<bag>/compare/`: `report.txt`, `pnp.csv`, `ekf2_px4.csv` (columns:
 `t, aruco_x..yaw, mocap_x..yaw, err_x..err_yaw`), and `*_trajectory.png` / `*_errors.png` (histograms and an error map over
 the floor).
 
@@ -234,7 +211,8 @@ is converted with `cameras_runtime.yaml` from the bag folder.
 
 | Command | |
 |---|---|
-| `make mocap [N]` | Receiver + rpy helper, live only |
+| `make mocap` | Receiver, live only (options: `src/magis_bringup/config/real.yaml`) |
+| `make real mocap` | Drones + `drone_odom_publisher` on `/real/mocap/{name}/{pose,velocity}` (same config file) |
 | `make mocap_record [N] NAME=x [IMAGES=1]` | Receiver + bag → `mocap_bags/x_<date>/` (N = number of drones whose topics are recorded) |
 | `make mocap_extrinsics BAG=... [DRONE=1] [MARKER_MM=50] [ARGS="--pivot 0,0,0.01"]` | → `calibration/output/cameras_mocap.yaml` |
 | `make mocap_compare BAG=... [DRONE=1] [MARKER_MM=50]` | → `<bag>/compare/` |
@@ -250,25 +228,27 @@ matters if the plate wasn't rotated much), `--max-speed 0.6`, `--time-offset` (s
 
 ### Receiver parameters
 
-`port` 5555, `bind_ip` 0.0.0.0, `plate_body` 2, `camera_body` 1, `topic_prefix` /mocap, `frame_id` mocap,
-`y_up` false, `dedup` true (drop repeated stamps), `extrinsics_file`, `drift_ppm` 100, and `stamp`:
+`port` 5555, `bind_ip` 0.0.0.0, `body_names` camera,aruco_marker1,drone1 (packet slot 1, 2, 3; `-` skips one),
+`topic_prefix` /real/mocap, `frame_id` mocap, `y_up` false, `dedup` true (drop repeated stamps),
+`world_offset` [0,0,0], `world_yaw_deg` 0 (mocap frame -> room frame),
+`drift_ppm` 100, and `stamp`:
 
 * `auto` (default): the sender's stamp mapped onto our clock by a running minimum of (receive − send). It keeps the mocap's own timing and doesn't need NTP.
 * `receive`: our clock at arrival, which adds network jitter (up to 10 ms with the lab sender's timer).
 * `sender`: the sender's stamp as is. Use it only with chrony / NTP between the PCs.
 
-It reads every packet format of the lab bridge: 2-body `!I30d` (244 B), 2-body legacy `30d`, 1-body `!I15d` / `15d`, and
-the old pose-only `!I8d` (68 B, `ros1_udp_sender2.py`). Empty bodies (NaN, or a zero quaternion) are skipped. Topics:
-`/mocap/plate/{pose,velocity,rpy_deg}` (packet body `plate_body`, default 2), `/mocap/camera/{pose,velocity,rpy_deg}`
-(`camera_body`, default 1, 0 = none) and `/mocap/plate/{drone_pose,drone_rpy_deg}` once calibrated. Make variables:
-`MOCAP_PLATE`, `MOCAP_CAMERA`.
+It reads every packet format of the lab bridge: 3-body `!I45d` (364 B), 2-body `!I30d` (244 B), 2-body legacy `30d`,
+1-body `!I15d` / `15d`, and the old pose-only `!I8d` (68 B). Empty bodies (NaN, or a zero
+quaternion) are skipped. Topics: ONLY `/real/mocap/<name>/{pose,velocity}` (PoseStamped + TwistStamped) per named slot, by default
+`/real/mocap/camera/pose`, `/real/mocap/aruco_marker1/pose`, `/real/mocap/drone1/pose`. Make variable: `MOCAP_NAMES`.
+Nothing else is published by the receiver. Pose and velocity are BOTH in the inertial (world) frame (this repo's convention, which every consumer here assumes): `frame_id` mocap, the pose is the position and orientation of the body, the velocity is the linear and angular velocity in the world frame, as the sender sends it (the sender must send the mocap driver's inertial `/velocity`, not the twist of its `odom`, which is in the body frame). Pose and velocity are published independently, each only when its stamp is new; a body without a velocity gets only `pose`. If the QTM origin/axes are not the room frame (ENU, origin at the floor centre), set `MOCAP_WORLD=x,y,z` and `MOCAP_WORLD_YAW=deg` (p_room = Rz(yaw) p_mocap + offset; attitude and velocities rotated too). Roll / pitch / yaw: from the quaternion (e.g. plotjuggler's quaternion-to-rpy).
 
 ### Files
 
 | File | Where it runs | |
 |---|---|---|
-| `lab_pc/ros1_udp_sender_mocap.py` | lab PC (ROS 1) | Our sender, **use this one** |
-| `ros1_udp_sender.py`, `ros2_udp_receiver.py` (repo root) | lab PC / our PC | The lab's originals. Their receiver also reads our sender's packets (publishes `/qualisys/millennium_falcon/pose`) |
+| `lab_pc/ros1_udp_sender_pose_velocity.py` | lab PC (ROS 1) | The sender: pose + inertial velocity of 3 bodies, `!I45d` |
+| `rishabh_inter_iit.launch` (repo root) | lab PC | roslaunch: the Qualisys driver + the sender (`target_ip:=` required) |
 | `magis_mocap_udp/udp_receiver_node.py` | our PC | `mocap_udp_receiver` |
 | `magis_mocap_udp/probe.py` | our PC (no ROS needed: `python3 src/magis_mocap_udp/magis_mocap_udp/probe.py`) | Raw UDP check |
 | `magis_mocap_udp/protocol.py` | | Packet formats |
@@ -292,9 +272,9 @@ data: the camera is recovered within 4 mm and 0.2°, and dt within 2 ms.
 
 ### Notes
 
-* The camera's own mocap body (`/mocap/camera/pose`) is recorded too. It is the mocap's direct view of where the camera
+* The camera's own mocap body (`/real/mocap/camera/pose`) is recorded too. It is the mocap's direct view of where the camera
   housing is, which is a sanity check for `mocap_extrinsics`. Expect a fixed offset of a few cm and degrees: the balls
   aren't at the optical centre.
-* Mocap IR strobes can flicker in the C920 image. Check `/cam1/debug/compressed` (`RQT=1`, or `rqt_image_view`).
+* Mocap IR strobes can flicker in the C920 image. Check `/real/camera/debug/compressed` (`RQT=1`, or `rqt_image_view`).
 * All tools run in the Docker image (Foxy: numpy, OpenCV 4.2, rosbag2_py), with no extra installs. Unit tests:
   `make run CMD="cd src/magis_mocap_udp && python3 -m pytest -q test"`.

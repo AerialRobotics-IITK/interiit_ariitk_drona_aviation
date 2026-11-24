@@ -50,10 +50,11 @@ def stamp(h):
 
 
 def mocap_series(msgs):
-    """PoseStamped list -> t (N,), p (N,3), q (N,4) sorted, duplicates dropped."""
+    """Odometry (or PoseStamped, older bags) list -> t (N,), p (N,3), q (N,4) sorted, duplicates dropped."""
     t = np.array([stamp(m.header) for _, m in msgs])
-    p = np.array([[m.pose.position.x, m.pose.position.y, m.pose.position.z] for _, m in msgs])
-    q = np.array([[m.pose.orientation.x, m.pose.orientation.y, m.pose.orientation.z, m.pose.orientation.w] for _, m in msgs])
+    poses = [m.pose.pose if hasattr(m.pose, "pose") else m.pose for _, m in msgs]
+    p = np.array([[x.position.x, x.position.y, x.position.z] for x in poses])
+    q = np.array([[x.orientation.x, x.orientation.y, x.orientation.z, x.orientation.w] for x in poses])
     o = np.argsort(t, kind="stable")
     t, p, q = t[o], p[o], q[o]
     keep = np.r_[True, np.diff(t) > 0]

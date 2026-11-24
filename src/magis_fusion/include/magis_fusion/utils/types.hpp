@@ -45,7 +45,7 @@ struct CameraSample {
   bool has_cov = false;
   double yaw = 0.0, var_yaw = 0.0;  // rad, rad^2
   bool has_yaw = false;
-  Vec3 velocity = Vec3::Zero();  // m/s world (cascade / gazebo input only)
+  Vec3 velocity = Vec3::Zero();  // m/s world (gazebo input only)
   double var_velocity = 0.0;
   bool has_velocity = false;
 };
@@ -108,7 +108,7 @@ struct Diagnostics {
 
 // ---------------------------------------------------------------- parameters: the filter (config/ekf2.yaml)
 
-enum class CameraInput { kRaw, kCascade, kGazebo };
+enum class CameraInput { kRaw, kGazebo };
 enum class OutputMode { kReintegrate, kPredictor };
 
 struct ImuParams {               // ekf2.yaml: imu
@@ -125,7 +125,7 @@ struct ImuParams {               // ekf2.yaml: imu
 };
 
 struct CameraParams {            // ekf2.yaml: camera (+ modes.yaml per mode)
-  CameraInput input;             // raw (per-frame PnP) | cascade (magis_aruco odom_in) | gazebo (truth + noise)
+  CameraInput input;             // raw (per-frame PnP) | gazebo (truth + noise)
   double rate_limit;             // Hz, 0 = fuse every sample
   double pos_noise_xy;           // m, floor on the sigma (message covariance used when larger)
   double pos_noise_z;            // m
@@ -134,7 +134,7 @@ struct CameraParams {            // ekf2.yaml: camera (+ modes.yaml per mode)
   bool use_yaw;
   double yaw_noise;              // rad, floor
   double yaw_gate;               // sigma
-  bool use_velocity;             // cascade / gazebo only
+  bool use_velocity;             // gazebo only
   double vel_noise;              // m/s
   double vel_gate;               // sigma
   double marker_dz;              // m, measured point above base_link along body z (raw: marker centre 0.032)
@@ -258,12 +258,12 @@ struct PnpParams {               // node.yaml: pnp (camera.input raw only; camer
 
 struct NodeParams {              // node.yaml: node
   std::vector<int> drones;       // drone ids K (the launch starts one node per drone and mode)
-  std::string mode;              // px4 | cascade | gazebo: selects the section of modes.yaml (set by the launch file)
+  std::string mode;              // px4 | gazebo: selects the section of modes.yaml (set by the launch file)
   double output_rate;            // Hz
   double diag_rate;              // Hz
   std::string imu_topic, attitude_topic, altitude_topic, tof_topic;  // "{k}" = drone id
   std::string markers_topic;     // "{c}" = camera index
-  std::string pnp_topic, cascade_topic, gazebo_topic, out_topic, diag_topic;  // "{mode}" = mode
+  std::string pnp_topic, gazebo_topic, out_topic, diag_topic;  // "{mode}" = mode
   std::string fault_start_topic;
   GazeboCameraParams gazebo_camera;
   PnpParams pnp;

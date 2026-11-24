@@ -1,12 +1,14 @@
 """UDP packet formats of the lab's ROS 1 -> ROS 2 mocap bridge (no ROS imports; also used by probe.py on a bare PC).
 
-Body packets (lab ros1_udp_sender.py / our lab_pc/ros1_udp_sender_mocap.py), one "body block" = 15 doubles:
+Body packets (lab_pc/ros1_udp_sender_pose_velocity.py), one "body block" = 15
+doubles: the pose with its stamp and the (inertial) velocity with its own stamp (NaN while it has not arrived):
     pose_stamp, px, py, pz, qx, qy, qz, qw, vel_stamp, vx, vy, vz, wx, wy, wz
+  "!I45d"  364 B  seq + 3 bodies          (the current format: ros1_udp_sender_pose_velocity.py)
   "!I30d"  244 B  seq + 2 bodies          (current lab format)
   "30d"    240 B  2 bodies, native order  (lab legacy)
   "!I15d"  124 B  seq + 1 body
   "15d"    120 B  1 body, native order
-  "!I8d"    68 B  seq, stamp, px, py, pz, qx, qy, qz, qw   (ros1_udp_sender2.py)
+  "!I8d"    68 B  seq, stamp, px, py, pz, qx, qy, qz, qw   (old)
 A body that the sender does not have is all NaN (our sender) and is skipped.
 """
 import math
@@ -14,7 +16,8 @@ import struct
 
 BLOCK = 15
 FORMATS = [  # (name, struct, has_seq, n_bodies)
-    ("lab 2-body", struct.Struct("!I30d"), True, 2),
+    ("lab 2-body", struct.Struct("!I30d"), True, 2),     # keep first: encode_two_body packs FORMATS[0]
+    ("lab 3-body", struct.Struct("!I45d"), True, 3),
     ("lab 2-body legacy", struct.Struct("30d"), False, 2),
     ("lab 1-body", struct.Struct("!I15d"), True, 1),
     ("lab 1-body legacy", struct.Struct("15d"), False, 1),

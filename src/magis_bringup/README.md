@@ -10,7 +10,7 @@ them itself (section 4).
 ```
  your ROS 2 node ──► /droneK/magisros/...  ──► magisros ──MSP──► MagisV2 firmware
         ▲                                                         (SITL in Gazebo, or a real Pluto)
-        └──────────── /droneK/odom ◄── magis_mocap ◄── Gazebo ground truth, or your mocap system
+        └──────────── /droneK/odom ◄── drone_odom_publisher ◄── Gazebo ground truth, or your mocap system
 ```
 
 Everything runs in Docker (ROS 2 Foxy + Gazebo 11), so the only thing you install is Docker.
@@ -52,10 +52,12 @@ magis_ws/                          the repo = a colcon workspace
     ├── magis_bringup/             make sim, Docker image, Makefile, docs   ← start here
     │   ├── README.md              this guide
     │   ├── docs/DESIGN.md         system design and data flow
-    │   ├── launch/sim.launch.py   make sim: Gazebo + N × (SITL + magisros) + magis_mocap
-    │   ├── launch/real.launch.py  make real: N × magisros on real Plutos + magis_mocap (+ the two cameras)
-    │   ├── scripts/               aruco_sim_check.sh (make sim_aruco_check), aruco_selftest.sh (make aruco_selftest)
-    │   ├── docker/                Dockerfile (ROS 2 Foxy + Gazebo 11), entrypoint
+    │   ├── launch/sim.launch.py   make sim: Gazebo + N × (SITL + magisros) + drone_odom_publisher
+    │   ├── launch/real.launch.py  make real: N × magisros on real Plutos + drone_odom_publisher (+ the two cameras)
+    │   ├── scripts/               drones.py (make drones), real_config.py (reads config/real.yaml)
+    │   ├── docker/                entrypoint (the Dockerfile is at the repo root)
+    │   ├── config/drones.yaml     the real Plutos on the router (make real, make drones)
+    │   ├── scripts/drones.py      reads drones.yaml: fcu urls, reachability check
     │   └── Makefile
     ├── magis_gazebo/              Gazebo side
     │   ├── src/MagisPlugin.cc     the plugin: motors → forces, state → SITL
@@ -70,7 +72,7 @@ magis_ws/                          the repo = a colcon workspace
     │   └── docs/PHYSICS.md        the physics and sensor maths
     ├── magisros/
     │   ├── magisros/              ROS 2 ⇄ MSP bridge (Python package)
-    │   │   ├── magisros/node.py, fcu.py, msp.py, rc.py, mocap.py
+    │   │   ├── magisros/node.py, fcu.py, msp.py, rc.py, drone_odom_publisher.py
     │   │   ├── magisros/plugins/  sys_status, imu, altitude, battery, rc_io, command,
     │   │   │                      pluto_compat (drone_command, plutonode style)
     │   │   └── launch/magisros.launch.py   one drone
@@ -98,7 +100,6 @@ Created when you run things (not in git):
 | `~/.magis/sitl/I<n>/` | per-drone SITL settings (`eeprom.bin`) and rendered model (`make sim`) |
 | `~/.magis/sitl/swarm.yaml` | `make sim`: each drone's spawn position, ports, airframe and drift values |
 | `~/.magis/cameras/` | camera intrinsics (`camK_c920.yaml`) and refined camera poses (`cameras_refined.yaml`) |
-| `~/.magis/aruco_eval/` | `make sim_aruco`: CSV, plot and summary of camera odometry vs Gazebo |
 
 ## 4. Run a simulation
 
@@ -121,15 +122,14 @@ Stop with Ctrl-C or `make stop`. Then, in another terminal, `make dev` and fly (
 ### `make sim_aruco`: the same, with two cameras and ArUco markers
 
 ```bash
-make sim_aruco 2                 # Gazebo + 2 drones + 2 C920x cameras: /droneK/odom comes from the cameras
-make sim_aruco 2 ODOM=gazebo     # the drones fly on Gazebo truth, the cameras run in shadow (to look at the error)
-make sim_aruco_check 2           # headless and scripted: fly a pattern, compare with Gazebo, PASS / FAIL
+make sim_aruco 2                 # Gazebo + 2 drones + the camera: /droneK/odom comes from magis_fusion (markers + IMU + ToF)
+make sim_aruco 2 ODOM=gazebo     # the drones fly on Gazebo truth, the camera and the filter run in shadow
 ```
 
 A 5 × 5 × 4 m room (`aruco_room`), two 1920 × 1080 cameras on the ceiling looking straight down, a 5 cm
-marker on every drone (id = drone number). The detector and EKF of [`magis_aruco`](../magis_aruco/README.md)
-turn the camera images into `/droneK/odom_in`, and `aruco_eval` prints the position and yaw error against
-Gazebo's own pose every 10 s (summary, CSV and plot in `~/.magis/aruco_eval/` when you stop). Everything
+marker on every drone (id = drone number). The detector of [`magis_aruco`](../magis_aruco/README.md)
+turns the camera images into marker corners (`/camK/markers`) and [`magis_fusion`](../magis_fusion/README.md) (mode px4)
+filters them with the IMU, the ToF and the FC attitude into `/droneK/ekf2/px4/odom`. Everything
 after that (arm, take off, the take-off `cmd_pos` hand-off, `magis_swarm_control`) is the same as with `make sim`.
 Options: `MARKER_CM=5`, `CAM_LAYOUT=ceiling|wall`, `CAM_TILT=5`, `CAM_FPS=30`, `SPAWN=0,0`, `GUI=false`. Details and the real-camera
 setup: [../magis_aruco/README.md](../magis_aruco/README.md).
@@ -148,7 +148,7 @@ A simulated drone is four processes plus one shared Gazebo. Drone *K* uses insta
 | spawn it | `ros2 run gazebo_ros spawn_entity.py -entity droneK -file droneK.sdf -x X -y Y -z 0.02` | physics UDP `9002 + 10 i` |
 | its firmware (SITL) | `$MAGIS_SITL_BIN -I i --sim json --eeprom <dir>/eeprom.bin` | MSP TCP `5761 + 10 i` |
 | its ROS bridge | `ros2 run magisros magisros_node --ros-args -r __ns:=/droneK -p fcu_url:=tcp://127.0.0.1:<5761 + 10 i> -p use_sim_time:=true` | `/droneK/...` |
-| odometry (once, all drones) | `ros2 run magisros magis_mocap --ros-args -p count:=N -p source:=gazebo -p use_sim_time:=true` | `/droneK/odom`, TF |
+| odometry (once, all drones) | `ros2 run magisros drone_odom_publisher --ros-args -p count:=N -p source:=gazebo -p use_sim_time:=true` | `/droneK/odom`, TF |
 
 Worlds are in `$(ros2 pkg prefix magis_gazebo)/share/magis_gazebo/worlds/`: `mocap_arena.world`
 (8 × 8 m, origin at the centre, red = +X, green = +Y, 1 m grid) and `magis_empty.world`.
@@ -172,7 +172,7 @@ for i in $(seq 0 $((N - 1))); do
   ros2 run magisros magisros_node --ros-args -r __ns:=/drone$K \
     -p fcu_url:=tcp://127.0.0.1:$((5761 + 10 * i)) -p use_sim_time:=true &
 done
-ros2 run magisros magis_mocap --ros-args -p count:=$N -p source:=gazebo -p use_sim_time:=true &
+ros2 run magisros drone_odom_publisher --ros-args -p count:=$N -p source:=gazebo -p use_sim_time:=true &
 wait
 ```
 
@@ -579,7 +579,7 @@ Drone *K* (1..N) lives in the namespace `/droneK`.
 ## 8. Fly real drones
 
 Real Plutos speak MSP over WiFi (TCP port 23) or USB. `magisros` is the same node in sim and
-on hardware, and `magis_mocap` turns your motion-capture data into the same `/droneK/odom`.
+on hardware, and `drone_odom_publisher` turns your motion-capture data into the same `/droneK/odom`.
 
 ```bash
 make real                                                   # one Pluto, joined to its own WiFi (192.168.4.1)
@@ -587,8 +587,31 @@ make real FCU=tcp://192.168.1.101:23,tcp://192.168.1.102:23 # several Plutos on 
 make real FCU=serial:///dev/ttyUSB0:115200 MOCAP=false      # USB cable, no mocap
 ```
 
+**Drones on the router (`config/drones.yaml`).** Without `FCU=`, `make real` flies every drone with `enabled: true`
+in `src/magis_bringup/config/drones.yaml` (drone *K* is the *K*-th enabled entry, `tcp://<ip>:<port>`); with neither, it
+uses the one Pluto on its own WiFi (`tcp://192.168.4.1:23`). The file also holds the router (`ssid`, `subnet`) and the
+steps to put a Pluto on the router (laptop on the Pluto's own WiFi, `telnet 192.168.4.1 23`, then `+++AT MODE 3` and
+`+++AT STA <router ssid> <password>`; reserve each IP for the drone's MAC in the router). Keep the router password out
+of the repo. `make drones` checks every entry: is the MSP port reachable, and, by MAC, did the IP move?
+
+```bash
+make drones                                  # check the drones of drones.yaml
+make real                                    # fly the enabled drones of drones.yaml
+make real CAM1=browser                       # no /dev/video in the container: webcam through http://localhost:8080
+make webcam                                  # the browser webcam alone: /real/camera/image_raw/compressed + camera_info
+```
+
+**Lab mocap test (`config/real.yaml`).** All topic names and options of the mocap test live in
+`src/magis_bringup/config/real.yaml`. Terminal A: `make mocap` (the UDP receiver publishes `/real/mocap/<body>/odom`). Terminal B:
+`make real mocap` (the drones from `drones.yaml` + `drone_odom_publisher` reading `/real/mocap/{name}/odom` and publishing
+`/droneK/odom`; only the drone bodies are read, `camera` and `aruco_marker1` stay for analysis). Then the controller.
+
+**Standalone image.** `make docker_app` builds `./Dockerfile` as a self-contained image (workspace built in):
+`docker run --rm -p 8080:8080 magis:latest`, open `http://localhost:8080`, press Start. `make docker` builds the
+`dev` target of the same Dockerfile (the Makefile mounts the workspace).
+
 Drone *K* is the *K*-th address in `FCU` (up to 10), in `/droneK`. `make real` starts one
-magisros per drone plus `magis_mocap` reading `/vrpn_mocap/droneK/pose`
+magisros per drone plus `drone_odom_publisher` reading `/vrpn_mocap/droneK/pose`
 (`ARGS="mocap_topic:=/your/{name}/pose"` for another topic).
 
 The same by hand, e.g. from your own swarm manager, in a `make dev` shell (host networking;
@@ -601,7 +624,7 @@ ros2 run magisros magisros_node --ros-args -r __ns:=/drone2 -p fcu_url:=tcp://19
 ros2 run magisros magisros_node --ros-args -r __ns:=/drone3 -p fcu_url:=serial:///dev/ttyUSB0:115200
 
 # odometry from mocap, for all of them
-ros2 run magisros magis_mocap --ros-args -p count:=3 -p source:=pose -p input_topic:="/vrpn_mocap/{name}/pose"
+ros2 run magisros drone_odom_publisher --ros-args -p count:=3 -p source:=pose -p input_topic:="/vrpn_mocap/{name}/pose"
 ```
 
 - For more than one Pluto, put them in WiFi **station mode** on one router so each gets its own IP.
@@ -618,8 +641,8 @@ Then run your node or the Pluto teleop exactly as in simulation.
 `/dev/cam2`) and an ArUco marker on every drone:
 
 ```bash
-make real FCU=tcp://192.168.1.101:23     # starts the drones AND the two cameras; /droneK/odom is read from /droneK/odom_in
-make aruco 1                             # another terminal: marker detection + EKF -> /droneK/odom_in (drones 1..N)
+make real                                # starts the drones AND the camera; /droneK/odom is read from /droneK/ekf2/px4/odom
+make aruco                               # another terminal: marker detection -> /real/camera/markers (read by magis_fusion)
 ```
 
 `make real` finds the cameras by itself (`CAMERAS=auto`; `CAMERAS=false` to leave them out, `CAM1=` / `CAM2=`
@@ -639,8 +662,6 @@ Rx_ESP mode (see section 12).
 make sitl-test             # firmware + built-in physics: arm, climb, alt hold; no Docker or Gazebo
 make preview [MODEL=...]   # render a drone model to ~/.magis/sitl/preview/{iso,top,side}.jpg
 make test                  # unit tests (magis_aruco), in the container
-make sim_aruco_check [N]   # Gazebo with cameras, N drones fly a pattern, camera odometry vs Gazebo pose: PASS / FAIL
-make aruco_selftest        # the real camera software path with rendered frames, no hardware: PASS / FAIL
 ```
 
 Before the swarm layer was taken out, the same pieces were validated with 1 to 10 drones per
@@ -652,11 +673,10 @@ the issue tracker, issue #1).
 | Command | Does |
 |---|---|
 | `make sim [N] [GUI=false] [WORLD=...] [DRIFT=0] [HW=...] [MODEL=...]` | Gazebo + N = 1..10 drones |
-| `make sim_aruco [N] [MARKER_CM=5] [CAM_LAYOUT=ceiling\|wall] [ODOM=aruco\|gazebo] [GUI=false]` | `make sim` + two Gazebo cameras, ArUco markers, camera odometry |
-| `make sim_aruco_check [N]` | headless scripted flight, camera odometry vs Gazebo pose, PASS / FAIL |
+| `make sim_aruco [N] [MARKER_CM=5] [ODOM=ekf2_px4\|gazebo] [GUI=false]` | `make sim` + the Gazebo camera, ArUco markers, magis_fusion odometry |
 | `make real [FCU=url1,url2,...] [MOCAP=false] [CAMERAS=auto\|true\|false]` | real Plutos: magisros per drone + mocap odometry, and the two C920x cameras when present |
-| `make aruco [N] [MARKER_CM=5]` | ArUco detection + EKF on the real cameras: `/droneK/odom_in` |
-| `make aruco_selftest`, `make aruco_extrinsics REFS=...`, `make aruco_calib CAM=1` | camera pipeline self-test, camera poses, intrinsics |
+| `make aruco` | ArUco detection on the real camera: `/real/camera/markers` |
+| `make aruco_extrinsics REFS=...`, `make aruco_calib CAM=1` | camera poses, intrinsics |
 | `make test` | unit tests in the container |
 | `make dev` | ROS 2 shell (open as many as you like); `cb` rebuilds your workspace |
 | `make run CMD="..."` | run one command in the container |
@@ -695,7 +715,7 @@ written against the interface in section 7 runs unchanged on real drones.
 | Drone is disarmed after landing / reconnecting, and `take_off` is refused again | by design: the arm latch is cleared on disarm, FCU self-disarm and link loss. Call `/droneK/arm true` again |
 | Drone disarmed by itself while waiting on the ground | firmware auto-disarm (`auto_disarm_delay`, 5 s with throttle low) only applies when arming by sticks. In Rx_ESP mode (AUX4 arm, throttle held at 1500 after arming) it should not trigger; if it does, the latch is cleared and `/droneK/arm true` is needed again |
 | Velocity commands only move up/down | no `/droneK/odom` (on real drones: check the mocap topic; with cameras: is `make aruco` running and tracking?) |
-| `make sim_aruco`: `take_off` refused, `no fresh odom` | the cameras do not see the drone. Check `/cam1/debug/compressed` and `ros2 topic echo /drone1/aruco_ekf/diag`; the ceiling cameras see the whole floor, a drone outside about ±1.7 m (y) or ±2 m (x) in the air is not seen; or `ODOM=gazebo` |
+| `make sim_aruco`: `take_off` refused, `no fresh odom` | the cameras do not see the drone. Check `/cam1/debug/compressed` and `ros2 topic echo /drone1/ekf2/px4/diag`; the ceiling cameras see the whole floor, a drone outside about ±1.7 m (y) or ±2 m (x) in the air is not seen; or `ODOM=gazebo` |
 | `make sim_aruco`: black camera images, `gzserver` GL errors | the cameras need an OpenGL display like the window does: run from the desktop session, `xhost +local:`, or `GPU=0` |
 | `make real` says `cameras: false` | `/dev/cam1` / `/dev/cam2` do not exist: udev rule (`magis_aruco/udev/99-c920.rules`) or pass `CAM1=/dev/video0` |
 | `aruco_camera_node`: `UVC controls not accepted` / `gave 640x480 YUYV` | the camera or driver did not take the setting; see `v4l2-ctl -d /dev/video0 --list-formats-ext`, and `ARGS="cam_strict:=false"` to run anyway (not for flying) |
@@ -714,7 +734,7 @@ In-depth docs:
 |---|---|---|
 | `MagisV2` (`TARGET=SITL`) | ArduPilot SITL | the flight firmware, built for your PC as well as the drone |
 | `magis_gazebo` | `ardupilot_gazebo` | Gazebo plugin (motors, sensors, lockstep), Pluto model, worlds |
-| `magisros` | MAVROS | ROS 2 ⇄ MSP bridge (`magisros`) and the odometry bridge (`magis_mocap`) |
+| `magisros` | MAVROS | ROS 2 ⇄ MSP bridge (`magisros`) and the odometry bridge (`drone_odom_publisher`) |
 | `magis_bringup` (this repo) | `ardupilot_gz` | `make sim`, `make real` (launch files), Docker image, Makefile, user guide, design docs |
 | `pluto_ros2_package` | | existing Pluto teleop, works through magisros |
 

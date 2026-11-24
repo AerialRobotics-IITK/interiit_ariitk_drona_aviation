@@ -3,11 +3,10 @@
 //
 // Availability: when would the node have had each message?
 //   telemetry (imu, att, tof, baro): magisros stamps them on reception, so at their stamp;
-//   camera (pnp / aruco_ekf): at the recorder's arrival minus the recorder's OWN lag. That lag is measured on the IMU
+//   camera (pnp): at the recorder's arrival minus the recorder's OWN lag. That lag is measured on the IMU
 //   stream (stamp = reception, so arrival - stamp is only DDS + recorder queueing): its running minimum over +-0.2 s.
 //   Without this correction a recorder hiccup looks like a camera stall and the replay is pessimistic.
-// Measurement times: imu / att / tof / baro = stamp - the configured delay; camera = its stamp (exposure, or "now" for
-// the cascade input). The output is sampled on a fixed grid (out_rate) of "now" times.
+// Measurement times: imu / att / tof / baro = stamp - the configured delay; camera = its stamp (exposure). The output is sampled on a fixed grid (out_rate) of "now" times.
 #pragma once
 
 #include <string>

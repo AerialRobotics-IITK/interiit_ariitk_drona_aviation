@@ -17,7 +17,7 @@
 //      samples and integrated with the midpoint rule.
 //   4. UPDATES, each gated with test_ratio = innov^2 / (gate^2 S) <= 1 per axis and a Joseph-form covariance update
 //      (ekf2 fuse()): camera position (marker lever arm through the attitude), camera yaw, camera velocity
-//      (cascade), FC roll / pitch, gravity, ToF range, baro. Unobservable states are INHIBITED (no covariance, no
+//      (gazebo input), FC roll / pitch, gravity, ToF range, baro. Unobservable states are INHIBITED (no covariance, no
 //      correction), like ekf2's _accel_bias_inhibit.
 //   5. OUTPUT at "now": reintegrate = the horizon state re-integrated over the buffered IMU to now (exact), or
 //      predictor = ekf2's output predictor (output_predictor.cpp, Khosravian et al. 2015).

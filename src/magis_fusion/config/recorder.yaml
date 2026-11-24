@@ -4,13 +4,12 @@ ekf2_recorder:
   ros__parameters:
     recorder:
       drones: [1]
-      modes: [px4, cascade]
+      modes: [px4]
       out_dir: /tmp/ekf2_recording
       flush_period: 5.0                 # s
       odom_streams:                     # label=topic, {k} = drone id
         - truth=/drone{k}/gz/odom
         - odom=/drone{k}/odom
-        - aruco_ekf=/drone{k}/odom_in
         - pnp=/drone{k}/ekf2/camera_pnp
       ekf2_topic: /drone{k}/ekf2/{mode}/odom
       imu_topic: /drone{k}/magisros/imu/data

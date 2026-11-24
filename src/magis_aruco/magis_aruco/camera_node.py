@@ -70,6 +70,31 @@ def apply_uvc(device, controls, log):
     return bad
 
 
+def make_camera_info(idx, width, height, path, hfov, log):
+    """CameraInfo for camK: from the calibration file when there is one, else nominal (HFOV).
+    Returns None when the calibration was made at another resolution."""
+    info = CameraInfo()
+    info.header.frame_id = "cam%d_optical" % idx
+    info.width, info.height = width, height
+    if path and os.path.isfile(os.path.expanduser(path)):
+        c = read_calibration_yaml(os.path.expanduser(path))
+        if (c["width"], c["height"]) != (width, height):
+            log.error("%s is a %dx%d calibration, the camera runs %dx%d" % (path, c["width"], c["height"], width, height))
+            return None
+        fx, fy, cx, cy = (float(c[k]) for k in ("fx", "fy", "cx", "cy"))
+        info.d = [float(v) for v in c.get("distortion", [])]
+        info.distortion_model = "plumb_bob"
+        log.info("intrinsics: %s (fx %.1f)" % (path, fx))
+    else:
+        fx = fy = fx_from_hfov(width, hfov)
+        cx, cy = width / 2.0, height / 2.0
+        log.warn("no intrinsics_file: nominal fx %.1f (HFOV %.1f deg), calibrate: make aruco_calib" % (fx, hfov))
+    info.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
+    info.p = [fx, 0.0, cx, 0.0, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0]
+    info.r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    return info
+
+
 class CameraNode(Node):
     def __init__(self):
         super().__init__("camera")
@@ -161,26 +186,9 @@ class CameraNode(Node):
         self.create_timer(5.0, self._report)
 
     def _camera_info(self, path, hfov):
-        info = CameraInfo()
-        info.header.frame_id = "cam%d_optical" % self.idx
-        info.width, info.height = self.W, self.H
-        if path and os.path.isfile(os.path.expanduser(path)):
-            c = read_calibration_yaml(os.path.expanduser(path))
-            if (c["width"], c["height"]) != (self.W, self.H):
-                raise RuntimeError("%s is a %dx%d calibration, the camera runs %dx%d" % (
-                    path, c["width"], c["height"], self.W, self.H))
-            fx, fy, cx, cy = c["fx"], c["fy"], c["cx"], c["cy"]
-            info.d = [float(v) for v in c.get("distortion", [])]
-            info.distortion_model = "plumb_bob"
-            self.get_logger().info("intrinsics: %s (fx %.1f)" % (path, fx))
-        else:
-            fx = fy = fx_from_hfov(self.W, hfov)
-            cx, cy = self.W / 2.0, self.H / 2.0
-            self.get_logger().warn("no intrinsics_file: nominal fx %.1f (HFOV %.1f deg), calibrate: make aruco_calib" % (
-                fx, hfov))
-        info.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
-        info.p = [fx, 0.0, cx, 0.0, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0]
-        info.r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        info = make_camera_info(self.idx, self.W, self.H, path, hfov, self.get_logger())
+        if info is None:
+            raise RuntimeError("%s is not a %dx%d calibration (the camera runs %dx%d)" % (path, self.W, self.H, self.W, self.H))
         return info
 
     def _loop(self):

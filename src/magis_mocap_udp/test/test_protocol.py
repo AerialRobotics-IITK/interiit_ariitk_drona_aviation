@@ -1,4 +1,4 @@
-"""Packet formats: the lab's 2-body packet (exactly as ros1_udp_sender.py packs it), our sender's, legacy, pose-only."""
+"""Packet formats: the 2-body packet, the older sizes, pose-only."""
 import math
 import os
 import struct
@@ -16,6 +16,13 @@ def test_lab_two_body():
     assert name == "lab 2-body" and seq == 9
     assert b[0]["p"] == (1, 2, 3) and b[0]["stamp"] == 100.5 and b[0]["w"] == (0, 0, 0.5)
     assert b[1]["p"] == (4, 5, 6)
+
+
+def test_lab_three_body():
+    nan = float("nan")
+    name, seq, b = decode(struct.pack("!I45d", 4, *([nan] * 15 + BODY2 + BODY1)))   # 364 B, as seen from the lab PC
+    assert name == "lab 3-body" and seq == 4 and len(b) == 3
+    assert b[0] is None and b[1]["p"] == (4, 5, 6) and b[2]["p"] == (1, 2, 3)
 
 
 def test_legacy_and_one_body():

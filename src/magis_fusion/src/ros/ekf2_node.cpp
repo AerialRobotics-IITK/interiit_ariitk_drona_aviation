@@ -65,10 +65,6 @@ Ekf2Node::Ekf2Node() : rclcpp::Node("ekf2_node") {
       subs_.push_back(create_subscription<magisros_msgs::msg::Altitude>(
           formatTopic(np.altitude_topic, id), 20,
           [this, id](magisros_msgs::msg::Altitude::SharedPtr m) { onAltitude(id, m); }));
-    if (ekf_params_.camera.input == CameraInput::kCascade)
-      subs_.push_back(create_subscription<nav_msgs::msg::Odometry>(
-          formatTopic(np.cascade_topic, id), 50,
-          [this, id](nav_msgs::msg::Odometry::SharedPtr m) { onCascade(id, m); }));
     if (ekf_params_.camera.input == CameraInput::kGazebo)
       subs_.push_back(create_subscription<nav_msgs::msg::Odometry>(
           formatTopic(np.gazebo_topic, id), bestEffort(20),
@@ -93,8 +89,7 @@ Ekf2Node::Ekf2Node() : rclcpp::Node("ekf2_node") {
   info << "mode " << mode << ": drones";
   for (int id : np.drones) info << " " << id;
   info << ", camera "
-       << (p.camera.input == CameraInput::kRaw ? "raw PnP" : p.camera.input == CameraInput::kCascade ? "cascade"
-                                                                                                    : "gazebo")
+       << (p.camera.input == CameraInput::kRaw ? "raw PnP" : "gazebo")
        << (p.camera.use_velocity ? " +velocity" : "") << (p.fc_attitude.enabled ? " +FC attitude" : "")
        << (p.tof.enabled ? " +ToF" : "") << (p.baro.enabled ? " +baro" : "") << ", horizon "
        << (p.filter.horizon_adaptive ? "adaptive <= " : "") << p.filter.horizon_delay << " s, output "
@@ -150,28 +145,6 @@ void Ekf2Node::onAltitude(int id, const magisros_msgs::msg::Altitude::SharedPtr 
   s.t = s.arrival - ekf_params_.baro.delay;
   s.altitude = m->altitude;
   drone(id)->ekf->addBaro(s);  // the baro is not part of the fault injection
-}
-
-void Ekf2Node::onCascade(int id, const nav_msgs::msg::Odometry::SharedPtr m) {
-  CameraSample s;
-  s.t = toSec(m->header.stamp);
-  s.arrival = nowSec();
-  const auto& p = m->pose.pose.position;
-  s.position = Vec3(p.x, p.y, p.z);
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j) s.cov(i, j) = m->pose.covariance[6 * i + j];
-  s.has_cov = s.cov.cwiseAbs().maxCoeff() > 0.0;
-  const auto& q = m->pose.pose.orientation;
-  s.yaw = yawFromQuat(Quat(q.w, q.x, q.y, q.z).normalized());
-  s.has_yaw = true;
-  s.var_yaw = m->pose.covariance[35];
-  if (ekf_params_.camera.use_velocity) {
-    const auto& v = m->twist.twist.linear;  // magis_aruco: WORLD-frame velocity
-    s.velocity = Vec3(v.x, v.y, v.z);
-    s.var_velocity = std::max({m->twist.covariance[0], m->twist.covariance[7], m->twist.covariance[14]});
-    s.has_velocity = true;
-  }
-  drone(id)->faults->feedCamera(s);
 }
 
 void Ekf2Node::onTruth(int id, const nav_msgs::msg::Odometry::SharedPtr m) {

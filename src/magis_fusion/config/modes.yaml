@@ -2,7 +2,6 @@
 # of ekf2.yaml for the node of that mode; a key here that does not exist in ekf2.yaml is refused as unknown.
 #
 #   px4      the PX4-only filter: camera = per-frame PnP of the ArUco corners (/camC/markers), done in ekf2_node
-#   cascade  the magis_aruco EKF -> this filter: camera = /droneK/odom_in (its filtered output, 100 Hz)
 #   gazebo   filter test without camera rendering: Gazebo truth + node.yaml gazebo_camera noise
 ekf2_node:
   ros__parameters:
@@ -10,22 +9,6 @@ ekf2_node:
       px4:
         camera:
           input: raw
-      cascade:                          # noise values tuned on E1 for this mode (docs/RESULTS.md section 3)
-        camera:
-          input: cascade
-          marker_dz: 0.0                # magis_aruco's odom_in is already base_link
-          rate_limit: 30.0              # 100 Hz, but the information of ~30 camera frames/s
-          pos_noise_xy: 0.004           # its samples are time-correlated: weigh them less than raw frames
-          pos_noise_z: 0.056            # its z is the weak axis (7.5 mm RMS vs 3 mm for the ToF): lean on the ToF
-          use_velocity: true
-          vel_noise: 0.3
-        imu:
-          accel_noise: 0.49
-          accel_bias_noise: 0.0042
-        fc_attitude:
-          noise: 0.04
-        tof:
-          noise: 0.0035
       gazebo:
         camera:
           input: gazebo

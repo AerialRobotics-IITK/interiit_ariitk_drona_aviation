@@ -1,0 +1,19 @@
+# Build context of the root Dockerfile: only what the image needs.
+**/.git
+build/
+install/
+log/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+docs/
+bag_analysis/
+evaluations/
+still_run/
+testing/
+calibration/output/
+**/*.csv
+**/*.zip
+src/MagisV2/Build/
+src/MagisV2/graphify-out/
+src/MagisV2/obj/

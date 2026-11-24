@@ -34,12 +34,11 @@ at the time it was *measured*. The stored IMU samples then carry the result forw
 0.5 s, the filter **stops publishing**, so the controller's odometry timeout lands the drone. This is the competition
 rule "never fly without reliable position feedback".
 
-Two modes, as the task asks:
+The camera mode (the former `cascade` mode, which fed the magis_aruco EKF output into this filter, was removed):
 
 | Mode | Camera input | Output topic |
 |---|---|---|
 | `px4` (**PX4-only**, recommended) | per-frame PnP of the raw marker corners (`/camC/markers`), solved in this node | `/droneK/ekf2/px4/odom` |
-| `cascade` | the magis_aruco EKF output (`/droneK/odom_in`) → this filter | `/droneK/ekf2/cascade/odom` |
 
 ## 2. Inputs and outputs (per drone K)
 
@@ -49,7 +48,6 @@ Two modes, as the task asks:
 |---|---|---|---|---|
 | IMU | `/droneK/magisros/imu/data` (`sensor_msgs/Imu`) | 25–100 Hz | gyro [rad/s], accel [m/s²], body FLU | arrival − `imu.delay` |
 | Camera (px4 mode) | `/camC/markers` (`MarkerDetections`) | ~30 fps | 4 undistorted corner pixels per marker → PnP → marker centre + yaw + covariance | exposure time |
-| Camera (cascade mode) | `/droneK/odom_in` (`nav_msgs/Odometry`) | 100 Hz | position, yaw, world velocity, covariance | its stamp |
 | FC attitude | `/droneK/magisros/attitude` (`Vector3Stamped`) | 25 Hz | the FC's own roll and pitch | arrival − `fc_attitude.delay` |
 | ToF | `/droneK/magisros/tof` (`sensor_msgs/Range`) | 30 Hz | distance to the floor (simulated by `tof_sim_node` for now) | arrival − `tof.delay` |
 | Baro (off) | `/droneK/magisros/altitude` | 20 Hz | baro altitude | arrival − `baro.delay` |
@@ -66,7 +64,7 @@ Two modes, as the task asks:
 ## 3. Data pipeline
 
 ```
- magisros (IMU, FC attitude, baro)     tof_sim_node (ToF)     magis_aruco detector (/camC/markers) or EKF (/droneK/odom_in)
+ magisros (IMU, FC attitude, baro)     tof_sim_node (ToF)     magis_aruco detector (/camC/markers)
             │ stamp = arrival                 │                       │  px4: PnP per frame (camera/pnp_camera)
             ▼                                 ▼                       ▼
    measurement time = arrival − configured delay              measurement time = exposure stamp
@@ -84,7 +82,7 @@ Two modes, as the task asks:
                                          ▼
    OUTPUT at "now": the horizon state re-integrated over the buffered IMU samples (zero latency)
                                          ▼
-   /droneK/ekf2/<mode>/odom (100 Hz)  → magis_mocap → /droneK/odom → magis_swarm_control
+   /droneK/ekf2/<mode>/odom (100 Hz)  → drone_odom_publisher → /droneK/odom → magis_swarm_control
 ```
 
 **Step by step:**
@@ -113,7 +111,7 @@ Two modes, as the task asks:
    |---|---|---|
    | Camera position | `p + R(q)·(0,0,0.032) + (0,0,bzc)`: the camera sees the marker centre, 32 mm above `base_link` | joint 3-D 5σ test, then fused as xy and z |
    | Camera yaw | `yaw(q)` | 3σ (rejects the 180° ArUco flips) |
-   | Camera velocity (cascade) | `v` | 5σ |
+   | Camera velocity (gazebo input only) | `v` | 5σ |
    | FC roll / pitch | `roll(q)`, `pitch(q)` | 5σ |
    | ToF | `(p_z + (R·mount)_z − floor) / cos(tilt)` | 3σ (rejects a drone flying underneath) |
    | Baro (off) | `p_z + bbaro` | 5σ |
@@ -179,7 +177,7 @@ typed key stops the node with one message listing them all.
 | `camera.use_yaw` / `yaw_noise` / `yaw_gate` | true / 0.02 rad / 3 σ | camera yaw, the only absolute yaw |
 | `camera.marker_dz` | 0.032 m | marker centre above `base_link` |
 | `camera.use_z_bias` / `z_bias_noise` / `z_bias_init` | true / 0.002 m/s / 0.05 m | camera height bias (learned against the ToF) |
-| `camera.use_velocity` / `vel_noise` / `vel_gate` | false / 0.1 m/s / 5 σ | camera velocity (cascade only) |
+| `camera.use_velocity` / `vel_noise` / `vel_gate` | false / 0.1 m/s / 5 σ | camera velocity (gazebo input only) |
 | `camera.rate_limit` / `cov_scale` | 0 (all) / 1.0 | |
 | `fc_attitude.enabled` / `noise` ★ / `gate` | true / 0.056 rad / 5 σ | FC roll and pitch |
 | `tof.enabled` / `noise` ★ / `noise_scale` / `gate` | true / 7 mm / 1 % of range / 3 σ | ToF (EKF2_RNG_NOISE, EKF2_RNG_SFE) |
@@ -195,20 +193,9 @@ typed key stops the node with one message listing them all.
 | `lifecycle.coast_warn` / `coast_time` | 0.2 s / 0.5 s | COASTING / LOST (output stops) |
 | `lifecycle.reject_timeout` / `reacquire_reset` | 0.3 s / true | reset after continuous rejections / on re-acquisition |
 
-### `modes.yaml`: what the cascade changes (tuned for that mode)
-
-| Parameter | Value |
-|---|---|
-| `camera.input` | cascade |
-| `camera.marker_dz` | 0 (the input is already `base_link`) |
-| `camera.rate_limit` | 30 Hz |
-| `camera.pos_noise_xy` / `pos_noise_z` | 4 mm / 56 mm |
-| `camera.use_velocity` / `vel_noise` | true / 0.3 m/s |
-| `imu.accel_noise` / `accel_bias_noise` | 0.49 / 0.0042 |
-| `fc_attitude.noise` | 0.04 rad |
-| `tof.noise` | 3.5 mm |
-
 ## 5. Results (Gazebo, 4 drones, competition pattern; mean over drones against Gazebo truth)
+
+> The `cascade` rows below are from before that mode was removed; they stay as the record of the comparison.
 
 ### Accuracy of every estimator (drones flying on truth, every estimator in shadow)
 
@@ -279,17 +266,17 @@ run.
 
 | Key | Values |
 |---|---|
-| `odom_source` (what the drones fly on) | `auto`, `gazebo`, `aruco`, `ekf2_px4`, `ekf2_cascade`, `ekf2_gazebo` |
-| `ekf2_modes` (which filters run) | e.g. `[px4, cascade]` |
+| `odom_source` (what the drones fly on) | `auto`, `gazebo`, `aruco`, `ekf2_px4`, `ekf2_gazebo` |
+| `ekf2_modes` (which filters run) | e.g. `[px4]` |
 | `imu_rate`, `attitude_rate` | magisros MSP poll rates [Hz] |
 | `tof_sim` | simulated ToF on / off |
-| `ekf2_profile` | an extra YAML on top of `config/*.yaml` |
+| `ekf2_profile` | an extra YAML on top of `config/*.yaml`. For real drones: `config/profile_real.yaml` (reads the detector's `/real/camera/markers` instead of `/camC/markers`) |
 | `faults` | a fault-injection YAML |
 | `record` | CSV recording folder |
 
 ```bash
 make build && make test                          # build; magis_aruco pytest + 37 magis_fusion gtests
-make sim_aruco 4 ODOM=ekf2_px4                   # fly on the PX4-only filter (EKF2=px4,cascade IMU_RATE=100 RECORD=<dir>)
+make sim_aruco 4 ODOM=ekf2_px4                   # fly on the PX4-only filter (EKF2=px4 IMU_RATE=100 RECORD=<dir>)
 make run CMD='src/magis_fusion/scripts/ekf2_sim_experiment.sh 4 ekf2_px4 100 /home/magis/.magis/aruco_eval/ekf2/run1'
 #            full experiment: sim + filters + recorder + mission + grading     N  odom_source imu_rate out_dir [faults.yaml]
 ```
@@ -300,7 +287,7 @@ Offline tools (no ROS needed):
 ekf2_analyse.py <recording dir>                                    # grade every estimator: report.md, metrics.json, plots
 ekf2_replay --recording DIR --drone 1 --mode px4 --config src/magis_fusion/config --out out.csv [--set key=value ...]
 ekf2_tune.py <recording dir> --mode px4 --descent imu.accel_noise camera.pos_noise_xy ...
-ekf2_fault_campaign.py <recording dir> --modes px4 cascade         # config/fault_scenarios.yaml
+ekf2_fault_campaign.py <recording dir> --modes px4         # config/fault_scenarios.yaml
 ```
 
 ## 7. Code layout (the magis_swarm_control style)

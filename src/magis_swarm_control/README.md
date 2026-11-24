@@ -221,8 +221,7 @@ issue of the running state.
 
 ## 13. Odometry, launch arguments and stdin
 
-- This branch takes odometry from Gazebo ground truth (`magis_mocap source:=gazebo`, started by `make sim`): no cameras, no ArUco.
-  `make sim_aruco_check` still starts the old controller path and does not work on this branch.
+- This branch takes odometry from Gazebo ground truth (`drone_odom_publisher source:=gazebo`, started by `make sim`): no cameras, no ArUco.
 - Launch arguments (`""` means "use the YAML"): `count`, `use_sim_time`, `z_mode` (`althold` | `direct`; DIRECT needs a
   magisros that accepts `set_mode ANGLE` in flight, so it stays `althold`), `formation` (`circle` | `line`), `wave`
   (`linear` | `circular`), `h` (take-off and formation height), `profile` (an extra YAML layered on top), `bag`

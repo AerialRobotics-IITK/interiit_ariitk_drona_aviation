@@ -1,7 +1,8 @@
 # 05. The receiver on our PC
 
 Node `mocap_udp_receiver` (`magis_mocap_udp/udp_receiver_node.py`), started by `make mocap` / `make mocap_record` through
-`ros2 launch magis_mocap_udp mocap.launch.py`, which also starts `aruco_rpy`.
+`ros2 launch magis_mocap_udp mocap.launch.py config:=src/magis_bringup/config/real.yaml`: every option (port, body names,
+topic prefix, world offset, ...) is the `mocap.receiver` section of that file; `MOCAP_PORT=...` etc. override one run.
 
 ## Step 1: raw UDP check (no ROS)
 
@@ -28,7 +29,7 @@ The probe, the receiver and the recorder share the UDP port, so only one runs at
 
 ```bash
 make mocap                                             # logs every 5 s
-make run CMD="ros2 topic echo /mocap/plate/rpy_deg"    # second terminal: lift the plate -> z must INCREASE
+make run CMD="ros2 topic echo /real/mocap/aruco_marker1/pose"    # second terminal: lift the plate -> z must INCREASE
 ```
 
 Healthy log:
@@ -38,18 +39,23 @@ lab 2-body from 192.168.1.73 | camera = body 1: 100 Hz at (0.040, 0.050, 2.930) 
 ```
 
 Two **different** positions: the plate where you hold it, the camera near the ceiling. If the plate is the one near the
-ceiling the bodies are swapped: `MOCAP_PLATE=1 MOCAP_CAMERA=2`.
+ceiling the bodies are swapped: `MOCAP_NAMES=camera,aruco_marker1,drone1`.
 
 ## Topics
 
 | Topic | Type | Content |
 |---|---|---|
-| `/mocap/plate/pose` | `PoseStamped` | plate / drone rigid body (packet body `plate_body`, default 2), frame `mocap` |
-| `/mocap/plate/velocity` | `TwistStamped` | its velocity from the packet |
-| `/mocap/plate/rpy_deg` | `Vector3Stamped` | roll, pitch, yaw in degrees (ZYX) |
-| `/mocap/camera/{pose,velocity,rpy_deg}` | same | camera rigid body (packet body `camera_body`, default 1; 0 = none) |
-| `/mocap/plate/drone_pose`, `/mocap/plate/drone_rpy_deg` | `PoseStamped`, `Vector3Stamped` | only with `extrinsics_file`: the plate moved to the point and axes `/drone1/odom_in` reports (marker centre - 32 mm, FLU, nose = marker top) |
-| `/droneK/odom_in/rpy_deg` (`aruco_rpy`) | `Vector3Stamped` | rpy of the camera odometry (and `odom_filtered` if it exists) |
+| `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
+| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2: the ArUco plate's rigid body (what `mocap_extrinsics` / `mocap_compare` use) |
+| `/real/mocap/drone1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 3 (3-body `!I45d` packets): the drone's rigid body |
+
+Nothing else is published by the receiver. Pose and velocity are BOTH in the inertial (world) frame (this repo's convention, which every consumer here assumes): `frame_id` mocap, the pose is the position and orientation of the body, the velocity is the linear and angular velocity in the world frame, as the sender sends it (the sender must send the mocap driver's inertial `/velocity`, not the twist of its `odom`, which is in the body frame). Pose and velocity are published independently, each only when its stamp is new; a body without a velocity gets only `pose`. If the QTM origin/axes are not the room frame (ENU, origin at the floor centre), set `MOCAP_WORLD=x,y,z` and `MOCAP_WORLD_YAW=deg` (p_room = Rz(yaw) p_mocap + offset; attitude and velocities rotated too). Roll / pitch / yaw: from the quaternion (e.g. plotjuggler's quaternion-to-rpy).
+
+## Fly the drone on the mocap
+
+`make mocap` (receiver) plus `make real mocap` (config/real.yaml, `source: pose_velocity`): drone_odom_publisher combines
+`/real/mocap/drone1/pose` and `/real/mocap/drone1/velocity` (both inertial) into `/drone1/odom` (frame `world`), which the swarm controller reads.
+Position, quaternion and linear velocity are used, all world-frame; the angular velocity is not used.
 
 ## Parameters
 
@@ -57,18 +63,18 @@ ceiling the bodies are swapped: `MOCAP_PLATE=1 MOCAP_CAMERA=2`.
 |---|---|---|
 | `port` | 5555 | UDP port |
 | `bind_ip` | 0.0.0.0 | interface |
-| `plate_body` | 2 | packet body (1 or 2) that is the plate / drone |
-| `camera_body` | 1 | packet body that is the camera (0 = none); must differ from `plate_body` |
+| `body_names` | `camera,aruco_marker1,drone1` | name per packet slot 1, 2, 3 -> `/real/mocap/<name>/{pose,velocity}`; `-` skips a slot |
 | `topic_prefix` | `/mocap` | |
 | `frame_id` | `mocap` | |
 | `stamp` | `auto` | `auto`, `receive` or `sender` (below) |
 | `dedup` | true | drop repeated stamps (the lab sender re-sends the last pose at 100 Hz) |
 | `y_up` | false | mocap world is Y-up: convert `x, y, z -> x, -z, y` |
-| `extrinsics_file` | "" | `cameras_mocap.yaml`: adds the `drone_*` topics |
+| `world_offset` | [0, 0, 0] | m, mocap frame -> room frame translation (`MOCAP_WORLD=x,y,z`) |
+| `world_yaw_deg` | 0 | yaw of the mocap frame in the room frame (`MOCAP_WORLD_YAW`) |
 | `drift_ppm` | 100 | clock drift allowance of the `auto` mapping |
 
-Make variables: `MOCAP_PORT`, `MOCAP_PLATE`, `MOCAP_CAMERA`, `MOCAP_STAMP`, `MOCAP_YUP`, `MOCAP_FILE`. The launch file takes
-`port`, `plate_body`, `camera_body`, `stamp`, `y_up`, `extrinsics_file`, `drones` (`drones:=3` = 1,2,3).
+Make variables: `MOCAP_PORT`, `MOCAP_NAMES`, `MOCAP_STAMP`, `MOCAP_YUP`, `MOCAP_WORLD`, `MOCAP_WORLD_YAW`. The launch file takes
+`port`, `body_names`, `stamp`, `y_up`, `world_offset`, `world_yaw_deg`, `frame_id` (all optional: they default to `mocap.receiver` of `config/real.yaml`, given with `config:=`).
 
 ## Time stamps
 
@@ -91,7 +97,3 @@ sequence number), repeated stamps and empty bodies.
 
 2-body `!I30d` (244 B), 2-body legacy `30d`, 1-body `!I15d` / `15d`, old pose-only `!I8d` (68 B). See [03](03-udp-protocol.md).
 
-## The lab receiver instead
-
-`python3 ros2_udp_receiver.py` (repo root) publishes the qualisys-style topics and the heave stream; it has none of the
-checks above. Do not run it at the same time as `mocap_udp_receiver`.

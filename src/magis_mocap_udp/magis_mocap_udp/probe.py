@@ -62,8 +62,8 @@ def main(argv=None):
                         print("  port %d: nothing%s" % (p, " (since %.0f s)" % (time.time() - t0)))
                         continue
                     name, seq, bodies = decode(st["last"])
-                    desc = ("%s seq %s: body1 %s  body2 %s" % (name, seq, fmt_body(bodies[0]),
-                                                               fmt_body(bodies[1]) if len(bodies) > 1 else "n/a")
+                    desc = ("%s seq %s: %s" % (name, seq, "  ".join(
+                                "body%d %s" % (k + 1, fmt_body(b)) for k, b in enumerate(bodies)))
                             if name else "unknown format")
                     print("  port %d: %3d pkt/s from %s, %s B | %s" % (p, st["n"], ",".join(sorted(st["src"])),
                                                                        ",".join(map(str, sorted(st["size"]))), desc))

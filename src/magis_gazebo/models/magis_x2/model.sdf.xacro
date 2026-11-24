@@ -26,8 +26,8 @@
   <xacro:arg name="drift" default="1"/>
   <!-- ArUco marker for camera tracking (magis_aruco): off by default. marker_id -1 = the drone number,
        marker_size = black-border side [m], marker_yaw = yaw of the plane that makes the marker's top edge
-       point to the nose (Gazebo maps the texture onto the plane 90 deg off; -pi/2 undoes it, verified by
-       `make sim_aruco_check` against the ground-truth yaw). -->
+       point to the nose (Gazebo maps the texture onto the plane 90 deg off; -pi/2 undoes it, verified
+       against the ground-truth yaw). -->
   <xacro:arg name="marker" default="0"/>
   <xacro:arg name="marker_id" default="-1"/>
   <xacro:arg name="marker_size" default="0.05"/>
@@ -161,7 +161,7 @@
       <control channel="3"><position>${arm} ${arm} 0</position><direction>1</direction></control>
     </plugin>
 
-    <!-- raw ground truth (world frame). magis_mocap re-publishes it as the mocap-style
+    <!-- raw ground truth (world frame). drone_odom_publisher re-publishes it as the mocap-style
          /<ns>/odom, /<ns>/pose and TF world -> <ns>/base_link, the same topics a real
          mocap system feeds on hardware. -->
     <plugin name="ground_truth" filename="libgazebo_ros_p3d.so">

@@ -4,8 +4,8 @@
 #   src/magis_fusion/scripts/ekf2_sim_experiment.sh <N> <odom_source> <imu_rate> <out dir> [faults.yaml] [launch args]
 #   e.g. make run CMD='src/magis_fusion/scripts/ekf2_sim_experiment.sh 4 gazebo 100 ~/.magis/aruco_eval/ekf2/e1'
 #
-# Gazebo + N drones + the ceiling camera + magis_aruco + the ekf2 filters (px4 and cascade; in shadow unless
-# odom_source selects one: gazebo | aruco | ekf2_px4 | ekf2_cascade) + the C++ recorder (CSV into <out dir>), then
+# Gazebo + N drones + the ceiling camera + magis_aruco + the ekf2 filters (px4; in shadow unless
+# odom_source selects one: gazebo | aruco | ekf2_px4) + the C++ recorder (CSV into <out dir>), then
 # magis_swarm_control flies the competition pattern:
 #   ARM, TAKEOFF, [fault clock start], FORMATION N circle, WAVE (circular), FORMATION N line, WAVE (linear), LAND
 # With a faults.yaml, its faults start right after take-off (a std_msgs/Empty on /ekf2/fault_start), times in it are
@@ -52,14 +52,14 @@ step() {
 
 log "N=$N odom_source=$ODOM imu_rate=$IMU_RATE faults=${FAULTS:-none} -> $OUT"
 ros2 launch magis_bringup sim.launch.py count:="$N" gui:=false cameras:=true odom_source:="$ODOM" \
-  ekf2_modes:=px4,cascade imu_rate:="$IMU_RATE" record:="$OUT" ${FAULTS:+faults:="$FAULTS"} "$@" \
+  ekf2_modes:=px4 imu_rate:="$IMU_RATE" record:="$OUT" ${FAULTS:+faults:="$FAULTS"} "$@" \
   > "$OUT/sim.log" 2>&1 &
 pids+=($!)
-# ready = every magisros connected and the camera EKF tracks every drone (from the log: the ros2 CLI is slow to
+# ready = every magisros connected and the filter tracks every drone (from the log: the ros2 CLI is slow to
 # start while Gazebo renders the camera)
 for i in $(seq 1 240); do
   [ "$(grep -c 'FCU connected' "$OUT/sim.log")" -ge "$N" ] && \
-    [ "$(grep -c '\[aruco_ekf\]: drone[0-9]*: tracking' "$OUT/sim.log")" -ge "$N" ] && break
+    [ "$(grep -c 'ekf2_px4\].*TRACKING' "$OUT/sim.log")" -ge "$N" ] && break
   sleep 1; [ "$i" = 240 ] && { log "drones not ready (see sim.log)"; exit 3; }
 done
 sleep 5
@@ -87,7 +87,7 @@ wait_for '\[FSM\] [A-Z_]+ -> LANDED' 1 90
 sleep 3
 log "mission done, rc=$RC"
 grep -E '\[FSM\] [A-Z_]+ -> |REFUSED|refused|abandon|KILL|fault|FAULT|timeout' "$OUT/swarm.log" | cut -c1-160 | tail -30
-grep -E 'ekf2_(px4|cascade)\]: drone' "$OUT/sim.log" | sed 's/.*\]: //' | sort | uniq -c
+grep -E 'ekf2_px4\]: drone' "$OUT/sim.log" | sed 's/.*\]: //' | sort | uniq -c
 cleanup; trap - EXIT
 python3 src/magis_fusion/scripts/ekf2_analyse.py "$OUT" > "$OUT/analyse.log" 2>&1 && tail -40 "$OUT/report.md"
 exit $RC

@@ -1,63 +1,48 @@
-# 03. UDP protocol and the lab scripts
+# 03. UDP protocol and the lab sender
 
 Code: `src/magis_mocap_udp/magis_mocap_udp/protocol.py` (no ROS imports, also used by the probe on a bare PC).
 
-## Packet formats
+## The packet
 
-One **body block** is 15 doubles:
+One **body block** is 15 doubles: the pose with its stamp, and the velocity with its own stamp.
 
 ```
 pose_stamp, px, py, pz, qx, qy, qz, qw, vel_stamp, vx, vy, vz, wx, wy, wz
 ```
 
-Quaternion order is `x y z w` (ROS order). Stamps are seconds since the epoch on the sender's clock.
+Quaternion order is `x y z w` (ROS order). Stamps are seconds since the epoch on the sender's clock. **Pose and velocity are both
+in the inertial (world) frame**: the velocity is the mocap driver's `/velocity` topic, never the twist of its `odom`, which is in
+the body frame.
 
-| Name | `struct` | Size | Layout | Source |
-|---|---|---|---|---|
-| lab 2-body | `!I30d` | 244 B | uint32 seq (network order) + body 1 + body 2 | current lab format (`ros1_udp_sender.py`, our sender) |
-| lab 2-body legacy | `30d` | 240 B | body 1 + body 2, native order | older lab sender |
-| lab 1-body | `!I15d` | 124 B | seq + body | |
-| lab 1-body legacy | `15d` | 120 B | body | |
-| pose-only | `!I8d` | 68 B | seq, stamp, px py pz, qx qy qz qw | `lab_pc/ros1_udp_sender2.py` (not used any more) |
+| Name | `struct` | Size | Layout |
+|---|---|---|---|
+| lab 3-body (**the format in use**) | `!I45d` | 364 B | uint32 seq (network order) + body 1 + body 2 + body 3 |
 
-The size alone identifies the format (`BY_SIZE`). An unknown size is reported by the probe and ignored by the receiver.
+The receiver also decodes the older sizes (2-body `!I30d` 244 B, 2-body `30d`, 1-body `!I15d` / `15d`, pose-only `!I8d` 68 B). The
+size alone identifies the format (`BY_SIZE`); an unknown size is reported by the probe and ignored by the receiver.
 
-A body is **skipped** (`None`) when any of stamp/position/quaternion is not finite (our sender writes NaN for a body it
-does not have) or when the quaternion is all zero (never received).
-
-Python API:
+A body is **skipped** (`None`) when its stamp, position or quaternion is not finite (the sender writes NaN for a body it does not
+have yet) or when the quaternion is all zero. A velocity stamp of NaN means "no velocity yet": the receiver then publishes only the
+pose of that body.
 
 ```python
-from magis_mocap_udp.protocol import decode, encode_two_body
+from magis_mocap_udp.protocol import decode
 name, seq, bodies = decode(datagram)      # bodies = [dict(stamp,p,q,vel_stamp,v,w) | None, ...]
-pkt = encode_two_body(seq, [body1, body2])
 ```
 
-## The lab's scripts in the repo root
+## The lab PC sender
 
-| File | Runs on | What it does |
-|---|---|---|
-| `ros1_udp_sender.py` | lab PC | ROS 1 node `ros1_udp_sender`. Subscribes to 4 topics (body "mf" pose + velocity, body "ship" pose + velocity) plus an optional heave array. A 100 Hz timer sends the `!I30d` packet to `target_ip:body_port` (default `192.168.1.85:5555`); the heave array goes to `heave_port` (5556). **Sends nothing until all four body topics have published.** Repeats the last pose each tick, so receivers see repeated stamps. |
-| `rishabh_ros1_udp_sender.py` | lab PC | The same sender with this setup's defaults: body 1 ("mf") = `/qualisys/cam`, body 2 ("ship") = `/qualisys/marker_1`. |
-| `ros2_udp_receiver.py` | our PC | The lab's ROS 2 receiver. Reads the 2-body packets and republishes them as `PoseStamped` / `TwistStamped` on the qualisys-style names (`/qualisys/millennium_falcon/{pose,velocity}`, `/qualisys/ship_deck_platform/{pose,velocity}`, `frame_id: map`), and the heave stream on 5556 as `/heave_true_predicted` (`Float32MultiArray`). It accepts our sender's packets too. |
-| `rishabh_inter_iit.launch` | lab PC | roslaunch: starts the Qualisys driver (`mocap_qualisys_node`, QTM at `qtm-pc.local:22222`) and the lab sender with `clear_params="true"`, `target_ip=192.168.1.219`, body 1 = `/qualisys/cam`, body 2 = `/qualisys/marker_1`. Edit `target_ip` for your PC. |
+`lab_pc/ros1_udp_sender_pose_velocity.py` (ROS 1 node `ros1_udp_sender`, Python 2 or 3):
 
-Parameters of the lab sender (all `~private`): `target_ip`, `body_port`, `heave_port`, `heave_len` (121), `mf_pose_topic`,
-`mf_vel_topic`, `ship_pose_topic`, `ship_vel_topic`, `heave_topic`.
+* reads `/qualisys/<body>/pose` (`PoseStamped`) and `/qualisys/<body>/velocity` (`TwistStamped`) for each name in `bodies`
+  (up to 3; default `[cam, marker_1, pluto_1]`, = packet slot 1, 2, 3);
+* a 100 Hz timer sends the `!I45d` packet to `target_ip:body_port` (port 5555) as soon as ANY pose has arrived; a body without
+  data is NaN. The last data repeats while nothing is new, the receiver drops the repeated stamps;
+* parameters (`~private`): `target_ip`, `body_port`, `bodies`, `pose_topic` and `velocity_topic` (patterns with `{body}`);
+* logs the `frame_id` of every velocity, with a warning when it looks like a body frame.
 
-Parameters of `ros2_udp_receiver.py`: `bind_ip` (0.0.0.0), `body_port` (5555), `heave_port` (5556), `frame_id` (map),
-`poll_period_s` (0.001), `heave_len` (121), and the four output topic names plus `heave_topic`.
+`rishabh_inter_iit.launch` (repo root) starts the Qualisys driver (`mocap_qualisys_node`) and this sender with
+`clear_params="true"`; **`target_ip:=<IP of our PC>` is required on the command line**. See [04](04-lab-pc-setup.md).
 
-```bash
-python3 ros2_udp_receiver.py            # lab receiver (needs a sourced ROS 2)
-```
-
-Use either the lab receiver **or** `mocap_udp_receiver` (they share port 5555). For ground truth, calibration and accuracy
-use `mocap_udp_receiver` ([05](05-receiver.md)): it adds de-duplication, clock mapping, health messages, rpy topics and
-the drone-frame pose.
-
-## Why we also have our own sender
-
-The lab sender waits for all four of its topics. With only the plate tracked it waits forever ("Waiting for all 4 body
-topics before sending."). It also repeats stale poses at a fixed 100 Hz. `lab_pc/ros1_udp_sender_mocap.py` needs only the
-pose topics, sends one packet per new pose, and reports its rate. See [04](04-lab-pc-setup.md).
+On our PC `mocap_udp_receiver` ([05](05-receiver.md)) reads the packet and publishes `/real/mocap/<body>/pose` and
+`/real/mocap/<body>/velocity`.

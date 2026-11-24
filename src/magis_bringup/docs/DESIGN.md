@@ -12,7 +12,7 @@ are built. For the physics and sensor maths inside the plugin, see
 | Goal | Decision |
 |---|---|
 | Test the **real flight firmware**, not a copy of its control laws | Build MagisV2 for the PC (**SITL**). The same source runs on the drone and in simulation. Only hardware drivers are swapped. |
-| Code written in sim must **fly real drones unchanged** | One ROS bridge, **magisros**, speaks MSP to either a SITL or a real Pluto. One odometry bridge, **magis_mocap**, publishes the same `/droneK/odom` from Gazebo or from mocap. |
+| Code written in sim must **fly real drones unchanged** | One ROS bridge, **magisros**, speaks MSP to either a SITL or a real Pluto. One odometry bridge, **drone_odom_publisher**, publishes the same `/droneK/odom` from Gazebo or from mocap. |
 | Reproducible results, no timing luck | **Lockstep**: the firmware only advances when the physics advances, 1 ms at a time. |
 | Reuse a proven ecosystem layout | Copy ArduPilot's structure: SITL ⇄ **ArduPilot JSON protocol** ⇄ Gazebo plugin, MAVROS-like bridge, `sim_vehicle`-like tools. |
 | 1 to 10 drones on a laptop | One SITL process per drone, unique ports per instance, one Gazebo world. |
@@ -28,7 +28,7 @@ flowchart LR
   subgraph ros["ROS 2 (Foxy)"]
     MR1["magisros<br/>/drone1"]
     MRN["magisros<br/>/droneN"]
-    MC["magis_mocap"]
+    MC["drone_odom_publisher"]
   end
   subgraph sim["Simulation (make sim N, or your swarm manager)"]
     S1["magis_sitl -I 0<br/>(MagisV2 firmware)"]
@@ -57,7 +57,7 @@ flowchart LR
 | **MagisPropVisual** | `magis_gazebo/src/MagisPropVisual.cc` | visual plugin: spins each prop mesh from the rotor commands MagisPlugin publishes on `~/<model>/rotor_<ch>` (render only) |
 | **magis_x2** model, worlds | `magis_gazebo/models`, `worlds` | Pluto 1.2 geometry and meshes; mocap arena, empty world, preview world |
 | **magisros** | `magisros/magisros` | ROS 2 ⇄ MSP bridge, one node per drone (MAVROS-like plugins) |
-| **magis_mocap** | `magisros/magisros/mocap.py` | world-frame odometry for all drones, from Gazebo or mocap |
+| **drone_odom_publisher** | `magisros/magisros/drone_odom_publisher.py` | world-frame odometry for all drones, from Gazebo or mocap |
 | **magisros_msgs** | `magisros/magisros_msgs` | State, RCIn, OverrideRCIn, Altitude; CommandBool, CommandTOL, SetMode |
 | **render_model.py** | `magis_gazebo/scripts` | one drone's SDF from a model + hardware profile (drift values drawn here) |
 | **bringup** | `magis_bringup` | `sim.launch.py` (`make sim`), `real.launch.py` (`make real`), Dockerfile, Makefile, user guide, these docs |
@@ -74,7 +74,7 @@ swarm manager can start them itself, e.g. in a `make dev` container:
 | `gzserver` (+ `gzclient` for the window) | 1 | one MagisPlugin socket per drone: UDP `127.0.0.1:9002 + 10·i` |
 | `magis_sitl -I i --sim json` | N | MSP server on TCP `5761 + 10·i`; UDP client to `9002 + 10·i` |
 | `magisros_node` (namespace `/drone<i+1>`) | N | TCP client to `127.0.0.1:5761 + 10·i` |
-| `magis_mocap` | 1 | subscribes `/droneK/gz/odom`, publishes `/droneK/odom`, `/droneK/pose`, TF |
+| `drone_odom_publisher` | 1 | subscribes `/droneK/gz/odom`, publishes `/droneK/odom`, `/droneK/pose`, TF |
 | `render_model.py` + `spawn_entity.py` | N, short-lived | render `drone<i+1>`'s SDF (hardware profile applied) and spawn it; spawn one at a time (Gazebo pauses for each) |
 
 Instance `i` = drone `i+1`; keep one SITL `eeprom.bin` per drone (`make sim`: `~/.magis/sitl/I<i>/`,
@@ -82,12 +82,12 @@ plus `~/.magis/sitl/swarm.yaml` with spawn positions, ports and drift values).
 
 `sim.launch.py` renders each drone with `render_model.py` (the same code a swarm manager
 uses), spawns them on a grid centred on the origin (`ceil(√N)` columns), staggered 0.5 s
-apart with a 120 s spawn timeout, then starts the SITLs, magisros nodes and `magis_mocap`.
+apart with a 120 s spawn timeout, then starts the SITLs, magisros nodes and `drone_odom_publisher`.
 
 All containers use host networking, so ROS 2 discovery works between `make dev` shells
 and the host. `ROS_DOMAIN_ID` separates sessions.
 
-Real drones: one `magisros_node` per Pluto (its `fcu_url`), plus `magis_mocap source:=pose`.
+Real drones: one `magisros_node` per Pluto (its `fcu_url`), plus `drone_odom_publisher source:=pose`.
 No SITL, no Gazebo. `make real FCU=url1,...` starts them through `real.launch.py` (`/drone1`,
 `/drone2`, ... in URL order) in a container with USB serial devices passed in.
 
@@ -162,29 +162,28 @@ magisros polling rates: `MSP_ATTITUDE` and `MSP_RAW_IMU` 25 Hz, `MSP_ALTITUDE` 2
 
 ```mermaid
 flowchart LR
-  G["Gazebo p3d plugin<br/>/droneK/gz/odom<br/>100 Hz"] --> MC["magis_mocap"]
+  G["Gazebo p3d plugin<br/>/droneK/gz/odom<br/>100 Hz"] --> MC["drone_odom_publisher"]
   V["Mocap: vrpn_mocap<br/>/vrpn_mocap/droneK/pose"] --> MC
-  O["Other estimator, e.g. magis_aruco (two cameras)<br/>/droneK/odom_in"] --> MC
+  O["magis_fusion (markers + IMU + ToF)<br/>/droneK/ekf2/px4/odom"] --> MC
   MC --> A["/droneK/odom<br/>world → droneK/base_link"]
   MC --> B["/droneK/pose"]
   MC --> C["TF world → droneK/base_link"]
   A --> UN["your controllers"]
 ```
 
-`magis_mocap` gives every consumer one contract, whatever the source:
+`drone_odom_publisher` gives every consumer one contract, whatever the source:
 - `frame_id: world` (ENU).
 - `child_frame_id: droneK/base_link` (FLU).
 - Pose in world.
 - Twist in the **world** frame. For a pose-only source it's estimated by differencing
   plus a low-pass filter (`velocity_lpf_hz`, default 15 Hz).
 
-**Camera odometry.** `magis_aruco` is such an "other estimator": two cameras (Gazebo cameras in
-`make sim_aruco`, two C920x on `make real`) look at an ArUco marker on every drone,
-`aruco_detector_node` turns each image into marker corner pixels (`/camK/markers`) and
-`aruco_ekf_node` fuses both cameras' corners into `/droneK/odom_in` (TIGHT+X EKF, output gated and
-predicted forward over the camera latency). `magis_mocap source:=odom` re-frames it, so controllers
-cannot tell it from Gazebo truth or mocap. In simulation `aruco_eval_node` compares `odom_in` with
-`/droneK/gz/odom`. See [`magis_aruco/README.md`](../../magis_aruco/README.md).
+**Camera odometry.** `magis_fusion` is such an "other estimator": a camera (the Gazebo camera in
+`make sim_aruco`, a C920x on `make real`) looks at an ArUco marker on every drone, `aruco_detector_node` turns each
+image into marker corner pixels (`/camK/markers`, real: `/real/camera/markers`) and `magis_fusion` (mode px4) does the PnP
+and fuses it with the IMU, the ToF and the FC attitude into `/droneK/ekf2/px4/odom` (output gated, silent when the camera
+is lost, predicted to "now"). `drone_odom_publisher source:=odom` re-frames it, so controllers cannot tell it from Gazebo
+truth or mocap. See [`magis_aruco/README.md`](../../magis_aruco/README.md) and [`magis_fusion/README.md`](../../magis_fusion/README.md).
 
 Odometry does **not** go into the firmware. The firmware flies on its own IMU and baro,
 like a Pluto without position sensors. Position-level control (velocity setpoints,
@@ -422,9 +421,7 @@ from the host's.
 |---|---|
 | `make sitl-test` | firmware + `json_physics.py`: arm, climb, alt hold, attitude truth |
 | `make preview` | renders the model from three cameras to check the meshes and frames |
-| `make test` | unit tests: `magis_aruco` (geometry, detection on rendered images, `ekf_core` against `ekf_sim`) |
-| `make sim_aruco_check [N]` | Gazebo + cameras: N drones fly a pattern on camera odometry, error against Gazebo's pose, PASS / FAIL |
-| `make aruco_selftest` | real camera path (JPEG, detector, EKF) with rendered frames, no hardware, PASS / FAIL |
+| `make test` | unit tests: `magis_aruco` (geometry, detection on rendered images) and `magis_fusion` |
 
 What the flight tests found is a good guide to what can go wrong in a SITL. None of these
 were visible in hover-only tests:

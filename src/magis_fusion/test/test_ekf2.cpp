@@ -1,5 +1,5 @@
 // The filter on synthetic flights: accuracy, bias estimation, IMU rate, without FC attitude, output modes, the
-// adaptive horizon, the camera z bias, yaw flips, dropouts / LOST / re-acquisition, late frames, the cascade input.
+// adaptive horizon, the camera z bias, yaw flips, dropouts / LOST / re-acquisition, late frames, a velocity input.
 #include <gtest/gtest.h>
 
 #include "magis_fusion/utils/rotation.hpp"
@@ -90,13 +90,17 @@ TEST(Ekf2, CameraZBiasIsLearnedOnlyWithTheToF) {
   EXPECT_EQ(no_tof.camZBias(), 0.0);  // not observable: frozen, no covariance
 }
 
-TEST(Ekf2, CascadeInputWithVelocity) {
+TEST(Ekf2, VelocityMeasurementFromAnInputWithVelocity) {
   FlightOptions o;
   o.duration = 20.0;
   o.cam_velocity = true;
   o.seed = 10;
   const Flight f = makeFlight(o);
-  Ekf2 ekf(loadParams("cascade", {"camera.rate_limit=0.0", "camera.marker_dz=0.032"}));  // synth = marker centre
+  // an input that carries a world velocity (the gazebo input); noise values as tuned for it; synth = marker centre
+  Ekf2 ekf(loadParams("gazebo", {"camera.use_velocity=true", "camera.rate_limit=0.0", "camera.marker_dz=0.032",
+                                 "camera.pos_noise_xy=0.004", "camera.pos_noise_z=0.056", "camera.vel_noise=0.3",
+                                 "imu.accel_noise=0.49", "imu.accel_bias_noise=0.0042", "fc_attitude.noise=0.04",
+                                 "tof.noise=0.0035"}));
   const Errors e = errors(f.truth, run(ekf, f), 5.0);
   EXPECT_GT(ekf.counters().cam_vel.fused, 100);
   EXPECT_LT(e.pos.maxCoeff(), 0.01);

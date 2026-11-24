@@ -11,7 +11,7 @@ Use a profile YAML (`launch ... profile:=/path/file.yaml`, same structure as the
 ## Fault measures (F1)
 | Measure (`safety.yaml`) | How to trigger | Expect | Restore |
 |---|---|---|---|
-| `odometry_lost` (0.3 s) | stop the odometry node (sim: kill `magis_mocap`; real: stop the odometry source) | `ODOMETRY_LOST`, controller released, lands after 2 s | restart the node, relaunch the controller |
+| `odometry_lost` (0.3 s) | stop the odometry node (sim: kill `drone_odom_publisher`; real: stop the odometry source) | `ODOMETRY_LOST`, controller released, lands after 2 s | restart the node, relaunch the controller |
 | `link_lost` (1.0 s) | sim: kill one SITL (`pkill -f 'magis_sitl -I 2'` for drone3); real: power off one drone | `LINK_LOST` for that drone, others keep holding | restart |
 | `geofence` | profile with a small arena, e.g. `swarm.arena_min/arena_max` of +-0.3 m; or let the geofence limit be off and send a drone out | `GEOFENCE` with the axis and limit in the text | normal arena |
 | `camera_cone` | a drone far out at height (outside the cone, radius 4 m at the floor to 0 at 3 m) | `CAMERA_CONE` | |

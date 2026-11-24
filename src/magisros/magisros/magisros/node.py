@@ -445,7 +445,7 @@ class MagisRosNode(Node):
             # the hold position comes from odom: without fresh odom nothing could hold x/y
             odom_timeout = float(self.get_parameter("odom_timeout").value)
             if self.odom is None or time.monotonic() - self.odom[0] > odom_timeout:
-                return self._result(source, op, False, "no fresh odom, cannot hold position (is magis_mocap running?)")
+                return self._result(source, op, False, "no fresh odom, cannot hold position (is drone_odom_publisher running?)")
             _, x0, y0, z0, yaw0 = self.odom
             hold = (x0, y0, z0 + height, yaw0)      # cmd_pos sent at lift-off (world frame, z from odom)
             # firmware altitude: only the short lift-off, the controller does the rest

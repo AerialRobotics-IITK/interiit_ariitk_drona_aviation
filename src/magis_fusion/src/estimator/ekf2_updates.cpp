@@ -67,7 +67,7 @@ Eigen::RowVector3d Ekf2::attitudeJacobian(F fn) const {
 
 // ---------------------------------------------------------------------------------------------- camera
 // h(x) = p + R(q) (0, 0, dz) + (0, 0, bzc): the camera sees the marker centre, dz above base_link along body z
-// (raw PnP; dz = 0 for the cascade input, which is already base_link). Horizontal and vertical are fused separately,
+// (raw PnP; dz = 0 for an input that is already base_link). Horizontal and vertical are fused separately,
 // as ekf2 does for external vision, so a z outlier does not cost the xy update.
 void Ekf2::fuseCamera(const Event& e) {
   const CameraSample& s = e.camera;

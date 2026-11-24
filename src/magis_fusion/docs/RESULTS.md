@@ -1,5 +1,7 @@
 # magis_fusion results (Gazebo, 23 Nov 2026)
 
+> Note: the `cascade` mode (the magis_aruco EKF fed into this filter) was removed from the code; the results below that mention it are the record of the comparison.
+
 **Setup.**
 - Gazebo with 4 Pluto SITL drones, one C920 camera on the roof centre, `magis_aruco` (detector and the magis_aruco EKF),
   and both ekf2 filters.

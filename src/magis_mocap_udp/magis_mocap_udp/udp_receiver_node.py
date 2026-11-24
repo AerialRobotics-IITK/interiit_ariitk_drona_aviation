@@ -1,20 +1,25 @@
-"""ROS 2 receiver for the lab's mocap UDP bridge.
+"""ROS 2 receiver for the lab's mocap UDP bridge: TWO topics per mocap body, both in the INERTIAL (world) frame, nothing else.
 
-The lab packet ("!I30d", ros1_udp_sender.py / our ros1_udp_sender_mocap.py) carries TWO mocap bodies (pose + velocity each).
-Each one gets a role and its own topics:
+  <topic_prefix>/<body>/pose      geometry_msgs/PoseStamped    position + orientation of the body in the world
+  <topic_prefix>/<body>/velocity  geometry_msgs/TwistStamped   linear + angular velocity of the body in the world frame
 
-  /mocap/plate/pose       PoseStamped     the ArUco plate / drone (packet body `plate_body`, default 2)
-  /mocap/plate/velocity   TwistStamped
-  /mocap/plate/rpy_deg    Vector3Stamped  roll, pitch, yaw [deg] (ZYX)
-  /mocap/camera/pose      PoseStamped     the mocap body on the camera (packet body `camera_body`, default 1; 0 = none)
-  /mocap/camera/velocity, /mocap/camera/rpy_deg
-and with `extrinsics_file` (calibration/output/cameras_mocap.yaml) the plate expressed like magis_aruco's /droneK/odom_in
-(base_link: marker centre - 32 mm, FLU, nose = marker top):
-  /mocap/plate/drone_pose, /mocap/plate/drone_rpy_deg
+  /real/mocap/camera/pose,        /real/mocap/camera/velocity         packet body 1   (the mocap body on the camera)
+  /real/mocap/aruco_marker1/pose, /real/mocap/aruco_marker1/velocity  packet body 2   (the ArUco plate)
+  /real/mocap/drone1/pose,        /real/mocap/drone1/velocity         packet body 3   (the drone)
 
-Also reads the 1-body / legacy / old pose-only packets (protocol.py); a body the packet doesn't carry is not published.
-The lab sender sends at a fixed 100 Hz and repeats the last pose when nothing is new: repeated stamps are dropped
-(`dedup`). If both bodies in the packets are IDENTICAL the sender has the same topic for both (a lab-PC setting): logged.
+`body_names` (default "camera,aruco_marker1,drone1") names packet slot 1, 2, 3; "" or "-" skips a slot. A body the packet
+doesn't carry (NaN / zero quaternion, or a 1/2-body packet) is not published; a body without a velocity (velocity stamp NaN)
+gets only its pose topic.
+The sender must send the INERTIAL velocity (the mocap driver's /velocity topic, TwistStamped), NOT the twist of the mocap
+`odom` message: that one is in the body frame. Pose and velocity have their own stamps in the packet and are published
+independently, each only when it is new (`dedup`).
+  header.frame_id = `frame_id` (default mocap)
+World frame = the mocap frame, optionally moved onto the room frame (ENU, origin at the floor centre) by a fixed
+`world_offset` [x, y, z] m and `world_yaw_deg` (applied after `y_up`): p_world = Rz(yaw) p_mocap + offset; the
+orientation and both velocities are rotated by Rz(yaw). Default: identity (the QTM origin/axes ARE the room frame).
+
+Packet formats: protocol.py (the 3-body "!I45d": per body pose stamp, p, q, velocity stamp, v, w). The lab sender sends at a fixed
+100 Hz and repeats the last data when nothing is new: repeated stamps are dropped (`dedup`).
 
 Time stamps (`stamp`):
   auto     (default) the sender's stamp moved onto this PC's clock: offset = running minimum of (receive - send) with a
@@ -22,23 +27,22 @@ Time stamps (`stamp`):
   receive  this PC's clock when the packet arrived (adds network + sender-timer jitter, up to 10 ms with the lab sender)
   sender   the sender's stamp unchanged (only if both PCs are synchronised with chrony / NTP)
 
-The defaults follow the lab sender (rishabh_ros1_udp_sender.py): body 1 = "mf" slot = /qualisys/cam,
-body 2 = "ship" slot = /qualisys/marker_1 (the plate).
-
-Parameters: port 5555, bind_ip 0.0.0.0, plate_body 2, camera_body 1, frame_id mocap, topic_prefix /mocap, stamp auto,
-dedup true, y_up false (true: mocap is Y-up, convert to Z-up: x, y, z -> x, -z, y), extrinsics_file "", drift_ppm 100.
+Parameters: port 5555, bind_ip 0.0.0.0, body_names "camera,aruco_marker1,drone1", frame_id mocap, topic_prefix /real/mocap,
+stamp auto, dedup true, y_up false (true: mocap is Y-up, convert to Z-up: x, y, z -> x, -z, y), world_offset [0, 0, 0],
+world_yaw_deg 0, drift_ppm 100.
 """
+import math
 import socket
 import threading
 import time
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PoseStamped, TwistStamped, Vector3Stamped
+from geometry_msgs.msg import PoseStamped, TwistStamped
 from rclpy.node import Node
 
 from .protocol import BY_SIZE, decode
-from .se3 import R_to_quat, quat_to_R, rpy_from_R
+from .se3 import R_to_quat, quat_to_R
 
 Y_UP_TO_Z_UP = np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]])
 
@@ -51,19 +55,22 @@ def to_stamp(msg_stamp, t):
     msg_stamp.sec, msg_stamp.nanosec = sec, ns
 
 
-class Role(object):
-    """One mocap body with a role (plate / camera): its publishers and counters."""
+class Body(object):
+    """One mocap body (packet slot `index`): its pose and velocity publishers and counters."""
 
     def __init__(self, node, name, index, prefix):
         self.name, self.index = name, index
-        base = "%s/%s" % (prefix, name)
-        self.pose = node.create_publisher(PoseStamped, base + "/pose", 50)
-        self.vel = node.create_publisher(TwistStamped, base + "/velocity", 50)
-        self.rpy = node.create_publisher(Vector3Stamped, base + "/rpy_deg", 50)
-        self.last_stamp = None
-        self.last_new = None
+        self.topic = "%s/%s" % (prefix, name)
+        self.pose_topic, self.vel_topic = self.topic + "/pose", self.topic + "/velocity"
+        self.pub_pose = node.create_publisher(PoseStamped, self.pose_topic, 50)
+        self.pub_vel = node.create_publisher(TwistStamped, self.vel_topic, 50)
+        self.last_stamp = None          # newest pose stamp / velocity stamp seen (dedup)
+        self.last_vel_stamp = None
+        self.last_new = None            # arrival time of the newest new pose / velocity
+        self.last_vel_new = None
         self.last_p = None
-        self.n = self.window = self.repeated = self.absent = 0
+        self.window = 0                 # poses / velocities published since the last report
+        self.vwindow = 0
 
 
 class UdpReceiver(Node):
@@ -71,33 +78,31 @@ class UdpReceiver(Node):
         super().__init__("mocap_udp_receiver")
         self.port = int(self.declare_parameter("port", 5555).value)
         self.bind_ip = self.declare_parameter("bind_ip", "0.0.0.0").value
-        plate_body = int(self.declare_parameter("plate_body", 2).value)
-        camera_body = int(self.declare_parameter("camera_body", 1).value)
+        body_names = self.declare_parameter("body_names", "camera,aruco_marker1,drone1").value
         self.frame_id = self.declare_parameter("frame_id", "mocap").value
-        prefix = self.declare_parameter("topic_prefix", "/mocap").value.rstrip("/")
+        prefix = self.declare_parameter("topic_prefix", "/real/mocap").value.rstrip("/")
         self.stamp_mode = self.declare_parameter("stamp", "auto").value
         self.dedup = bool(self.declare_parameter("dedup", True).value)
         self.y_up = bool(self.declare_parameter("y_up", False).value)
+        off = [float(x) for x in self.declare_parameter("world_offset", [0.0, 0.0, 0.0]).value]
+        if len(off) != 3:
+            raise ValueError("world_offset must be [x, y, z]")
+        self.world_t = np.array(off)
+        yaw = np.radians(float(self.declare_parameter("world_yaw_deg", 0.0).value))
+        self.world_R = np.array([[np.cos(yaw), -np.sin(yaw), 0.0], [np.sin(yaw), np.cos(yaw), 0.0], [0.0, 0.0, 1.0]])
+        self.world_moved = bool(np.any(self.world_t != 0.0) or yaw != 0.0)
         self.drift = float(self.declare_parameter("drift_ppm", 100.0).value) * 1e-6
-        extr = self.declare_parameter("extrinsics_file", "").value
         if self.stamp_mode not in ("auto", "receive", "sender"):
             raise ValueError("stamp must be auto, receive or sender")
-        if plate_body not in (1, 2) or camera_body not in (0, 1, 2) or plate_body == camera_body:
-            raise ValueError("plate_body must be 1 or 2, camera_body 0 (none), 1 or 2, and different")
-
-        self.roles = {plate_body: Role(self, "plate", plate_body, prefix)}
-        if camera_body:
-            self.roles[camera_body] = Role(self, "camera", camera_body, prefix)
-        self.plate = self.roles[plate_body]
-        self.R_BM = None
-        if extr:
-            from .common import load_extrinsics
-            e = load_extrinsics(extr)
-            self.R_BM, self.t_BM = e["R_BM"], e["t_BM"]
-            self.pub_dpose = self.create_publisher(PoseStamped, prefix + "/plate/drone_pose", 50)
-            self.pub_drpy = self.create_publisher(Vector3Stamped, prefix + "/plate/drone_rpy_deg", 50)
-            self.get_logger().info("extrinsics %s: also publishing %s/plate/drone_pose (body -> marker t=%s mm)"
-                                   % (extr, prefix, np.round(1e3 * self.t_BM, 1).tolist()))
+        max_bodies = max(f[3] for f in BY_SIZE.values())
+        names = [n.strip().strip("/") for n in body_names.split(",")]
+        if len(names) > max_bodies:
+            raise ValueError("body_names has %d names, packets carry at most %d bodies" % (len(names), max_bodies))
+        self.bodies = {k: Body(self, n, k, prefix) for k, n in enumerate(names, 1) if n and n != "-"}
+        if not self.bodies:
+            raise ValueError("body_names names no body")
+        if len({b.name for b in self.bodies.values()}) != len(self.bodies):
+            raise ValueError("body_names has a name twice: %s" % body_names)
 
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -110,7 +115,7 @@ class UdpReceiver(Node):
         self.offset = None              # local - sender clock [s] (auto mode)
         self.last_local = None
         self.last_seq = None
-        self.c = dict(packets=0, lost=0, bad=0, identical=0, two_body=0)
+        self.c = dict(packets=0, lost=0, bad=0, identical=0, multi=0)
         self.fmt = None
         self.bad_len = None
         self.sources = set()
@@ -120,10 +125,11 @@ class UdpReceiver(Node):
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
         self.create_timer(5.0, self._report)
-        self.get_logger().info("listening on udp://%s:%d: packet body %d -> %s/plate/*, %s (frame %s, stamp %s%s)" % (
-            self.bind_ip, self.port, plate_body, prefix,
-            "body %d -> %s/camera/*" % (camera_body, prefix) if camera_body else "no camera body",
-            self.frame_id, self.stamp_mode, ", Y-up -> Z-up" if self.y_up else ""))
+        self.get_logger().info("listening on udp://%s:%d: %s (frame %s, stamp %s%s)" % (
+            self.bind_ip, self.port, ", ".join("body %d -> %s/{pose,velocity}" % (k, b.topic) for k, b in sorted(self.bodies.items())),
+            self.frame_id, self.stamp_mode, ", Y-up -> Z-up" if self.y_up else "")
+            + (", mocap -> world: offset %s m, yaw %.2f deg" % (self.world_t.tolist(), np.degrees(yaw)) if self.world_moved else "")
+            + ", pose and velocity in the inertial frame")
 
     # ------------------------------------------------------------------------------
     def _loop(self):
@@ -151,25 +157,33 @@ class UdpReceiver(Node):
                         if 1 < gap < 100000:
                             self.c["lost"] += gap - 1
                     self.last_seq = seq
-                if len(bodies) == 2 and bodies[0] and bodies[1]:
-                    self.c["two_body"] += 1
-                    if bodies[0]["p"] == bodies[1]["p"] and bodies[0]["q"] == bodies[1]["q"]:
+                present = [b for b in bodies if b]
+                if len(present) >= 2:
+                    self.c["multi"] += 1
+                    if any(a["p"] == b["p"] and a["q"] == b["q"] for i, a in enumerate(present) for b in present[i + 1:]):
                         self.c["identical"] += 1
-            # the plate first: it drives the clock-offset estimate
-            order = [self.plate.index] + [k for k in self.roles if k != self.plate.index]
-            for k in order:
-                role = self.roles[k]
+            clock_done = False          # the first new body of the packet drives the clock-offset estimate
+            for k in sorted(self.bodies):
+                body = self.bodies[k]
                 b = bodies[k - 1] if k <= len(bodies) else None
                 if b is None:
-                    role.absent += 1
                     continue
-                if self.dedup and b["stamp"] == role.last_stamp:
-                    role.repeated += 1
-                    continue
-                role.last_stamp = b["stamp"]
-                role.last_new = now
-                t = self._stamp(b["stamp"], now) if role is self.plate else self._map(b["stamp"], now)
-                self._publish(role, t, b)
+                new_pose = not (self.dedup and b["stamp"] == body.last_stamp)
+                vs = b["vel_stamp"]
+                has_vel = math.isfinite(vs) and all(math.isfinite(x) for x in tuple(b["v"]) + tuple(b["w"]))
+                new_vel = has_vel and not (self.dedup and vs == body.last_vel_stamp)
+                if new_pose:
+                    body.last_stamp = b["stamp"]
+                    body.last_new = now
+                    t = self._map(b["stamp"], now) if clock_done else self._stamp(b["stamp"], now)
+                    clock_done = True
+                    self._publish_pose(body, t, b)
+                if new_vel:
+                    body.last_vel_stamp = vs
+                    body.last_vel_new = now
+                    t = self._map(vs, now) if clock_done else self._stamp(vs, now)
+                    clock_done = True
+                    self._publish_velocity(body, t, b)
 
     def _map(self, t_send, now):
         """Stamp with the current clock mapping (no update)."""
@@ -190,61 +204,55 @@ class UdpReceiver(Node):
         self.last_local = now
         return t_send + self.offset
 
-    def _publish(self, role, t, b):
-        p, q = np.array(b["p"]), np.array(b["q"])
-        v, w = np.array(b["v"]), np.array(b["w"])
-        R = quat_to_R(q)
+    def _world(self, v):
+        """A vector (velocity) from the mocap frame to the world frame: Y-up -> Z-up, then the room rotation."""
         if self.y_up:
-            p, R, v, w = Y_UP_TO_Z_UP @ p, Y_UP_TO_Z_UP @ R, Y_UP_TO_Z_UP @ v, Y_UP_TO_Z_UP @ w
-            q = R_to_quat(R)
-        role.pose.publish(self._pose_msg(t, p, q))
-        role.vel.publish(self._twist_msg(t, v, w))
-        role.rpy.publish(self._rpy_msg(t, R))
-        role.n += 1
-        role.window += 1
-        role.last_p = p
-        if role is self.plate and self.R_BM is not None:
-            from .common import body_to_drone
-            Rd, pd = body_to_drone(R, p, self.R_BM, self.t_BM)
-            self.pub_dpose.publish(self._pose_msg(t, pd, R_to_quat(Rd)))
-            self.pub_drpy.publish(self._rpy_msg(t, Rd))
+            v = Y_UP_TO_Z_UP @ v
+        if self.world_moved:
+            v = self.world_R @ v
+        return v
 
-    def _pose_msg(self, t, p, q):
+    def _publish_pose(self, body, t, b):
+        p, R = np.array(b["p"]), quat_to_R(np.array(b["q"]))
+        if self.y_up:
+            p, R = Y_UP_TO_Z_UP @ p, Y_UP_TO_Z_UP @ R
+        if self.world_moved:     # mocap frame -> room (world) frame
+            p, R = self.world_R @ p + self.world_t, self.world_R @ R
+        q = R_to_quat(R) if (self.y_up or self.world_moved) else np.array(b["q"])
         m = PoseStamped()
         to_stamp(m.header.stamp, t)
         m.header.frame_id = self.frame_id
         m.pose.position.x, m.pose.position.y, m.pose.position.z = [float(x) for x in p]
-        m.pose.orientation.x, m.pose.orientation.y, m.pose.orientation.z, m.pose.orientation.w = [float(x) for x in q]
-        return m
+        o = m.pose.orientation
+        o.x, o.y, o.z, o.w = [float(x) for x in q]
+        body.pub_pose.publish(m)
+        body.window += 1
+        body.last_p = p
 
-    def _twist_msg(self, t, v, w):
+    def _publish_velocity(self, body, t, b):
+        v, w = self._world(np.array(b["v"])), self._world(np.array(b["w"]))
         m = TwistStamped()
         to_stamp(m.header.stamp, t)
         m.header.frame_id = self.frame_id
         m.twist.linear.x, m.twist.linear.y, m.twist.linear.z = [float(x) for x in v]
         m.twist.angular.x, m.twist.angular.y, m.twist.angular.z = [float(x) for x in w]
-        return m
-
-    def _rpy_msg(self, t, R):
-        m = Vector3Stamped()
-        to_stamp(m.header.stamp, t)
-        m.header.frame_id = self.frame_id
-        m.vector.x, m.vector.y, m.vector.z = [float(x) for x in np.degrees(rpy_from_R(R))]
-        return m
+        body.pub_vel.publish(m)
+        body.vwindow += 1
 
     def _report(self):
         log = self.get_logger()
         now = time.time()
         with self.lock:
             c = dict(self.c)
-            self.c["identical"] = self.c["two_body"] = 0
+            self.c["identical"] = self.c["multi"] = 0
             last = self.last_rx
-            win = {k: r.window for k, r in self.roles.items()}
-            for r in self.roles.values():
-                r.window = 0
+            win = {k: b.window for k, b in self.bodies.items()}
+            vwin = {k: b.vwindow for k, b in self.bodies.items()}
+            for b in self.bodies.values():
+                b.window = b.vwindow = 0
         if last is None:
             log.warn("NOTHING received on udp port %d. Lab PC: target_ip must be this PC (hostname -I), port %d; "
-                     "the lab sender stays silent until ALL its topics publish (use ros1_udp_sender_mocap.py). "
+                     "the sender stays silent until a pose topic publishes. "
                      "Check with: make mocap_probe" % (self.port, self.port))
             return
         if now - last > 2.0:
@@ -254,27 +262,39 @@ class UdpReceiver(Node):
             log.warn("packets arrive but have an unknown size (%d bytes; known: %s)" % (self.bad_len, sorted(BY_SIZE)))
             return
         parts = []
-        for k in sorted(self.roles):
-            r = self.roles[k]
-            if r.last_new is None or now - r.last_new > 1.0:
-                state = "NOT UPDATING" if r.last_p is not None else "absent"
+        stale = []
+        no_vel = []
+        for k in sorted(self.bodies):
+            b = self.bodies[k]
+            if b.last_new is None or now - b.last_new > 1.0:
+                state = "NOT UPDATING" if b.last_p is not None else "absent"
+                stale.append(b.name)
             else:
-                state = "%.0f Hz" % (win[k] / 5.0)
-            at = " at (%.3f, %.3f, %.3f)" % tuple(r.last_p) if r.last_p is not None else ""
-            parts.append("%s = body %d: %s%s" % (r.name, k, state, at))
+                state = "pose %.0f Hz" % (win[k] / 5.0)
+                if b.last_vel_new is None or now - b.last_vel_new > 1.0:
+                    state += ", NO VELOCITY"
+                    no_vel.append(b.name)
+                else:
+                    state += ", velocity %.0f Hz" % (vwin[k] / 5.0)
+            at = " at (%.3f, %.3f, %.3f)" % tuple(b.last_p) if b.last_p is not None else ""
+            parts.append("%s = body %d: %s%s" % (b.name, k, state, at))
         msg = "%s from %s | %s | packets %d, lost %d" % (self.fmt, ",".join(sorted(self.sources)), " | ".join(parts),
                                                         c["packets"], c["lost"])
         if self.stamp_mode == "auto" and self.offset is not None:
             msg += ", clock offset %.3f s" % self.offset
         problems = []
-        if c["two_body"] and c["identical"] >= 0.9 * c["two_body"]:
-            problems.append("body 1 and body 2 are IDENTICAL in the packets: on the lab PC both of the sender's body "
-                            "topics point at the same mocap body. On the lab PC: rosnode info /ros1_udp_sender (which topics it reads), "
+        if c["multi"] and c["identical"] >= 0.9 * c["multi"]:
+            problems.append("two bodies are IDENTICAL in the packets: on the lab PC two of the sender's body topics point "
+                            "at the same mocap body. On the lab PC: rosnode info /ros1_udp_sender (which topics it reads), "
                             "rosparam get /ros1_udp_sender (old _param:= values stay on the parameter server and override "
-                            "the defaults in the code: rosparam delete /ros1_udp_sender), and rostopic echo -n 1 on "
-                            "/qualisys/cam/pose and /qualisys/marker_1/pose (must differ)")
-        if self.plate.last_new is None or now - self.plate.last_new > 1.0:
-            problems.append("plate pose not updating: mocap lost it, or it is the other body (swap with MOCAP_PLATE=1 MOCAP_CAMERA=2)")
+                            "the defaults in the code: rosparam delete /ros1_udp_sender), and rostopic echo -n 1 on its "
+                            "/qualisys/*/pose topics (must differ)")
+        if stale:
+            problems.append("%s not updating: the mocap lost it, the sender doesn't send it, or body_names has the wrong "
+                            "slot order (make mocap_probe shows what each slot carries)" % ", ".join(stale))
+        if no_vel:
+            problems.append("no velocity for %s: the sender has no /qualisys/<body>/velocity for that slot, or the mocap driver does "
+                            "not publish it (the velocity must be the inertial TwistStamped, not the odom twist)" % ", ".join(no_vel))
         if problems:
             log.warn(msg + "\n  PROBLEM: " + "\n  PROBLEM: ".join(problems))
         else:

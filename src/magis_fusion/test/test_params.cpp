@@ -16,7 +16,7 @@ FlatParams shipped(const std::string& mode) {
 }  // namespace
 
 TEST(Params, ShippedConfigLoadsForEveryMode) {
-  for (const std::string mode : {"px4", "cascade", "gazebo"}) {
+  for (const std::string mode : {"px4", "gazebo"}) {
     FlatParams f = shipped(mode);
     ParamReader r(f);
     const Ekf2Params p = readEkf2Params(r);
@@ -25,11 +25,7 @@ TEST(Params, ShippedConfigLoadsForEveryMode) {
     std::vector<std::string> owned = ekf2Sections();
     for (const char* s : {"node", "faults", "gazebo_camera", "pnp"}) owned.push_back(s);
     EXPECT_NO_THROW(r.finish(owned)) << mode;
-    if (mode == "cascade") {
-      EXPECT_EQ(p.camera.input, CameraInput::kCascade);
-      EXPECT_TRUE(p.camera.use_velocity);
-      EXPECT_DOUBLE_EQ(p.camera.marker_dz, 0.0);
-    }
+    EXPECT_EQ(p.camera.input, mode == "px4" ? CameraInput::kRaw : CameraInput::kGazebo);
   }
 }
 

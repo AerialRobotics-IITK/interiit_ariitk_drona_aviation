@@ -29,7 +29,6 @@ PX4 works in NED / FRD. Every formula below is the same physics in ENU / FLU; on
 | Accel (`accSmooth`/8, EMA factor 8) | same | same | same | 0.07 m/s² (x, y), 0.27 (z) | 230 µg/√Hz + vibration; offset ±50 mg |
 | FC attitude (`MSP_ATTITUDE`, 0.1°) | `/droneK/magisros/attitude` | 25 Hz | arrival − `fc_attitude.delay` | 0.15° RMS | complementary filter: leans under sustained acceleration |
 | Camera, raw PnP of the marker centre | `/camC/markers` → PnP in the node | ~30 fps | exposure stamp | 1.3 / 1.3 / 6.5 mm; 24 ms median latency, 35 ms p95, rare 0.3–0.6 s stalls | 1.5 / 2.5 / 17 mm at rest, 30–90 mm z bias, 122 ms latency, 7–34 % frames lost in fast motion |
-| Camera, the magis_aruco EKF (cascade input) | `/droneK/odom_in` | 100 Hz | its stamp ("now") | see RESULTS.md | – |
 | ToF (VL53L1X, simulated) | `/droneK/magisros/tof` | 30 Hz | arrival − `tof.delay` | 5 mm (sim model) | ~5 mm + 0.5 % at a 33 ms timing budget, 27° cone |
 | Baro (`MSP_ALTITUDE`) | `/droneK/magisros/altitude` | 20 Hz | arrival − `baro.delay` | – (off by default) | drifts with temperature and prop wash |
 
@@ -76,7 +75,7 @@ All updates share one generic step:
 |---|---|---|
 | Camera position | `p + R(q)(0,0,dz) + (0,0,bzc)` | raw PnP measures the **marker centre** (`dz` = 32 mm), so the lever arm goes through the filter's attitude. xy and z are fused separately, like ekf2 EV, so a z outlier does not cost xy. R = max(PnP covariance, floor). |
 | Camera yaw | `yaw(q)` | the only absolute yaw; a 3σ gate rejects the 180° ArUco flips |
-| Camera velocity (cascade only) | `v` | the magis_aruco world-frame velocity |
+| Camera velocity (gazebo input only) | `v` | the magis_aruco world-frame velocity |
 | FC roll, pitch | `roll(q)`, `pitch(q)` | the FC's 1 kHz complementary filter, σ 0.02 rad |
 | Gravity (off by default) | `Rᵀ(0,0,g) + ba` | PX4 `EKF2_IMU_CTRL` bit 2, only while `‖f‖ ≈ g` |
 | ToF | `(p_z + (R m)_z − z_floor) / (R e_z)_z` | range along the tilted body axis; 3σ gate (a drone flying underneath gives a sudden short range) |
@@ -121,12 +120,13 @@ Initialisation is ekf2's `initialiseTilt`:
 - roll and pitch from the averaged accelerometer;
 - yaw and position from the camera, with the lever arm removed.
 
-## 8. The two modes the task asks to compare
+## 8. The camera modes
 
 | Mode | Camera input | Why it can be better | Why it can be worse |
 |---|---|---|---|
 | **px4** (PX4-only) | per-frame PnP (`camera/pnp_camera`) | independent measurements with honest time (exposure) and covariance: exactly what an EKF assumes | must reject the PnP outliers itself (gates) |
-| **cascade** | the magis_aruco `odom_in` | already smooth, has velocity | samples are time-correlated (filtered twice, over-confident), stamped "now" (latency hidden by its prediction), inherits its track losses |
+
+The former `cascade` mode (the magis_aruco `odom_in` fed into this filter) was removed; its comparison with PX4-only is kept in RESULTS.md.
 
 ## 9. Fault injection (faults/fault_injector)
 
