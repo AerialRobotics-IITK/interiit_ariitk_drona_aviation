@@ -12,7 +12,7 @@ Sources (param `source`):
   gazebo  nav_msgs/Odometry ground truth from the Gazebo p3d plugin,   input_topic default /{name}/gz/odom
   pose    geometry_msgs/PoseStamped from a mocap system (OptiTrack / Vicon via vrpn_mocap, mocap4r2, ...),
           input_topic default /vrpn_mocap/{name}/pose ; velocity is estimated by differencing + low-pass
-  odom    nav_msgs/Odometry from any estimator (magis_fusion, UWB, VIO), re-framed only; input_topic default /{name}/ekf2/px4/odom
+  odom    nav_msgs/Odometry from any estimator (ekf_fusion, UWB, VIO), re-framed only; input_topic default /{name}/ekf2/px4/odom
   pose_velocity  the lab mocap (Qualisys): TWO topics per rigid body, both in the INERTIAL (world) frame:
           input_topic    geometry_msgs/PoseStamped   default /real/mocap/{name}/pose
           velocity_topic geometry_msgs/TwistStamped  default /real/mocap/{name}/velocity   (linear + angular, world frame)

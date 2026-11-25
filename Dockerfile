@@ -3,9 +3,9 @@
 # Standalone image (the default target): the workspace is copied in and built, nothing to mount.
 #   docker build -t magis .
 #   docker run --rm -p 8080:8080 magis          -> open http://localhost:8080, press Start: the browser sends the
-#                                                  webcam to the container (/cam1/image_raw/compressed, /cam1/camera_info)
+#                                                  webcam to the container (/real/camera/image_raw/compressed, /real/camera/camera_info)
 #   docker run --rm -it -p 8080:8080 magis bash -> any other command (ros2 launch magis_bringup real.launch.py ...)
-# The container never opens /dev/video*: the webcam always comes in through the page (magis_aruco browser_camera_node).
+# The container never opens /dev/video*: the webcam always comes in through the page (camera_driver, mode browser).
 #
 # Dev image (make docker = --target dev): tools only; the Makefile mounts the workspace and builds it in place.
 FROM osrf/ros:foxy-desktop AS dev
@@ -68,10 +68,10 @@ SHELL ["/bin/bash", "-c"]
 RUN source /opt/ros/foxy/setup.bash \
     && make -s -C src/MagisV2 TARGET=SITL BUILD_DIR=/opt/magis_ws/src/MagisV2/Build/foxy -j"$(nproc)" \
     && colcon build --base-paths src/magis_gazebo src/magisros src/magis_swarm_control src/magis_aruco_msgs \
-         src/magis_aruco src/magis_fusion src/magis_bringup src/pluto_ros2_package \
+         src/camera_driver src/magis_aruco src/ekf_fusion src/magis_mocap_udp src/magis_bringup src/pluto_ros2_package \
          --cmake-args -DCMAKE_BUILD_TYPE=Release \
     && rm -rf build log
 
-# webcam page (magis_aruco browser_camera_node); the real drones are reached over the network (MSP, TCP 23)
+# webcam page (camera_driver, mode browser); the real drones are reached over the network (MSP, TCP 23)
 EXPOSE 8080
-CMD ["ros2", "launch", "magis_aruco", "aruco_cameras.launch.py", "cam1_device:=browser"]
+CMD ["ros2", "launch", "camera_driver", "camera_driver.launch.py", "mode:=browser"]

@@ -3,10 +3,10 @@
   ros2 launch magis_aruco aruco_detect.launch.py mode:=real      # real C920x (make aruco)
   ros2 launch magis_aruco aruco_detect.launch.py mode:=sim       # Gazebo cameras (started by make sim_aruco)
 
-mode:=real  HARDWARE: reads /real/camera/image_raw/compressed + /real/camera/camera_info (aruco_cameras.launch.py /
-            make real), publishes /real/camera/markers (camera 2: /real/camera2/...), wall clock
+mode:=real  HARDWARE: reads /real/camera/image_raw/compressed + /real/camera/camera_info (the camera driver:
+            make camera), publishes /real/camera/markers (camera 2: /real/camera2/...), wall clock
 mode:=sim   SIMULATION: reads Gazebo /camK/image_raw, publishes /camK/markers, simulation time
-The markers are the input of magis_fusion (mode px4): it does the PnP per marker and the filtering. Which ids are kept
+The markers are the input of ekf_fusion (mode px4): it does the PnP per marker and the filtering. Which ids are kept
 (drones 1..10, floor references 40..43) is `ids` in config/detector.yaml.
 """
 import os
@@ -45,7 +45,7 @@ def _nodes(context):
                       inject_latency_s=float(LC("inject_latency_s").perform(context)),
                       inject_sigma_px=float(LC("inject_sigma_px").perform(context)),
                       roi_tracking=LC("roi_tracking").perform(context).lower() == "true",
-                      dictionary=LC("dictionary").perform(context) or "DICT_4X4_50",
+                      dictionary=LC("dictionary").perform(context) or "CUSTOM_3X3",
                       corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else 0.0)))
         nodes.append(Node(package="magis_aruco", executable="aruco_detector_node", name="detector_cam%d" % idx,
                           output="screen", parameters=[det_yaml, params], remappings=remap(idx)))
@@ -57,7 +57,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("mode", default_value="real", description="sim (Gazebo cameras) or real (C920x)"),
         DeclareLaunchArgument("cameras_file", default_value="", description="default config/cameras_<mode>[_wall].yaml"),
-        DeclareLaunchArgument("dictionary", default_value="", description="DICT_4X4_50 (default) or CUSTOM_3X3 (magis_aruco/marker_dict.py)"),
+        DeclareLaunchArgument("dictionary", default_value="", description="CUSTOM_3X3 (default: our 3x3 markers, magis_aruco/marker_dict.py) or DICT_4X4_50"),
         DeclareLaunchArgument("inject_latency_s", default_value="0.0", description="sim: delay the detections"),
         DeclareLaunchArgument("inject_sigma_px", default_value="0.0", description="sim: add corner pixel noise"),
         DeclareLaunchArgument("roi_tracking", default_value="true",

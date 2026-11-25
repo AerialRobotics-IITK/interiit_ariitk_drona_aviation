@@ -1,0 +1,47 @@
+# camera_driver: every setting of the camera driver in one file. Edit this file, not the commands.
+#
+#   make camera                   the mode below (usb)
+#   make camera MODE=usb          a USB camera, read directly from the device (V4L2); focus / exposure / gain are set
+#   make camera MODE=browser      a webcam captured by a web page: open http://localhost:<browser.port> and press Start
+#
+# It publishes the same topics in both modes (so the detector cannot tell them apart):
+#   <topic_prefix>/image_raw/compressed   sensor_msgs/CompressedImage   (the camera's JPEG)
+#   <topic_prefix>/camera_info            sensor_msgs/CameraInfo        (from intrinsics_file, else nominal from hfov_deg)
+#   <topic_prefix>/image_raw              sensor_msgs/Image             only with publish_raw: true (calibration)
+# For one run, type the value on the command line instead of editing this file:
+#   make camera MODE=usb CAM_DEVICE=/dev/video0     make camera MODE=browser CAM_PORT=8081     CAM_RAW=true     CAM_STRICT=false
+
+camera_driver:
+  mode: usb                           # usb | browser
+
+  # ---- both modes ----------------------------------------------------------------------------------------------------
+  camera_index: 1                     # frame_id cam<index>_optical
+  topic_prefix: /real/camera          # the topics above; the ArUco detector (mode real) reads /real/camera/...
+  intrinsics_file: ~/.magis/cameras/cam1_c920.yaml   # camera_calibration output (make aruco_calib); missing = nominal values
+  hfov_deg: 70.4                      # nominal C920x, used when the intrinsics file is missing
+  width: 1920
+  height: 1080
+  fps: 30
+  latency_s: 0.100                    # exposure -> frame in user space: every frame is stamped  grab time - latency_s + exposure_s / 2
+  exposure_s: 0.005
+  jpeg_quality: 90                    # only when the frames are re-encoded
+  publish_raw: false                  # true: also publish image_raw (needed by the calibration)
+  strict: true                        # refuse to start on a wrong camera mode / a control that did not stick / a wrong frame size
+
+  # ---- mode usb ------------------------------------------------------------------------------------------------------
+  usb:
+    device: /dev/cam1                 # the stable name from udev/99-c920.rules (or /dev/videoN)
+    fourcc: MJPG                      # MJPG is needed for 1080p at 30 fps (YUYV 1080p is about 5 fps)
+    apply_uvc: true                   # set the controls below with v4l2-ctl and read them back
+    focus_absolute: 0                 # focus is locked (autofocus off): calibrate the intrinsics at this value
+    exposure_time_absolute: 50        # 100 us units: 50 = 5 ms, manual exposure
+    gain: 100
+    power_line_frequency: 1           # 1 = 50 Hz
+    sharpness: 128
+    uvc_controls: []                  # more "name=value" controls, e.g. ["white_balance_temperature=4600"]
+
+  # ---- mode browser --------------------------------------------------------------------------------------------------
+  browser:
+    host: 0.0.0.0                     # the page is served here (the container uses the host network: http://localhost:<port>)
+    port: 8080
+    exposure_time_absolute: 50        # asked of the browser (100 us units), best effort

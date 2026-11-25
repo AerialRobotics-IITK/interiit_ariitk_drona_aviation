@@ -15,14 +15,14 @@ Drone i (0-based) is /drone<i+1>:
 
 With cameras:=true (make sim_aruco) the same simulation also gets two C920x Gazebo cameras on the ceiling of the
 3 x 3 x 3 m aruco_room, an ArUco marker on every drone, and the magis_aruco detector (/camK/markers).
-odom_source:=ekf2_px4 (default with cameras) then feeds the drones' /droneK/odom from magis_fusion (the PX4-style EKF
+odom_source:=ekf2_px4 (default with cameras) then feeds the drones' /droneK/odom from ekf_fusion (the PX4-style EKF
 on the marker corners, IMU, ToF and FC attitude); odom_source:=gazebo keeps the Gazebo ground truth as /droneK/odom and
 runs the cameras and the filter in shadow.
 
   ros2 launch magis_bringup sim.launch.py count:=2 cameras:=true
   ros2 launch magis_bringup sim.launch.py count:=1 cameras:=true odom_source:=gazebo
 
-State estimation (what /droneK/odom comes from, which magis_fusion ekf2 filters run, IMU poll rate, simulated ToF,
+State estimation (what /droneK/odom comes from, which ekf_fusion ekf2 filters run, IMU poll rate, simulated ToF,
 recording) is set in config/estimation.yaml; a launch argument of the same name overrides it for one run:
   ros2 launch magis_bringup sim.launch.py count:=4 cameras:=true odom_source:=ekf2_px4 ekf2_modes:=px4
 """
@@ -231,7 +231,7 @@ def _drones(context):
                        "faults": est["faults"] or "", "record": est["record"] or "",
                        "cameras_file": os.path.join(run_dir, "cameras_sim.yaml") if cameras else ""}
         actions.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(
-            get_package_share_directory("magis_fusion"), "launch", "ekf2.launch.py")),
+            get_package_share_directory("ekf_fusion"), "launch", "ekf2.launch.py")),
             launch_arguments=launch_args.items()))
     with open(os.path.join(run_dir, "swarm.yaml"), "w") as f:
         yaml.safe_dump(manifest, f, sort_keys=False)
@@ -298,7 +298,7 @@ def generate_launch_description():
                               description="override estimation.yaml: auto | gazebo | ekf2_px4 | "
                                           "ekf2_gazebo (what /droneK/odom comes from)"),
         DeclareLaunchArgument("ekf2_modes", default_value="",
-                              description="override estimation.yaml: magis_fusion filters to run, e.g. px4"),
+                              description="override estimation.yaml: ekf_fusion filters to run, e.g. px4"),
         DeclareLaunchArgument("imu_rate", default_value="", description="override estimation.yaml: magisros IMU poll [Hz]"),
         DeclareLaunchArgument("attitude_rate", default_value="", description="override estimation.yaml [Hz]"),
         DeclareLaunchArgument("tof_sim", default_value="", description="override estimation.yaml: true / false"),
@@ -306,7 +306,7 @@ def generate_launch_description():
         DeclareLaunchArgument("faults", default_value="", description="override estimation.yaml: fault-injection YAML"),
         DeclareLaunchArgument("record", default_value="", description="override estimation.yaml: CSV recording folder"),
         DeclareLaunchArgument("marker_size", default_value="0.05", description="cameras: marker black-border side [m]"),
-        DeclareLaunchArgument("marker_dict", default_value="4x4", description="cameras: marker family, 4x4 (DICT_4X4_50) or 3x3 (custom, bigger cells)"),
+        DeclareLaunchArgument("marker_dict", default_value="3x3", description="cameras: marker family, 3x3 (custom, bigger cells)"),
         DeclareLaunchArgument("marker_yaw", default_value="", description="cameras: yaw of the marker texture plane [rad] (default hardware.yaml aruco.yaw)"),
         DeclareLaunchArgument("cam_fps", default_value="30", description="cameras: Gazebo camera rate"),
         DeclareLaunchArgument("corner_grow_px", default_value="", description="cameras: detector corner bias compensation [px] (default: sim value of magis_aruco)"),

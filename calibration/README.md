@@ -63,7 +63,7 @@ python3 -I calibrate_intrinsics.py --camera 2
 ```
 
 The camera is opened in the mode the system uses (1920 × 1080 MJPEG, 30 fps) with the **focus locked** (`--focus`, default 0 =
-`aruco_camera_node`'s default). **The intrinsics only hold at that focus**: never calibrate with autofocus on, and fly with
+`camera_driver`'s default (`usb.focus_absolute`)). **The intrinsics only hold at that focus**: never calibrate with autofocus on, and fly with
 the same focus. Hold the printed chessboard in front of the camera. A view is stored automatically when the board is found,
 still, and different enough from the stored views; the overlay shows the 4 × 3 image cells that already have corners (green)
 and what to do next. Cover the corners of the image, vary distance and tilt the board up to 45° (a board facing the camera
