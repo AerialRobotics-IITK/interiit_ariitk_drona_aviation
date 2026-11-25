@@ -29,9 +29,9 @@ def marker_image(marker_id, side):
 
 
 def marker_image_3x3(marker_id, side):
-    """CUSTOM_3X3 (magis_aruco/marker_dict.py): 5x5 cells with the border."""
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "magis_aruco"))
-    from magis_aruco.detection import draw_marker
+    """CUSTOM_3X3 (aruco_detection/marker_dict.py): 5x5 cells with the border."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "aruco_detection"))
+    from aruco_detection.detection import draw_marker
     return draw_marker("CUSTOM_3X3", marker_id, side)
 
 

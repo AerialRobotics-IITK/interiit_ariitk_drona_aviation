@@ -83,7 +83,6 @@ class ParamReader {
 Ekf2Params readEkf2Params(ParamReader& r);         // ekf2.yaml (after the mode's overrides from modes.yaml)
 FaultParams readFaultParams(ParamReader& r);       // faults.yaml
 NodeParams readNodeParams(ParamReader& r);         // node.yaml (+ launch: node.drones, node.mode, pnp.camera_*)
-ToFSimParams readToFSimParams(ParamReader& r);     // tof_sim.yaml
 RecorderParams readRecorderParams(ParamReader& r); // recorder.yaml
 
 // The sections each program owns (unknown keys there are errors).

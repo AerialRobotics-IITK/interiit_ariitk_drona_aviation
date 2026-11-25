@@ -26,7 +26,7 @@ WS = os.environ.get("MAGIS_WS", os.getcwd())
 
 def default_base():
     for p in (os.path.join(WS, "calibration/output/cameras_calibrated.yaml"),
-              os.path.join(WS, "src/magis_aruco/config/cameras_real.yaml")):
+              os.path.join(WS, "src/aruco_detection/config/cameras_real.yaml")):
         if os.path.isfile(p):
             return p
     return ""

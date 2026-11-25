@@ -32,7 +32,7 @@ Packet bodies: **body 1 = camera** (`/qualisys/cam`), **body 2 = the ArUco plate
 
 * Mocap world frame: whatever the lab calibrated, **Z up** expected. If it is Y-up use `MOCAP_YUP=true` (maps `x, y, z -> x, -z, y`).
   The receiver's `frame_id` is `mocap`.
-* Euler angles: ZYX, roll/pitch/yaw in degrees, same convention as `magis_aruco.geometry`.
+* Euler angles: ZYX, roll/pitch/yaw in degrees, same convention as `aruco_detection.geometry`.
 * Drone `base_link`: FLU (x forward, y left, z up). The ArUco marker lies on top of the drone, 32 mm above `base_link`
   (`MARKER_DZ`); marker +y points to the nose. `mocap_compare` expresses the mocap plate exactly like
   `/droneK/ekf2/px4/odom`.
@@ -61,4 +61,4 @@ src/magis_bringup/Makefile           mocap, mocap_record, mocap_extrinsics, moca
 .gitignore                           mocap_bags/, calibration/output/, lab_pc_debug.zip
 ```
 
-`drone_odom_publisher` itself (`src/magisros/magisros/magisros/drone_odom_publisher.py`) and `make real` were already in this repo.
+`drone_odom_publisher` itself (`src/magisros/magisros/magisros/drone_odom_publisher.py`) and the real drone step (`make drones`) were already in this repo.

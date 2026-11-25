@@ -1,20 +1,19 @@
 # Real-drone testing: every topic name and option of the mocap test, and the drone side of the camera test, live here.
 # Edit this file, not the commands.
 #
-# TEST 1, the lab mocap gives the position (3 terminals):
+# The tests are PROFILES: choose one once (make use real-mocap | real-camera), then one terminal per step, each checked before the next:
+#
+# profile real-mocap, the lab mocap gives the position (3 terminals):
 #   make mocap          the UDP receiver (reads  mocap.receiver)   -> /real/mocap/<body>/pose and /velocity
-#   make real mocap     the drones + drone_odom_publisher (reads  mocap.drone_odom)  -> /droneK/odom
-#   (controller)
+#   make drones         the drones + drone_odom_publisher (reads  mocap.drone_odom)  -> /droneK/odom
+#   make controller     the controller (use_sim_time false)
 #
-# TEST 2, the camera gives the position (5 terminals; each one can be checked before the next is started):
-#   make camera MODE=usb|browser    the camera driver (src/camera_driver/config/camera_driver.yaml) -> /real/camera/image_raw/compressed
-#   make aruco                      the ArUco detector -> /real/camera/markers
-#   make real camera                the drones only (reads  camera  below)  -> /droneK/magisros/{imu/data,attitude,state,...}
-#   make ekf_fusion TOF=true|false  the filter + drone_odom_publisher (src/ekf_fusion/config/real.yaml) -> /droneK/odom
-#   (controller)
-#
-#   make mocap          terminal A: the UDP receiver (reads  mocap.receiver)   -> /real/mocap/<body>/pose and /velocity
-#   make real mocap     terminal B: the drones + drone_odom_publisher (reads  mocap.drone_odom)  -> /droneK/odom
+# profile real-camera, the camera gives the position (5 terminals):
+#   make camera         the camera driver, MODE=usb|browser (src/camera_driver/config/camera_driver.yaml) -> /real/camera/image_raw/compressed
+#   make aruco          the ArUco detector -> /real/camera/markers
+#   make drones         the drones only (reads  camera  below)  -> /droneK/magisros/{imu/data,attitude,state,...}
+#   make ekf_fusion     the filter + drone_odom_publisher (TOF=true|false; src/ekf_fusion/config/real.yaml) -> /droneK/odom
+#   make controller     the controller (use_sim_time false)
 #
 # The mocap contract: TWO topics per rigid body, both in the INERTIAL (world) frame:
 #   /real/mocap/<body>/pose      geometry_msgs/PoseStamped    position + orientation of the body in the world
@@ -39,7 +38,7 @@ mocap:
     world_offset: [0.0, 0.0, 0.0]       # x, y, z [m]: QTM frame -> room frame (ENU, origin at the floor centre)
     world_yaw_deg: 0.0                  # yaw of the QTM frame in the room frame
 
-  # ---- make real mocap: drone_odom_publisher (re-publishes the mocap odometry as /droneK/odom) ------------------
+  # ---- make drones: drone_odom_publisher (re-publishes the mocap odometry as /droneK/odom) ------------------
   drone_odom:
     source: pose_velocity               # pose_velocity (the mocap, two topics) | odom (one nav_msgs/Odometry) | pose
     pose_topic: /real/mocap/{name}/pose        # {name} = drone1, drone2, ... ; only the drone bodies are read, the
@@ -47,7 +46,7 @@ mocap:
                                                   # Must match receiver.topic_prefix + body_names.
     velocity_timeout: 0.2               # s: a velocity older than this = no /droneK/odom (the controller lands the drone)
 
-# ---- make real camera: the drones only (magisros), for the camera test --------------------------------------------------
+# ---- make drones: the drones only (magisros), for the camera test --------------------------------------------------
 # No /droneK/odom comes from here: make ekf_fusion makes it from the camera markers. Look at  ros2 topic list | grep magisros
 # after this starts: the IMU and attitude topics must be there (and /droneK/magisros/tof if the drone has a ToF publisher).
 camera:

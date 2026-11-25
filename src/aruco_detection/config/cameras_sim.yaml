@@ -1,5 +1,5 @@
 # THE camera (competition: one only), laid flat against the roof in the 3 x 3 x 3 m room centre (z = 3.0), looking down;
-# footprint at height h below it: x +-0.70 h, y +-0.40 h, so fly at ~1 m. Used with `make sim_aruco` (CAM_LAYOUT is gone).
+# footprint at height h below it: x +-0.70 h, y +-0.40 h, so fly at ~1 m. Used with `make camera (profile gazebo-camera)` (CAM_LAYOUT is gone).
 intrinsics:
   width: 1920
   height: 1080

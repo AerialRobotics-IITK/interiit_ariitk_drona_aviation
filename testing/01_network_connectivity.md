@@ -4,8 +4,8 @@
 Do this first, with propellers off (real drones) or the sim running (sim).
 
 ## Setup
-* Real: every drone's FCU link up, `make real FCU=...` running (one `magisros` node per drone, plus the odometry source).
-  All machines on the same ROS domain (`echo $ROS_DOMAIN_ID`) and the same Wi-Fi. Sim: `make sim N ... ROS_DOMAIN_ID=37`.
+* Real: every drone's FCU link up, `make drones FCU=...` running (one `magisros` node per drone, plus the odometry source).
+  All machines on the same ROS domain (`echo $ROS_DOMAIN_ID`) and the same Wi-Fi. Sim: the steps of `make use gazebo-camera` with `ROS_DOMAIN_ID=37`.
 * A foreign ROS domain on the same LAN shows up as duplicate nodes or a second `/clock`: use a private `ROS_DOMAIN_ID`.
 * Start the controller: `ros2 launch magis_swarm_control swarm_control.launch.py count:=N [use_sim_time:=true]`.
 

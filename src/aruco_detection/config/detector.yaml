@@ -9,7 +9,7 @@
     readout_s: 0.030          # rolling-shutter readout of a 1080p frame (re-stamp at the marker's mean row)
     exposure_s: 0.005
     # DetectorParameters (OpenCV 4.2 names, also valid on >= 4.7)
-    dictionary: CUSTOM_3X3    # our 3x3-cell markers (magis_aruco/marker_dict.py, ids 1..10); DICT_4X4_50 also works
+    dictionary: CUSTOM_3X3    # our 3x3-cell markers (aruco_detection/marker_dict.py, ids 1..10); DICT_4X4_50 also works
     minMarkerPerimeterRate: 0.01
     maxMarkerPerimeterRate: 0.5
     adaptiveThreshWinSizeMin: 3

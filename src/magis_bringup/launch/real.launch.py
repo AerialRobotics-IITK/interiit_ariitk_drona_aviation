@@ -13,11 +13,11 @@ y left, z up, origin at the drone centre, and the mocap world frame ENU (z up).
 The camera is NOT started here: the camera driver (make camera, package camera_driver: /real/camera/image_raw/compressed) and the
 ArUco detector (make aruco: /real/camera/markers) are their own commands, and ekf_fusion (mode px4) makes
 /droneK/ekf2/px4/odom from the markers (make ekf_fusion also starts the odometry publisher: /droneK/odom). The camera test is five
-commands: make camera, make aruco, make real camera, make ekf_fusion, the controller.
+commands: make camera, make aruco, make drones, make ekf_fusion, the controller.
 
 Lab mocap (make mocap, topics /real/mocap/<body>/odom) as the drones' odometry, everything from config/real.yaml:
-  ros2 launch magis_bringup real.launch.py mode:=mocap config:=src/magis_bringup/config/real.yaml     (make real mocap)
-mode:=camera (make real camera): only magisros per drone, with the IMU and attitude poll rates of `camera` in the config; no
+  ros2 launch magis_bringup real.launch.py mode:=mocap config:=src/magis_bringup/config/real.yaml     (make drones)
+mode:=camera (make drones): only magisros per drone, with the IMU and attitude poll rates of `camera` in the config; no
 /droneK/odom here: make ekf_fusion makes it from the camera markers. mode:=mocap reads `mocap.drone_odom` of the config (source pose_velocity: pose_topic and velocity_topic with {name} = drone1,
 drone2, ...; both in the inertial frame; or source odom with input_topic) Without a mode the arguments mocap_source / mocap_topic below are used. The receiver's body_names must name the
 drone bodies drone1, drone2, ... and only those are read: the camera and aruco_marker bodies stay untouched.
@@ -104,7 +104,7 @@ def generate_launch_description():
         DeclareLaunchArgument("fcu_urls", default_value="tcp://192.168.4.1:23",
                               description="comma separated: tcp://host:port or serial:///dev/ttyUSB0:115200"),
         DeclareLaunchArgument("mode", default_value="",
-                              description="mocap = fly on the lab mocap, options from `config` (make real mocap); empty = the arguments below"),
+                              description="mocap = fly on the lab mocap, options from `config` (make drones); empty = the arguments below"),
         DeclareLaunchArgument("config", default_value="", description="config/real.yaml (needed by mode)"),
         DeclareLaunchArgument("mocap", default_value="true"),
         DeclareLaunchArgument("plugins", default_value="", description="magisros plugins, comma separated (empty = default set, without pluto_compat: add it to use drone_command)"),

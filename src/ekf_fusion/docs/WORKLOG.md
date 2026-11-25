@@ -1,6 +1,9 @@
 # ekf_fusion development log
 
-> Note: the `cascade` mode (the magis_aruco EKF fed into this filter) was removed from the code; the results below that mention it are the record of the comparison.
+> **Later change (read this first):** this log is the history. Since then the simulator's ground truth was removed from the estimation chain: no `gazebo` filter mode, no `tof_sim_node` (the Gazebo drone has a ray-sensor ToF instead), no `config/estimation.yaml`, no `make sim` / `make sim_aruco`. The simulation is now the profile `make use gazebo-camera` (`make camera`, `aruco`, `drones`, `ekf_fusion`, `controller`) and flies on the camera chain only. Names below (`estimation.yaml`, `tof_sim`, `ekf2_gazebo`, `sim_aruco`) describe what was true when each step was done.
+
+
+> Note: the `cascade` mode (the aruco_detection EKF fed into this filter) was removed from the code; the results below that mention it are the record of the comparison.
 
 What was looked at, built, tuned and tested for the state-estimation task, in order. Newest work at the bottom of
 each section; the final numbers are in RESULTS.md, the design in DESIGN.md.
@@ -10,7 +13,7 @@ each section; the final numbers are in RESULTS.md, the design in DESIGN.md.
 1. (camera pipeline) one ceiling camera in Gazebo with realistic error, from mocap-vs-camera data.
 2. (camera pipeline) compare the Gazebo camera error with the real one.
 3. (this package) a PX4-ekf2-style EKF with IMU + camera ("GPS") + ToF giving position and filtered roll / pitch / yaw (and
-   rates). Test in simulation which is better: (a) cascade = the magis_aruco EKF -> ekf2, (b) ekf2 alone (PX4-only).
+   rates). Test in simulation which is better: (a) cascade = the aruco_detection EKF -> ekf2, (b) ekf2 alone (PX4-only).
    Tune it, analyse the errors of x, y, z, velocities, roll, pitch, yaw. Everything switchable from param files
    (what the drones fly on: Gazebo odometry vs the vision pipeline; which EKF mode runs), professional style.
 
@@ -23,9 +26,9 @@ each section; the final numbers are in RESULTS.md, the design in DESIGN.md.
 | `magisros/plugins/imu.py`, `fcu.py` | MSP_RAW_IMU and MSP_ATTITUDE polled at 25 Hz over TCP/Wi-Fi, stamped on ARRIVAL | added `imu_rate` / `attitude_rate` parameters and a `~/attitude` topic (FC roll/pitch/yaw with its own stamp) |
 | VL53L1X datasheet + firmware (`ranging_vl53l1x.cpp`, `target.h`) | ToF driver exists but `LASER_TOF_L1x` is compiled out, no MSP message carries the range | simulated ToF from Gazebo truth (`tof_sim_node`) until the firmware sends it |
 | MoM (InterIIT-2) | +-10 cm accuracy, 3x3 m arena, ONE overhead camera, "never continue autonomous flight without reliable position feedback" | the filter goes SILENT when it has no camera for `coast_time` -> the controller's odometry timeout lands the drone |
-| `magis_aruco` on `professional_repo` | the EKF was rewritten: tightly coupled on the corner pixels, constant ACCELERATION, publishes `/droneK/odom_in` at 100 Hz stamped "now" with velocity; there is NO raw per-frame topic anymore (`odom_filtered` is gone) | "cascade" = its `odom_in` -> ekf2; "PX4-only" = ekf2 does the per-frame PnP itself from `/camK/markers` (same geometry code as his) |
+| `aruco_detection` on `professional_repo` | the EKF was rewritten: tightly coupled on the corner pixels, constant ACCELERATION, publishes `/droneK/odom_in` at 100 Hz stamped "now" with velocity; there is NO raw per-frame topic anymore (`odom_filtered` is gone) | "cascade" = its `odom_in` -> ekf2; "PX4-only" = ekf2 does the per-frame PnP itself from `/camK/markers` (same geometry code as his) |
 | `magis_swarm_control` (team C++ style) | one core library without ROS (CMake checks it), `ros/` layer, all headers in `include/`, every parameter struct in one header with NO defaults + `validate()`, strict loader that refuses to start, launch merges `config/*.yaml` into one dict | the package follows exactly this style (section 3) |
-| `magisros/drone_odom_publisher.py` on this branch | `source: odom` reads `/{name}/odom_in` | the drones flew on the magis_aruco raw output with zero velocity in the old A/B runs |
+| `magisros/drone_odom_publisher.py` on this branch | `source: odom` reads `/{name}/odom_in` | the drones flew on the aruco_detection raw output with zero velocity in the old A/B runs |
 
 ## 2. First version (Python) and what the first simulations showed
 
@@ -33,7 +36,7 @@ Built the filter first in Python to iterate fast (17-state error-state EKF, dela
 PnP + yaw + FC attitude + ToF + baro, strict YAML, recorder, analysis, unit tests on synthetic flights). The first
 Gazebo runs (4 drones, circle + circular wave + line + linear wave) found, in order:
 
-1. **the magis_aruco EKF loses drones in the line formation / linear wave** (drone 3: 472 mm error peak, drop-outs). The
+1. **the aruco_detection EKF loses drones in the line formation / linear wave** (drone 3: 472 mm error peak, drop-outs). The
    cascade inherits it; the PX4-only filter (raw detections) did not lose any drone.
 2. **The Python recorder fell 0.5-0.8 s behind** (one process, ~3000 msg/s): latencies looked huge. -> one process per
    drone, later a C++ recorder.
@@ -70,7 +73,7 @@ ekf_fusion/
     utils/param_reader.hpp     strict loading: missing / unknown / wrong type -> one error listing all, refuse to start
     utils/rotation.hpp         quaternion / Euler / Exp / Log in the ekf2 global-error convention
     estimator/ekf2.hpp         the filter (ekf2.cpp, ekf2_updates.cpp, ekf2_output.cpp)
-    camera/pnp_camera.hpp      per-frame PnP (OpenCV IPPE_SQUARE, same geometry as magis_aruco)
+    camera/pnp_camera.hpp      per-frame PnP (OpenCV IPPE_SQUARE, same geometry as aruco_detection)
     faults/fault_injector.hpp  sensor faults: off, dropouts, noise, outliers, bias steps, delays, yaw flips, slow IMU
     io/recording.hpp           CSV recordings          io/yaml_params.hpp   YAML -> parameters without ROS
     replay/replay.hpp          offline replay through the SAME FaultInjector -> Ekf2 path as the node
@@ -82,7 +85,7 @@ ekf_fusion/
   docs/                      WORKLOG.md (this), DESIGN.md, RESULTS.md
 ```
 
-Bugs found while porting: an OpenCV 4.2 quirk (`solvePnPGeneric` needs a typed reprojection-error output: magis_aruco
+Bugs found while porting: an OpenCV 4.2 quirk (`solvePnPGeneric` needs a typed reprojection-error output: aruco_detection
 works around the same), a gtest name clash, and a dangling reference in the parameter reader that crashed two nodes
 (caught in the first sim run: the reader now owns a copy).
 
@@ -100,7 +103,7 @@ Switches (all in YAML, enable / disable in the param files):
 ## 4. Experiments with the C++ filter
 
 All experiments: Gazebo, 4 drones, the competition pattern flown by magis_swarm_control (ARM, TAKEOFF 1 m, FORMATION
-4 circle, circular WAVE, FORMATION 4 line, linear WAVE, LAND; ~2 min), ceiling camera + magis_aruco + both ekf2
+4 circle, circular WAVE, FORMATION 4 line, linear WAVE, LAND; ~2 min), ceiling camera + aruco_detection + both ekf2
 filters + C++ recorder, graded against Gazebo truth by `ekf2_analyse.py`. Data: one recording folder per run (`record:` in estimation.yaml).
 
 | Run | Drones fly on | IMU | Faults | Purpose |
@@ -109,7 +112,7 @@ filters + C++ recorder, graded against Gazebo truth by `ekf2_analyse.py`. Data: 
 | E2 | Gazebo truth | 25 Hz | – | IMU-rate sensitivity (today's magisros rate) |
 | E3 | ekf2_px4 | 100 Hz | – | closed loop on the PX4-only filter |
 | E4 | ekf2_cascade | 100 Hz | – | closed loop on the cascade |
-| E5 | aruco (the magis_aruco EKF) | 100 Hz | – | closed-loop baseline (the old "run A") |
+| E5 | aruco (the aruco_detection EKF) | 100 Hz | – | closed-loop baseline (the old "run A") |
 | E6 | ekf2_px4 | 100 Hz | worse camera (noise, outliers, +80 ms, yaw flips) + ToF seeing other drones | online robustness |
 | E7 | ekf2_px4 | 100 Hz | camera blind 0.3 s, then 2 s | online safety: coasting, then LOST -> landing |
 
@@ -164,9 +167,9 @@ Result (final campaign): IMU dropouts back to baseline (3.7 mm), outliers 10.5 m
 one landing transient left: open point), real-world mix 20.7 -> 17.7 mm.
 
 ### 4.6 Closed loop
-- E3 (fly on ekf2_px4): the flown odometry had 3.3 mm 3D RMSE (the magis_aruco EKF in the same run: 9.1 mm).
+- E3 (fly on ekf2_px4): the flown odometry had 3.3 mm 3D RMSE (the aruco_detection EKF in the same run: 9.1 mm).
 - E4 (fly on the cascade): 7.6 mm (ekf2_px4 in shadow in the same run: 3.3 mm).
-- Both runs aborted in the LINE formation, for the same reason as the magis_aruco EKF lost drones in the Python-era runs:
+- Both runs aborted in the LINE formation, for the same reason as the aruco_detection EKF lost drones in the Python-era runs:
   the outer drones (y = +-0.75 m at 1 m height) are at the edge of the roof camera's view (+-0.8 m there); the
   detector loses them for 1-10 s even when flying on truth (E1). The filter did what the MoM requires: COASTING ->
   LOST after 0.5 s -> silent -> magis_swarm_control ODOM_LOST -> that drone lands. Camera geometry / line layout is a
@@ -194,4 +197,4 @@ one landing transient left: open point), real-world mix 20.7 -> 17.7 mm.
 | Recordings, reports, plots | the `record:` folder of each run (`report.md`, `metrics.json`, `errors_drone*.png`); fault campaign: `ekf2_fault_campaign.py --out` |
 
 ## 7. Final state (23 Nov 2026)
-- 37 / 37 gtests pass; `make test` also runs magis_aruco's pytest (2 failures there that predate this work: `adaptive_q`).
+- 37 / 37 gtests pass; `make test` also runs aruco_detection's pytest (2 failures there that predate this work: `adaptive_q`).

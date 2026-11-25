@@ -1,8 +1,8 @@
-# Real Pluto drones on the WiFi router (station mode). `make real` reads this file when FCU is not given:
+# Real Pluto drones on the WiFi router (station mode). `make drones` reads this file when FCU is not given:
 # drone K is the K-th entry with `enabled: true` (namespace /droneK), connected at tcp://<ip>:<port>.
 #
 #   make drones              check every drone here (reachable? MSP port open? IP moved?)
-#   make real                fly the enabled drones          make real FCU=...   ignore this file
+#   make drones                fly the enabled drones          make drones FCU=...   ignore this file
 #
 # Put a Pluto on the router (laptop on the Pluto's own WiFi, `telnet 192.168.4.1 23`):
 #   +++AT MODE 3                        (AP + station: the Pluto hotspot stays up as a way back in)

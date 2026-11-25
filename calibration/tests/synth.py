@@ -1,5 +1,5 @@
 """Render a printed sheet (the generated board PNG) seen by a distorted pinhole camera, for testing the calibration tools
-without cameras. Independent of the code under test: the room geometry comes from magis_aruco.geometry (validated
+without cameras. Independent of the code under test: the room geometry comes from aruco_detection.geometry (validated
 against Gazebo), the lens model is OpenCV's plumb-bob.
 """
 import os
@@ -13,9 +13,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CAL = os.path.dirname(HERE)
 REPO = os.path.dirname(CAL)
 sys.path.insert(0, CAL)
-sys.path.insert(0, os.path.join(REPO, "src", "magis_aruco"))
+sys.path.insert(0, os.path.join(REPO, "src", "aruco_detection"))
 
-from magis_aruco.geometry import look_rotation  # noqa: E402,F401  (optical frame helper)
+from aruco_detection.geometry import look_rotation  # noqa: E402,F401  (optical frame helper)
 
 
 def load_sheet(stem):

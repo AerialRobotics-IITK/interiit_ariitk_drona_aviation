@@ -6,7 +6,7 @@ import yaml
 
 from .se3 import pnp_both, quat_to_R
 
-# marker frame -> drone base_link (same as magis_aruco.geometry): marker +y = nose (+x), marker +x = -y, z = z;
+# marker frame -> drone base_link (same as aruco_detection.geometry): marker +y = nose (+x), marker +x = -y, z = z;
 # the marker plane is MARKER_DZ above base_link
 R_BM_DRONE = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 MARKER_DZ = 0.032
@@ -101,8 +101,8 @@ def load_extrinsics(path):
 
 
 def camera_pose_from_cameras_file(path, index=1):
-    """(R_wc, c) of camera `index` of any cameras_*.yaml (via magis_aruco's loader, which understands every pose format)."""
-    from magis_aruco.geometry import load_cameras
+    """(R_wc, c) of camera `index` of any cameras_*.yaml (via aruco_detection's loader, which understands every pose format)."""
+    from aruco_detection.geometry import load_cameras
     for c in load_cameras(path)["cameras"]:
         if c["index"] == index:
             return np.asarray(c["R_wc"], float), np.asarray(c["c"], float)
@@ -110,7 +110,7 @@ def camera_pose_from_cameras_file(path, index=1):
 
 
 def body_to_drone(R_WB, p_WB, R_BM, t_BM, dz=MARKER_DZ):
-    """Mocap rigid body pose -> the pose magis_aruco publishes for the drone (base_link: marker centre - dz along its z,
+    """Mocap rigid body pose -> the pose aruco_detection publishes for the drone (base_link: marker centre - dz along its z,
     axes FLU with the nose toward the marker's top edge). Batched over N."""
     R_WM = R_WB @ R_BM
     p_WM = p_WB + R_WB @ t_BM if p_WB.ndim == 1 else p_WB + np.einsum("nij,j->ni", R_WB, t_BM)

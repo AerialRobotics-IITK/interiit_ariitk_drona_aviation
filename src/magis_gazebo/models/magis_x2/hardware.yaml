@@ -16,7 +16,7 @@ airframe:
   motor_time_constant: 0.03    # s, motor spin-up lag
   linear_drag: 0.05            # N per m/s (sets speed vs tilt: v = m g tan(tilt) / linear_drag)
 
-# ArUco marker plate on the shell for camera tracking (magis_aruco). make sim_aruco switches it on.
+# ArUco marker plate on the shell for camera tracking (aruco_detection). make camera (profile gazebo-camera) switches it on.
 aruco:
   enabled: false
   size: 0.05                   # m, black-border side

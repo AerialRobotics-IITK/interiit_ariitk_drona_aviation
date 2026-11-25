@@ -1,24 +1,24 @@
 # ekf_fusion results (Gazebo, 23 Nov 2026)
 
-> Note: the `cascade` mode (the magis_aruco EKF fed into this filter) was removed from the code; the results below that mention it are the record of the comparison.
+> Note: the `cascade` mode (the aruco_detection EKF fed into this filter) was removed from the code; the results below that mention it are the record of the comparison.
 
 **Setup.**
-- Gazebo with 4 Pluto SITL drones, one C920 camera on the roof centre, `magis_aruco` (detector and the magis_aruco EKF),
+- Gazebo with 4 Pluto SITL drones, one C920 camera on the roof centre, `aruco_detection` (detector and the aruco_detection EKF),
   and both ekf2 filters.
 - `magis_swarm_control` flies the competition pattern: take-off to 1 m, circle formation, circular wave, line
   formation, linear wave, land.
 - Every estimator is graded against Gazebo truth while airborne by `scripts/ekf2_analyse.py`. Numbers are the
   **mean over the 4 drones**; "max" is the largest over all drones.
-- Each run's raw data (CSV), report and plots are in its recording folder (`record:` in `estimation.yaml`).
+- Each run's raw data (CSV), report and plots are in its recording folder (`record:` argument of `ekf2.launch.py`; `estimation.yaml` existed when these runs were made and is removed).
 
 Sources compared:
 
 | Name | What it is |
 |---|---|
 | `pnp` | raw camera: per-frame PnP of the marker centre |
-| `aruco_ekf` | the magis_aruco EKF (`/droneK/odom_in`) |
+| `aruco_ekf` | the aruco_detection EKF (`/droneK/odom_in`) |
 | `ekf2_px4` | this filter, PX4-only |
-| `ekf2_cascade` | this filter on top of the magis_aruco EKF |
+| `ekf2_cascade` | this filter on top of the aruco_detection EKF |
 | `fc_att` | the flight controller's own attitude |
 | `imu_gyro` | the raw gyro |
 
@@ -29,7 +29,7 @@ Sources compared:
 | E1 (flying on truth), final config | 3D position RMSE | while moving | z RMSE | vel RMSE x/y/z | roll / pitch | yaw | body rates p/q/r |
 |---|---|---|---|---|---|---|---|
 | raw camera (`pnp`) | 7.5 mm | 8.1 mm | 7.2 mm | – | – | 0.14° | – |
-| the magis_aruco EKF (`aruco_ekf`) | 8.5 mm | 9.4 mm | 7.5 mm | 0.7 / 1.2 / 7.1 cm/s | 0.70 / 0.56° | 0.12° | – |
+| the aruco_detection EKF (`aruco_ekf`) | 8.5 mm | 9.4 mm | 7.5 mm | 0.7 / 1.2 / 7.1 cm/s | 0.70 / 0.56° | 0.12° | – |
 | **ekf2 cascade** | 5.2 mm | 5.8 mm | 2.8 mm | 0.9 / 0.9 / 1.7 cm/s | 0.16 / 0.20° | 0.06° | 0.69 / 0.70 / 0.60 °/s |
 | **ekf2 PX4-only** | **3.6 mm** | **4.4 mm** | **2.8 mm** | 0.7 / 0.9 / 1.8 cm/s | **0.16 / 0.20°** | **0.05°** | 0.69 / 0.70 / 0.60 °/s |
 | FC attitude (`fc_att`) | – | – | – | – | 0.17 / 0.21° | (magnetic) | – |
@@ -43,10 +43,10 @@ Why PX4-only wins:
 
 What the cascade does better:
 - vertical velocity, marginally (1.7 vs 1.8 cm/s);
-- it is not affected by camera outliers, because the magis_aruco filter absorbs them first (fault campaign, section 4).
+- it is not affected by camera outliers, because the aruco_detection filter absorbs them first (fault campaign, section 4).
 
 What it does worse:
-- it inherits the magis_aruco track losses (E1 availability 0.91 for the magis_aruco EKF vs 0.92 for PX4-only);
+- it inherits the aruco_detection track losses (E1 availability 0.91 for the aruco_detection EKF vs 0.92 for PX4-only);
 - it is 1.4× less accurate.
 
 ![estimator comparison](results/e1_estimator_comparison.png)
@@ -61,7 +61,7 @@ the filtered estimate (1.5 / 1.8 mm). The filter's value is everything else:
 
 The real C920 is noisier (1.5 / 2.5 / 17 mm at rest) and later (~120 ms), which is where the fusion pays most.
 
-Both ekf2 modes estimate roll and pitch about 4× better than the magis_aruco EKF, which derives them from its acceleration
+Both ekf2 modes estimate roll and pitch about 4× better than the aruco_detection EKF, which derives them from its acceleration
 state. Their vertical error is 2.7× smaller than the camera's, thanks to the ToF and the IMU.
 
 The latency in the "incl. latency" column (graded against truth at the ARRIVAL time) is 0 for both ekf2 outputs:
@@ -76,7 +76,7 @@ they predict to "now". The raw camera arrives 14–30 ms late.
 | E5 | aruco  | 10.0 / 10.1 mm | 60 mm | 3.4 mm | circle + circular wave OK; line: see below (same abort) |
 
 Closed loop changes nothing for the comparison: the PX4-only filter stays at 3.3–3.4 mm in all three runs, whatever the
-drones fly on. Flying on it gives the controller odometry 3× more accurate than flying on the magis_aruco EKF (3.3 vs 10.0 mm),
+drones fly on. Flying on it gives the controller odometry 3× more accurate than flying on the aruco_detection EKF (3.3 vs 10.0 mm),
 with 4× better vertical velocity (1.9 vs 6.7 cm/s). All three closed-loop runs aborted at the same step (line
 formation), whichever estimator was flown on, because of camera coverage.
 
@@ -204,7 +204,7 @@ works with today's magisros default rate.
 
 1. **PX4-only with camera outliers during the landing descent.** One drone of four still had a 0.5 m transient for
    ~0.9 s while descending (fault campaign `cam_outliers`). The other three drones and every flight phase above
-   0.5 m are at baseline accuracy. The cascade does not have it, because the magis_aruco filter absorbs the outliers. Next
+   0.5 m are at baseline accuracy. The cascade does not have it, because the aruco_detection filter absorbs the outliers. Next
    step: an innovation-based adaptive camera noise (inflate R while the normalised innovations are too large) and a
    chi-square test on the reset frames.
 2. Real drone:

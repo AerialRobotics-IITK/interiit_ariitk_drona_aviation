@@ -26,7 +26,7 @@ fast moves (lag); real flight; covering the marker for a moment (dropouts).
 | `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
 | `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2: the ArUco plate's rigid body (what `mocap_extrinsics` / `mocap_compare` use) |
 | `/real/mocap/drone1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 3 (3-body `!I45d` packets): the drone's rigid body |
-| `/real/camera/markers` | `magis_aruco_msgs/MarkerDetections` | corner pixels of every detection (lets you redo everything offline) |
+| `/real/camera/markers` | `aruco_detection_msgs/MarkerDetections` | corner pixels of every detection (lets you redo everything offline) |
 | `/real/camera/camera_info` | CameraInfo | intrinsics |
 | `/droneK/ekf2/px4/odom`, `/droneK/ekf2/camera_pnp`, `/droneK/odom` | Odometry | the EKF output, its raw per-frame PnP, what the drone uses |
 | `/droneK/ekf2/px4/diag` | DiagnosticArray | EKF state |
@@ -36,7 +36,7 @@ fast moves (lag); real flight; covering the marker for a moment (dropouts).
 
 Next to the bag: `meta.yaml` (name, date, cameras file, `world_offset`, `attitude_offset_deg`, drones, port, body names,
 stamp mode), `cameras_runtime.yaml` (copy of the cameras file `make aruco` ran with) and `receiver.log`. The `world_offset` /
-`attitude_offset_deg` entries are empty here because this `magis_aruco` has no such parameters.
+`attitude_offset_deg` entries are empty here because this `aruco_detection` has no such parameters.
 
 Live view: `make run CMD="ros2 run rqt_plot rqt_plot /real/mocap/aruco_marker1/pose/pose/position/x /drone1/ekf2/px4/odom/pose/pose/position/x"`.
 
@@ -62,6 +62,6 @@ is converted with `cameras_runtime.yaml` from the bag folder.
 
 ## Rules for clean data
 
-* Do not shift the camera origin or attitude during these runs (the working repo's `WORLD_OFFSET` / `ATT_OFFSET` / `make aruco_zero` do not exist in this repo's `magis_aruco`); any shift moves the camera output away from the mocap frame.
+* Do not shift the camera origin or attitude during these runs (the working repo's `WORLD_OFFSET` / `ATT_OFFSET` / `make aruco_zero` do not exist in this repo's `aruco_detection`); any shift moves the camera output away from the mocap frame.
 * Use `y_up` consistently (`MOCAP_YUP=true` on **every** `make mocap*` command if the world is Y-up).
 * Keep `MARKER_MM` identical for `mocap_extrinsics` and `mocap_compare`.

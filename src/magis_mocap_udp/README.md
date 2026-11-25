@@ -176,7 +176,7 @@ sweeps; yaw turns; fast moves (lag); real flight; covering the marker for a mome
 | `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
 | `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2: the ArUco plate's rigid body (what `mocap_extrinsics` / `mocap_compare` use) |
 | `/real/mocap/drone1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 3 (3-body `!I45d` packets): the drone's rigid body |
-| `/real/camera/markers` | magis_aruco_msgs/MarkerDetections | Corner pixels of every detection (lets you redo everything offline) |
+| `/real/camera/markers` | aruco_detection_msgs/MarkerDetections | Corner pixels of every detection (lets you redo everything offline) |
 | `/real/camera/camera_info` | CameraInfo | Intrinsics |
 | `/droneK/ekf2/px4/odom`, `/droneK/ekf2/camera_pnp`, `/droneK/odom` | Odometry | EKF output, its raw per-frame PnP, what the drone uses |
 | `/droneK/ekf2/px4/diag` | DiagnosticArray | EKF state |
@@ -213,7 +213,7 @@ is converted with `cameras_runtime.yaml` from the bag folder.
 | Command | |
 |---|---|
 | `make mocap` | Receiver, live only (options: `src/magis_bringup/config/real.yaml`) |
-| `make real mocap` | Drones + `drone_odom_publisher` on `/real/mocap/{name}/{pose,velocity}` (same config file) |
+| `make drones` (profile real-mocap) | Drones + `drone_odom_publisher` on `/real/mocap/{name}/{pose,velocity}` (same config file) |
 | `make mocap_record [N] NAME=x [IMAGES=1]` | Receiver + bag → `mocap_bags/x_<date>/` (N = number of drones whose topics are recorded) |
 | `make mocap_extrinsics BAG=... [DRONE=1] [MARKER_MM=50] [ARGS="--pivot 0,0,0.01"]` | → `calibration/output/cameras_mocap.yaml` |
 | `make mocap_compare BAG=... [DRONE=1] [MARKER_MM=50]` | → `<bag>/compare/` |

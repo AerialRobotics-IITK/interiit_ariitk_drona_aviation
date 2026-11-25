@@ -130,8 +130,6 @@ Ekf2Params readEkf2Params(ParamReader& r) {
   r.get("imu.max_gap", imu.max_gap);
 
   CameraParams& c = p.camera;
-  r.getEnum<CameraInput>("camera.input", c.input,
-                         {{"raw", CameraInput::kRaw}, {"gazebo", CameraInput::kGazebo}});
   r.get("camera.rate_limit", c.rate_limit);
   r.get("camera.pos_noise_xy", c.pos_noise_xy);
   r.get("camera.pos_noise_z", c.pos_noise_z);
@@ -248,40 +246,15 @@ NodeParams readNodeParams(ParamReader& r) {
   r.get("node.tof_topic", p.tof_topic);
   r.get("node.markers_topic", p.markers_topic);
   r.get("node.pnp_topic", p.pnp_topic);
-  r.get("node.gazebo_topic", p.gazebo_topic);
   r.get("node.out_topic", p.out_topic);
   r.get("node.diag_topic", p.diag_topic);
   r.get("node.fault_start_topic", p.fault_start_topic);
-  r.get("gazebo_camera.noise_xy", p.gazebo_camera.noise_xy);
-  r.get("gazebo_camera.noise_z", p.gazebo_camera.noise_z);
-  r.get("gazebo_camera.noise_yaw", p.gazebo_camera.noise_yaw);
-  r.get("gazebo_camera.delay", p.gazebo_camera.delay);
-  r.get("gazebo_camera.rate", p.gazebo_camera.rate);
   r.get("pnp.marker_size", p.pnp.marker_size);
   r.get("pnp.r_px", p.pnp.r_px);
   r.get("pnp.camera_indices", p.pnp.camera_indices);
   r.get("pnp.camera_R_wc", p.pnp.camera_R_wc);
   r.get("pnp.camera_c", p.pnp.camera_c);
   r.addProblems(validate(p), "node: ");
-  return p;
-}
-
-// ============================================================================================ tof_sim.yaml
-
-ToFSimParams readToFSimParams(ParamReader& r) {
-  ToFSimParams p{};
-  r.get("tof_sim.drones", p.drones);
-  r.get("tof_sim.rate", p.rate);
-  r.get("tof_sim.delay", p.delay);
-  r.get("tof_sim.noise", p.noise);
-  r.get("tof_sim.mount", p.mount);
-  r.get("tof_sim.z_floor", p.z_floor);
-  r.get("tof_sim.min_range", p.min_range);
-  r.get("tof_sim.max_range", p.max_range);
-  r.get("tof_sim.field_of_view", p.field_of_view);
-  r.get("tof_sim.truth_topic", p.truth_topic);
-  r.get("tof_sim.out_topic", p.out_topic);
-  if (p.rate <= 0.0) r.addProblems({"tof_sim.rate must be > 0"}, "");
   return p;
 }
 

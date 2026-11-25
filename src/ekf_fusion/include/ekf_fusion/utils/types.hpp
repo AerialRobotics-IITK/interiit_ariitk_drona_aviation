@@ -4,7 +4,7 @@
 // utils/param_reader (from the ROS parameter overrides in the node, from yaml-cpp in the offline replay). A missing,
 // unknown or wrongly typed key stops the program (same contract as magis_swarm_control).
 //
-// Conventions (the same as magisros, magis_aruco, magis_swarm_control and Gazebo):
+// Conventions (the same as magisros, aruco_detection, magis_swarm_control and Gazebo):
 //   world ENU (x east, y north, z up, origin on the floor at the room centre), body FLU (REP-103 base_link),
 //   attitude q = rotation body -> world (Hamilton, Eigen::Quaterniond), Euler angles ZYX (roll, pitch, yaw).
 //   All times are seconds on the ROS clock (sim time in Gazebo). SI units everywhere; "noise" = 1 sigma.
@@ -108,7 +108,6 @@ struct Diagnostics {
 
 // ---------------------------------------------------------------- parameters: the filter (config/ekf2.yaml)
 
-enum class CameraInput { kRaw, kGazebo };
 enum class OutputMode { kReintegrate, kPredictor };
 
 struct ImuParams {               // ekf2.yaml: imu
@@ -125,7 +124,6 @@ struct ImuParams {               // ekf2.yaml: imu
 };
 
 struct CameraParams {            // ekf2.yaml: camera (+ modes.yaml per mode)
-  CameraInput input;             // raw (per-frame PnP) | gazebo (truth + noise)
   double rate_limit;             // Hz, 0 = fuse every sample
   double pos_noise_xy;           // m, floor on the sigma (message covariance used when larger)
   double pos_noise_z;            // m
@@ -242,13 +240,7 @@ struct FaultParams {             // faults.yaml
 
 // ---------------------------------------------------------------- parameters: the ROS node (config/node.yaml)
 
-struct GazeboCameraParams {      // node.yaml: gazebo_camera (camera.input gazebo only)
-  double noise_xy, noise_z, noise_yaw;  // m, m, rad
-  double delay;                  // s
-  double rate;                   // Hz
-};
-
-struct PnpParams {               // node.yaml: pnp (camera.input raw only; camera poses come from the launch file)
+struct PnpParams {               // node.yaml: pnp (camera poses come from the launch file)
   double marker_size;            // m
   double r_px;                   // px, corner noise for the PnP covariance
   std::vector<int> camera_indices;  // camera_index of each camera (MarkerDetections.camera_index)
@@ -258,25 +250,14 @@ struct PnpParams {               // node.yaml: pnp (camera.input raw only; camer
 
 struct NodeParams {              // node.yaml: node
   std::vector<int> drones;       // drone ids K (the launch starts one node per drone and mode)
-  std::string mode;              // px4 | gazebo: selects the section of modes.yaml (set by the launch file)
+  std::string mode;              // px4: selects the section of modes.yaml (set by the launch file)
   double output_rate;            // Hz
   double diag_rate;              // Hz
   std::string imu_topic, attitude_topic, altitude_topic, tof_topic;  // "{k}" = drone id
   std::string markers_topic;     // "{c}" = camera index
-  std::string pnp_topic, gazebo_topic, out_topic, diag_topic;  // "{mode}" = mode
+  std::string pnp_topic, out_topic, diag_topic;  // "{mode}" = mode
   std::string fault_start_topic;
-  GazeboCameraParams gazebo_camera;
   PnpParams pnp;
-};
-
-struct ToFSimParams {            // tof_sim.yaml: the simulated VL53L1X (Gazebo truth -> sensor_msgs/Range)
-  std::vector<int> drones;
-  double rate;                   // Hz
-  double delay;                  // s
-  double noise;                  // m
-  Vec3 mount;                    // m, body FLU
-  double z_floor, min_range, max_range, field_of_view;
-  std::string truth_topic, out_topic;
 };
 
 struct RecorderParams {          // recorder.yaml

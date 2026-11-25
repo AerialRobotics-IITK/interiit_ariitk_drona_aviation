@@ -5,16 +5,17 @@
 | Command | What |
 |---|---|
 | `make mocap` | the UDP receiver (options: `config/real.yaml`), live only |
-| `make real mocap` | the drones + `drone_odom_publisher` on `/real/mocap/{name}/{pose,velocity}` (options: `config/real.yaml`) |
+| `make drones` (after `make use real-mocap`) | the drones + `drone_odom_publisher` on `/real/mocap/{name}/{pose,velocity}` (options: `config/real.yaml`) |
+| `make use real-mocap` | choose the mocap test: steps `make mocap`, `make drones`, `make controller` |
 | `make mocap_record [N] NAME=x [IMAGES=1]` | receiver + bag -> `mocap_bags/x_<date>_<time>/` |
 | `make mocap_extrinsics BAG=... [DRONE=1] [MARKER_MM=50] [ARGS="--pivot 0,0,0.01"]` | -> `calibration/output/cameras_mocap.yaml` |
 | `make mocap_compare BAG=... [DRONE=1] [MARKER_MM=50] [EKF="k=v ..."]` | -> `<bag>/compare/` |
 | `make mocap_probe` | raw UDP check, no ROS |
 | `make run CMD="..."` | any command in a workspace container (e.g. `ros2 topic echo /real/mocap/aruco_marker1/pose`) |
 | `make stop` | stop all `magis-*` containers (frees the UDP port) |
-| `make real FCU=... [MOCAP=false]` | real drones + `drone_odom_publisher` |
+| `make drones FCU=... [MOCAP=false]` | real drones (+ `drone_odom_publisher` in the real-mocap profile) |
 
-`mocap_record` accepts a trailing drone count (`make mocap_record 3`); `make mocap` and `make real mocap` take no count.
+`mocap_record` accepts a trailing drone count (`make mocap_record 3`); `make mocap` and `make drones` take no count.
 
 ## Variables
 
@@ -40,7 +41,7 @@
 | `mocap_udp_receiver` | `magis_mocap_udp` | out: `/real/mocap/camera/pose`, `/real/mocap/aruco_marker1/pose`, `/real/mocap/drone1/pose` (Odometry, nothing else) |
 | `mocap_extrinsics` | `magis_mocap_udp` | offline CLI on a bag |
 | `mocap_compare` | `magis_mocap_udp` | offline CLI on a bag |
-| `drone_odom_publisher` | `magisros` | in: `/vrpn_mocap/{name}/pose` or `/{name}/gz/odom` or `/{name}/ekf2/px4/odom`; out: `/{name}/odom`, `/{name}/pose`, TF |
+| `drone_odom_publisher` | `magisros` | in: `/real/mocap/{name}/pose` + `/velocity`, `/vrpn_mocap/{name}/pose` or `/{name}/ekf2/px4/odom`; out: `/{name}/odom`, `/{name}/pose`, TF |
 
 Run the CLIs directly: `ros2 run magis_mocap_udp mocap_extrinsics <bag> --drone 1 --marker-size 0.05 --out calibration/output/cameras_mocap.yaml`.
 
@@ -63,7 +64,7 @@ Run the CLIs directly: `ros2 run magis_mocap_udp mocap_extrinsics <bag> --drone 
 
 ## Dependencies
 
-`magis_mocap_udp` needs `rclpy`, `geometry_msgs`, `nav_msgs`, `rosidl_runtime_py`, `magis_aruco`, `magis_aruco_msgs`,
+`magis_mocap_udp` needs `rclpy`, `geometry_msgs`, `nav_msgs`, `rosidl_runtime_py`, `aruco_detection`, `aruco_detection_msgs`,
 `python3-opencv`, `numpy`, `yaml`, `matplotlib` (all in the Docker image). The probe, `protocol.py` and `se3.py` need only
 Python + numpy. The lab-PC scripts need only `rospy`.
 
@@ -84,6 +85,6 @@ ROS 2 bag for the full pipeline.
 
 * Receiver, extrinsics and compare were ported unchanged, except `compare.py`: `ekf_config()` now skips real-camera EKF
   overrides that this repo's `EkfConfig` lacks (`adaptive_q`, `estimate_tilt`, `tilt_prior_deg`, `blur_edge_gain`).
-* The working repo's `magis_aruco` options used by the original README (`make aruco MARKER_MM=... CAMERAS_FILE=...
+* The working repo's `aruco_detection` options used by the original README (`make aruco MARKER_MM=... CAMERAS_FILE=...
   WORLD_OFFSET=...`, `make aruco_zero`, `make aruco_plot`, `make ekf_analysis`, `make ekf_sweep`) are not part of this
   repo, and neither is `ekf_analysis/`.

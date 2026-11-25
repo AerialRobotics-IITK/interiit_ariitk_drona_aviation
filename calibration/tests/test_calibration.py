@@ -23,7 +23,7 @@ import calibrate_environment as env  # noqa: E402
 import calibrate_intrinsics as intr  # noqa: E402
 import synth  # noqa: E402
 
-from magis_aruco.geometry import look_rotation  # noqa: E402
+from aruco_detection.geometry import look_rotation  # noqa: E402
 
 PY = [sys.executable] + (["-I"] if sys.flags.isolated else [])
 
@@ -70,7 +70,7 @@ def test_charuco_ids_do_not_collide_with_the_drone_markers():
     assert board.dict_name != "DICT_4X4_50"
     img = cv2.imread(os.path.join(CAL, "boards", "charuco_8x6_85mm_A1.png"), cv2.IMREAD_GRAYSCALE)
     small = cv2.resize(img, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
-    from magis_aruco.detection import Detector
+    from aruco_detection.detection import Detector
     found = [i for i, _ in Detector(ids=list(range(0, 11)) + [40, 41, 42, 43]).detect(small)]
     assert found == [meta["test_marker"]["id"]]          # only the test marker is a DICT_4X4_50 marker
 
@@ -127,8 +127,8 @@ def test_intrinsics_recover_the_truth(intrinsics_images, tmp_path):
     assert abs(K[0, 2] - K_TRUE[0, 2]) < 3.0 and abs(K[1, 2] - K_TRUE[1, 2]) < 3.0
     assert abs(d[0] - D_TRUE[0]) < 0.01 and abs(d[1] - D_TRUE[1]) < 0.03
     assert all(level != "bad" for level, _ in verdict)
-    # the YAML is what magis_aruco reads
-    from magis_aruco.geometry import read_calibration_yaml
+    # the YAML is what aruco_detection reads
+    from aruco_detection.geometry import read_calibration_yaml
     y = read_calibration_yaml(str(tmp_path / "cam1_c920.yaml"))
     assert abs(y["fx"] - K[0, 0]) < 1e-6 and y["width"] == 1920 and len(y["distortion"]) == 5
 
@@ -251,7 +251,7 @@ def test_environment_recovers_camera_poses(room_session):
     cal = yaml.safe_load(open(os.path.join(room_session, "cameras_calibrated.yaml")))
     assert [c["index"] for c in cal["cameras"]] == [1, 2]
     # the YAML loads in the EKF and gives the same pose
-    from magis_aruco.geometry import load_cameras
+    from aruco_detection.geometry import load_cameras
     cams = load_cameras(os.path.join(room_session, "cameras_calibrated.yaml"))["cameras"]
     for c in cams:
         assert np.linalg.norm(c["c"] - r[c["index"]]["c"]) < 1e-9
@@ -381,13 +381,13 @@ def roof_session(tmp_path_factory):
 
 def test_roof_camera_pose_from_floor_board(roof_session):
     """Camera 3 m up, looking (almost) straight down: position within 5 mm and orientation within 0.2 deg of the truth from
-    the floor placements plus the raised one, written to a yaml that magis_aruco loads."""
+    the floor placements plus the raised one, written to a yaml that aruco_detection loads."""
     out, R_true = roof_session
     a = SolveArgs(out, session="roof", board=os.path.join(CAL, "boards", "charuco_7x5_70mm_A2.yaml"))
     r = env.solve(a, log=lambda *x: None)["results"][1]
     assert np.linalg.norm(r["c"] - ROOF_POS) < 0.005, (r["c"], ROOF_POS)
     assert env.angle_between_deg(r["R_wc"], R_true) < 0.2
     assert r["rms"] < 0.5
-    from magis_aruco.geometry import load_cameras
+    from aruco_detection.geometry import load_cameras
     cam = load_cameras(os.path.join(str(out), "cameras_calibrated.yaml"))["cameras"]
     assert len(cam) == 1 and np.linalg.norm(cam[0]["c"] - r["c"]) < 1e-9

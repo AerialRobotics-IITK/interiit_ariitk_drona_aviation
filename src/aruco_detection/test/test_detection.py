@@ -2,9 +2,9 @@
 must come back within 0.3 px of the projected corners."""
 import numpy as np
 
-from magis_aruco.detection import Detector
-from magis_aruco.geometry import CameraModel, attitude_from_acc, camera_from_pose
-from magis_aruco.synthetic import background, render_marker
+from aruco_detection.detection import Detector
+from aruco_detection.geometry import CameraModel, attitude_from_acc, camera_from_pose
+from aruco_detection.synthetic import background, render_marker
 
 K = np.array([[1360.0, 0, 960], [0, 1360.0, 540], [0, 0, 1.0]])
 

@@ -22,8 +22,6 @@ std::vector<std::string> validate(const Ekf2Params& p) {
   need(v, p.camera.yaw_noise > 0.0 && p.camera.vel_noise > 0.0, "camera.yaw_noise / vel_noise must be > 0");
   need(v, p.camera.pos_gate > 0.0 && p.camera.yaw_gate > 0.0 && p.camera.vel_gate > 0.0, "camera gates must be > 0");
   need(v, p.camera.rate_limit >= 0.0, "camera.rate_limit must be >= 0");
-  need(v, !(p.camera.use_velocity && p.camera.input == CameraInput::kRaw),
-       "camera.use_velocity needs camera.input gazebo (a single PnP frame has no velocity)");
   need(v, p.fc_attitude.noise > 0.0 && p.fc_attitude.gate > 0.0, "fc_attitude noise / gate must be > 0");
   need(v, p.gravity.noise > 0.0 && p.gravity.gate > 0.0, "gravity noise / gate must be > 0");
   need(v, p.tof.noise > 0.0 && p.tof.gate > 0.0, "tof noise / gate must be > 0");
@@ -66,9 +64,8 @@ std::vector<std::string> validate(const FaultParams& p) {
 std::vector<std::string> validate(const NodeParams& p) {
   std::vector<std::string> v;
   need(v, !p.drones.empty(), "node.drones must not be empty");
-  need(v, p.mode == "px4" || p.mode == "gazebo", "node.mode must be px4 | gazebo");
+  need(v, p.mode == "px4", "node.mode must be px4");
   need(v, p.output_rate > 0.0 && p.diag_rate > 0.0, "node rates must be > 0");
-  need(v, p.gazebo_camera.rate > 0.0, "gazebo_camera.rate must be > 0");
   need(v, p.pnp.camera_R_wc.size() == 9 * p.pnp.camera_indices.size() &&
               p.pnp.camera_c.size() == 3 * p.pnp.camera_indices.size(),
        "pnp.camera_R_wc needs 9 and pnp.camera_c 3 numbers per camera index");

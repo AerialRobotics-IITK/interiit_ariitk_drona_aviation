@@ -31,7 +31,7 @@ Ekf2Node::Ekf2Node() : rclcpp::Node("ekf2_node") {
   node_params_ = readNodeParams(reader);
   fault_params_ = readFaultParams(reader);
   std::vector<std::string> owned = ekf2Sections();
-  for (const char* s : {"node", "faults", "gazebo_camera", "pnp"}) owned.push_back(s);
+  for (const char* s : {"node", "faults", "pnp"}) owned.push_back(s);
   reader.finish(owned);
   declareUsed(*this, reader);
   const NodeParams& np = node_params_;
@@ -45,8 +45,7 @@ Ekf2Node::Ekf2Node() : rclcpp::Node("ekf2_node") {
     d.faults = std::make_unique<FaultInjector>(fault_params_);
     d.odom_pub = create_publisher<nav_msgs::msg::Odometry>(formatTopic(np.out_topic, id, mode), 10);
     d.diag_pub = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(formatTopic(np.diag_topic, id, mode), 10);
-    if (ekf_params_.camera.input == CameraInput::kRaw)
-      d.pnp_pub = create_publisher<nav_msgs::msg::Odometry>(formatTopic(np.pnp_topic, id, mode), 20);
+    d.pnp_pub = create_publisher<nav_msgs::msg::Odometry>(formatTopic(np.pnp_topic, id, mode), 20);
     drones_.emplace(id, std::move(d));
   }
 
@@ -65,18 +64,12 @@ Ekf2Node::Ekf2Node() : rclcpp::Node("ekf2_node") {
       subs_.push_back(create_subscription<magisros_msgs::msg::Altitude>(
           formatTopic(np.altitude_topic, id), 20,
           [this, id](magisros_msgs::msg::Altitude::SharedPtr m) { onAltitude(id, m); }));
-    if (ekf_params_.camera.input == CameraInput::kGazebo)
-      subs_.push_back(create_subscription<nav_msgs::msg::Odometry>(
-          formatTopic(np.gazebo_topic, id), bestEffort(20),
-          [this, id](nav_msgs::msg::Odometry::SharedPtr m) { onTruth(id, m); }));
   }
-  if (ekf_params_.camera.input == CameraInput::kRaw) {
-    pnp_ = std::make_unique<PnpCamera>(np.pnp);
-    for (int c : np.pnp.camera_indices)
-      subs_.push_back(create_subscription<magis_aruco_msgs::msg::MarkerDetections>(
-          formatTopic(np.markers_topic, 0, mode, c), bestEffort(10),
-          [this](magis_aruco_msgs::msg::MarkerDetections::SharedPtr m) { onMarkers(m); }));
-  }
+  pnp_ = std::make_unique<PnpCamera>(np.pnp);
+  for (int c : np.pnp.camera_indices)
+    subs_.push_back(create_subscription<aruco_detection_msgs::msg::MarkerDetections>(
+        formatTopic(np.markers_topic, 0, mode, c), bestEffort(10),
+        [this](aruco_detection_msgs::msg::MarkerDetections::SharedPtr m) { onMarkers(m); }));
   subs_.push_back(create_subscription<std_msgs::msg::Empty>(
       np.fault_start_topic, 10, [this](std_msgs::msg::Empty::SharedPtr) { onFaultStart(); }));
 
@@ -88,8 +81,7 @@ Ekf2Node::Ekf2Node() : rclcpp::Node("ekf2_node") {
   std::ostringstream info;
   info << "mode " << mode << ": drones";
   for (int id : np.drones) info << " " << id;
-  info << ", camera "
-       << (p.camera.input == CameraInput::kRaw ? "raw PnP" : "gazebo")
+  info << ", camera raw PnP"
        << (p.camera.use_velocity ? " +velocity" : "") << (p.fc_attitude.enabled ? " +FC attitude" : "")
        << (p.tof.enabled ? " +ToF" : "") << (p.baro.enabled ? " +baro" : "") << ", horizon "
        << (p.filter.horizon_adaptive ? "adaptive <= " : "") << p.filter.horizon_delay << " s, output "
@@ -147,34 +139,7 @@ void Ekf2Node::onAltitude(int id, const magisros_msgs::msg::Altitude::SharedPtr 
   drone(id)->ekf->addBaro(s);  // the baro is not part of the fault injection
 }
 
-void Ekf2Node::onTruth(int id, const nav_msgs::msg::Odometry::SharedPtr m) {
-  // gazebo input: a synthetic camera = truth + noise at gazebo_camera.rate, delivered gazebo_camera.delay later
-  Drone* d = drone(id);
-  const GazeboCameraParams& g = node_params_.gazebo_camera;
-  const double t = toSec(m->header.stamp);
-  if (t - d->gazebo_last < 1.0 / g.rate - 1e-4) return;
-  d->gazebo_last = t;
-  CameraSample s;
-  s.t = t;
-  s.arrival = t + g.delay;
-  const auto& p = m->pose.pose.position;
-  s.position = Vec3(p.x + gaussian(g.noise_xy), p.y + gaussian(g.noise_xy), p.z + gaussian(g.noise_z));
-  s.cov = Vec3(g.noise_xy * g.noise_xy, g.noise_xy * g.noise_xy, g.noise_z * g.noise_z).asDiagonal();
-  s.has_cov = true;
-  const auto& q = m->pose.pose.orientation;
-  s.yaw = yawFromQuat(Quat(q.w, q.x, q.y, q.z).normalized()) + gaussian(g.noise_yaw);
-  s.var_yaw = g.noise_yaw * g.noise_yaw;
-  s.has_yaw = true;
-  if (ekf_params_.camera.use_velocity) {
-    const auto& v = m->twist.twist.linear;
-    s.velocity = Vec3(v.x, v.y, v.z);
-    s.var_velocity = ekf_params_.camera.vel_noise * ekf_params_.camera.vel_noise;
-    s.has_velocity = true;
-  }
-  d->gazebo_pending.push_back(s);
-}
-
-void Ekf2Node::onMarkers(const magis_aruco_msgs::msg::MarkerDetections::SharedPtr m) {
+void Ekf2Node::onMarkers(const aruco_detection_msgs::msg::MarkerDetections::SharedPtr m) {
   // raw input: every marker of a configured drone in one frame -> one PnP position (marker centre) at the exposure
   if (!pnp_->hasCamera(m->camera_index)) return;
   const double t = toSec(m->header.stamp);
@@ -224,10 +189,6 @@ void Ekf2Node::onFaultStart() {
 // ============================================================================================ filter + outputs
 
 void Ekf2Node::drain(Drone& d, double now) {
-  while (!d.gazebo_pending.empty() && d.gazebo_pending.front().arrival <= now) {
-    d.faults->feedCamera(d.gazebo_pending.front());
-    d.gazebo_pending.pop_front();
-  }
   for (const ImuSample& s : d.faults->takeImu(now)) d.ekf->addImu(s);
   for (const AttitudeSample& s : d.faults->takeAttitude(now)) d.ekf->addAttitude(s);
   for (const RangeSample& s : d.faults->takeRange(now)) d.ekf->addRange(s);

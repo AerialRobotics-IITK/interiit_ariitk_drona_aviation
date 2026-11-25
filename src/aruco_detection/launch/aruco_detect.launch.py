@@ -1,11 +1,12 @@
 """ArUco detection: camera images -> /camera/markers (the corner pixels of every marker). No EKF here.
 
-  ros2 launch magis_aruco aruco_detect.launch.py mode:=real      # real C920x (make aruco)
-  ros2 launch magis_aruco aruco_detect.launch.py mode:=sim       # Gazebo cameras (started by make sim_aruco)
+  ros2 launch aruco_detection aruco_detect.launch.py mode:=real      # real C920x (make aruco)
+  ros2 launch aruco_detection aruco_detect.launch.py mode:=sim       # the simulated camera (make aruco, profile gazebo-camera)
 
 mode:=real  HARDWARE: reads /real/camera/image_raw/compressed + /real/camera/camera_info (the camera driver:
             make camera), publishes /real/camera/markers (camera 2: /real/camera2/...), wall clock
-mode:=sim   SIMULATION: reads Gazebo /camK/image_raw, publishes /camK/markers, simulation time
+mode:=sim   SIMULATION: reads /gazebo/camera/image_raw + camera_info (Gazebo camera, make camera), publishes /gazebo/camera/markers,
+            simulation time
 The markers are the input of ekf_fusion (mode px4): it does the PnP per marker and the filtering. Which ids are kept
 (drones 1..10, floor references 40..43) is `ids` in config/detector.yaml.
 """
@@ -19,7 +20,7 @@ from launch_ros.actions import Node
 
 
 def _nodes(context):
-    share = get_package_share_directory("magis_aruco")
+    share = get_package_share_directory("aruco_detection")
     mode = LC("mode").perform(context)
     if mode not in ("sim", "real"):
         raise RuntimeError("mode must be sim or real")
@@ -33,13 +34,13 @@ def _nodes(context):
     nodes = []
 
     def remap(idx):
-        """Hardware only: /camK/... -> /real/camera/... (camera 2: /real/camera2/...). Simulation keeps /camK."""
-        if sim:
-            return []
-        pre = "/real/camera" if idx == 1 else "/real/camera%d" % idx
-        return [("/cam%d/%s" % (idx, t), "%s/%s" % (pre, t))
-                for t in ("image_raw/compressed", "camera_info", "markers", "debug/compressed", "debug_image")]
-    from magis_aruco.geometry import load_cameras
+        """/camK/... -> /real/camera/... on hardware, /gazebo/camera/... in the simulation (camera 2: .../camera2/...)."""
+        env = "gazebo" if sim else "real"
+        pre = "/%s/camera" % env if idx == 1 else "/%s/camera%d" % (env, idx)
+        topics = ("image_raw", "camera_info", "markers", "debug/compressed", "debug_image") if sim else \
+            ("image_raw/compressed", "camera_info", "markers", "debug/compressed", "debug_image")
+        return [("/cam%d/%s" % (idx, t), "%s/%s" % (pre, t)) for t in topics]
+    from aruco_detection.geometry import load_cameras
     for idx in sorted(c["index"] for c in load_cameras(cams)["cameras"]):       # one detector per camera in the file
         params = dict(base, camera_index=idx, cameras_file=cams, compressed=not sim,
                       inject_latency_s=float(LC("inject_latency_s").perform(context)),
@@ -47,9 +48,9 @@ def _nodes(context):
                       roi_tracking=LC("roi_tracking").perform(context).lower() == "true",
                       dictionary=LC("dictionary").perform(context) or "CUSTOM_3X3",
                       corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else 0.0)))
-        nodes.append(Node(package="magis_aruco", executable="aruco_detector_node", name="detector_cam%d" % idx,
+        nodes.append(Node(package="aruco_detection", executable="aruco_detector_node", name="detector_cam%d" % idx,
                           output="screen", parameters=[det_yaml, params], remappings=remap(idx)))
-    print("[magis_aruco] %s: detectors for cameras %s" % (mode, cams))
+    print("[aruco_detection] %s: detectors for cameras %s" % (mode, cams))
     return nodes
 
 
@@ -57,7 +58,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("mode", default_value="real", description="sim (Gazebo cameras) or real (C920x)"),
         DeclareLaunchArgument("cameras_file", default_value="", description="default config/cameras_<mode>[_wall].yaml"),
-        DeclareLaunchArgument("dictionary", default_value="", description="CUSTOM_3X3 (default: our 3x3 markers, magis_aruco/marker_dict.py) or DICT_4X4_50"),
+        DeclareLaunchArgument("dictionary", default_value="", description="CUSTOM_3X3 (default: our 3x3 markers, aruco_detection/marker_dict.py) or DICT_4X4_50"),
         DeclareLaunchArgument("inject_latency_s", default_value="0.0", description="sim: delay the detections"),
         DeclareLaunchArgument("inject_sigma_px", default_value="0.0", description="sim: add corner pixel noise"),
         DeclareLaunchArgument("roi_tracking", default_value="true",

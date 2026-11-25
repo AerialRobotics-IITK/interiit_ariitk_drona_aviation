@@ -17,9 +17,9 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "src", "magis_aruco"))
+sys.path.insert(0, os.path.join(HERE, "..", "src", "aruco_detection"))
 import calib_common as cc  # noqa: E402
-from magis_aruco.detection import draw_marker  # noqa: E402
+from aruco_detection.detection import draw_marker  # noqa: E402
 
 A4 = (210.0, 297.0)
 

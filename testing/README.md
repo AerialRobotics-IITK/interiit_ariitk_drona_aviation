@@ -16,9 +16,9 @@ analyse it, and the pass criteria. Do a test only after the one before it passed
 
 ## Common setup
 
-* Simulation: `make sim N WORLD=aruco_room ROS_DOMAIN_ID=37` in one terminal, then in `make dev`:
-  `ros2 launch magis_swarm_control swarm_control.launch.py count:=N use_sim_time:=true`
-* Real drones: `make real FCU=...`, then the same launch without `use_sim_time`.
+* Simulation: `make use gazebo-camera`, then `make camera`, `make aruco`, `make drones COUNT=N`, `make ekf_fusion COUNT=N` (one terminal each,
+  `ROS_DOMAIN_ID=37` if the domain is shared), then `make controller COUNT=N` (use_sim_time true).
+* Real drones: `make use real-camera` (or `real-mocap`), the steps of that profile, then `make controller` (use_sim_time false).
 * Commands are typed into the launch terminal, or published: `ros2 topic pub --once /swarm/command std_msgs/msg/String "{data: 'ARM'}"`
   (keep the single quotes inside the braces).
 * Commands: `ARM`, `TAKEOFF [h]`, `FORMATION <n> circle|line`, `WAVE`, `STOP`, `LAND`, `KILL [id]`, `STATUS`.

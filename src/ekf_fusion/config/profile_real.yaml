@@ -2,7 +2,7 @@
 #   ros2 launch ekf_fusion ekf2.launch.py ... profile:=<this file>      (launch argument `profile`, or `ekf2_profile`)
 # The simulation does not use this file: it keeps the defaults of node.yaml (/camC/markers).
 #
-# The ArUco detector (magis_aruco, aruco_detect.launch.py mode:=real) publishes the camera's marker corners on
+# The ArUco detector (aruco_detection, aruco_detect.launch.py mode:=real) publishes the camera's marker corners on
 # /real/camera/markers. The px4 mode of ekf_fusion reads them there; it does not read the camera image itself.
 # One camera only (the final setup): the topic has no {c}. With two camera indices in the cameras file the same topic
 # would be subscribed twice.

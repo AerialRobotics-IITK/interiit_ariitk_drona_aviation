@@ -1,6 +1,5 @@
-// Entry points of the three ROS programs of ekf_fusion. One source, three executables (CMake defines MAGIS_PROGRAM):
+// Entry points of the two ROS programs of ekf_fusion. One source, two executables (CMake defines MAGIS_PROGRAM):
 //   ekf2_node      the filter (ros/ekf2_node)
-//   tof_sim_node   simulated VL53L1X from Gazebo truth (ros/tof_sim_node)
 //   ekf2_recorder  CSV recordings for analysis / replay (ros/recorder_node)
 // A missing or wrong parameter throws in the node constructor and is caught here: the node prints every problem and
 // exits with status 1 (it refuses to start, as magis_swarm_control does).
@@ -11,7 +10,6 @@
 
 #include "ekf_fusion/ros/ekf2_node.hpp"
 #include "ekf_fusion/ros/recorder_node.hpp"
-#include "ekf_fusion/ros/tof_sim_node.hpp"
 
 #ifndef MAGIS_PROGRAM
 #error "MAGIS_PROGRAM must be defined (CMakeLists.txt)"

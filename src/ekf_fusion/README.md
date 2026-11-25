@@ -34,7 +34,7 @@ at the time it was *measured*. The stored IMU samples then carry the result forw
 0.5 s, the filter **stops publishing**, so the controller's odometry timeout lands the drone. This is the competition
 rule "never fly without reliable position feedback".
 
-The camera mode (the former `cascade` mode, which fed the magis_aruco EKF output into this filter, was removed):
+The camera mode (the former `cascade` mode, which fed the aruco_detection EKF output into this filter, was removed):
 
 | Mode | Camera input | Output topic |
 |---|---|---|
@@ -49,7 +49,7 @@ The camera mode (the former `cascade` mode, which fed the magis_aruco EKF output
 | IMU | `/droneK/magisros/imu/data` (`sensor_msgs/Imu`) | 25–100 Hz | gyro [rad/s], accel [m/s²], body FLU | arrival − `imu.delay` |
 | Camera (px4 mode) | `/camC/markers` (`MarkerDetections`) | ~30 fps | 4 undistorted corner pixels per marker → PnP → marker centre + yaw + covariance | exposure time |
 | FC attitude | `/droneK/magisros/attitude` (`Vector3Stamped`) | 25 Hz | the FC's own roll and pitch | arrival − `fc_attitude.delay` |
-| ToF | `/droneK/magisros/tof` (`sensor_msgs/Range`) | 30 Hz | distance to the floor (simulated by `tof_sim_node` for now) | arrival − `tof.delay` |
+| ToF | `/droneK/magisros/tof` (`sensor_msgs/Range`) | 30 Hz | distance to the floor (simulation: a Gazebo ray sensor on the drone; real drone: a ToF publisher of `magisros` does not exist yet) | arrival − `tof.delay` |
 | Baro (off) | `/droneK/magisros/altitude` | 20 Hz | baro altitude | arrival − `baro.delay` |
 | Fault start | `/ekf2/fault_start` (`std_msgs/Empty`) | – | starts the faults of `faults.yaml` (tests only) | – |
 
@@ -57,14 +57,14 @@ The camera mode (the former `cascade` mode, which fed the magis_aruco EKF output
 
 | Topic | Content |
 |---|---|
-| `/droneK/ekf2/<mode>/odom` | 100 Hz, **only while tracking**. Pose (ENU) with roll / pitch / yaw and covariance; `twist.linear` = velocity in the **world** frame (like magis_aruco, as `magis_swarm_control` expects); `twist.angular` = body rates (gyro − estimated bias). |
+| `/droneK/ekf2/<mode>/odom` | 100 Hz, **only while tracking**. Pose (ENU) with roll / pitch / yaw and covariance; `twist.linear` = velocity in the **world** frame (like aruco_detection, as `magis_swarm_control` expects); `twist.angular` = body rates (gyro − estimated bias). |
 | `/droneK/ekf2/<mode>/diag` | 1 Hz `DiagnosticArray`: status, biases, fusion horizon, camera age, fused / rejected / late counts per sensor, fault counts |
 | `/droneK/ekf2/camera_pnp` | px4 mode: the raw per-frame camera solution (marker centre, stamp = exposure), for analysis |
 
 ## 3. Data pipeline
 
 ```
- magisros (IMU, FC attitude, baro)     tof_sim_node (ToF)     magis_aruco detector (/camC/markers)
+ magisros (IMU, FC attitude, baro, ToF)             aruco_detection detector (/real|gazebo/camera/markers)
             │ stamp = arrival                 │                       │  px4: PnP per frame (camera/pnp_camera)
             ▼                                 ▼                       ▼
    measurement time = arrival − configured delay              measurement time = exposure stamp
@@ -158,7 +158,7 @@ typed key stops the node with one message listing them all.
 | `modes.yaml` | per-mode differences |
 | `node.yaml` | topics, rates, PnP camera |
 | `faults.yaml` | fault injection (off) |
-| `tof_sim.yaml`, `recorder.yaml`, `fault_scenarios.yaml` | tools |
+| `recorder.yaml`, `fault_scenarios.yaml` | tools |
 
 ### `ekf2.yaml` (px4 mode values; tuned values marked ★)
 
@@ -195,14 +195,14 @@ typed key stops the node with one message listing them all.
 
 ## 5. Results (Gazebo, 4 drones, competition pattern; mean over drones against Gazebo truth)
 
-> The `cascade` rows below are from before that mode was removed; they stay as the record of the comparison.
+> These numbers are a record of earlier runs, when the simulation still offered Gazebo ground truth (the drones then flew on it with every estimator in shadow, and the estimators were graded against it). That ground-truth input, the `gazebo` filter mode, the `cascade` rows' mode and `tof_sim_node` are removed: the simulation now flies on the camera chain only (`make use gazebo-camera`). The truth is still available for grading with `truth:=true` (the recorder's `truth` stream).
 
 ### Accuracy of every estimator (drones flying on truth, every estimator in shadow)
 
 | Estimator | 3D position | moving | x / y / z [mm] | velocity x / y / z [cm/s] | roll / pitch [°] | yaw [°] | rates p / q / r [°/s] |
 |---|---|---|---|---|---|---|---|
 | raw camera (per-frame PnP) | 7.5 mm | 8.1 mm | 1.3 / 1.7 / 7.2 | – | – | 0.14 | – |
-| magis_aruco EKF | 8.5 mm | 9.4 mm | 2.1 / 3.3 / 7.5 | 0.7 / 1.2 / 7.1 | 0.70 / 0.56 | 0.12 | – |
+| aruco_detection EKF | 8.5 mm | 9.4 mm | 2.1 / 3.3 / 7.5 | 0.7 / 1.2 / 7.1 | 0.70 / 0.56 | 0.12 | – |
 | **ekf2 cascade** | 5.2 mm | 5.8 mm | 2.4 / 3.6 / 2.8 | 0.9 / 0.9 / 1.7 | 0.16 / 0.20 | 0.06 | 0.69 / 0.70 / 0.60 |
 | **ekf2 PX4-only** | **3.6 mm** | **4.4 mm** | 1.5 / 1.8 / 2.8 | 0.7 / 0.9 / 1.8 | **0.16 / 0.20** | **0.05** | 0.69 / 0.70 / 0.60 |
 | FC attitude | – | – | – | – | 0.17 / 0.21 | (magnetic) | – |
@@ -219,7 +219,7 @@ latency, the 3D error is 3.6 mm (ekf2 PX4-only) vs 8.8 mm (raw camera).
 |---|---|---|---|
 | **ekf2 PX4-only** | **3.3 mm** | 4.6 mm | 3.3 mm |
 | ekf2 cascade | 7.6 mm | 6.8 mm | 3.3 mm |
-| magis_aruco EKF | 10.0 mm | 10.1 mm | 3.4 mm |
+| aruco_detection EKF | 10.0 mm | 10.1 mm | 3.4 mm |
 
 ### PX4-only vs cascade
 
@@ -263,8 +263,8 @@ for 1–10 s, for every estimator. Details in [docs/RESULTS.md](docs/RESULTS.md)
 
 ### On the real drones: `make ekf_fusion TOF=true|false`
 
-Phase 4 of the camera test (after `make camera`, `make aruco` and `make real camera`). It starts the filter in mode px4 for every
-drone of `make real` and `drone_odom_publisher`, so `/droneK/odom` exists for the controller:
+Phase 4 of the camera test (after `make camera`, `make aruco` and `make drones`). It starts the filter in mode px4 for every
+drone of `make drones` and `drone_odom_publisher`, so `/droneK/odom` exists for the controller:
 
 ```bash
 make ekf_fusion TOF=false      # camera + IMU + FC attitude
@@ -272,29 +272,25 @@ make ekf_fusion TOF=true       # also the ToF range /droneK/magisros/tof
 ```
 
 Settings: `config/real.yaml` (the default for `tof`, the calibrated camera pose file, the odometry input topic); the IMU rate is the
-`camera.imu_rate` of `magis_bringup/config/real.yaml`, the same value `make real camera` gives to magisros; the real topic names are
-`config/profile_real.yaml`. Decide TOF after `make real camera`: `ros2 topic list | grep tof` (magisros has no ToF publisher yet).
+`camera.imu_rate` of `magis_bringup/config/real.yaml`, the same value `make drones` gives to magisros (real-camera profile); the real topic names are
+`config/profile_real.yaml`. Decide TOF after `make drones`: `ros2 topic list | grep tof` (magisros has no ToF publisher yet).
 Without `calibration/output/cameras_calibrated.yaml` the nominal camera pose is used and the launch warns that the odometry is
 not in the room frame.
 
-The switches live in **`src/magis_bringup/config/estimation.yaml`**; a launch argument of the same name overrides one
-run.
+**In simulation** the same filter runs with `env:=gazebo` (profile `gazebo-camera`): `make use gazebo-camera`, then
+`make camera`, `make aruco`, `make drones`, `make ekf_fusion`, `make controller`. It reads `/gazebo/camera/markers` (`config/profile_gazebo.yaml`),
+the camera pose of `aruco_detection/config/cameras_sim.yaml`, runs on simulation time, and takes its IMU, attitude and ToF
+from the simulated drone (`/droneK/magisros/...`). `tof` defaults to false there too; `make ekf_fusion TOF=true` uses the
+simulated ToF (a downward ray sensor on the Gazebo drone). No Gazebo ground truth goes in.
 
-| Key | Values |
-|---|---|
-| `odom_source` (what the drones fly on) | `auto`, `gazebo`, `aruco`, `ekf2_px4`, `ekf2_gazebo` |
-| `ekf2_modes` (which filters run) | e.g. `[px4]` |
-| `imu_rate`, `attitude_rate` | magisros MSP poll rates [Hz] |
-| `tof_sim` | simulated ToF on / off |
-| `ekf2_profile` | an extra YAML on top of `config/*.yaml`. For real drones: `config/profile_real.yaml` (reads the detector's `/real/camera/markers` instead of `/camC/markers`) |
-| `faults` | a fault-injection YAML |
-| `record` | CSV recording folder |
+Settings of `ekf2.launch.py` (the arguments the make steps pass): `drones`, `modes` (only `px4`), `use_sim_time`, `imu_rate`, `tof`,
+`cameras_file`, `profile` (an extra YAML on top of `config/*.yaml`: `profile_real.yaml` or `profile_gazebo.yaml`), `faults` (a fault-injection
+YAML), `record` (a CSV recording folder).
 
 ```bash
-make build && make test                          # build; magis_aruco pytest + 37 ekf_fusion gtests
-make sim_aruco 4 ODOM=ekf2_px4                   # fly on the PX4-only filter (EKF2=px4 IMU_RATE=100 RECORD=<dir>)
-make run CMD='src/ekf_fusion/scripts/ekf2_sim_experiment.sh 4 ekf2_px4 100 /home/magis/.magis/aruco_eval/ekf2/run1'
-#            full experiment: sim + filters + recorder + mission + grading     N  odom_source imu_rate out_dir [faults.yaml]
+make build && make test                          # build; aruco_detection pytest + 37 ekf_fusion gtests
+make ekf_fusion                                  # the profile's chain (real or gazebo)
+make drones ARGS="truth:=true"                   # (gazebo) also publish the Gazebo truth /droneK/gz/odom, for the recorder's grading
 ```
 
 Offline tools (no ROS needed):
@@ -315,11 +311,11 @@ ekf2_fault_campaign.py <recording dir> --modes px4         # config/fault_scenar
 | `utils/param_reader` | strict loading |
 | `utils/rotation` | rotations |
 | `estimator/ekf2` | the filter: `ekf2.cpp` prediction / lifecycle, `ekf2_updates.cpp` measurements, `ekf2_output.cpp` output at now |
-| `camera/pnp_camera` | per-frame PnP (OpenCV IPPE_SQUARE, magis_aruco geometry) |
+| `camera/pnp_camera` | per-frame PnP (OpenCV IPPE_SQUARE, aruco_detection geometry) |
 | `faults/fault_injector` | sensor faults (online and offline) |
 | `io/` | CSV recordings, YAML without ROS |
 | `replay/` | the offline replay, identical to the node |
-| `ros/` | the **only** code that includes ROS: parameter bridge, `ekf2_node`, `tof_sim_node`, `recorder_node` |
+| `ros/` | the **only** code that includes ROS: parameter bridge, `ekf2_node`, `recorder_node` |
 
 - `src/` mirrors `include/`.
 - `CMakeLists.txt` stops the build if a core file includes ROS.

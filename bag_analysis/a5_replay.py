@@ -6,23 +6,23 @@ import sys, json, importlib.util, os, types
 import numpy as np, pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.path.insert(0, os.path.join(ROOT, 'src/magis_aruco'))
-from magis_aruco.geometry import CameraModel, load_cameras
-import magis_aruco
+sys.path.insert(0, os.path.join(ROOT, 'src/aruco_detection'))
+from aruco_detection.geometry import CameraModel, load_cameras
+import aruco_detection
 
 def load_core(which):
     if which == 'new':
-        import magis_aruco.ekf_core as m; return m
+        import aruco_detection.ekf_core as m; return m
     p = os.environ.get('OLD_CORE')
-    spec = importlib.util.spec_from_file_location('magis_aruco.ekf_core_old', p)
-    m = importlib.util.module_from_spec(spec); m.__package__ = 'magis_aruco'; spec.loader.exec_module(m); return m
+    spec = importlib.util.spec_from_file_location('aruco_detection.ekf_core_old', p)
+    m = importlib.util.module_from_spec(spec); m.__package__ = 'aruco_detection'; spec.loader.exec_module(m); return m
 
 def camera():
     fit = os.path.join(HERE, 'csv/camera_fit.json')          # live camera recovered from the bag by fit_camera.py (the nominal yaml pose is not the one used live)
     if os.path.isfile(fit):
         j = json.load(open(fit)); K = np.array([[j['fx'], 0, j['cx']], [0, j['fx'], j['cy']], [0, 0, 1.0]])
         return CameraModel(K, np.array(j['R_wc']), np.array(j['c']))
-    d = load_cameras(os.path.join(ROOT, 'src/magis_aruco/config/cameras_real.yaml'))['cameras'][0]
+    d = load_cameras(os.path.join(ROOT, 'src/aruco_detection/config/cameras_real.yaml'))['cameras'][0]
     return CameraModel(d['K'], d['R_wc'], d['c'])
 
 def replay(which='new', t_lo=None, t_hi=None, **kw):

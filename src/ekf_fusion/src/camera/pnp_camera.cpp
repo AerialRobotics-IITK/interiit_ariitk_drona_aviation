@@ -25,7 +25,7 @@ Mat3 rodrigues(const Vec3& r) {
   return out;
 }
 
-// marker frame -> body frame (magis_aruco geometry.R_BM)
+// marker frame -> body frame (aruco_detection geometry.R_BM)
 const Mat3& rBM() {
   static const Mat3 m = (Mat3() << 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0).finished();
   return m;

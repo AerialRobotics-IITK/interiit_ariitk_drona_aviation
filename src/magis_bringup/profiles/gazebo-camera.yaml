@@ -1,0 +1,16 @@
+# Profile gazebo-camera: SIMULATION, the simulated CAMERA gives the position (no ground truth is used anywhere).
+# Chosen once with  make use gazebo-camera ; then the same commands in 5 terminals, each one checked before the next:
+#   make camera       Gazebo + the room + the simulated camera    -> /gazebo/camera/image_raw, camera_info
+#   make aruco        the ArUco detector on the Gazebo image      -> /gazebo/camera/markers
+#   make drones       the drones (+ firmware SITL + magisros) placed into the running Gazebo -> /droneK/magisros/...
+#   make ekf_fusion   the EKF fusion + drone_odom_publisher       -> /droneK/odom
+#   make controller   the controller (use_sim_time true)
+# Everything the simulated drone senses (IMU, attitude, baro, ToF, camera image) comes from simulated sensors, as on the real drone.
+env: gazebo
+test: camera
+steps: [camera, aruco, drones, ekf_fusion, controller]
+count: 1                    # number of drones: make drones places them, make controller flies them
+gui: true                   # the Gazebo window (false: headless)
+world: aruco_room           # world of magis_gazebo/worlds (3 x 3 x 3 m room, one camera on the roof)
+tof: false                  # false | true: the simulated drone HAS a downward ToF sensor (/droneK/magisros/tof); true makes ekf_fusion use it (make ekf_fusion TOF=true for one run)
+use_sim_time: true

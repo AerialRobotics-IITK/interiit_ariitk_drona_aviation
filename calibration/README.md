@@ -2,7 +2,7 @@
 
 **Doing it for real: [SETUP.md](SETUP.md)** (`calibrate_intrinsics.py --camera 1` = chessboard lens, `locate_roof_camera.py` = camera pose in ENU from a ChArUco board lying on the floor). The rest of this file describes the general (also two-camera) tools.
 
-Everything to calibrate the two Logitech C920 / C920x of `magis_aruco` lives in this folder, apart from the ROS packages.
+Everything to calibrate the two Logitech C920 / C920x of `aruco_detection` lives in this folder, apart from the ROS packages.
 Plain Python + OpenCV, no ROS, no Docker; it runs on the host (OpenCV 4.2 ... 5.x all work; on a machine with several
 Python installs use `python3 -I script.py` to get the system OpenCV).
 
@@ -18,7 +18,7 @@ Python installs use `python3 -I script.py` to get the system OpenCV).
 | `tests/` | `python3 -I -m pytest -q tests` renders boards through a distorted camera and checks the tools recover the truth |
 
 The cameras are not needed for the tests. Nothing here replaces the existing nodes: the results are files that
-`magis_aruco` already reads.
+`aruco_detection` already reads.
 
 ## 0. Is the hardware there?
 
@@ -82,14 +82,14 @@ fx 1352.38  fy 1352.38  cx 950.02  cy 542.12  (1 sigma: f 0.97, cx 0.72, cy 0.68
 ```
 
 (that is the tool on rendered images; real cameras will not reach 0.06 px: below 0.35 px is good). Output:
-`output/camN_c920.yaml` (the ROS camera_calibration format `magis_aruco` reads), `output/camN_intrinsics_report.json`, the stored
+`output/camN_c920.yaml` (the ROS camera_calibration format `aruco_detection` reads), `output/camN_intrinsics_report.json`, the stored
 frames (`output/captures/`, re-run offline with `--images 'dir/*.png'`) and an undistortion preview. `--install` copies the
 YAML to `~/.magis/cameras/`, where `cameras_real.yaml` looks for it (`intrinsics_file`). Warnings tell you what to fix
 (coverage holes, too little tilt, an fx more than 4 % from the nominal 1360 px = another lens / crop / video mode).
 
 ## 3. The environment: where the cameras are, and what the marker looks like from there
 
-World frame (as everywhere in `magis_aruco`): ENU, origin at the **centre of the floor**, x along the breadth, y from cam1 to
+World frame (as everywhere in `aruco_detection`): ENU, origin at the **centre of the floor**, x along the breadth, y from cam1 to
 cam2, z up. First look at what to expect with the nominal layout:
 
 ```bash
@@ -144,7 +144,7 @@ Results, written to `output/`:
 
 1. `check_cameras.py` until both C920 are listed → udev rule → `/dev/cam1`, `/dev/cam2`.
 2. Print both boards. 3. `calibrate_intrinsics.py --camera 1 --install`, then `--camera 2 --install`.
-4. Mount the cameras (`src/magis_aruco/config/cameras_real.yaml`), then `calibrate_environment.py` with ≥ 3 stations.
+4. Mount the cameras (`src/aruco_detection/config/cameras_real.yaml`), then `calibrate_environment.py` with ≥ 3 stations.
 5. `make aruco 2 ARGS="cameras_file:=... corner_grow_px:=..."`. Repeat step 4 whenever a camera is touched.
 
 ## Tests

@@ -1,6 +1,6 @@
 """Camera poses from floor reference markers (ids 40..43) at surveyed positions.
 
-  ros2 run magis_aruco aruco_extrinsics --ros-args -p cameras_file:=<cameras_real.yaml> \
+  ros2 run aruco_detection aruco_extrinsics --ros-args -p cameras_file:=<cameras_real.yaml> \
       -p reference_file:=<references.yaml> -p frames:=60 -p out:=~/.magis/cameras/cameras_refined.yaml
 
 reference_file:
@@ -22,7 +22,7 @@ import rclpy
 import yaml
 from rclpy.node import Node
 
-from magis_aruco_msgs.msg import MarkerDetections
+from aruco_detection_msgs.msg import MarkerDetections
 
 from .geometry import load_cameras, marker_corners_marker
 from .nodes_common import DETECTION_QOS

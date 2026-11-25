@@ -1,13 +1,14 @@
-# colcon
-/build/
-/install/
-/log/
-__pycache__/
-*.pyc
 
-# mocap recordings (make mocap_record) and lab-PC debug dumps
-mocap_bags/
-lab_pc_debug.zip
+/build/
 calibration/output/
-rosbag2_*/
+# colcon
 *.db3
+/install/
+lab_pc_debug.zip
+/log/
+.magis_profile
+mocap_bags/
+# mocap recordings (make mocap_record) and lab-PC debug dumps
+*.pyc
+__pycache__/
+rosbag2_*/

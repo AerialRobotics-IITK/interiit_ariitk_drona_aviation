@@ -27,7 +27,7 @@ file(GLOB_RECURSE CORE_FILES CONFIGURE_DEPENDS
   include/ekf_fusion/utils/* include/ekf_fusion/estimator/* include/ekf_fusion/camera/*
   include/ekf_fusion/faults/* include/ekf_fusion/io/* include/ekf_fusion/replay/* ${CORE_SRC})
 foreach(f ${CORE_FILES})
-  file(STRINGS ${f} ros_include REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"](rclcpp|rcl/|rmw/|ament_index_cpp|std_msgs|nav_msgs|geometry_msgs|sensor_msgs|magisros_msgs|magis_aruco_msgs|diagnostic_msgs)")
+  file(STRINGS ${f} ros_include REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"](rclcpp|rcl/|rmw/|ament_index_cpp|std_msgs|nav_msgs|geometry_msgs|sensor_msgs|magisros_msgs|aruco_detection_msgs|diagnostic_msgs)")
   if(ros_include)
     message(FATAL_ERROR "ROS include outside ros/: ${f}: ${ros_include}")
   endif()
@@ -56,15 +56,15 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
 find_package(magisros_msgs REQUIRED)
-find_package(magis_aruco_msgs REQUIRED)
+find_package(aruco_detection_msgs REQUIRED)
 
 file(GLOB ROS_SRC CONFIGURE_DEPENDS src/ros/*.cpp)
 add_library(ekf_fusion_ros STATIC ${ROS_SRC})
 target_link_libraries(ekf_fusion_ros PUBLIC ekf_fusion_core)
 ament_target_dependencies(ekf_fusion_ros PUBLIC rclcpp nav_msgs geometry_msgs sensor_msgs std_msgs diagnostic_msgs
-  magisros_msgs magis_aruco_msgs)
+  magisros_msgs aruco_detection_msgs)
 
-foreach(prog ekf2_node:Ekf2Node tof_sim_node:ToFSimNode ekf2_recorder:RecorderNode)
+foreach(prog ekf2_node:Ekf2Node ekf2_recorder:RecorderNode)
   string(REPLACE ":" ";" pair ${prog})
   list(GET pair 0 exe)
   list(GET pair 1 cls)
@@ -77,7 +77,7 @@ install(TARGETS ekf2_replay DESTINATION lib/${PROJECT_NAME})
 
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/ekf2_analyse.py scripts/ekf2_tune.py scripts/ekf2_fault_campaign.py
-  scripts/ekf2_sim_experiment.sh DESTINATION lib/${PROJECT_NAME})
+  DESTINATION lib/${PROJECT_NAME})
 
 # ---------------------------------------------------------------------------------------------
 # tests (gtest, no ROS): synthetic flights through the core

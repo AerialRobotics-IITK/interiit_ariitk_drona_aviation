@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The real drones' addresses (config/drones.yaml).
 
-  drones.py fcu   [FILE]   comma separated fcu urls of the enabled drones (for make real)
+  drones.py fcu   [FILE]   comma separated fcu urls of the enabled drones (for make drones)
   drones.py check [FILE]   per drone: MSP port reachable? and, by MAC, its current IP if it moved
 """
 import os

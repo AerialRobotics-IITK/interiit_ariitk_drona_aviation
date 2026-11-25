@@ -12,7 +12,7 @@ The bag itself (`../rosbag2_*`, 6.7 GB) is not in git.
 
 ## Replay of the EKF (old vs new core)
 ```bash
-export OLD_CORE=/path/to/old/ekf_core.py       # only to compare with the previous constant-jerk filter (git show <old commit>:src/magis_aruco/magis_aruco/ekf_core.py)
+export OLD_CORE=/path/to/old/ekf_core.py       # only to compare with the previous constant-jerk filter (git show <old commit>:src/aruco_detection/aruco_detection/ekf_core.py)
 python3 fit_camera.py                          # live camera (K, pose) from the bag -> csv/camera_fit.json (the calibrated pose is not in the bag)
 python3 a5_replay.py new                       # or: old ; key=value overrides EkfConfig fields; prints the scores
 python3 tune60.py out.json && python3 show.py out.json 20      # parameter grid (multiprocessing) and its ranking
