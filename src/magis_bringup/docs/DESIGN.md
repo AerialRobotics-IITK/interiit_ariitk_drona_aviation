@@ -164,7 +164,7 @@ magisros polling rates: `MSP_ATTITUDE` and `MSP_RAW_IMU` 25 Hz, `MSP_ALTITUDE` 2
 flowchart LR
   G["Gazebo p3d plugin<br/>/droneK/gz/odom<br/>100 Hz"] --> MC["drone_odom_publisher"]
   V["Mocap: vrpn_mocap<br/>/vrpn_mocap/droneK/pose"] --> MC
-  O["magis_fusion (markers + IMU + ToF)<br/>/droneK/ekf2/px4/odom"] --> MC
+  O["ekf_fusion (markers + IMU + ToF)<br/>/droneK/ekf2/px4/odom"] --> MC
   MC --> A["/droneK/odom<br/>world → droneK/base_link"]
   MC --> B["/droneK/pose"]
   MC --> C["TF world → droneK/base_link"]
@@ -178,12 +178,12 @@ flowchart LR
 - Twist in the **world** frame. For a pose-only source it's estimated by differencing
   plus a low-pass filter (`velocity_lpf_hz`, default 15 Hz).
 
-**Camera odometry.** `magis_fusion` is such an "other estimator": a camera (the Gazebo camera in
+**Camera odometry.** `ekf_fusion` is such an "other estimator": a camera (the Gazebo camera in
 `make sim_aruco`, a C920x on `make real`) looks at an ArUco marker on every drone, `aruco_detector_node` turns each
-image into marker corner pixels (`/camK/markers`, real: `/real/camera/markers`) and `magis_fusion` (mode px4) does the PnP
+image into marker corner pixels (`/camK/markers`, real: `/real/camera/markers`) and `ekf_fusion` (mode px4) does the PnP
 and fuses it with the IMU, the ToF and the FC attitude into `/droneK/ekf2/px4/odom` (output gated, silent when the camera
 is lost, predicted to "now"). `drone_odom_publisher source:=odom` re-frames it, so controllers cannot tell it from Gazebo
-truth or mocap. See [`magis_aruco/README.md`](../../magis_aruco/README.md) and [`magis_fusion/README.md`](../../magis_fusion/README.md).
+truth or mocap. See [`magis_aruco/README.md`](../../magis_aruco/README.md) and [`ekf_fusion/README.md`](../../ekf_fusion/README.md).
 
 Odometry does **not** go into the firmware. The firmware flies on its own IMU and baro,
 like a Pluto without position sensors. Position-level control (velocity setpoints,
@@ -421,7 +421,7 @@ from the host's.
 |---|---|
 | `make sitl-test` | firmware + `json_physics.py`: arm, climb, alt hold, attitude truth |
 | `make preview` | renders the model from three cameras to check the meshes and frames |
-| `make test` | unit tests: `magis_aruco` (geometry, detection on rendered images) and `magis_fusion` |
+| `make test` | unit tests: `magis_aruco` (geometry, detection on rendered images) and `ekf_fusion` |
 
 What the flight tests found is a good guide to what can go wrong in a SITL. None of these
 were visible in hover-only tests:

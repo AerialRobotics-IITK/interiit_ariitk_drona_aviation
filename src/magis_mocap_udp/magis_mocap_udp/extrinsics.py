@@ -7,7 +7,7 @@ The bag needs /real/mocap/aruco_marker1/pose (mocap_udp_receiver) and /real/came
 PnP gives the marker in the camera, the mocap gives the rigid body in the world; solve
     T_WC * T_CM(i) = T_WB(i) * T_BM
 for T_WC (camera in mocap) and T_BM (marker centre/axes on the rigid body), after finding the time offset between the
-two streams. Writes a normal cameras file (magis_fusion with that cameras file then estimates in the mocap frame)
+two streams. Writes a normal cameras file (ekf_fusion with that cameras file then estimates in the mocap frame)
 with an extra `mocap:` section (time offset, T_BM, residuals), plus a text report and a residual plot.
 """
 import argparse
@@ -233,7 +233,7 @@ def main(argv=None):
     }
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w") as f:
-        f.write("# camera pose in the MOCAP frame, written by mocap_extrinsics. Use: magis_fusion cameras_file:=%s\n"
+        f.write("# camera pose in the MOCAP frame, written by mocap_extrinsics. Use: ekf_fusion cameras_file:=%s\n"
                 "# (/droneK/ekf2/px4/odom is then in the mocap frame and matches the mocap /real/mocap/aruco_marker1/pose moved by T_BM)\n" % a.out)
         yaml.safe_dump(doc, f, sort_keys=False)
     stem = os.path.splitext(a.out)[0]

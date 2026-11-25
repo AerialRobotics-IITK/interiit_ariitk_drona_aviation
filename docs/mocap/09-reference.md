@@ -84,6 +84,6 @@ ROS 2 bag for the full pipeline.
 
 * Receiver, extrinsics and compare were ported unchanged, except `compare.py`: `ekf_config()` now skips real-camera EKF
   overrides that this repo's `EkfConfig` lacks (`adaptive_q`, `estimate_tilt`, `tilt_prior_deg`, `blur_edge_gain`).
-* The working repo's `magis_aruco` options used by the original README (`make aruco CAM1=... MARKER_MM=... CAMERAS_FILE=...
+* The working repo's `magis_aruco` options used by the original README (`make aruco MARKER_MM=... CAMERAS_FILE=...
   WORLD_OFFSET=...`, `make aruco_zero`, `make aruco_plot`, `make ekf_analysis`, `make ekf_sweep`) are not part of this
   repo, and neither is `ekf_analysis/`.

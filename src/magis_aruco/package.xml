@@ -3,7 +3,7 @@
 <package format="3">
   <name>magis_aruco</name>
   <version>0.1.0</version>
-  <description>ArUco marker detection for the Pluto drones from a webcam (real) or Gazebo cameras (sim): the marker corners for magis_fusion.</description>
+  <description>ArUco marker detection for the Pluto drones from a webcam (real) or Gazebo cameras (sim): the marker corners for ekf_fusion.</description>
   <maintainer email="vbhav.iitk@gmail.com">rubikscube05</maintainer>
   <license>GPL-3.0-or-later</license>
 

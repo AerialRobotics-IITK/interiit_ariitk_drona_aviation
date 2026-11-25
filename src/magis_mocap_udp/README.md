@@ -14,7 +14,7 @@ The lab's motion capture (Qualisys / OptiTrack) runs on a **ROS 1** PC. This pac
 
 ```
  LAB PC (ROS 1)                                   OUR PC (ROS 2 Foxy, Docker)
- mocap driver ─ /qualisys/<body>/pose             C920 ─ make aruco ─ /real/camera/markers ─ magis_fusion ─ /drone1/ekf2/px4/odom
+ mocap driver ─ /qualisys/<body>/pose             C920 ─ make aruco ─ /real/camera/markers ─ ekf_fusion ─ /drone1/ekf2/px4/odom
         │                                                                                  │
  ros1_udp_sender_pose_velocity.py ─ UDP :5555 (364 B) ─► mocap_udp_receiver ─ /real/mocap/aruco_marker1/pose ┤
                                                                                     ros2 bag record
@@ -98,7 +98,8 @@ lab 2-body from 192.168.1.73 | camera = body 1: 100 Hz at (0.040, 0.050, 2.930) 
 **Terminal A**, the camera and detector (any cameras file works here, because only the raw detections are used):
 
 ```bash
-make aruco 1 CAM1=/dev/video0 MARKER_MM=50
+make camera                     # terminal A1: the camera driver (/real/camera/...)
+make aruco                      # terminal A2: the detector
 ```
 
 **Terminal B**, record:
@@ -155,7 +156,7 @@ Restart the camera in the **mocap frame**. Every camera topic then lives in the 
 
 ```bash
 # terminal A (Ctrl-C the old one)
-make aruco 1 CAM1=/dev/video0 MARKER_MM=50 CAMERAS_FILE=$PWD/calibration/output/cameras_mocap.yaml
+make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_mocap.yaml"   # and make camera in another terminal
 # terminal B: one bag per test
 make mocap_record NAME=static_centre      # Ctrl-C when done, then the next one:
 make mocap_record NAME=hand_sweep
@@ -195,7 +196,7 @@ make mocap_compare BAG=mocap_bags/hand_sweep_20261118_103000 MARKER_MM=50
 It compares two sources against the mocap (moved to base_link with T_BM, shifted by the calibrated `dt`):
 
 * `pnp`: single-frame PnP recomputed from `/real/camera/markers` with the mocap extrinsics. This is the pure measurement accuracy.
-* `ekf2_px4`: the live PX4-style EKF output of magis_fusion.
+* `ekf2_px4`: the live PX4-style EKF output of ekf_fusion.
 
 For each source it reports the bias, std, RMSE, p95 and max of x / y / z and roll / pitch / yaw, plus the **lag** against
 the mocap. Output goes to `<bag>/compare/`: `report.txt`, `pnp.csv`, `ekf2_px4.csv` (columns:

@@ -131,8 +131,8 @@ two cameras that look at an ArUco marker on every drone. The simulation (two Gaz
 
 | | Simulation | Real drones |
 |---|---|---|
-| Without cameras | `make sim 4` | `make real FCU=...` with `CAMERAS=false` (mocap) |
-| With the camera | `make sim_aruco 2` (camera, markers, detection and magis_fusion together) | `make real` starts the camera, `make aruco` starts the detection |
+| Without cameras | `make sim 4` | `make mocap` + `make real mocap` (mocap) |
+| With the camera | `make sim_aruco 2` (camera, markers, detection and ekf_fusion together) | five terminals: `make camera MODE=usb`, `make aruco`, `make real camera`, `make ekf_fusion TOF=...`, the controller |
 
 `make sim_aruco` prints the position and yaw error of the camera odometry against Gazebo's pose every
 10 s: with four drones flying on it the position RMSE is about 10 mm. Guide, camera setup and details:
@@ -166,9 +166,9 @@ Two mocap paths, fully documented in **[docs/mocap/](docs/mocap/README.md)**: `d
 `make real`) and the lab's ROS 1 mocap over UDP (`make mocap_probe`, `make mocap`, `make mocap_record`, `make mocap_extrinsics`,
 `make mocap_compare`; the lab-PC sender in `src/magis_mocap_udp/lab_pc/`, `rishabh_inter_iit.launch`).
 
-## State estimation: IMU + camera + ToF (magis_fusion)
+## State estimation: IMU + camera + ToF (ekf_fusion)
 
-`src/magis_fusion` is a PX4-ekf2-style error-state EKF (C++), one per drone. It fuses the IMU telemetry, the overhead
+`src/ekf_fusion` is a PX4-ekf2-style error-state EKF (C++), one per drone. It fuses the IMU telemetry, the overhead
 camera, a downward ToF and the flight controller's attitude into position, velocity, roll / pitch / yaw and body
 rates at 100 Hz, on `/droneK/ekf2/<mode>/odom`. In simulation it reaches 3.6 mm 3D position error (raw camera
 7.5 mm) and 0.16 / 0.20° roll / pitch. It goes silent when the camera track is lost, so the
@@ -182,7 +182,7 @@ which filters run, the IMU rate, the simulated ToF, fault injection and recordin
 make sim_aruco 4 ODOM=ekf2_px4                   # fly on the PX4-only filter (gazebo | aruco | ekf2_px4)
 ```
 
-Full description, parameters and results: **[src/magis_fusion/README.md](src/magis_fusion/README.md)**.
+Full description, parameters and results: **[src/ekf_fusion/README.md](src/ekf_fusion/README.md)**.
 
 ## Where is everything
 
@@ -202,6 +202,7 @@ magis_ws/                               the repo = a colcon workspace (run make 
     │   ├── launch/real.launch.py       make real: magisros + mocap (+ the two C920x cameras)
     │   ├── scripts/drones.py           make drones: the real drones of config/drones.yaml
     │   └── docs/DESIGN.md              system design, data flow, ports, timing
+    ├── camera_driver/                  THE CAMERA DRIVER: make camera MODE=usb|browser (config/camera_driver.yaml has every setting)
     ├── magis_aruco/                    ARUCO MARKER DETECTION (README.md = how to run and set up)
     │   ├── config/cameras_sim.yaml     simulated cameras: position + orientation (ceiling layout)
     │   ├── config/cameras_real.yaml    real cameras: position + orientation (EDIT for your room)
@@ -209,15 +210,12 @@ magis_ws/                               the repo = a colcon workspace (run make 
     │   ├── config/detector.yaml        ArUco detector parameters
     │   ├── config/references_example.yaml   floor reference markers for aruco_extrinsics
     │   ├── launch/aruco_detect.launch.py    detectors (mode:=sim|real)   <- make aruco
-    │   ├── launch/aruco_cameras.launch.py   the real C920x cameras             <- make real
-    │   ├── magis_aruco/camera_node.py       real camera: V4L2, MJPEG, UVC controls
     │   ├── magis_aruco/detector_node.py     image -> marker corners
     │   ├── magis_aruco/extrinsics.py        camera poses from floor markers
     │   ├── magis_aruco/detection.py, geometry.py, synthetic.py   ROS-free core (unit tested)
     │   ├── test/                            unit tests (make test)
-    │   └── udev/99-c920.rules               stable /dev/cam1, /dev/cam2
     ├── magis_aruco_msgs/               MarkerDetections message (corner pixels of one camera frame)
-    ├── magis_fusion/                   STATE ESTIMATION: PX4-ekf2-style EKF, C++ (README.md = what, how, parameters, results)
+    ├── ekf_fusion/                   STATE ESTIMATION: PX4-ekf2-style EKF, C++ (README.md = what, how, parameters, results)
     │   ├── include/, src/                   core (no ROS) + ros/ nodes: ekf2_node, tof_sim_node, ekf2_recorder; ekf2_replay
     │   ├── config/                          ekf2.yaml, modes.yaml, node.yaml, faults.yaml, ... (every number)
     │   └── scripts/, test/, docs/           experiment / analysis / tuning / fault tools, 37 gtests, design + results
@@ -227,7 +225,7 @@ magis_ws/                               the repo = a colcon workspace (run make 
     │   ├── models/c920_camera/         Gazebo model of the C920x camera
     │   ├── worlds/                     mocap_arena (make sim), aruco_room (make sim_aruco), magis_empty
     │   └── scripts/                    render_model.py, make_aruco_textures.py, preview_model.sh
-    ├── magisros/                       ROS 2 <-> MSP bridge, drone_odom_publisher (odometry from Gazebo / mocap / magis_fusion)
+    ├── magisros/                       ROS 2 <-> MSP bridge, drone_odom_publisher (odometry from Gazebo / mocap / ekf_fusion)
     ├── magis_swarm_control/            C++ swarm controller: one node, mission FSM, formations, waves, low level (rpty out)
     ├── pluto_ros2_package/             Pluto teleop and messages
     └── MagisV2/                        flight firmware (builds for the drone and as SITL)
@@ -242,7 +240,7 @@ created when you run things (not in git):  build/ install/ log/            colco
 | Run the simulation without / with cameras | `make sim 4` / `make sim_aruco 2` |
 | Camera orientation and position | `src/magis_aruco/config/cameras_{sim,real}.yaml`, section above |
 | Real cameras: set up, calibrate, run | [src/magis_aruco/README.md](src/magis_aruco/README.md) |
-| How well does the tracking work (numbers, graphs) | [src/magis_fusion/docs/RESULTS.md](src/magis_fusion/docs/RESULTS.md), [evaluations/](evaluations/README.md) |
+| How well does the tracking work (numbers, graphs) | [src/ekf_fusion/docs/RESULTS.md](src/ekf_fusion/docs/RESULTS.md), [evaluations/](evaluations/README.md) |
 | Unit tests | `make test` (code in `src/*/test/`) |
 | Drone model, marker, camera model, worlds | `src/magis_gazebo/` |
 | Controller | `src/magis_swarm_control/` |
@@ -256,6 +254,6 @@ created when you run things (not in git):  build/ install/ log/            colco
 | [`src/magis_swarm_control`](src/magis_swarm_control) | C++ swarm controller: operator commands in (`ARM`, `TAKEOFF`, `FORMATION`, `WAVE`, `LAND`), `rpty` sticks out |
 | [`src/magis_aruco`](src/magis_aruco), [`magis_aruco_msgs`](src/magis_aruco_msgs) | Odometry from two cameras (Gazebo or two C920x): ArUco detection + EKF |
 | [`src/magis_mocap_udp`](src/magis_mocap_udp) | Lab ROS 1 mocap over UDP into ROS 2 (`/mocap/plate/*`, `/real/mocap/camera/*`), camera extrinsics in the mocap frame, camera-vs-mocap accuracy. Docs: [docs/mocap](docs/mocap/README.md) |
-| [`src/magis_fusion`](src/magis_fusion) | State estimation: PX4-ekf2-style EKF (IMU + camera + ToF + FC attitude), mode PX4-only (raw per-frame camera) |
+| [`src/ekf_fusion`](src/ekf_fusion) | State estimation: PX4-ekf2-style EKF (IMU + camera + ToF + FC attitude), mode PX4-only (raw per-frame camera) |
 | [`src/magis_bringup`](src/magis_bringup) | `make sim`, `make real`, Docker image, Makefile, user guide, design docs |
 | [`src/pluto_ros2_package`](src/pluto_ros2_package) | Pluto teleop and messages (`custom_msgs`, `plutodrone`, `plutoserver`), from DronaAviation/pluto_ros2_package |

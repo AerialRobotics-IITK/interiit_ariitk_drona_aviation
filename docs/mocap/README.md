@@ -57,7 +57,7 @@ make mocap                       # logs every 5 s
 make run CMD="ros2 topic echo /real/mocap/aruco_marker1/pose"
 
 # 4. calibrate the camera in the mocap frame, then record and compare
-make aruco 1 ARGS="dictionary:=CUSTOM_3X3"   # terminal A (camera node running, see 06)
+make aruco   # terminal A (camera node running, see 06)
 make mocap_record NAME=calib     # terminal B: move the plate for 60-120 s, Ctrl-C
 make mocap_extrinsics BAG=mocap_bags/calib_<date>_<time> MARKER_MM=50
 make mocap_compare   BAG=mocap_bags/<test bag> MARKER_MM=50
@@ -90,7 +90,7 @@ See [02-drone-odom-publisher.md](02-drone-odom-publisher.md).
 These pieces were ported from the `interiit_ariitk_drona_aviation` working repo into this repo. Two things differ:
 
 * There is no first-stage camera EKF any more (no `/droneK/odom_in`, `odom_filtered`): the detector publishes the marker corners
-  (`/real/camera/markers`) and `magis_fusion` (mode px4) does the PnP and the filtering: `/droneK/ekf2/px4/odom`. `mocap_compare`
+  (`/real/camera/markers`) and `ekf_fusion` (mode px4) does the PnP and the filtering: `/droneK/ekf2/px4/odom`. `mocap_compare`
   compares that output and the recomputed single-frame PnP with the mocap. Details in [07](07-recording-analysis.md).
-* `make aruco` only starts the detector (options through `ARGS="cameras_file:=... dictionary:=CUSTOM_3X3"`).
+* `make aruco` only starts the detector (options through `ARGS="cameras_file:=..."`).
 * `drone_odom_publisher` with `source:=odom` reads `/droneK/ekf2/px4/odom` by default.

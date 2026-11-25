@@ -19,12 +19,12 @@ where the marker sits on the mocap rigid body. Result: `calibration/output/camer
 Terminal A, camera and detector (any cameras file works, only raw detections are used):
 
 ```bash
-make aruco 1 MARKER_CM=5 ARGS="dictionary:=CUSTOM_3X3"     # marker side 5 cm; the camera node must already run
+make aruco     # marker side 5 cm; the camera node must already run
 ```
 
-The camera node and the detector are separate here: the C920 node (`/real/camera/image_raw`, `/real/camera/camera_info`) is started by
-`make real` (`CAM1=/dev/video0`, see `src/magis_bringup/README.md`) or by `ros2 launch magis_aruco aruco_cameras.launch.py
-cam1_device:=/dev/video0 cam2_device:=none` on the host; `make aruco` then runs the detector + EKF on it.
+The camera driver and the detector are separate: the camera driver (`make camera`, mode usb or browser, settings in
+`src/camera_driver/config/camera_driver.yaml`) publishes `/real/camera/image_raw/compressed` and `/real/camera/camera_info`; `make aruco`
+then runs the detector on it.
 
 Terminal B:
 
@@ -79,7 +79,7 @@ Options via `ARGS=`: `--pivot x,y,z` and `--pivot-sigma` (where you think the ma
 | `cameras_mocap_report.txt` | the printout above |
 | `cameras_mocap_residuals.png` | residuals over time, coverage map, time-offset curve |
 
-Use it with `make aruco 1 ARGS="cameras_file:=$PWD/calibration/output/cameras_mocap.yaml dictionary:=CUSTOM_3X3"` so every camera topic is in the
+Use it with `make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_mocap.yaml"` so every camera topic is in the
 mocap frame.
 
 ## How the fit works

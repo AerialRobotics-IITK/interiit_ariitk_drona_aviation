@@ -122,13 +122,13 @@ Stop with Ctrl-C or `make stop`. Then, in another terminal, `make dev` and fly (
 ### `make sim_aruco`: the same, with two cameras and ArUco markers
 
 ```bash
-make sim_aruco 2                 # Gazebo + 2 drones + the camera: /droneK/odom comes from magis_fusion (markers + IMU + ToF)
+make sim_aruco 2                 # Gazebo + 2 drones + the camera: /droneK/odom comes from ekf_fusion (markers + IMU + ToF)
 make sim_aruco 2 ODOM=gazebo     # the drones fly on Gazebo truth, the camera and the filter run in shadow
 ```
 
 A 5 × 5 × 4 m room (`aruco_room`), two 1920 × 1080 cameras on the ceiling looking straight down, a 5 cm
 marker on every drone (id = drone number). The detector of [`magis_aruco`](../magis_aruco/README.md)
-turns the camera images into marker corners (`/camK/markers`) and [`magis_fusion`](../magis_fusion/README.md) (mode px4)
+turns the camera images into marker corners (`/camK/markers`) and [`ekf_fusion`](../ekf_fusion/README.md) (mode px4)
 filters them with the IMU, the ToF and the FC attitude into `/droneK/ekf2/px4/odom`. Everything
 after that (arm, take off, the take-off `cmd_pos` hand-off, `magis_swarm_control`) is the same as with `make sim`.
 Options: `MARKER_CM=5`, `CAM_LAYOUT=ceiling|wall`, `CAM_TILT=5`, `CAM_FPS=30`, `SPAWN=0,0`, `GUI=false`. Details and the real-camera
@@ -597,8 +597,8 @@ of the repo. `make drones` checks every entry: is the MSP port reachable, and, b
 ```bash
 make drones                                  # check the drones of drones.yaml
 make real                                    # fly the enabled drones of drones.yaml
-make real CAM1=browser                       # no /dev/video in the container: webcam through http://localhost:8080
-make webcam                                  # the browser webcam alone: /real/camera/image_raw/compressed + camera_info
+make camera                                  # the camera driver: the mode of src/camera_driver/config/camera_driver.yaml (usb)
+make camera MODE=browser                     # no /dev/video in the container: webcam through http://localhost:8080
 ```
 
 **Lab mocap test (`config/real.yaml`).** All topic names and options of the mocap test live in
@@ -637,17 +637,22 @@ ros2 run magisros drone_odom_publisher --ros-args -p count:=3 -p source:=pose -p
 
 Then run your node or the Pluto teleop exactly as in simulation.
 
-**Odometry from two cameras instead of mocap.** With two Logitech C920x on the walls (`/dev/cam1`,
-`/dev/cam2`) and an ArUco marker on every drone:
+**Odometry from the camera instead of mocap** (five terminals, each one is checked before the next is started). A Logitech C920x on the roof and an ArUco marker on every drone:
 
 ```bash
-make real                                # starts the drones AND the camera; /droneK/odom is read from /droneK/ekf2/px4/odom
-make aruco                               # another terminal: marker detection -> /real/camera/markers (read by magis_fusion)
+make camera MODE=usb                     # 1  the camera driver  -> /real/camera/image_raw/compressed + camera_info   (or MODE=browser)
+make aruco                               # 2  the ArUco detector  -> /real/camera/markers   (3x3 markers; check /real/camera/debug_image)
+make real camera                         # 3  the drones (magisros only) -> /droneK/magisros/{imu/data,attitude,state,...}
+make ekf_fusion TOF=false                # 4  the filter + drone_odom_publisher -> /droneK/ekf2/px4/odom and /droneK/odom   (TOF=true: also the ToF)
+                                         # 5  the controller (use_sim_time:=false)
 ```
 
-`make real` finds the cameras by itself (`CAMERAS=auto`; `CAMERAS=false` to leave them out, `CAM1=` / `CAM2=`
-for other device names, `MOCAP_SOURCE=pose` to keep the mocap input). Camera setup (stable device names,
-calibration, positions, marker size): [../magis_aruco/README.md](../magis_aruco/README.md).
+Check each phase before starting the next: after 1 `ros2 topic hz /real/camera/image_raw/compressed`; after 2 `/real/camera/markers` and `/real/camera/debug_image`; after 3 `ros2 topic list | grep magisros` (the IMU and attitude topics must be there, and `tof` if the drone has a ToF publisher: that decides TOF=true or false); after 4 `ros2 topic hz /drone1/odom`.
+Settings: the camera `src/camera_driver/config/camera_driver.yaml`, the drone IMU rates `camera:` of `src/magis_bringup/config/real.yaml`, the filter run `src/ekf_fusion/config/real.yaml`.
+
+`make real` does not start the camera: `make camera` is the camera driver ([../camera_driver/README.md](../camera_driver/README.md): modes usb and
+browser, every setting in its `config/camera_driver.yaml`) and `make aruco` the detector. Camera setup (stable device name,
+calibration, positions, marker size): [../camera_driver/README.md](../camera_driver/README.md), [../magis_aruco/README.md](../magis_aruco/README.md).
 
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
 land (`/droneK/land`) or disarm ready. The kill switch is `/droneK/arm false`: it works at any
@@ -673,7 +678,7 @@ the issue tracker, issue #1).
 | Command | Does |
 |---|---|
 | `make sim [N] [GUI=false] [WORLD=...] [DRIFT=0] [HW=...] [MODEL=...]` | Gazebo + N = 1..10 drones |
-| `make sim_aruco [N] [MARKER_CM=5] [ODOM=ekf2_px4\|gazebo] [GUI=false]` | `make sim` + the Gazebo camera, ArUco markers, magis_fusion odometry |
+| `make sim_aruco [N] [MARKER_CM=5] [ODOM=ekf2_px4\|gazebo] [GUI=false]` | `make sim` + the Gazebo camera, ArUco markers, ekf_fusion odometry |
 | `make real [FCU=url1,url2,...] [MOCAP=false] [CAMERAS=auto\|true\|false]` | real Plutos: magisros per drone + mocap odometry, and the two C920x cameras when present |
 | `make aruco` | ArUco detection on the real camera: `/real/camera/markers` |
 | `make aruco_extrinsics REFS=...`, `make aruco_calib CAM=1` | camera poses, intrinsics |
@@ -688,7 +693,7 @@ the issue tracker, issue #1).
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
 `DRIFT=0|1` (default 1), `HW` (hardware profile YAML), `MODEL` (model folder, default magis_x2),
-`FCU` (tcp://192.168.4.1:23), `MOCAP` (true), `CAMERAS` (auto), `CAM1` / `CAM2` (/dev/cam1, /dev/cam2), `MOCAP_SOURCE`, `MARKER_CM` (5), `CAM_LAYOUT` (ceiling), `CAM_TILT`, `CAM_FPS` (30), `ODOM` (aruco), `SPAWN` (0,0), `PLUGINS` (magisros plugins, comma separated; empty = the default set, which has no `pluto_compat`, so `drone_command` is off: use `PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` for it).
+`FCU` (tcp://192.168.4.1:23), `MOCAP` (true), `MODE` (usb | browser, `make camera`), `CAM_DEVICE` / `CAM_PORT` / `CAM_RAW` / `CAM_STRICT` (`make camera`, one run), `TOF` (true | false, `make ekf_fusion`), `MARKER_CM` (5), `CAM_FPS` (30), `ODOM` (ekf2_px4), `SPAWN` (0,0), `PLUGINS` (magisros plugins, comma separated; empty = the default set, which has no `pluto_compat`, so `drone_command` is off: use `PLUGINS=sys_status,imu,altitude,battery,rc_io,command,pluto_compat` for it).
 
 ## 11. Your own ROS packages
 

@@ -6,8 +6,8 @@
 Truth = /real/mocap/aruco_marker1/pose moved to the drone's base_link with T_BM (from mocap_extrinsics) at camera stamp + dt.
 Compared, all in the mocap frame:
   pnp            single-frame PnP recomputed from /real/camera/markers with the mocap extrinsics (pure measurement accuracy)
-  ekf2_px4       /droneK/ekf2/px4/odom  the PX4-style EKF of magis_fusion as it ran live (runtime cameras file -> mocap frame;
-                 only meaningful if magis_fusion ran with the mocap cameras file)
+  ekf2_px4       /droneK/ekf2/px4/odom  the PX4-style EKF of ekf_fusion as it ran live (runtime cameras file -> mocap frame;
+                 only meaningful if ekf_fusion ran with the mocap cameras file)
 The runtime cameras file is <bag>/cameras_runtime.yaml (saved by make mocap_record) or --runtime-cameras; if it is the mocap
 extrinsics file itself, nothing is converted.
 Writes <bag>/compare/: report.txt, <source>.csv (t, aruco x y z roll pitch yaw, mocap ..., errors), plots.
@@ -117,7 +117,7 @@ def main(argv=None):
         meta_cf = (yaml.safe_load(open(meta_path)) or {}).get("cameras_file") or ""
     live_note = None
     if "ekf2_px4" in series and meta_cf and os.path.basename(meta_cf) != os.path.basename(a.extrinsics):
-        live_note = ("NOTE: magis_fusion ran with %s, not the mocap extrinsics: ekf2_px4 (live) ran in that frame, so "
+        live_note = ("NOTE: ekf_fusion ran with %s, not the mocap extrinsics: ekf2_px4 (live) ran in that frame, so "
                      "its numbers are NOT meaningful if that frame is not z-up like the mocap. Record again with "
                      "CAMERAS_FILE=%s" % (os.path.basename(meta_cf), a.extrinsics))
     lines = ["bag %s" % a.bag, "extrinsics %s (dt %+.1f ms)" % (a.extrinsics, dt * 1e3),

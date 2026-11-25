@@ -9,13 +9,13 @@
 # What /droneK/odom (the controller's input, via drone_odom_publisher) comes from:
 #   auto             ekf2_px4 with cameras:=true, gazebo without
 #   gazebo           Gazebo ground truth (ideal, the old behaviour)
-#   ekf2_px4         /droneK/ekf2/px4/odom      (magis_fusion "PX4-only": IMU + per-frame camera PnP + ToF + FC attitude)
-#   ekf2_gazebo      /droneK/ekf2/gazebo/odom   (magis_fusion with a synthetic camera from truth; no cameras needed)
+#   ekf2_px4         /droneK/ekf2/px4/odom      (ekf_fusion "PX4-only": IMU + per-frame camera PnP + ToF + FC attitude)
+#   ekf2_gazebo      /droneK/ekf2/gazebo/odom   (ekf_fusion with a synthetic camera from truth; no cameras needed)
 # ekf2_px4 needs cameras:=true (make sim_aruco).
 odom_source: auto
 
-# magis_fusion filters to run (in shadow unless odom_source selects one; the selected one is added automatically).
-# Any of: px4, gazebo. Empty list = magis_fusion off.
+# ekf_fusion filters to run (in shadow unless odom_source selects one; the selected one is added automatically).
+# Any of: px4, gazebo. Empty list = ekf_fusion off.
 ekf2_modes: [px4]
 
 # magisros MSP_RAW_IMU / MSP_ATTITUDE poll rates [Hz]. The ekf2 filters integrate the IMU, so higher is better
@@ -26,13 +26,13 @@ attitude_rate: 25.0
 # Simulated downward ToF from Gazebo truth (the SITL firmware does not send the VL53L1X yet).
 tof_sim: true
 
-# An extra YAML layered on top of magis_fusion's config/*.yaml (e.g. real-drone delays); empty = none.
+# An extra YAML layered on top of ekf_fusion's config/*.yaml (e.g. real-drone delays); empty = none.
 ekf2_profile: ""
 
-# Sensor fault injection: a YAML used instead of magis_fusion/config/faults.yaml (empty = that file, faults off).
+# Sensor fault injection: a YAML used instead of ekf_fusion/config/faults.yaml (empty = that file, faults off).
 # The faults start when a std_msgs/Empty arrives on /ekf2/fault_start.
 faults: ""
 
 # Record every estimator input / output as CSV into this folder for offline analysis and replay (empty = off).
-# Analyse with: ros2 run magis_fusion ekf2_analyse.py <folder>
+# Analyse with: ros2 run ekf_fusion ekf2_analyse.py <folder>
 record: ""

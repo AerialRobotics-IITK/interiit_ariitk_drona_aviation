@@ -16,7 +16,7 @@ It produces the same output on every platform, so controllers do not care where 
 |---|---|---|---|
 | `gazebo` | `nav_msgs/Odometry` ground truth from the Gazebo p3d plugin | `/{name}/gz/odom` | from the message |
 | `pose` | `geometry_msgs/PoseStamped` from a mocap system (OptiTrack / Vicon via `vrpn_mocap`, `mocap4r2`, ...) | `/vrpn_mocap/{name}/pose` | estimated by differencing + first-order low-pass (`velocity_lpf_hz`); angular velocity from `dq = q * q_prev^-1` |
-| `odom` | `nav_msgs/Odometry` from another estimator (UWB, VIO, magis_fusion) | `/{name}/ekf2/px4/odom` (this repo) | from the message, re-framed only |
+| `odom` | `nav_msgs/Odometry` from another estimator (UWB, VIO, ekf_fusion) | `/{name}/ekf2/px4/odom` (this repo) | from the message, re-framed only |
 | `pose_velocity` | the lab mocap: `geometry_msgs/PoseStamped` + `geometry_msgs/TwistStamped`, **both in the inertial frame** | `/real/mocap/{name}/pose` and (`velocity_topic`) `/real/mocap/{name}/velocity` | the velocity topic (linear + angular), not estimated |
 
 `{name}` in `input_topic` / `velocity_topic` is replaced by the drone name.
@@ -54,7 +54,7 @@ ros2 run magisros drone_odom_publisher --ros-args -p drones:="[drone1, drone2]" 
 * `make sim N` starts it with `source:=gazebo`.
 * `make real FCU=url1,url2` starts one `magisros` per flight controller and `drone_odom_publisher` with `source:=pose`
   (`real.launch.py` arguments `mocap`, `mocap_source`, `mocap_topic`; `MOCAP=false` turns it off).
-* With cameras instead of a mocap system: `make real ... CAMERAS=true` runs `drone_odom_publisher` with `source:=odom` so the magis_fusion
+* With the camera instead of a mocap system: `make ekf_fusion TOF=false` runs `drone_odom_publisher` with `source:=odom` so the ekf_fusion
   output `/droneK/ekf2/px4/odom` becomes `/droneK/odom`.
 
 ## Rigid-body rules (real drones)

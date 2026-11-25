@@ -6,14 +6,14 @@ Restart the camera in the **mocap frame**, then one bag per test:
 
 ```bash
 # terminal A
-make aruco 1 ARGS="cameras_file:=$PWD/calibration/output/cameras_mocap.yaml dictionary:=CUSTOM_3X3"   # camera node running (see 06)
+make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_mocap.yaml"   # camera node running (see 06)
 # terminal B
 make mocap_record NAME=static_centre      # Ctrl-C when done
 make mocap_record NAME=hand_sweep
 make mocap_record NAME=flight1 IMAGES=1   # IMAGES=1 also records compressed camera + debug image (big)
 ```
 
-`make mocap_record [N] NAME=x [IMAGES=1]` starts the receiver, waits 3 s, takes the cameras file from `CAMERAS_FILE` (the one magis_fusion runs with), checks `/real/mocap/aruco_marker1/pose`, then runs `ros2 bag record` into `mocap_bags/x_<date>_<time>/`. `N` is the number
+`make mocap_record [N] NAME=x [IMAGES=1]` starts the receiver, waits 3 s, takes the cameras file from `CAMERAS_FILE` (the one ekf_fusion runs with), checks `/real/mocap/aruco_marker1/pose`, then runs `ros2 bag record` into `mocap_bags/x_<date>_<time>/`. `N` is the number
 of drones whose topics are recorded.
 
 Suggested runs: static at about 9 grid points (centre, edges, corners) and 3 heights, 10 s each; slow hand sweeps; yaw turns;
@@ -51,13 +51,13 @@ Truth is `/real/mocap/aruco_marker1/pose` moved to `base_link` with `T_BM` and s
 | Source | What |
 |---|---|
 | `pnp` | single-frame PnP recomputed from `/real/camera/markers` with the mocap extrinsics: the pure measurement accuracy |
-| `ekf2_px4` | the live PX4-style EKF output of magis_fusion (only where the topic was recorded) |
+| `ekf2_px4` | the live PX4-style EKF output of ekf_fusion (only where the topic was recorded) |
 
 For each source: bias, std, RMSE, p95, max of x/y/z and roll/pitch/yaw, plus the **lag** against the mocap. Output in
 `<bag>/compare/`: `report.txt`, `<source>.csv` (columns `t, aruco_x..yaw, mocap_x..yaw, err_x..err_yaw`), and
 `*_trajectory.png` / `*_errors.png` (histograms, error map over the floor).
 
-If the bag was recorded while magis_fusion ran with another cameras file (e.g. `cameras_calibrated.yaml`) it still works: the estimate
+If the bag was recorded while ekf_fusion ran with another cameras file (e.g. `cameras_calibrated.yaml`) it still works: the estimate
 is converted with `cameras_runtime.yaml` from the bag folder.
 
 ## Rules for clean data

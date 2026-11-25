@@ -10,7 +10,7 @@ Topics:
                MSP_ATTITUDE (may be up to 1/attitude_rate older than the IMU fields).
   ~/attitude   geometry_msgs/Vector3Stamped, one message per MSP_ATTITUDE reply (`attitude_rate` Hz): the firmware's
                own attitude estimate, x = roll, y = pitch, z = yaw (ENU, magnetic) [rad], stamped at ITS arrival, so a
-               consumer can time it correctly (magis_fusion fuses it as an attitude measurement).
+               consumer can time it correctly (ekf_fusion fuses it as an attitude measurement).
   ~/imu/mag    sensor_msgs/MagneticField [T].
 All stamps are the host arrival time (MSP has no timestamps): subtract the link delay downstream.
 
