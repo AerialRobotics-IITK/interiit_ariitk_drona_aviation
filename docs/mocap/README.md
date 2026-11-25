@@ -27,7 +27,7 @@ There are **two separate mocap paths**. They are independent and can be used tog
 | Page | Contents |
 |---|---|
 | [01-architecture.md](01-architecture.md) | the whole picture: nodes, topics, frames, timing, file map |
-| [02-drone-odom-publisher.md](02-drone-odom-publisher.md) | `drone_odom_publisher`: sources, parameters, frames, `make real`, rigid-body rules |
+| [02-drone-odom-publisher.md](02-drone-odom-publisher.md) | `drone_odom_publisher`: sources, parameters, frames, `make drones`, rigid-body rules |
 | [03-udp-protocol.md](03-udp-protocol.md) | the UDP packet formats, byte layout, the sender/receiver scripts in the repo root |
 | [04-lab-pc-setup.md](04-lab-pc-setup.md) | the lab PC side: ROS 1 senders, the debug kit, the launch file |
 | [05-receiver.md](05-receiver.md) | `mocap_udp_receiver`: topics, parameters, time stamps, health messages, `make mocap`, `make mocap_probe` |
@@ -74,14 +74,15 @@ Every topic name and option is in `src/magis_bringup/config/real.yaml` (edit it 
 per command; each `make` target is its own Docker container, all on the host network and the same `ROS_DOMAIN_ID`:
 
 ```bash
+make use real-mocap   # once: the profile of this test (steps: mocap, drones, controller)
 make mocap            # terminal A: the UDP receiver -> /real/mocap/{camera,aruco_marker1,drone1}/{pose,velocity}
-make real mocap       # terminal B: connect the drones (config/drones.yaml or FCU=...) + drone_odom_publisher:
+make drones           # terminal B: connect the drones (config/drones.yaml or FCU=...) + drone_odom_publisher:
                       #             /real/mocap/{name}/{pose,velocity} -> /droneK/odom  (only the droneK bodies; camera and plate untouched)
 make dev              # terminal D: a shell to look: ros2 topic list / hz / echo
-                      # terminal C: the controller (magis_swarm_control) on /droneK/odom
+make controller      # terminal C: the controller (magis_swarm_control, use_sim_time false) on /droneK/odom
 ```
 
-`make real mocap` and `make mocap` both run in the foreground (Ctrl-C stops them); `make stop` stops every `magis-*` container.
+`make drones` and `make mocap` both run in the foreground (Ctrl-C stops them); `make stop` stops every `magis-*` container.
 
 See [02-drone-odom-publisher.md](02-drone-odom-publisher.md).
 

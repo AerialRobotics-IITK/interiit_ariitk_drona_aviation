@@ -1,8 +1,13 @@
 """The EKF fusion on real drones: the filter (mode px4) + drone_odom_publisher, so that /droneK/odom exists.
 
   ros2 launch ekf_fusion ekf_fusion.launch.py drones:=1 tof:=false imu_rate:=25     (make ekf_fusion TOF=false)
+  ros2 launch ekf_fusion ekf_fusion.launch.py env:=gazebo drones:=1 tof:=true imu_rate:=100   (make ekf_fusion, profile gazebo-camera)
 
-It reads  /real/camera/markers  (make aruco),  /droneK/magisros/imu/data and /attitude (make real camera) and, with tof:=true,
+env:=real (default) reads /real/camera/markers, wall clock. env:=gazebo reads /gazebo/camera/markers (the simulated camera), simulation
+time, the camera pose of aruco_detection/config/cameras_sim.yaml; the filter itself and its settings are the same: nothing of the
+simulation's ground truth goes in.
+
+It reads  /real/camera/markers  (make aruco),  /droneK/magisros/imu/data and /attitude (make drones) and, with tof:=true,
 /droneK/magisros/tof. It publishes /droneK/ekf2/px4/odom (only while tracking) and drone_odom_publisher turns that into
 /droneK/odom, which the controller reads. Everything specific to the real run is in config/real.yaml; arguments left empty use it.
 """
@@ -42,11 +47,17 @@ def _nodes(context):
     if tof not in ("true", "false"):
         raise RuntimeError("tof must be true or false (got '%s')" % tof)
     cameras, found = _cameras_file(LC("cameras_file").perform(context) or str(cfg["cameras_file"]),
-                                   get_package_share_directory("magis_aruco"))
+                                   get_package_share_directory("aruco_detection"))
     imu_rate = LC("imu_rate").perform(context)
+    env = LC("env").perform(context)
+    if env not in ("real", "gazebo"):
+        raise RuntimeError("env must be real or gazebo (got '%s')" % env)
+    gz = env == "gazebo"
+    if gz:
+        cameras, found = os.path.join(get_package_share_directory("aruco_detection"), "config", "cameras_sim.yaml"), True
 
-    print("[ekf_fusion] drones %s, tof %s, imu_rate %s, camera pose %s%s" % (
-        drones, tof, imu_rate or "(from the YAML)", cameras, "" if found else "   <-- NOMINAL, not calibrated"))
+    print("[ekf_fusion] env %s, drones %s, tof %s, imu_rate %s, camera pose %s%s" % (
+        env, drones, tof, imu_rate or "(from the YAML)", cameras, "" if found else "   <-- NOMINAL, not calibrated"))
     if tof == "true":
         print("[ekf_fusion] tof:=true needs /drone<K>/magisros/tof (sensor_msgs/Range); if nothing publishes it the filter runs without it")
     if not found:
@@ -55,21 +66,22 @@ def _nodes(context):
 
     ekf2 = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(share, "launch", "ekf2.launch.py")),
-        launch_arguments={"drones": ",".join(str(d) for d in drones), "modes": "px4", "use_sim_time": "false",
-                          "imu_rate": imu_rate, "cameras_file": cameras, "tof": tof, "sim_tof": "false",
-                          "profile": os.path.join(share, "config", "profile_real.yaml")}.items())
+        launch_arguments={"drones": ",".join(str(d) for d in drones), "modes": "px4", "use_sim_time": "true" if gz else "false",
+                          "imu_rate": imu_rate, "cameras_file": cameras, "tof": tof,
+                          "profile": os.path.join(share, "config", "profile_gazebo.yaml" if gz else "profile_real.yaml")}.items())
     odom = Node(package="magisros", executable="drone_odom_publisher", name="drone_odom_publisher", output="screen",
                 parameters=[{"drones": ["drone%d" % d for d in drones], "source": "odom",
-                             "input_topic": str(cfg["odom_input_topic"])}])
+                             "input_topic": str(cfg["odom_input_topic"]), "use_sim_time": gz}])
     return [ekf2, odom]
 
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument("env", default_value="real", description="real (hardware, /real/camera) or gazebo (simulation, /gazebo/camera)"),
         DeclareLaunchArgument("config", default_value="", description="config/real.yaml (default: the installed one)"),
-        DeclareLaunchArgument("drones", default_value="1", description="drone numbers, comma separated (make ekf_fusion follows make real)"),
+        DeclareLaunchArgument("drones", default_value="1", description="drone numbers, comma separated (make ekf_fusion follows make drones)"),
         DeclareLaunchArgument("tof", default_value="", description="true | false (default: tof of the config)"),
-        DeclareLaunchArgument("imu_rate", default_value="", description="Hz, the SAME as magisros imu_rate (make real camera)"),
+        DeclareLaunchArgument("imu_rate", default_value="", description="Hz, the SAME as magisros imu_rate (make drones)"),
         DeclareLaunchArgument("cameras_file", default_value="", description="camera pose file (default: cameras_file of the config)"),
         OpaqueFunction(function=_nodes),
     ])

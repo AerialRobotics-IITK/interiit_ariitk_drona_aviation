@@ -7,13 +7,13 @@
     python3 calibrate_intrinsics.py --camera 1 --board boards/charuco_8x6_85mm_A1.yaml   # ChArUco instead
 
 Live mode: the camera is opened at 1920x1080 MJPEG with the focus LOCKED (--focus, default 0 = the value of
-magis_aruco's camera node: calibrate and fly at the same focus, never autofocus). Hold the printed board in front of the
+aruco_detection's camera node: calibrate and fly at the same focus, never autofocus). Hold the printed board in front of the
 camera; a view is stored automatically when the board is detected, has stopped moving and differs enough from the views
 already stored. Cover the whole image, including the corners, and tilt the board (up to ~45 degrees) in all directions: a
 fronto-parallel board cannot determine the focal length. Keys: q / ESC = finish, c = store this view now, u = undo last,
 a = automatic capture on/off. Without a display (--no-gui) it prints progress instead.
 
-Result: output/cam<N>_c920.yaml in the format magis_aruco reads (camera_matrix, distortion_coefficients), a JSON report and
+Result: output/cam<N>_c920.yaml in the format aruco_detection reads (camera_matrix, distortion_coefficients), a JSON report and
 the stored frames. `--install` also copies the YAML to ~/.magis/cameras/ (where cameras_real.yaml looks for it).
 Aim for a reprojection RMS of 0.3 px or less (below 0.5 acceptable) with the cross-validated value close to it.
 """

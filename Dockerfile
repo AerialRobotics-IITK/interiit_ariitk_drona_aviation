@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # keyboard teleop of pluto_ros2_package (plutoserver keyCommand) uses pynput (X11 backend)
 RUN pip3 install --no-cache-dir pynput
 
-# ArUco camera tracking (magis_aruco): v4l2-ctl for the C920x UVC controls, checkerboard calibrator.
+# ArUco camera tracking (aruco_detection): v4l2-ctl for the C920x UVC controls, checkerboard calibrator.
 # OpenCV 4.2 with the aruco module is already in the image: do NOT pip-install opencv-contrib-python (it shadows the
 # system cv2 that cv_bridge links against).
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -67,8 +67,8 @@ USER ${USERNAME}
 SHELL ["/bin/bash", "-c"]
 RUN source /opt/ros/foxy/setup.bash \
     && make -s -C src/MagisV2 TARGET=SITL BUILD_DIR=/opt/magis_ws/src/MagisV2/Build/foxy -j"$(nproc)" \
-    && colcon build --base-paths src/magis_gazebo src/magisros src/magis_swarm_control src/magis_aruco_msgs \
-         src/camera_driver src/magis_aruco src/ekf_fusion src/magis_mocap_udp src/magis_bringup src/pluto_ros2_package \
+    && colcon build --base-paths src/magis_gazebo src/magisros src/magis_swarm_control src/aruco_detection_msgs \
+         src/camera_driver src/aruco_detection src/ekf_fusion src/magis_mocap_udp src/magis_bringup src/pluto_ros2_package \
          --cmake-args -DCMAKE_BUILD_TYPE=Release \
     && rm -rf build log
 

@@ -16,16 +16,16 @@ FlatParams shipped(const std::string& mode) {
 }  // namespace
 
 TEST(Params, ShippedConfigLoadsForEveryMode) {
-  for (const std::string mode : {"px4", "gazebo"}) {
+  for (const std::string mode : {"px4"}) {
     FlatParams f = shipped(mode);
     ParamReader r(f);
     const Ekf2Params p = readEkf2Params(r);
     readFaultParams(r);
     readNodeParams(r);
     std::vector<std::string> owned = ekf2Sections();
-    for (const char* s : {"node", "faults", "gazebo_camera", "pnp"}) owned.push_back(s);
+    for (const char* s : {"node", "faults", "pnp"}) owned.push_back(s);
     EXPECT_NO_THROW(r.finish(owned)) << mode;
-    EXPECT_EQ(p.camera.input, mode == "px4" ? CameraInput::kRaw : CameraInput::kGazebo);
+    EXPECT_FALSE(p.camera.use_velocity);
   }
 }
 

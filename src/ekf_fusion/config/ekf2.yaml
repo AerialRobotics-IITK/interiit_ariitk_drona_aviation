@@ -25,9 +25,8 @@ ekf2_node:
       max_gap: 0.1                      # s
 
     camera:
-      input: raw                        # set per mode in modes.yaml
       rate_limit: 0.0                   # Hz, 0 = every sample
-      # floors on the camera sigma; the PnP covariance is used when larger. Real C920 at rest (magis_aruco real-camera recording, bag_analysis/):
+      # floors on the camera sigma; the PnP covariance is used when larger. Real C920 at rest (aruco_detection real-camera recording, bag_analysis/):
       # 1.5 / 2.5 / 17 mm. Sim PnP (measured): 1.3 / 1.3 / 6.5 mm.
       pos_noise_xy: 0.00175             # tuned (was 0.005); the PnP covariance is used when larger
       pos_noise_z: 0.015
@@ -35,11 +34,11 @@ ekf2_node:
       pos_gate: 5.0                     # PX4 EKF2_EV_POS_GATE
       use_yaw: true                     # the only absolute yaw (FC heading is magnetic, offset unknown indoors)
       yaw_noise: 0.02                   # rad
-      yaw_gate: 3.0                     # catches the 180 deg ArUco flips (139 in the magis_aruco real recording)
+      yaw_gate: 3.0                     # catches the 180 deg ArUco flips (139 in the aruco_detection real recording)
       use_velocity: false
       vel_noise: 0.1                    # m/s
       vel_gate: 5.0
-      marker_dz: 0.032                  # m, marker centre above base_link (= magis_aruco ekf.yaml marker_dz)
+      marker_dz: 0.032                  # m, marker centre above base_link (= aruco_detection ekf.yaml marker_dz)
       use_z_bias: true                  # estimated only while the ToF is valid (real camera: 30-90 mm z bias)
       z_bias_noise: 0.002               # m/s
       z_bias_init: 0.05                 # m
@@ -59,7 +58,7 @@ ekf2_node:
 
     tof:
       # VL53L1X (ST DS12385): 4 m long mode, 27 deg FoV, ~5 mm + 0.5 % sigma at a 33 ms budget. Not on the real drone
-      # yet (firmware: docs/DESIGN.md); tof_sim_node publishes it from Gazebo truth.
+      # yet (firmware: docs/DESIGN.md); the Gazebo drone has a ray sensor that publishes it.
       enabled: true
       delay: 0.03                       # s, 33 ms budget (mid-exposure ~17 ms) + link
       noise: 0.007                      # m, tuned (was 0.01)  (PX4 EKF2_RNG_NOISE 0.1)
@@ -83,7 +82,7 @@ ekf2_node:
     filter:
       # Delayed fusion horizon (PX4 EKF2_DELAY). Everything after it is IMU dead reckoning, so keep it as short as the
       # camera latency allows. Measured camera delay (exposure -> node): sim 24 ms median / 35 ms p95 with rare
-      # 0.3-0.6 s stalls; real C920 + USB + detection: 122 ms median (magis_aruco real-camera recording, bag_analysis/). Adaptive: the 95th percentile of
+      # 0.3-0.6 s stalls; real C920 + USB + detection: 122 ms median (aruco_detection real-camera recording, bag_analysis/). Adaptive: the 95th percentile of
       # the measured delays + margin, within [the telemetry delays, horizon_delay] (not in PX4).
       horizon_delay: 0.25
       horizon_adaptive: true

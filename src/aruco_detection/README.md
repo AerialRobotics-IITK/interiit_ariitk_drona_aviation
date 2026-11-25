@@ -1,4 +1,4 @@
-# magis_aruco: ArUco marker detection (the camera input of ekf_fusion)
+# aruco_detection: ArUco marker detection (the camera input of ekf_fusion)
 
 An ArUco marker (5 cm, custom 3x3 or `DICT_4X4_50`) on top of each Pluto is seen by the room camera (a Gazebo camera in
 simulation, a Logitech C920x in the real room). This package finds the markers in every image and publishes their **corner
@@ -7,9 +7,9 @@ PX4-style EKF with the IMU, the ToF and the FC attitude. There is no first-stage
 
 ```
  camera_driver (real) ► /real/camera/image_raw/compressed + /real/camera/camera_info ─┐
- Gazebo camera (sim) ──► /camK/image_raw + /camK/camera_info ──────────────────────────┴─► detector_node
+ Gazebo camera (sim) ──► /gazebo/camera/image_raw + /gazebo/camera/camera_info ─────────┴─► detector_node
                                                                                               │
-                         real: /real/camera/markers      sim: /camK/markers   (MarkerDetections)
+                         real: /real/camera/markers      sim: /gazebo/camera/markers   (MarkerDetections)
                                                                                               ▼
                          ekf_fusion (px4) ──► /droneK/ekf2/px4/odom ──► drone_odom_publisher ──► /droneK/odom
 ```
@@ -18,25 +18,26 @@ PX4-style EKF with the IMU, the ToF and the FC attitude. There is no first-stage
 
 | What | Command |
 |---|---|
-| Simulation, **no cameras** | `make sim 4` |
-| Simulation **with the camera**; the drones fly on ekf_fusion | `make sim_aruco 2` |
-| Same, the drones fly on Gazebo truth, camera and filter in shadow | `make sim_aruco 2 ODOM=gazebo` |
-| Real camera: **the camera driver** (usb or browser, package `camera_driver`) | `make camera [MODE=usb\|browser]` |
-| Real drones (the drones only), then the filter that makes `/droneK/odom` | `make real camera`, `make ekf_fusion TOF=true\|false` |
-| Real camera, **marker detection** (second terminal) | `make aruco` |
+| Choose the test once | `make use real-camera` or `make use gazebo-camera` |
+| Simulated camera (Gazebo + room + camera), profile gazebo-camera | `make camera` (`/gazebo/camera/image_raw`, `camera_info`) |
+| Real camera: **the camera driver** (usb or browser, package `camera_driver`), profile real-camera | `make camera [MODE=usb\|browser]` |
+| **Marker detection**, second terminal, real or Gazebo (the profile decides) | `make aruco` |
+| The drones, then the filter that makes `/droneK/odom` | `make drones`, `make ekf_fusion [TOF=true\|false]` |
 | Camera pose from floor reference markers | `make aruco_extrinsics REFS=refs.yaml` |
 | Camera intrinsics (checkerboard) | `make aruco_calib CAM=1` |
 | Unit tests | `make test` |
 
-Variables: `MARKER_CM` (5), `MARKER_DICT` (`3x3` | `4x4`), `CAM_FPS` (30), `ODOM` (ekf2_px4 | gazebo), `SPAWN`, `GUI=false`.
+Variables: `MARKER_CM` (5), `MARKER_DICT` (`3x3` | `4x4`), `CAM_FPS` (30), `COUNT`, `SPAWN`, `GUI=false`.
 
-### Simulation with the camera: `make sim_aruco N`
+### Simulation with the camera: profile `gazebo-camera`
 
-Starts everything of `make sim` plus, in the 3 x 3 x 3 m `aruco_room` world (origin = centre of the floor): one `c920_camera`
-(1920 x 1080, 70.4 deg HFOV) on the roof centre looking down, an ArUco marker on every drone (id = drone number), one
-`aruco_detector_node`, and `ekf_fusion` (`ekf2_px4`) whose output becomes `/droneK/odom` (`config/estimation.yaml`).
+`make use gazebo-camera`, then `make camera` (Gazebo, the 3 x 3 x 3 m `aruco_room` with origin = centre of the floor, and one
+`c920_camera`, 1920 x 1080, 70.4 deg HFOV, on the roof centre looking down, from `config/cameras_sim.yaml`), `make aruco` (this
+detector in `mode:=sim`: reads `/gazebo/camera/image_raw` + `camera_info`, publishes `/gazebo/camera/markers`), `make drones` (the
+drones with an ArUco marker each, id = drone number), `make ekf_fusion` (its output becomes `/droneK/odom`). The position of
+the drones comes only from this camera; the Gazebo ground truth is not used.
 
-### Real drones: `make real` and `make aruco`
+### Real drones: profile `real-camera`
 
 ```bash
 make camera                # terminal 1: the camera driver (/real/camera/image_raw/compressed, /camera_info)
@@ -45,7 +46,7 @@ make aruco                 # terminal 2: marker detection -> /real/camera/marker
 
 `make aruco` only starts the detector, for our 3x3 markers (`CUSTOM_3X3` is the default). The filter (`ekf_fusion`, mode px4) reads
 `/real/camera/markers`: `make ekf_fusion TOF=false` starts it (the whole camera test: `make camera MODE=usb`, `make aruco`,
-`make real camera`, `make ekf_fusion TOF=...`, the controller). Marker id *K* is `droneK`. Which ids are kept is
+`make drones`, `make ekf_fusion TOF=...`, `make controller`). Marker id *K* is `droneK`. Which ids are kept is
 `ids` in `config/detector.yaml` (drones 1..10, floor references 40..43).
 
 **Set up the camera once**

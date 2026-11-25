@@ -6,9 +6,7 @@
 //     /droneK/magisros/attitude   geometry_msgs/Vector3Stamped  stamp - fc_attitude.delay
 //     /droneK/magisros/tof        sensor_msgs/Range             stamp - tof.delay
 //     /droneK/magisros/altitude   magisros_msgs/Altitude        stamp - baro.delay
-//     camera, by camera.input (modes.yaml):
-//       raw      /camC/markers  magis_aruco_msgs/MarkerDetections -> per-frame PnP here (camera/pnp_camera)
-//       gazebo   /droneK/gz/odom  ground truth + gazebo_camera noise / rate / delay (no camera rendering needed)
+//     camera: node.markers_topic  aruco_detection_msgs/MarkerDetections -> per-frame PnP here (camera/pnp_camera)
 //     node.fault_start_topic (std_msgs/Empty): starts the fault clock of faults.yaml
 //   outputs
 //     /droneK/ekf2/<mode>/odom    nav_msgs/Odometry at node.output_rate, ONLY while TRACKING / COASTING (silent when
@@ -28,7 +26,7 @@
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/vector3_stamped.hpp>
-#include <magis_aruco_msgs/msg/marker_detections.hpp>
+#include <aruco_detection_msgs/msg/marker_detections.hpp>
 #include <magisros_msgs/msg/altitude.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -55,8 +53,6 @@ class Ekf2Node : public rclcpp::Node {
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub;
     Status last_status = Status::kInit;
     long published = 0;
-    std::deque<CameraSample> gazebo_pending;  // gazebo input: synthetic frames waiting for their delay
-    double gazebo_last = -1e9;
   };
 
   double nowSec() { return now().seconds(); }
@@ -66,8 +62,7 @@ class Ekf2Node : public rclcpp::Node {
   void onAttitude(int id, const geometry_msgs::msg::Vector3Stamped::SharedPtr m);
   void onRange(int id, const sensor_msgs::msg::Range::SharedPtr m);
   void onAltitude(int id, const magisros_msgs::msg::Altitude::SharedPtr m);
-  void onTruth(int id, const nav_msgs::msg::Odometry::SharedPtr m);
-  void onMarkers(const magis_aruco_msgs::msg::MarkerDetections::SharedPtr m);
+  void onMarkers(const aruco_detection_msgs::msg::MarkerDetections::SharedPtr m);
   void onFaultStart();
 
   void drain(Drone& d, double now);  // fault injector -> filter

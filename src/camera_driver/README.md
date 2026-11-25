@@ -1,6 +1,6 @@
 # camera_driver: the driver of the real camera
 
-Reads the camera and publishes the raw image topics. It does nothing else: marker detection is `magis_aruco` (`make aruco`).
+Reads the camera and publishes the raw image topics. It does nothing else: marker detection is `aruco_detection` (`make aruco`).
 Two modes, the same topics, so everything after it cannot tell them apart:
 
 | Mode | Where the frames come from | Use |

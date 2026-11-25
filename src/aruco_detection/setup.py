@@ -2,7 +2,7 @@ from glob import glob
 
 from setuptools import setup
 
-package_name = "magis_aruco"
+package_name = "aruco_detection"
 
 setup(
     name=package_name,
@@ -21,7 +21,7 @@ setup(
     description="Two-camera ArUco tracking + EKF: odometry for the Pluto drones from webcams or Gazebo cameras",
     license="GPL-3.0-or-later",
     entry_points={"console_scripts": [
-        "aruco_detector_node = magis_aruco.detector_node:main",
-        "aruco_extrinsics = magis_aruco.extrinsics:main",
+        "aruco_detector_node = aruco_detection.detector_node:main",
+        "aruco_extrinsics = aruco_detection.extrinsics:main",
     ]},
 )

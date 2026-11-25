@@ -1,0 +1,10 @@
+# Profile real-mocap: a REAL drone, the lab MOCAP gives the position. Chosen once with  make use real-mocap ;
+# then the same commands in 3 terminals:
+#   make mocap        the UDP receiver from the lab PC            -> /real/mocap/<body>/pose, /velocity
+#   make drones       connect the real drones + drone_odom_publisher with the mocap odometry -> /droneK/odom
+#   make controller   the controller (use_sim_time false)
+# Settings of these steps: config/real.yaml (mocap:), config/drones.yaml.
+env: real
+test: mocap
+steps: [mocap, drones, controller]
+use_sim_time: false

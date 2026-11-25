@@ -34,12 +34,12 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calib_common as cc  # noqa: E402
 
-sys.path.insert(0, os.path.join(cc.REPO, "src", "magis_aruco"))
-from magis_aruco.detection import Detector  # noqa: E402
-from magis_aruco.geometry import CameraModel, load_cameras, marker_corners_marker  # noqa: E402
+sys.path.insert(0, os.path.join(cc.REPO, "src", "aruco_detection"))
+from aruco_detection.detection import Detector  # noqa: E402
+from aruco_detection.geometry import CameraModel, load_cameras, marker_corners_marker  # noqa: E402
 
 DEFAULT_BOARD = os.path.join(cc.BOARD_DIR, "charuco_4x3_50mm_A4.yaml")
-DEFAULT_CAMERAS = os.path.join(cc.REPO, "src", "magis_aruco", "config", "cameras_real.yaml")
+DEFAULT_CAMERAS = os.path.join(cc.REPO, "src", "aruco_detection", "config", "cameras_real.yaml")
 SESSIONS = os.path.join(cc.OUT_DIR, "sessions")
 
 

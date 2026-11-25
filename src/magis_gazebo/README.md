@@ -16,8 +16,10 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
   motors, props, guards) from `pluto_swarm_sim/pluto_gazebo/models/pluto_x` for the look.
   Front props red, rear blue. Rotors in MagisV2 mixer order.
   Render per drone: `xacro model.sdf.xacro instance:=0 namespace:=drone1`.
-  Ground truth: `libgazebo_ros_p3d` on `/<ns>/gz/odom` (100 Hz), re-published by
-  `drone_odom_publisher` as the mocap-style `/<ns>/odom`.
+  Sensors that make the simulation as blind as the real drone: a downward ToF ray sensor (VL53L1X-like, 4 m, 5 mm noise, 30 Hz,
+  `libgazebo_ros_ray_sensor`) publishing `sensor_msgs/Range` on `/<ns>/magisros/tof`. The ground-truth `libgazebo_ros_p3d`
+  (`/<ns>/gz/odom`, 100 Hz) is only added with the xacro arg `truth:=1` (`make drones ARGS="truth:=true"`), for an offline accuracy
+  check; nothing that flies the drone reads it.
 - `MagisPropVisual` (`libMagisPropVisual.so`): visual plugin inside each prop `<visual>` that
   spins the prop mesh from MagisPlugin's rotor commands (`~/<model>/rotor_<ch>`, 30 Hz).
   Visual only: the physics is unchanged. Speed is scaled down (`max_speed`, default 80 rad/s
@@ -25,11 +27,12 @@ Gazebo Classic 11 plugin, model and worlds for MagisV2 SITL, in the style of
 - `worlds/mocap_arena.world`: 8 x 8 m mocap arena, origin at the
   centre, red/green/blue axes = +X/+Y/+Z, 1 m grid, camera posts, 1 kHz physics.
 - `worlds/magis_empty.world`: ground plane only.
-- `worlds/aruco_room.world`: the 5 x 5 x 4 m camera room of `make sim_aruco` (origin at the centre of the
-  floor, walls visual only, no ceiling) with four 15 cm floor reference markers (ids 40..43) at (±2, ±0.35).
+- `worlds/aruco_room.world`: the 3 x 3 x 3 m camera room of the profile `gazebo-camera` (`make camera`; origin at the centre of the
+  floor, walls visual only, no ceiling).
 - `models/c920_camera/model.sdf.xacro`: the Logitech C920x as a Gazebo camera (1920 x 1080 @ 30 Hz, 70.4° HFOV,
-  mono8, no distortion); args `name width height fps hfov`. Spawned by `sim.launch.py` with `cameras:=true`
-  at the poses of `magis_aruco/config/cameras_sim.yaml`; publishes `/<name>/image_raw`, `/<name>/camera_info`.
+  mono8, no distortion); args `name topic width height fps hfov`. Spawned by `sim.launch.py part:=world` (`make camera`)
+  at the poses of `aruco_detection/config/cameras_sim.yaml`; publishes `/gazebo/<topic>/image_raw`, `/gazebo/<topic>/camera_info`
+  (`topic` = `camera`; everything of the simulation starts with `/gazebo`, like `/real` on hardware).
 - ArUco marker on the drone (off by default, `hardware.yaml` → `aruco:` or `render_model.py --marker 0.05`):
   an unlit plane 8/6 of the marker size (marker plus a one-cell white quiet zone) 32 mm above the body origin,
   top edge to the nose, texture `Magis/Aruco4x4_<id>` (`models/magis_x2/materials/`; ids 1..10 and 40..43,

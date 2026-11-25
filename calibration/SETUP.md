@@ -44,7 +44,7 @@ Accuracy rule of thumb: tape errors in the board position go 1:1 into the odomet
 
 ## 4. Use it
 ```bash
-make real FCU=...                                                   # terminal 1: drone + camera
+make use real-camera; make camera; make drones FCU=...             # terminal 1: camera driver; terminal 2: the drone (magisros)
 make aruco MARKER_CM=5.0 ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=<value>"
 ```
 

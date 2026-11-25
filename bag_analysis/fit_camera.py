@@ -4,7 +4,7 @@ import json, numpy as np, pandas as pd
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation as Rot
 import a5_replay as a
-from magis_aruco.geometry import marker_corners_body, attitude_from_acc
+from aruco_detection.geometry import marker_corners_body, attitude_from_acc
 cam0 = a.camera()
 oi = pd.read_csv('csv/odom_in.csv').dropna().sort_values('t'); mk = pd.read_csv('csv/markers.csv'); mk = mk[mk.id == 1]
 m = pd.merge_asof(mk.sort_values('stamp'), oi, left_on='stamp', right_on='t', tolerance=0.002, direction='nearest', suffixes=('', '_o')).dropna(subset=['x'])

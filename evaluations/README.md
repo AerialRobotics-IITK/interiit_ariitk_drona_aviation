@@ -1,8 +1,8 @@
 # Evaluations (one camera, 4 drones, 5 cm 3x3 markers, 1080p)
 
 * `final_roof_camera/` - the final setup (camera flat on the roof centre of the 3x3x3 m room, flight at ~1 m): `summary.txt` and one
-  graph per drone (position / yaw error against Gazebo truth over the flight), from `make sim_aruco_check`-style run
-  (`aruco_sim_check.sh`, GUI + rqt). Result: 4/4 drones PASS, 100 % tracked, position RMSE 10-11 mm, yaw 0.14-0.19 deg.
+  graph per drone (position / yaw error against Gazebo truth over the flight), from an earlier run of the old `make sim_aruco_check` (the simulation could then also publish Gazebo truth; the pose error here is
+  measured against it, available now only with `truth:=true`). Result: 4/4 drones PASS, 100 % tracked, position RMSE 10-11 mm, yaw 0.14-0.19 deg.
 * `comparison_one_camera.png` / `.md` - the one-camera placements tried, same markers and drones. The off-centre cameras must tilt and
   lose drones at the edge of the view; the roof camera sees all of the flight area straight on.
 

@@ -9,7 +9,6 @@ Output contract (per drone <name>, e.g. drone1):
   TF             <world_frame> -> <name>/base_link
 
 Sources (param `source`):
-  gazebo  nav_msgs/Odometry ground truth from the Gazebo p3d plugin,   input_topic default /{name}/gz/odom
   pose    geometry_msgs/PoseStamped from a mocap system (OptiTrack / Vicon via vrpn_mocap, mocap4r2, ...),
           input_topic default /vrpn_mocap/{name}/pose ; velocity is estimated by differencing + low-pass
   odom    nav_msgs/Odometry from any estimator (ekf_fusion, UWB, VIO), re-framed only; input_topic default /{name}/ekf2/px4/odom
@@ -20,7 +19,7 @@ Sources (param `source`):
           used for this: its twist is in the body frame. If no velocity arrived for `velocity_timeout` seconds nothing is
           published (so the controller's odometry timeout lands the drone) and a warning says so.
 
-  ros2 run magisros drone_odom_publisher --ros-args -p count:=4 -p source:=gazebo
+  ros2 run magisros drone_odom_publisher --ros-args -p count:=4 -p source:=odom
   ros2 run magisros drone_odom_publisher --ros-args -p drones:="[drone1, drone2]" -p source:=pose \
       -p input_topic:="/vrpn_mocap/{name}/pose"
   ros2 run magisros drone_odom_publisher --ros-args -p count:=1 -p source:=pose_velocity \
@@ -39,7 +38,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from tf2_ros import TransformBroadcaster
 
-DEFAULT_INPUT = {"gazebo": "/{name}/gz/odom", "pose": "/vrpn_mocap/{name}/pose", "odom": "/{name}/ekf2/px4/odom",
+DEFAULT_INPUT = {"pose": "/vrpn_mocap/{name}/pose", "odom": "/{name}/ekf2/px4/odom",
                  "pose_velocity": "/real/mocap/{name}/pose"}
 DEFAULT_VELOCITY = "/real/mocap/{name}/velocity"          # source pose_velocity
 
@@ -69,7 +68,7 @@ class MocapNode(Node):
         super().__init__("drone_odom_publisher")
         self.declare_parameter("count", 1)
         self.declare_parameter("drones", [""])
-        self.declare_parameter("source", "gazebo")
+        self.declare_parameter("source", "odom")
         self.declare_parameter("input_topic", "")
         self.declare_parameter("velocity_topic", "")        # pose_velocity source only
         self.declare_parameter("velocity_timeout", 0.2)     # pose_velocity source only: s, older velocity = no odom

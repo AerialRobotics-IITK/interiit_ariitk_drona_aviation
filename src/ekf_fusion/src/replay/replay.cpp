@@ -65,10 +65,6 @@ ReplayResult replayDrone(const std::string& dir, int drone, const Ekf2Params& pa
   const Table att = readCsv(recordingPath(dir, drone, "att"));
   const Table tof = readCsv(recordingPath(dir, drone, "tof"));
   const Table baro = readCsv(recordingPath(dir, drone, "baro"));
-  if (params.camera.input != CameraInput::kRaw) {
-    res.message = "replay supports camera.input raw only";
-    return res;
-  }
   const Table cam = readCsv(recordingPath(dir, drone, "pnp"));
   if (imu.size() < 100 || cam.size() < 10) {
     res.message = "recording has too few imu / camera rows for drone " + std::to_string(drone);

@@ -1,13 +1,12 @@
-"""ekf_fusion: the ekf2 filters (one process per drone and mode) + simulated ToF + recorder.
+"""ekf_fusion: the ekf2 filters (one process per drone and mode) + recorder.
 
-  ros2 launch ekf_fusion ekf2.launch.py drones:=1,2,3,4 modes:=px4 use_sim_time:=true sim_tof:=true \
+  ros2 launch ekf_fusion ekf2.launch.py drones:=1,2,3,4 modes:=px4 use_sim_time:=true \
       imu_rate:=100 cameras_file:=~/.magis/sitl/cameras_sim.yaml record:=~/.magis/ekf2/run1
 
-  modes         comma list of px4 (camera = per-frame PnP of /camC/markers), gazebo (camera = Gazebo truth + noise). Node /droneK/ekf2_<mode>, output
+  modes         comma list: px4 (camera = per-frame PnP of the markers topic). Node /droneK/ekf2_<mode>, output
                 /droneK/ekf2/<mode>/odom.
   imu_rate      [Hz] must equal magisros' imu_rate: sets imu.nominal_rate
-  cameras_file  magis_aruco cameras_*.yaml: the camera poses for the px4 mode's PnP
-  sim_tof       true = tof_sim_node publishes /droneK/magisros/tof from Gazebo truth
+  cameras_file  aruco_detection cameras_*.yaml: the camera poses for the px4 mode's PnP
   record        folder for the CSV recording (ekf2_recorder, one process per drone); empty = no recording
   faults        a faults YAML used INSTEAD of config/faults.yaml (fault experiments); empty = config/faults.yaml
   profile       an extra YAML layered on top of everything (e.g. the real-drone delays); empty = none
@@ -27,7 +26,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 PACKAGE = "ekf_fusion"
-MODES = ("px4", "gazebo")
+MODES = ("px4",)
 EKF2_FILES = ["ekf2.yaml", "modes.yaml", "node.yaml"]       # + faults.yaml (or faults:=)
 
 
@@ -66,8 +65,8 @@ def apply_mode(params, mode):
 
 
 def camera_params(cameras_file):
-    """pnp.camera_* from magis_aruco's cameras_*.yaml (the calibrated camera poses)."""
-    from magis_aruco.geometry import load_cameras
+    """pnp.camera_* from aruco_detection's cameras_*.yaml (the calibrated camera poses)."""
+    from aruco_detection.geometry import load_cameras
     cams = load_cameras(os.path.expanduser(cameras_file))["cameras"]
     return {"pnp.camera_indices": [int(c["index"]) for c in cams],
             "pnp.camera_R_wc": [float(v) for c in cams for v in c["R_wc"].ravel()],
@@ -107,11 +106,6 @@ def _spawn(context):
             actions.append(Node(package=PACKAGE, executable="ekf2_node", name="ekf2_" + mode, namespace="drone%d" % d,
                                 output="screen", respawn=False, emulate_tty=True,
                                 parameters=[dict(params, **{"node.drones": [d]})]))
-    if arg("sim_tof").lower() == "true":
-        tof = read_yaml(cfg("tof_sim.yaml"))
-        tof.update({"tof_sim.drones": drones, "use_sim_time": sim})
-        actions.append(Node(package=PACKAGE, executable="tof_sim_node", name="tof_sim", output="screen",
-                            parameters=[tof]))
     if arg("record"):
         out_dir = os.path.expanduser(arg("record"))
         os.makedirs(out_dir, exist_ok=True)
@@ -130,8 +124,7 @@ def generate_launch_description():
         DeclareLaunchArgument("modes", default_value="px4"),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("imu_rate", default_value="", description="Hz, = magisros imu_rate (empty: YAML)"),
-        DeclareLaunchArgument("cameras_file", default_value="", description="magis_aruco cameras_*.yaml (px4 mode)"),
-        DeclareLaunchArgument("sim_tof", default_value="false"),
+        DeclareLaunchArgument("cameras_file", default_value="", description="aruco_detection cameras_*.yaml (px4 mode)"),
         DeclareLaunchArgument("tof", default_value="", description="true | false: use the ToF range of /droneK/magisros/tof (empty: the YAML)"),
         DeclareLaunchArgument("record", default_value="", description="recording folder (empty: no recording)"),
         DeclareLaunchArgument("faults", default_value="", description="faults YAML instead of config/faults.yaml"),

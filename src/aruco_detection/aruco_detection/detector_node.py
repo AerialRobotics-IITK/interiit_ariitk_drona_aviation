@@ -5,7 +5,7 @@
 
 The same code runs in both; only the parameters differ (compressed, cameras_file).
 
-  ros2 run magis_aruco aruco_detector_node --ros-args -p camera_index:=1 -p cameras_file:=... -p compressed:=true
+  ros2 run aruco_detection aruco_detector_node --ros-args -p camera_index:=1 -p cameras_file:=... -p compressed:=true
 """
 import math
 import time
@@ -16,7 +16,7 @@ import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
-from magis_aruco_msgs.msg import MarkerCorners, MarkerDetections
+from aruco_detection_msgs.msg import MarkerCorners, MarkerDetections
 
 from .detection import Detector, DEFAULT_PARAMS, undistort_corners
 from .geometry import load_cameras

@@ -50,7 +50,7 @@ LANDING = "LANDING"
 
 # plugins loaded by default. pluto_compat (drone_command, the plutonode interface) is NOT in it:
 # fly with the arm / take_off / land services and rpty. Add it with plugin_allowlist or
-# PLUGINS=... (make sim / make real); `ros2 run magisros plutonode` always includes it.
+# PLUGINS=... (make drones); `ros2 run magisros plutonode` always includes it.
 DEFAULT_PLUGINS = ["sys_status", "imu", "altitude", "battery", "rc_io", "command"]
 PLUTONODE_PLUGINS = DEFAULT_PLUGINS + ["pluto_compat"]
 

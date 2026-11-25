@@ -23,7 +23,7 @@ PX4 works in NED / FRD. Every formula below is the same physics in ENU / FLU; on
 
 ## 2. Sensors: what arrives, how fast, how good
 
-| Sensor | Topic | Rate | Time used by the filter | Error (sim, measured vs Gazebo) | Error (real, datasheet / the magis_aruco real-camera recording) |
+| Sensor | Topic | Rate | Time used by the filter | Error (sim, measured vs Gazebo) | Error (real, datasheet / the aruco_detection real-camera recording) |
 |---|---|---|---|---|---|
 | Gyro (ICM-20948, ±2000 dps, raw `gyroADC`) | `/droneK/magisros/imu/data` | 25–100 Hz (`imu_rate`) | magisros arrival − `imu.delay` | 0.011 rad/s per sample, no delay | noise 0.015 dps/√Hz; motor vibration dominates in flight |
 | Accel (`accSmooth`/8, EMA factor 8) | same | same | same | 0.07 m/s² (x, y), 0.27 (z) | 230 µg/√Hz + vibration; offset ±50 mg |
@@ -75,7 +75,7 @@ All updates share one generic step:
 |---|---|---|
 | Camera position | `p + R(q)(0,0,dz) + (0,0,bzc)` | raw PnP measures the **marker centre** (`dz` = 32 mm), so the lever arm goes through the filter's attitude. xy and z are fused separately, like ekf2 EV, so a z outlier does not cost xy. R = max(PnP covariance, floor). |
 | Camera yaw | `yaw(q)` | the only absolute yaw; a 3σ gate rejects the 180° ArUco flips |
-| Camera velocity (gazebo input only) | `v` | the magis_aruco world-frame velocity |
+| Camera velocity (gazebo input only) | `v` | the aruco_detection world-frame velocity |
 | FC roll, pitch | `roll(q)`, `pitch(q)` | the FC's 1 kHz complementary filter, σ 0.02 rad |
 | Gravity (off by default) | `Rᵀ(0,0,g) + ba` | PX4 `EKF2_IMU_CTRL` bit 2, only while `‖f‖ ≈ g` |
 | ToF | `(p_z + (R m)_z − z_floor) / (R e_z)_z` | range along the tilted body axis; 3σ gate (a drone flying underneath gives a sudden short range) |
@@ -126,7 +126,7 @@ Initialisation is ekf2's `initialiseTilt`:
 |---|---|---|---|
 | **px4** (PX4-only) | per-frame PnP (`camera/pnp_camera`) | independent measurements with honest time (exposure) and covariance: exactly what an EKF assumes | must reject the PnP outliers itself (gates) |
 
-The former `cascade` mode (the magis_aruco `odom_in` fed into this filter) was removed; its comparison with PX4-only is kept in RESULTS.md.
+The former `cascade` mode (the aruco_detection `odom_in` fed into this filter) was removed; its comparison with PX4-only is kept in RESULTS.md.
 
 ## 9. Fault injection (faults/fault_injector)
 

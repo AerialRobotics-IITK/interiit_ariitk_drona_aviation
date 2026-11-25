@@ -53,7 +53,7 @@ Nothing else is published by the receiver. Pose and velocity are BOTH in the ine
 
 ## Fly the drone on the mocap
 
-`make mocap` (receiver) plus `make real mocap` (config/real.yaml, `source: pose_velocity`): drone_odom_publisher combines
+`make mocap` (receiver) plus `make drones` in the real-mocap profile (config/real.yaml, `source: pose_velocity`): drone_odom_publisher combines
 `/real/mocap/drone1/pose` and `/real/mocap/drone1/velocity` (both inertial) into `/drone1/odom` (frame `world`), which the swarm controller reads.
 Position, quaternion and linear velocity are used, all world-frame; the angular velocity is not used.
 

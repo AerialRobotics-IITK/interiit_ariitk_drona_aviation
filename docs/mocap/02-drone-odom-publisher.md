@@ -14,7 +14,6 @@ It produces the same output on every platform, so controllers do not care where 
 
 | `source` | Input | Default `input_topic` | Velocity |
 |---|---|---|---|
-| `gazebo` | `nav_msgs/Odometry` ground truth from the Gazebo p3d plugin | `/{name}/gz/odom` | from the message |
 | `pose` | `geometry_msgs/PoseStamped` from a mocap system (OptiTrack / Vicon via `vrpn_mocap`, `mocap4r2`, ...) | `/vrpn_mocap/{name}/pose` | estimated by differencing + first-order low-pass (`velocity_lpf_hz`); angular velocity from `dq = q * q_prev^-1` |
 | `odom` | `nav_msgs/Odometry` from another estimator (UWB, VIO, ekf_fusion) | `/{name}/ekf2/px4/odom` (this repo) | from the message, re-framed only |
 | `pose_velocity` | the lab mocap: `geometry_msgs/PoseStamped` + `geometry_msgs/TwistStamped`, **both in the inertial frame** | `/real/mocap/{name}/pose` and (`velocity_topic`) `/real/mocap/{name}/velocity` | the velocity topic (linear + angular), not estimated |
@@ -51,10 +50,10 @@ ros2 run magisros drone_odom_publisher --ros-args -p drones:="[drone1, drone2]" 
     -p input_topic:="/vrpn_mocap/{name}/pose"
 ```
 
-* `make sim N` starts it with `source:=gazebo`.
-* `make real FCU=url1,url2` starts one `magisros` per flight controller and `drone_odom_publisher` with `source:=pose`
-  (`real.launch.py` arguments `mocap`, `mocap_source`, `mocap_topic`; `MOCAP=false` turns it off).
-* With the camera instead of a mocap system: `make ekf_fusion TOF=false` runs `drone_odom_publisher` with `source:=odom` so the ekf_fusion
+* There is no Gazebo ground-truth source any more: in simulation `/droneK/odom` comes from the camera chain (`make ekf_fusion`, `source:=odom`).
+* Profile `real-mocap`: `make drones` (or `make drones FCU=url1,url2`) starts one `magisros` per flight controller and `drone_odom_publisher` with
+  `source:=pose_velocity` (topics from `config/real.yaml`; `real.launch.py` arguments `mocap`, `mocap_source`, `mocap_topic`; `MOCAP=false` turns it off).
+* With the camera instead of a mocap system: `make ekf_fusion` (profiles real-camera, gazebo-camera) runs `drone_odom_publisher` with `source:=odom` so the ekf_fusion
   output `/droneK/ekf2/px4/odom` becomes `/droneK/odom`.
 
 ## Rigid-body rules (real drones)

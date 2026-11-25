@@ -86,7 +86,7 @@ def R_to_quat(R):
 
 
 def rpy_from_R(R):
-    """ZYX roll, pitch, yaw [rad] (same convention as magis_aruco.geometry). Batched."""
+    """ZYX roll, pitch, yaw [rad] (same convention as aruco_detection.geometry). Batched."""
     R = np.asarray(R, dtype=float)
     pitch = -np.arcsin(np.clip(R[..., 2, 0], -1, 1))
     roll = np.arctan2(R[..., 2, 1], R[..., 2, 2])

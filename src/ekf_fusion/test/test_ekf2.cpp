@@ -96,8 +96,8 @@ TEST(Ekf2, VelocityMeasurementFromAnInputWithVelocity) {
   o.cam_velocity = true;
   o.seed = 10;
   const Flight f = makeFlight(o);
-  // an input that carries a world velocity (the gazebo input); noise values as tuned for it; synth = marker centre
-  Ekf2 ekf(loadParams("gazebo", {"camera.use_velocity=true", "camera.rate_limit=0.0", "camera.marker_dz=0.032",
+  // an input that carries a world velocity (e.g. a mocap); noise values as tuned for it; synth = marker centre
+  Ekf2 ekf(loadParams("px4", {"camera.use_velocity=true", "camera.rate_limit=0.0", "camera.marker_dz=0.032",
                                  "camera.pos_noise_xy=0.004", "camera.pos_noise_z=0.056", "camera.vel_noise=0.3",
                                  "imu.accel_noise=0.49", "imu.accel_bias_noise=0.0042", "fc_attitude.noise=0.04",
                                  "tof.noise=0.0035"}));

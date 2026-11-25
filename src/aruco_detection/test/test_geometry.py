@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from magis_aruco.geometry import (CameraModel, R_BM, attitude_from_acc, camera_from_pose, fx_from_hfov,
+from aruco_detection.geometry import (CameraModel, R_BM, attitude_from_acc, camera_from_pose, fx_from_hfov,
                                   marker_corners_body, quat_from_R, rpy_from_R, rot_zyx, yaw_from_quat)
 
 
@@ -45,7 +45,7 @@ def test_attitude_and_quaternions():
 
 
 def test_extrinsics_recovers_the_camera_pose():
-    from magis_aruco.extrinsics import reference_corners_world, solve_camera
+    from aruco_detection.extrinsics import reference_corners_world, solve_camera
     R, c = camera_from_pose([0.0, -2.5, 4.0], 90.0, 65.0)
     K = np.array([[1360.0, 0, 960], [0, 1360.0, 540], [0, 0, 1.0]])
     cam = CameraModel(K, R, c)
@@ -59,7 +59,7 @@ def test_extrinsics_recovers_the_camera_pose():
 
 
 def test_ceiling_cameras_look_down_and_see_the_whole_floor():
-    from magis_aruco.geometry import camera_from_spec, gazebo_camera_rpy
+    from aruco_detection.geometry import camera_from_spec, gazebo_camera_rpy
     K = np.array([[1360.0, 0, 959.5], [0, 1360.0, 539.5], [0, 0, 1.0]])
     c1 = dict(position=[0, -0.5, 4.0], nadir_tilt_deg=5.0, tilt_toward=[0, -1.0], up_hint=[0, 1.0, 0])
     c2 = dict(position=[0, 0.5, 4.0], nadir_tilt_deg=5.0, tilt_toward=[0, 1.0], up_hint=[0, 1.0, 0])
@@ -83,13 +83,13 @@ def test_ceiling_cameras_look_down_and_see_the_whole_floor():
 
 
 def test_gazebo_camera_rpy_of_wall_and_ceiling_cameras():
-    from magis_aruco.geometry import gazebo_camera_rpy
+    from aruco_detection.geometry import gazebo_camera_rpy
     R, _ = camera_from_pose([0, -2.5, 4], 90.0, 65.0)         # the old wall camera: roll 0, pitch 65 down, yaw +y
     r, p, y = gazebo_camera_rpy(R)
     assert abs(r) < 1e-9 and abs(math.degrees(p) - 65) < 1e-6 and abs(math.degrees(y) - 90) < 1e-6
     # rebuild the Gazebo link orientation from rpy: its x axis must be the optical axis
     for spec in (dict(position=[0, -0.5, 4], nadir_tilt_deg=5.0, tilt_toward=[0, -1.0], up_hint=[0, 1.0, 0]),):
-        from magis_aruco.geometry import camera_from_spec, rot_zyx
+        from aruco_detection.geometry import camera_from_spec, rot_zyx
         R, _ = camera_from_spec(spec)
         L = rot_zyx(*gazebo_camera_rpy(R))
         assert np.allclose(L[:, 0], R[:, 2], atol=1e-9)        # link x = optical z (forward)

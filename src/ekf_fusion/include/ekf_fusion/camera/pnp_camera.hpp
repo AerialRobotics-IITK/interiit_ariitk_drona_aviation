@@ -1,8 +1,8 @@
 // Per-frame camera measurement for the PX4-only filter: ArUco corners -> marker CENTRE position + yaw + covariance.
 // This is the "camera as GPS" of the task: every frame is solved on its own (no filtering) and stamped at the
-// exposure (magis_aruco's detector stamps MarkerDetections at mid-exposure of the marker rows). OpenCV, no ROS.
+// exposure (aruco_detection's detector stamps MarkerDetections at mid-exposure of the marker rows). OpenCV, no ROS.
 //
-// Geometry = magis_aruco's (geometry.py), so the filter and the detector see the same camera:
+// Geometry = aruco_detection's (geometry.py), so the filter and the detector see the same camera:
 //   corners: UNDISTORTED pixels of the pinhole model k = (fx, fy, cx, cy) given in each MarkerDetections message,
 //            ArUco order TL, TR, BR, BL; object points (+-s/2, +-s/2, 0) in the marker frame;
 //   cv::solvePnPGeneric SOLVEPNP_IPPE_SQUARE; of the two planar solutions keep the one whose marker normal points

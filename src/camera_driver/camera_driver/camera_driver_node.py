@@ -5,7 +5,7 @@ Publishes (the names come from the parameter topic_prefix, default /real/camera)
   <prefix>/camera_info            sensor_msgs/CameraInfo       from the calibration (intrinsics_file) or nominal
   <prefix>/image_raw              sensor_msgs/Image            only with publish_raw:=true (calibration)
 and stamps every frame with its (estimated) mid-exposure time:  grab time - latency_s + exposure_s / 2.
-Marker detection is a separate node (magis_aruco aruco_detector_node), so the camera runs without it.
+Marker detection is a separate node (aruco_detection aruco_detector_node), so the camera runs without it.
 
 Normally started by  make camera  (MODE=usb, every setting in config/camera_driver.yaml); by hand:
   ros2 run camera_driver camera_driver_node --ros-args -p device:=/dev/cam1 -p camera_index:=1

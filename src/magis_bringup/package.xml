@@ -3,7 +3,7 @@
 <package format="3">
   <name>magis_bringup</name>
   <version>0.1.0</version>
-  <description>make sim (Gazebo + N x MagisV2 SITL + magisros) and workspace tooling for MagisV2 / Pluto: Docker image (ROS 2 Foxy + Gazebo 11), Makefile, user guide and design docs.</description>
+  <description>make camera + make drones (Gazebo + N x MagisV2 SITL + magisros) and workspace tooling for MagisV2 / Pluto: Docker image (ROS 2 Foxy + Gazebo 11), Makefile, user guide and design docs.</description>
   <maintainer email="vbhav.iitk@gmail.com">rubikscube05</maintainer>
   <license>GPL-3.0-or-later</license>
 
@@ -12,8 +12,8 @@
   <exec_depend>magis_gazebo</exec_depend>
   <exec_depend>magisros</exec_depend>
   <exec_depend>magisros_msgs</exec_depend>
-  <exec_depend>magis_aruco</exec_depend>
-  <exec_depend>magis_aruco_msgs</exec_depend>
+  <exec_depend>aruco_detection</exec_depend>
+  <exec_depend>aruco_detection_msgs</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

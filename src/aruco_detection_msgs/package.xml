@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>magis_aruco_msgs</name>
+  <name>aruco_detection_msgs</name>
   <version>0.1.0</version>
   <description>Messages of the ArUco camera tracking: marker corner detections of one camera frame.</description>
   <maintainer email="vbhav.iitk@gmail.com">rubikscube05</maintainer>

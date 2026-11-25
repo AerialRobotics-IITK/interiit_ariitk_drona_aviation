@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 def main(out):
     import sqlite3
-    from magis_aruco_msgs.msg import MarkerCorners, MarkerDetections
+    from aruco_detection_msgs.msg import MarkerCorners, MarkerDetections
     from geometry_msgs.msg import PoseStamped
     from nav_msgs.msg import Odometry
     from rclpy.serialization import serialize_message
@@ -36,7 +36,7 @@ def main(out):
     db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL, timestamp INTEGER NOT NULL, data BLOB NOT NULL)")
     ids = {}
     for k, (name, typ) in enumerate((("/real/mocap/aruco_marker1/pose", "geometry_msgs/msg/PoseStamped"),
-                                     ("/real/camera/markers", "magis_aruco_msgs/msg/MarkerDetections"),
+                                     ("/real/camera/markers", "aruco_detection_msgs/msg/MarkerDetections"),
                                      ("/drone1/ekf2/px4/odom", "nav_msgs/msg/Odometry")), start=1):
         db.execute("INSERT INTO topics VALUES (?, ?, ?, 'cdr', '')", (k, name, typ))
         ids[name] = k
