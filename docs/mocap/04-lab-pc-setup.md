@@ -24,8 +24,8 @@ roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> ud
   stops with a missing-argument error.
 * The launch file starts the Qualisys driver and the sender (node `ros1_udp_sender`, `clear_params="true"`, so old parameters on
   the parameter server never override the launch file). Make sure only one sender runs: `ps aux | grep udp_sender`.
-* The sender sends the pose and the **inertial velocity** (`/qualisys/<body>/velocity`) of the bodies `[cam, marker_1, pluto_1]` as
-  packet slot 1, 2, 3. To change the bodies, edit `<rosparam param="bodies">` in the launch file. It does NOT use
+* The sender sends the pose and the **inertial velocity** (`/qualisys/<body>/velocity`) of the bodies `[cam, pluto_1, pluto_2, pluto_3, pluto_4, marker_1]` as
+  packet slot 1 to 6 (our PC: camera, drone1 to drone4, aruco_marker1; the same order as `body_names`). Which drones you fly is a launch argument: `drones:=1,2,3` (1 to 4; the six slots stay fixed and an unlisted drone is an empty slot, so the names on our PC never shift; also `camera:=false`, `marker:=false`). The QTM names are `camera_body`, `drone_prefix` and `marker_body` in the launch file. It does NOT use
   `/qualisys/<body>/odom`: that twist is in the body frame.
 * At start the sender logs one line per slot and the `frame_id` of every velocity. A warning "looks like a BODY frame" means the
   velocity is not inertial: stop and fix it before flying.

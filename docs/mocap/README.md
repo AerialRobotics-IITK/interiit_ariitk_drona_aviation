@@ -15,7 +15,7 @@ There are **two separate mocap paths**. They are independent and can be used tog
  LAB PC (ROS 1)                                      OUR PC (ROS 2 Foxy, Docker)
  Qualisys driver /qualisys/<body>/pose
         |
- ros1_udp_sender_pose_velocity.py --- UDP :5555, 364 B, 100 Hz --> mocap_udp_receiver --> /real/mocap/{camera,aruco_marker1,drone1}/{pose,velocity}
+ ros1_udp_sender_pose_velocity.py --- UDP :5555, 364 B (3 bodies) or 724 B (4 to 6), 100 Hz --> mocap_udp_receiver --> /real/mocap/{camera,drone1..drone4,aruco_marker1}/{pose,velocity}
                                                       (path B: ground truth, calibration, accuracy)
 
  vrpn_mocap / mocap4r2 / Gazebo / ArUco EKF --> drone_odom_publisher --> /droneK/odom, /droneK/pose, TF world->droneK/base_link
@@ -76,7 +76,7 @@ per command; each `make` target is its own Docker container, all on the host net
 
 ```bash
 make use real-mocap   # once: the profile of this test (steps: mocap, drones, controller)
-make mocap            # terminal A: the UDP receiver -> /real/mocap/{camera,aruco_marker1,drone1}/{pose,velocity}
+make mocap            # terminal A: the UDP receiver -> /real/mocap/{camera,drone1..drone4,aruco_marker1}/{pose,velocity}
 make drones           # terminal B: connect the drones (config/drones.yaml or FCU=...) + drone_odom_publisher:
                       #             /real/mocap/{name}/{pose,velocity} -> /droneK/odom  (only the droneK bodies; camera and plate untouched)
 make dev              # terminal D: a shell to look: ros2 topic list / hz / echo

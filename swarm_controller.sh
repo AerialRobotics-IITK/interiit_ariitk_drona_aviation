@@ -102,7 +102,13 @@ swarm = {"state": None, "stage": None, "queued": [], "up": None}
 
 
 def new_drone():
-    return {"state": None, "fault": None, "odom": None, "fcu": None, "volt": None, "track": None, "error": None}
+    return {"state": None, "fault": None, "odom": None, "fcu": None, "volt": None, "track": None, "error": None,
+            "terr": None, "yawprev": None, "yawrate": None}
+
+
+def wrap(angle):
+    "an angle difference in radians, into -pi .. pi (yaw 179 deg against -179 deg is 2 deg apart, not 358)"
+    return (angle + math.pi) % (2.0 * math.pi) - math.pi
 
 
 drones = {k: new_drone() for k in ids}
@@ -135,7 +141,7 @@ def on_log(msg):
     if m:
         if m.group(1) == "INIT":
             for k in ids:
-                drones[k].update(state=None, fault=None, track=None)
+                drones[k].update(state=None, fault=None, track=None, terr=None, yawprev=None, yawrate=None)
             swarm.update(stage=None, queued=[])
         swarm["state"] = m.group(1)
         return
@@ -244,6 +250,19 @@ for k in ids if mine is None else [mine]:
         a = m.data
         if len(a) >= 7:
             d["error"] = (time.time(), 100 * math.dist(a[1:4], a[4:7]))
+        # /droneK/controller/tracking = [time, ref xyz, actual xyz, ref velocity xyz, actual velocity xyz, ref yaw, actual yaw]
+        # every error is ACTUAL - REFERENCE (the reference comes from the high level controller; the actual from /droneK/odom)
+        if len(a) >= 15:
+            pos = [100 * (a[4 + i] - a[1 + i]) for i in range(3)]                       # cm
+            vel = [100 * (a[10 + i] - a[7 + i]) for i in range(3)]                      # cm/s
+            yaw = math.degrees(wrap(a[14] - a[13]))                                     # deg
+            before = d["yawprev"]
+            if before and 0.0 < a[0] - before[0] < 0.5:                                 # yaw rate = change of the wrapped yaw per second
+                dt = a[0] - before[0]
+                inst = math.degrees(wrap(a[14] - before[2]) / dt - wrap(a[13] - before[1]) / dt)   # actual rate - reference rate
+                d["yawrate"] = inst if d["yawrate"] is None else 0.7 * d["yawrate"] + 0.3 * inst    # light smoothing
+            d["yawprev"] = (a[0], a[13], a[14])
+            d["terr"] = (time.time(), pos, vel, yaw)
 
     node.create_subscription(Odometry, "/drone%d/odom" % k, odom, qos_profile_sensor_data)
     node.create_subscription(State, "/drone%d/magisros/state" % k, fcu, qos_profile_sensor_data)
@@ -277,6 +296,14 @@ def facts(k):
     else:
         f["pos"] = None
     f["error"] = steady((k, "err"), d["error"][1], 1.5) if d["error"] and now - d["error"][0] < 0.6 else None
+    te = d["terr"]
+    if te and now - te[0] < 0.6:                       # the per-axis errors, actual - reference; steady = no flicker from noise
+        f["pe"] = [steady((k, "pe", i), te[1][i], 1.5) for i in range(3)]       # cm
+        f["ve"] = [steady((k, "ve", i), te[2][i], 3.0) for i in range(3)]       # cm/s
+        f["ye"] = steady((k, "ye"), te[3], 1.0)                                  # deg
+        f["yre"] = steady((k, "yre"), d["yawrate"] or 0.0, 2.0)                  # deg/s
+    else:
+        f["pe"] = f["ve"] = f["ye"] = f["yre"] = None
     f["volt"] = None if d["volt"] is None else steady((k, "volt"), d["volt"], 0.1)
     f["track"] = d["track"]
     return f
@@ -315,7 +342,22 @@ def header():
         rows.append(("x y z    %.2f %.2f %.2f" % f["pos"], PLAIN))
     else:
         rows.append(("x y z    NO ODOMETRY", RED))
-    rows.append(("error    " + ("-" if f["error"] is None else "%.0f cm" % f["error"]), PLAIN))
+    def n0(v):
+        v = int(round(v))
+        return "%+d" % v if v else "0"
+
+    def n1(v):
+        v = round(v, 1) + 0.0
+        return "%+.1f" % v if v else "0.0"
+
+    if f["pe"] is None:
+        rows += [("pos err  -", PLAIN), ("vel err  -", PLAIN), ("yaw err  -", PLAIN)]
+    else:
+        total = "" if f["error"] is None else "   (%.0f)" % f["error"]
+        rows.append(("pos err  x %s  y %s  z %s cm%s" % (n0(f["pe"][0]), n0(f["pe"][1]), n0(f["pe"][2]), total), PLAIN))
+        rows.append(("vel err  x %s  y %s  z %s cm/s" % (n0(f["ve"][0]), n0(f["ve"][1]), n0(f["ve"][2])), PLAIN))
+        rows.append(("yaw err  %s deg   rate %s deg/s" % (n1(f["ye"]), n1(f["yre"])), PLAIN))
+    rows.append(("(errors = actual - reference)", GREY))
     if f["track"]:
         rows.append(("last log rms %.0f, max %.0f cm" % f["track"], GREY))
     return rows
@@ -353,7 +395,7 @@ try:
                 event("controller stopped", RED, mine)
                 swarm.update(state=None, stage=None, queued=[])
                 for k in ids:
-                    drones[k].update(state=None, fault=None, track=None)
+                    drones[k].update(state=None, fault=None, track=None, terr=None, yawprev=None, yawrate=None)
             swarm["up"] = up
         # opened late: ask once for the current state (the controller prints it as a table)
         if mine is None and up and swarm["state"] is None and time.time() - up_since > 6 and time.time() - asked > 10:

@@ -1,7 +1,7 @@
 LAB PC FILES  (ROS 1; Python 2 or 3)
 ============
 
-  ros1_udp_sender_pose_velocity.py   THE SENDER: pose + INERTIAL velocity of up to 3 bodies -> UDP :5555 (packet !I45d)
+  ros1_udp_sender_pose_velocity.py   THE SENDER: pose + INERTIAL velocity of up to 6 bodies -> UDP :5555 (packet !I45d up to 3 bodies, !I90d for 4 to 6)
   udp_test_send.py                   sends known test packets to our PC (no ROS): tests the network + the packet format only
 
 Start (the launch file is rishabh_inter_iit.launch, repo root):
@@ -9,10 +9,13 @@ Start (the launch file is rishabh_inter_iit.launch, repo root):
   cp rishabh_inter_iit.launch launch/
   cp ros1_udp_sender_pose_velocity.py scripts/ && chmod +x scripts/ros1_udp_sender_pose_velocity.py
   source ~/QROS2/devel/setup.bash
-  roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> udp_port:=-1 target_ip:=<OUR PC IP>
+  roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> udp_port:=-1 target_ip:=<OUR PC IP> drones:=1,2,3
 
   target_ip has no default: it is the IP of the PC that runs  make mocap  (hostname -I there).
-  Slot 1, 2, 3 = bodies [cam, marker_1, pluto_1] (edit <rosparam param="bodies"> in the launch file). The sender reads
+  drones:=1,2,3 says which drones you fly in THIS experiment (1 to 4; default 1,2,3,4); camera:=false / marker:=false switch those bodies off.
+  The packet has six FIXED slots: 1 cam, 2 to 5 pluto_1 to pluto_4, 6 marker_1 = on our PC camera, drone1..drone4, aruco_marker1
+  (body_names in src/magis_bringup/config/real.yaml). A drone that is not listed is an empty slot, so the names never shift.
+  The QTM names are camera_body / drone_prefix / marker_body in the launch file. The sender reads
   /qualisys/<body>/pose and /qualisys/<body>/velocity, NOT /odom (its twist is in the body frame).
 
 Nothing arrives on our PC?

@@ -22,7 +22,7 @@
 | Variable | Default | Meaning |
 |---|---|---|
 | `MOCAP_PORT` | 5555 | UDP port |
-| `MOCAP_NAMES` | camera,aruco_marker1,drone1 | name per packet slot 1,2,3 -> `/real/mocap/<name>/{pose,velocity}` |
+| `MOCAP_NAMES` | camera,drone1,drone2,drone3,drone4,aruco_marker1 | name per packet slot 1 to 6 -> `/real/mocap/<name>/{pose,velocity}` |
 | `MOCAP_WORLD` | 0,0,0 | m, mocap frame -> room frame offset |
 | `MOCAP_WORLD_YAW` | 0 | deg, mocap frame -> room frame yaw |
 | `MOCAP_STAMP` | auto | `auto`, `receive`, `sender` |

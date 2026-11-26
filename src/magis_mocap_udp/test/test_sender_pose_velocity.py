@@ -95,3 +95,32 @@ def test_nothing_is_sent_before_any_pose():
     s._on_velocity(vel_msg(1.0, (1, 0, 0), (0, 0, 0)), 0)
     s._send(None)
     assert sent == []
+
+
+def test_drones_of_the_experiment_keep_their_fixed_slots():
+    """drones:=1,3 -> the six fixed slots camera, drone1, -, drone3, -, marker: drone K is ALWAYS slot K+1, whichever drones are listed."""
+    mod, _ = load_sender({})
+    assert mod.plan_bodies("1,3") == ["cam", "pluto_1", "-", "pluto_3", "-", "marker_1"]
+    assert mod.plan_bodies(2, camera=False, marker=False) == ["-", "-", "pluto_2", "-", "-", "-"]
+    assert mod.plan_bodies([4, 1]) == ["cam", "pluto_1", "-", "-", "pluto_4", "marker_1"]
+    for bad in ("5", "1,1", "0"):
+        try:
+            mod.plan_bodies(bad)
+        except ValueError:
+            continue
+        raise AssertionError("drones %s must be refused" % bad)
+
+
+def test_listed_drones_are_sent_in_the_six_slot_packet():
+    s, sent = make({"target_ip": "10.0.0.5", "drones": "1,3", "camera": True, "marker": False})
+    assert s.bodies == ["cam", "pluto_1", "-", "pluto_3", "-", "-"]
+    s._on_pose(pose_msg(100.0, 0.0, 0.0, 3.0), 0)                  # camera, slot 1
+    s._on_pose(pose_msg(100.0, 1.0, 0.0, 1.0), 1)                  # pluto_1, slot 2
+    s._on_pose(pose_msg(100.0, 3.0, 0.0, 1.0), 3)                  # pluto_3, slot 4
+    s._send(None)
+    data, _ = sent[0]
+    assert len(data) == 724
+    name, _, b = decode(data)
+    assert name == "lab 6-body" and len(b) == 6
+    assert b[0]["p"] == (0.0, 0.0, 3.0) and b[1]["p"] == (1.0, 0.0, 1.0) and b[3]["p"] == (3.0, 0.0, 1.0)
+    assert b[2] is None and b[4] is None and b[5] is None          # drone2, drone4 not listed, the marker switched off

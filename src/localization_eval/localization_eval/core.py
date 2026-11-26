@@ -112,6 +112,22 @@ def coverage(t, t_start, t_end, max_gap=0.2):
 # ---------------------------------------------------------------------------------- mocap -> base_link
 
 
+def drone_body_truth(p_WB, q_WB, v_WB, w_WB, offset_b=(0.0, 0.0, 0.0)):
+    """Mocap rigid body of the DRONE itself -> its base_link: (p, q xyzw, v, w_body).
+    base_link sits at offset_b (in the axes of the body) from the body origin and has the body's orientation; with offset 0 the body IS
+    base_link. The velocity of the base_link point is v_body + w x r (lever arm). v_WB / w_WB may be None."""
+    p_WB = np.asarray(p_WB, float)
+    R_WB = quat_to_R(np.asarray(q_WB, float))
+    r = R_WB @ np.asarray(offset_b, float)
+    p = p_WB + r
+    v = w_body = None
+    if v_WB is not None:
+        w_world = np.zeros(3) if w_WB is None else np.asarray(w_WB, float)
+        v = np.asarray(v_WB, float) + np.cross(w_world, r)
+        w_body = R_WB.T @ w_world
+    return p, np.asarray(q_WB, float) / max(np.linalg.norm(q_WB), 1e-12), v, w_body
+
+
 def base_link_truth(p_WB, q_WB, v_WB, w_WB, R_BM, t_BM, dz=0.032):
     """Mocap rigid body of the ArUco plate -> the drone base_link: (p, q xyzw, v, w_body).
     The plate frame sits on the body with T_BM (from mocap_extrinsics); base_link is dz below the plate along its normal.

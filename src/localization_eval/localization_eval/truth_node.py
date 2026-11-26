@@ -1,6 +1,9 @@
 """truth_node: the mocap truth of every drone as one Odometry, /eval/truth/droneK/odom, for the drone's base_link.
 
-mocap source (profile real-vision-test): the mocap body of the ArUco plate (/real/mocap/aruco_marker<K>/{pose,velocity}, inertial
+mocap_drone source (profile real-vision-test, the default): the mocap body of the DRONE (/real/mocap/drone<K>/{pose,velocity}, inertial frame)
+is the truth of drone K, each drone with its own body (never mixed); the body origin is base_link unless `body_to_base_m` says otherwise.
+The stamp is put on the camera clock with the time offset of the extrinsics file. The aruco_marker1 body of the stand is not used.
+mocap source (the OLD way): the mocap body of the ArUco plate (/real/mocap/aruco_marker<K>/{pose,velocity}, inertial
 frame) is moved to base_link with T_BM from the extrinsics file (make mocap_extrinsics: where the plate is on its mocap body, and the
 camera pose in the mocap frame). The velocity of the base_link point is the body velocity plus w x r. The stamp is put on the camera
 clock with the time offset of the extrinsics file. The mocap camera body is only watched: a warning says if the camera moved.
@@ -17,7 +20,7 @@ from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 
 from . import config
-from .core import base_link_truth
+from .core import base_link_truth, drone_body_truth
 
 BEST_EFFORT = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST, depth=20)
 
@@ -46,12 +49,13 @@ class TruthNode(Node):
         self.out_pattern = cfg["topics"]["truth"]
         self.R_BM, self.t_BM, self.dt = np.eye(3), np.zeros(3), 0.0
         self.pubs, self.vel, self.cam0, self.cam_warned = {}, {}, None, False
-        if self.source == "mocap":
+        self.offset_b = np.array(tc.get("body_to_base_m", [0.0, 0.0, 0.0]), float)
+        if self.source in ("mocap", "mocap_drone"):
             self._load_extrinsics(self.get_parameter("extrinsics_file").value or tc["extrinsics_file"])
         for k in self.drones:
             self.pubs[k] = self.create_publisher(Odometry, config.topic(self.out_pattern, k), 50)
-            if self.source == "mocap":
-                body = config.topic(tc["body"], k)
+            if self.source in ("mocap", "mocap_drone"):
+                body = config.topic(tc["drone_body"] if self.source == "mocap_drone" else tc["body"], k)
                 self.create_subscription(TwistStamped, config.topic(tc["velocity_topic"], k, body=body),
                                          lambda m, k=k: self._on_velocity(k, m), BEST_EFFORT)
                 self.create_subscription(PoseStamped, config.topic(tc["pose_topic"], k, body=body),
@@ -60,7 +64,7 @@ class TruthNode(Node):
             else:
                 self.create_subscription(Odometry, config.topic(tc["gazebo_topic"], k), lambda m, k=k: self._on_gazebo(k, m), BEST_EFFORT)
                 self.get_logger().warn("drone%d: truth from GAZEBO %s (dry run only)" % (k, config.topic(tc["gazebo_topic"], k)))
-        if self.source == "mocap" and tc["camera_body"] not in ("", "-"):
+        if self.source in ("mocap", "mocap_drone") and tc["camera_body"] not in ("", "-"):
             self.create_subscription(PoseStamped, tc["pose_topic"].format(body=tc["camera_body"]), self._on_camera, BEST_EFFORT)
 
     def _load_extrinsics(self, path):
@@ -73,7 +77,10 @@ class TruthNode(Node):
         ex = load_extrinsics(path)
         self.R_BM, self.t_BM = ex["R_BM"], ex["t_BM"]
         self.dt = ex["dt"] if self.tc["use_time_offset"] else 0.0
-        self.get_logger().info("extrinsics %s: plate offset %s m, time offset %.1f ms" % (path, np.round(self.t_BM, 4), 1e3 * self.dt))
+        if self.source == "mocap_drone":
+            self.get_logger().info("extrinsics %s: only the time offset %.1f ms is used (the truth is the drone's own mocap body)" % (path, 1e3 * self.dt))
+        else:
+            self.get_logger().info("extrinsics %s: plate offset %s m, time offset %.1f ms" % (path, np.round(self.t_BM, 4), 1e3 * self.dt))
 
     # ---- mocap
     def _on_velocity(self, k, m):
@@ -88,7 +95,10 @@ class TruthNode(Node):
         vel = self.vel.get(k)
         if vel is not None and abs(t - vel[0]) <= self.tc["velocity_timeout"]:
             v, w = vel[1], vel[2]
-        pb, qb, vb, wb = base_link_truth(p, q, v, w, self.R_BM, self.t_BM, self.tc["marker_dz"])
+        if self.source == "mocap_drone":
+            pb, qb, vb, wb = drone_body_truth(p, q, v, w, self.offset_b)
+        else:
+            pb, qb, vb, wb = base_link_truth(p, q, v, w, self.R_BM, self.t_BM, self.tc["marker_dz"])
         self._publish(k, t - self.dt, pb, qb, vb, wb, "mocap")
 
     def _on_camera(self, m):

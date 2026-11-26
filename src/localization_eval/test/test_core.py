@@ -82,3 +82,19 @@ def test_report_on_a_synthetic_run(tmp_path):
     assert 0.004 < d["ekf"]["position"]["norm"]["rmse"] < 0.008
     assert d["ekf_coverage"] > 0.95
     assert (tmp_path / "report" / "summary.md").exists() and (tmp_path / "report" / "overview_drone1.png").exists()
+
+
+def test_drone_body_truth_is_the_body_itself_without_offset():
+    from localization_eval.core import drone_body_truth
+    q = np.array([0.0, 0.0, np.sin(0.2), np.cos(0.2)])
+    p, qb, v, w = drone_body_truth([1.0, 2.0, 3.0], q, [0.1, 0.0, 0.0], [0.0, 0.0, 0.5])
+    assert np.allclose(p, [1.0, 2.0, 3.0]) and np.allclose(qb, q) and np.allclose(v, [0.1, 0.0, 0.0])
+    assert np.allclose(w, [0.0, 0.0, 0.5])
+
+
+def test_drone_body_truth_offset_and_lever_arm():
+    from localization_eval.core import drone_body_truth
+    q = np.array([0.0, 0.0, np.sin(np.pi / 4), np.cos(np.pi / 4)])             # yaw 90 deg: body x points along world y
+    p, _, v, _ = drone_body_truth([0.0, 0.0, 1.0], q, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], offset_b=[0.1, 0.0, 0.0])
+    assert np.allclose(p, [0.0, 0.1, 1.0], atol=1e-9)                           # 0.1 m along the body x = world y
+    assert np.allclose(v, [-0.1, 0.0, 0.0], atol=1e-9)                          # w x r = (0,0,1) x (0,0.1,0)

@@ -16,9 +16,29 @@ router:
   ssid: Qualisys
   subnet: 192.168.1.0/24
 
+# Four drones: the drone NUMBER = the ArUco id of its marker (1 to 4 at most). You choose the drones of an experiment when you start:
+#   ./swarm_up.sh real_camera 1,3       only drone1 and drone3 are connected (their entries below, `enabled` or not); the others are left alone
+#   make drones IDS=1,3                  the same by hand
+# Without a list (make drones), the entries with `enabled: true` are used.
+# Drone 1 is the real one. Drones 2 to 4 have PLACEHOLDER ip and mac: put the real ones in when you have them (see "Put a Pluto on the router").
 drones:
   - aruco_id: 1                      # the id of the ArUco marker on this drone = the drone number (/drone1)
     ip: 192.168.1.173
     port: 23
     mac: "2c:f4:32:51:af:3b"
     enabled: true
+  - aruco_id: 2
+    ip: 192.168.1.174                # PLACEHOLDER
+    port: 23
+    mac: "2c:f4:32:51:af:3c"         # PLACEHOLDER
+    enabled: false
+  - aruco_id: 3
+    ip: 192.168.1.175                # PLACEHOLDER
+    port: 23
+    mac: "2c:f4:32:51:af:3d"         # PLACEHOLDER
+    enabled: false
+  - aruco_id: 4
+    ip: 192.168.1.176                # PLACEHOLDER
+    port: 23
+    mac: "2c:f4:32:51:af:3e"         # PLACEHOLDER
+    enabled: false

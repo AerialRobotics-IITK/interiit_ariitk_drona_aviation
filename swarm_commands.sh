@@ -169,7 +169,7 @@ vision_pane() { # make target
   local -a words=() args=()
   local words_text state
   case $target in
-    eval) key=NAME hint="run name, e.g. static_01  [PLOT=false]; Ctrl-C ends the evaluation" ;;
+    eval) key=NAME hint="run name, e.g. static_01  [PLOT=false]; one window per drone (position, velocity, roll pitch yaw: mocap vs raw vs EKF); Ctrl-C ends" ;;
     record) key=NAME hint="run name: a bag of the inputs; Ctrl-C ends the recording" ;;
     runs) hint="press Enter: list the runs" ;;
     report) key=RUN hint="latest, a number of 'runs', or a name  [SEGMENT=12:40]" ;;
