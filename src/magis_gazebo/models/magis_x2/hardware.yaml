@@ -19,7 +19,7 @@ airframe:
 # ArUco marker plate on the shell for camera tracking (aruco_detection). make camera (profile gazebo-camera) switches it on.
 aruco:
   enabled: false
-  size: 0.05                   # m, black-border side
+  size: 0.06                   # m, black-border side (60 mm markers)
   id: null                     # null = the drone number (drone1 -> id 1)
   yaw: -1.5707963              # rad, yaw of the texture plane: Gazebo puts the texture 90 deg off, this puts the marker top edge on the nose
 

@@ -50,3 +50,83 @@ def test_time_offset_and_extrinsics():
 def test_quat_roundtrip():
     R = exp_so3([0.3, -1.2, 2.5])
     assert np.allclose(quat_to_R(R_to_quat(R)), R)
+
+
+def _pose_only_data(seed, px_noise):
+    """synth(), but the detection is only the ONE PnP pose per frame that raw_pose_node publishes (the lower-error IPPE solution)."""
+    d = synth(seed=seed)
+    return d, [[min(s, key=lambda x: x[2])] for s in d["sols"]]
+
+
+def test_extrinsics_from_the_raw_detection_poses_only():
+    """The path of make mocap_extrinsics: marker 1's raw detection in the camera frame + the mocap pose, no corner pixels."""
+    from magis_mocap_udp.extrinsics import calibrate_poses
+    d, one = _pose_only_data(3, 0.3)
+    res, dt, idx, _, _, _ = calibrate_poses(d["tc"], one, d["tm"], d["pB"], d["qB"], max_speed=10, log=lambda *_: None)
+    assert abs(dt - d["dt"]) < 0.004, dt
+    assert np.linalg.norm(res["t_WC"] - d["t_WC"]) < 0.008, res["t_WC"]
+    assert np.degrees(np.linalg.norm(log_so3(res["R_WC"].T @ d["R_WC"]))) < 0.4
+    assert np.linalg.norm(res["t_BM"] - d["t_BM"]) < 0.008, res["t_BM"]
+    assert "reproj_px" not in res
+
+
+def test_flipped_and_edge_on_frames_do_not_spoil_the_pose_only_fit():
+    """A fifth of the frames get a flipped PnP rotation and a wrong depth (the two-solution ambiguity), some are seen edge-on."""
+    from magis_mocap_udp.extrinsics import calibrate_poses
+    d, one = _pose_only_data(4, 0.3)
+    rng = np.random.default_rng(9)
+    bad = []
+    for i, s in enumerate(one):
+        R, t, e = s[0]
+        if rng.random() < 0.2:                                              # a flip: tilt error of 40-80 deg about a horizontal axis
+            ax = rng.normal(size=3); ax[2] = 0; ax /= np.linalg.norm(ax)
+            R = exp_so3(ax * np.radians(rng.uniform(40, 80))) @ R
+            t = t * rng.uniform(1.1, 1.4)                                   # and a wrong depth
+        bad.append([(R, t, e)])
+    res, dt, idx, _, _, _ = calibrate_poses(d["tc"], bad, d["tm"], d["pB"], d["qB"], max_speed=10, log=lambda *_: None)
+    assert abs(dt - d["dt"]) < 0.006, dt
+    assert np.linalg.norm(res["t_WC"] - d["t_WC"]) < 0.012, res["t_WC"]
+    assert np.degrees(np.linalg.norm(log_so3(res["R_WC"].T @ d["R_WC"]))) < 0.8
+    assert len(idx) < len(d["tc"])                                          # frames were rejected
+
+
+def test_odom_observations_undo_the_camera_pose_that_raw_pose_node_used():
+    """/raw_aruco_detection/drone1/odom (world frame of a camera pose file) -> the marker pose in the camera."""
+    import types
+    from aruco_detection.pnp import base_link_in_camera
+    from magis_mocap_udp.common import odom_observations
+    R_wc, c = exp_so3([np.pi, 0, 0]) @ exp_so3([0.01, -0.02, 0.4]), np.array([0.12, -0.08, 2.95])      # the file's camera pose
+    R_cm, t_cm = exp_so3([0.2, -0.1, 0.7]) @ exp_so3([np.pi, 0, 0]), np.array([0.1, -0.2, 2.0])         # truth: marker in the camera
+    R_cb, p_cb = base_link_in_camera(R_cm, t_cm)
+    R_wb, p_wb = R_wc @ R_cb, R_wc @ p_cb + c                                  # what raw_pose_node publishes (world frame)
+    q = R_to_quat(R_wb)
+    msg = types.SimpleNamespace(
+        header=types.SimpleNamespace(stamp=types.SimpleNamespace(sec=12, nanosec=500000000)),
+        pose=types.SimpleNamespace(pose=types.SimpleNamespace(
+            position=types.SimpleNamespace(x=p_wb[0], y=p_wb[1], z=p_wb[2]),
+            orientation=types.SimpleNamespace(x=q[0], y=q[1], z=q[2], w=q[3]))))
+    t, sols = odom_observations([(0.0, msg), (0.1, msg)], R_wc, c)             # the repeated stamp is dropped
+    assert len(t) == 1 and abs(t[0] - 12.5) < 1e-9
+    R, tt, err = sols[0][0]
+    assert np.allclose(R, R_cm, atol=1e-6) and np.allclose(tt, t_cm, atol=1e-9)
+
+
+def test_a_detection_made_with_the_wrong_marker_size_is_rescaled():
+    """make aruco used 5 cm for a 6 cm plate: every translation is 5/6 of the truth; scale = 6/5 puts it right."""
+    import types
+    from aruco_detection.pnp import base_link_in_camera
+    from magis_mocap_udp.common import odom_observations
+    R_wc, c = exp_so3([np.pi, 0, 0]), np.array([0.0, 0.0, 3.0])
+    R_cm, t_true = exp_so3([0.1, -0.1, 0.3]) @ exp_so3([np.pi, 0, 0]), np.array([0.2, -0.1, 2.4])
+    R_cb, p_cb = base_link_in_camera(R_cm, t_true * 5.0 / 6.0)                   # what raw_pose_node published with the wrong size
+    R_wb, p_wb = R_wc @ R_cb, R_wc @ p_cb + c
+    q = R_to_quat(R_wb)
+    msg = types.SimpleNamespace(
+        header=types.SimpleNamespace(stamp=types.SimpleNamespace(sec=1, nanosec=0)),
+        pose=types.SimpleNamespace(pose=types.SimpleNamespace(
+            position=types.SimpleNamespace(x=p_wb[0], y=p_wb[1], z=p_wb[2]),
+            orientation=types.SimpleNamespace(x=q[0], y=q[1], z=q[2], w=q[3]))))
+    # the 3.2 cm base-link offset is not scaled by the PnP, so undo it exactly: marker_in_camera first, then scale
+    _, wrong = odom_observations([(0.0, msg)], R_wc, c)[1][0][0][:2]
+    _, right = odom_observations([(0.0, msg)], R_wc, c, 6.0 / 5.0)[1][0][0][:2]
+    assert np.allclose(right, 1.2 * wrong) and np.linalg.norm(right - t_true) < 1e-9

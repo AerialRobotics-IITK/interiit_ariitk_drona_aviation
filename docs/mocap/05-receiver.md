@@ -1,6 +1,6 @@
 # 05. The receiver on our PC
 
-Node `mocap_udp_receiver` (`magis_mocap_udp/udp_receiver_node.py`), started by `make mocap` / `make mocap_record` through
+Node `mocap_udp_receiver` (`magis_mocap_udp/udp_receiver_node.py`), started by `make mocap` through
 `ros2 launch magis_mocap_udp mocap.launch.py config:=src/magis_bringup/config/real.yaml`: every option (port, body names,
 topic prefix, world offset, ...) is the `mocap.receiver` section of that file; `MOCAP_PORT=...` etc. override one run.
 

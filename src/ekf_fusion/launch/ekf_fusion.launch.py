@@ -8,7 +8,7 @@ time, the camera pose of aruco_detection/config/cameras_sim.yaml; the filter its
 simulation's ground truth goes in.
 
 It reads  /real/camera/markers  (make aruco),  /droneK/magisros/imu/data and /attitude (make drones) and, with tof:=true,
-/droneK/magisros/tof. It publishes /droneK/ekf2/px4/odom (only while tracking) and drone_odom_publisher turns that into
+/droneK/magisros/tof. It publishes /ekf2/droneK/odom (only while tracking) and drone_odom_publisher turns that into
 /droneK/odom, which the controller reads. Everything specific to the real run is in config/real.yaml; arguments left empty use it.
 """
 import os
@@ -50,9 +50,10 @@ def _nodes(context):
                                    get_package_share_directory("aruco_detection"))
     imu_rate = LC("imu_rate").perform(context)
     env = LC("env").perform(context)
-    if env not in ("real", "gazebo"):
-        raise RuntimeError("env must be real or gazebo (got '%s')" % env)
+    if env not in ("real", "gazebo", "replay"):
+        raise RuntimeError("env must be real, gazebo or replay (got '%s')" % env)
     gz = env == "gazebo"
+    sim = env in ("gazebo", "replay")             # replay: real topics and files, but the clock comes from the bag (--clock)
     if gz:
         cameras, found = os.path.join(get_package_share_directory("aruco_detection"), "config", "cameras_sim.yaml"), True
 
@@ -66,18 +67,21 @@ def _nodes(context):
 
     ekf2 = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(share, "launch", "ekf2.launch.py")),
-        launch_arguments={"drones": ",".join(str(d) for d in drones), "modes": "px4", "use_sim_time": "true" if gz else "false",
-                          "imu_rate": imu_rate, "cameras_file": cameras, "tof": tof,
+        launch_arguments={"drones": ",".join(str(d) for d in drones), "modes": "px4", "use_sim_time": "true" if sim else "false",
+                          "imu_rate": imu_rate, "cameras_file": cameras, "tof": tof, "override": LC("override").perform(context),
+                          "marker_size": LC("marker_size").perform(context),
                           "profile": os.path.join(share, "config", "profile_gazebo.yaml" if gz else "profile_real.yaml")}.items())
     odom = Node(package="magisros", executable="drone_odom_publisher", name="drone_odom_publisher", output="screen",
                 parameters=[{"drones": ["drone%d" % d for d in drones], "source": "odom",
-                             "input_topic": str(cfg["odom_input_topic"]), "use_sim_time": gz}])
+                             "input_topic": str(cfg["odom_input_topic"]), "use_sim_time": sim}])
     return [ekf2, odom]
 
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("env", default_value="real", description="real (hardware, /real/camera) or gazebo (simulation, /gazebo/camera)"),
+        DeclareLaunchArgument("env", default_value="real", description="real (hardware, /real/camera), gazebo (simulation, /gazebo/camera) or replay (a bag, real topics, simulation time)"),
+        DeclareLaunchArgument("marker_size", default_value="", description="printed marker side [m] (make ekf_fusion passes MARKER_CM); empty: node.yaml"),
+        DeclareLaunchArgument("override", default_value="", description="a last YAML of ekf settings layered over everything (make replay SET=...)"),
         DeclareLaunchArgument("config", default_value="", description="config/real.yaml (default: the installed one)"),
         DeclareLaunchArgument("drones", default_value="1", description="drone numbers, comma separated (make ekf_fusion follows make drones)"),
         DeclareLaunchArgument("tof", default_value="", description="true | false (default: tof of the config)"),

@@ -1,6 +1,6 @@
 # aruco_detection: ArUco marker detection (the camera input of ekf_fusion)
 
-An ArUco marker (5 cm, custom 3x3 or `DICT_4X4_50`) on top of each Pluto is seen by the room camera (a Gazebo camera in
+An ArUco marker (6 cm, custom 3x3 or `DICT_4X4_50`) on top of each Pluto is seen by the room camera (a Gazebo camera in
 simulation, a Logitech C920x in the real room). This package finds the markers in every image and publishes their **corner
 pixels**. It does no filtering and no pose estimation: `ekf_fusion` (mode px4) solves the PnP per marker and runs the
 PX4-style EKF with the IMU, the ToF and the FC attitude. There is no first-stage camera EKF any more.
@@ -11,7 +11,7 @@ PX4-style EKF with the IMU, the ToF and the FC attitude. There is no first-stage
                                                                                               │
                          real: /real/camera/markers      sim: /gazebo/camera/markers   (MarkerDetections)
                                                                                               ▼
-                         ekf_fusion (px4) ──► /droneK/ekf2/px4/odom ──► drone_odom_publisher ──► /droneK/odom
+                         ekf_fusion (px4) ──► /ekf2/droneK/odom ──► drone_odom_publisher ──► /droneK/odom
 ```
 
 ## Commands
@@ -27,7 +27,7 @@ PX4-style EKF with the IMU, the ToF and the FC attitude. There is no first-stage
 | Camera intrinsics (checkerboard) | `make aruco_calib CAM=1` |
 | Unit tests | `make test` |
 
-Variables: `MARKER_CM` (5), `MARKER_DICT` (`3x3` | `4x4`), `CAM_FPS` (30), `COUNT`, `SPAWN`, `GUI=false`.
+Variables: `MARKER_CM` (6), `MARKER_DICT` (`3x3` | `4x4`), `CAM_FPS` (30), `COUNT`, `SPAWN`, `GUI=false`.
 
 ### Simulation with the camera: profile `gazebo-camera`
 

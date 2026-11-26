@@ -47,7 +47,7 @@ flowchart LR
   S1 <-- "JSON over UDP :9002" --> GZ
   SN <-- "UDP :9002+10(N-1)" --> GZ
   GZ -- "/gazebo/camera/image_raw" --> EK
-  EK -- "/droneK/ekf2/px4/odom" --> MC
+  EK -- "/ekf2/droneK/odom" --> MC
   MR1 -. "MSP over WiFi TCP :23" .-> P1
   MOC -. "/vrpn_mocap/droneK/pose" .-> MC
 ```
@@ -165,7 +165,7 @@ magisros polling rates: `MSP_ATTITUDE` and `MSP_RAW_IMU` 25 Hz, `MSP_ALTITUDE` 2
 ```mermaid
 flowchart LR
   V["Lab mocap (real-mocap)<br/>/real/mocap/droneK/pose + velocity"] --> MC["drone_odom_publisher"]
-  O["ekf_fusion (markers + IMU + ToF)<br/>/droneK/ekf2/px4/odom"] --> MC
+  O["ekf_fusion (markers + IMU + ToF)<br/>/ekf2/droneK/odom"] --> MC
   MC --> A["/droneK/odom<br/>world → droneK/base_link"]
   MC --> B["/droneK/pose"]
   MC --> C["TF world → droneK/base_link"]
@@ -182,7 +182,7 @@ flowchart LR
 **Camera odometry.** `ekf_fusion` is such an "other estimator": a camera (the Gazebo camera in
 the gazebo-camera profile, a C920x in the real-camera profile) looks at an ArUco marker on every drone, `aruco_detector_node` turns each
 image into marker corner pixels (`/gazebo/camera/markers` in simulation, `/real/camera/markers` on hardware) and `ekf_fusion` (mode px4) does the PnP
-and fuses it with the IMU, the ToF and the FC attitude into `/droneK/ekf2/px4/odom` (output gated, silent when the camera
+and fuses it with the IMU, the ToF and the FC attitude into `/ekf2/droneK/odom` (output gated, silent when the camera
 is lost, predicted to "now"). `drone_odom_publisher source:=odom` re-frames it, so controllers cannot tell simulation, camera or mocap apart. There is no ground-truth odometry:
 the Gazebo pose `/droneK/gz/odom` exists only with `truth:=true`, for an offline accuracy check. See [`aruco_detection/README.md`](../../aruco_detection/README.md) and [`ekf_fusion/README.md`](../../ekf_fusion/README.md).
 

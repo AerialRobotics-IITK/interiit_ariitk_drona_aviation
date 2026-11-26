@@ -31,8 +31,9 @@
   </node>
   <!-- The UDP sender: the POSE and the VELOCITY of each rigid body, both in the inertial frame, to the ROS 2 PC (make mocap).
        The qualisys `odom` is not used: its twist is in the body frame.
-       Packet slot 1, 2, 3 = bodies[0], [1], [2]  ->  /real/mocap/camera, /real/mocap/aruco_marker1, /real/mocap/drone1 on the ROS 2
-       side (body_names in magis_bringup/config/real.yaml). Topics read: /qualisys/<body>/pose and /qualisys/<body>/velocity.
+       Packet slot 1..6 = bodies[0]..[5]  ->  /real/mocap/camera, drone1, drone2, drone3, drone4, aruco_marker1 on the ROS 2
+       side (body_names in magis_bringup/config/real.yaml: the SAME ORDER; the names here are the rigid bodies of QTM). Up to 3 bodies
+       the 364 B packet is sent (old receivers read it), 4 to 6 bodies the 724 B one. Topics read: /qualisys/<body>/pose and /qualisys/<body>/velocity.
        clear_params: delete this node's old parameters first. roslaunch never removes a parameter whose line was
        commented out; it stays on the parameter server until roscore restarts (that kept old topic names). -->
   <!-- no default: the IP of the ROS 2 PC (the one that runs make mocap) must be given on the command line: target_ip:=<IP> -->
@@ -40,6 +41,6 @@
   <node pkg="mocap_qualisys" type="ros1_udp_sender_pose_velocity.py" name="ros1_udp_sender" output="screen" clear_params="true">
     <param name="target_ip" value="$(arg target_ip)" />
     <param name="body_port" value="5555" />
-    <rosparam param="bodies">[cam, marker_1, pluto_1]</rosparam>
+    <rosparam param="bodies">[cam, pluto_1, pluto_2, pluto_3, pluto_4, marker_1]</rosparam>
   </node>
 </launch>

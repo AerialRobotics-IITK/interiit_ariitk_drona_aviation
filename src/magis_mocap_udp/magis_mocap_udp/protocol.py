@@ -3,7 +3,8 @@
 Body packets (lab_pc/ros1_udp_sender_pose_velocity.py), one "body block" = 15
 doubles: the pose with its stamp and the (inertial) velocity with its own stamp (NaN while it has not arrived):
     pose_stamp, px, py, pz, qx, qy, qz, qw, vel_stamp, vx, vy, vz, wx, wy, wz
-  "!I45d"  364 B  seq + 3 bodies          (the current format: ros1_udp_sender_pose_velocity.py)
+  "!I90d"  724 B  seq + 6 bodies          (swarm: 4 drones + camera + plate; sent when the sender lists more than 3 bodies)
+  "!I45d"  364 B  seq + 3 bodies          (ros1_udp_sender_pose_velocity.py with up to 3 bodies)
   "!I30d"  244 B  seq + 2 bodies          (current lab format)
   "30d"    240 B  2 bodies, native order  (lab legacy)
   "!I15d"  124 B  seq + 1 body
@@ -18,6 +19,7 @@ BLOCK = 15
 FORMATS = [  # (name, struct, has_seq, n_bodies)
     ("lab 2-body", struct.Struct("!I30d"), True, 2),     # keep first: encode_two_body packs FORMATS[0]
     ("lab 3-body", struct.Struct("!I45d"), True, 3),
+    ("lab 6-body", struct.Struct("!I90d"), True, 6),
     ("lab 2-body legacy", struct.Struct("30d"), False, 2),
     ("lab 1-body", struct.Struct("!I15d"), True, 1),
     ("lab 1-body legacy", struct.Struct("15d"), False, 1),

@@ -18,7 +18,7 @@
 | Several packets with the same stamp | the lab sender re-sends at 100 Hz | `dedup` (default true) drops them |
 | `mocap_extrinsics`: WARNING lines, RMS > 1 px | too little coverage | more area, more heights, tilt +-20-30 degrees, full yaw turn, slow, record again |
 | `mocap_extrinsics`: not enough frames | marker lost, or moved faster than 0.6 m/s | slower, keep the marker visible, check the debug image |
-| `mocap_compare`: frame warnings | `make aruco` ran with a different cameras file | fine: it converts with `cameras_runtime.yaml`; do not shift the origin |
+| `make eval`: a large mean error, or `make report` says look for a frame problem | `make aruco` / `make ekf_fusion` ran with another cameras file than the extrinsics (the profile gives both the same one) | check `calibration/output/cameras_mocap.yaml` exists (the steps warn when it does not), redo `make mocap_extrinsics` |
 | `/droneK/odom` missing on a real drone | `drone_odom_publisher` has no input | `ros2 topic hz /vrpn_mocap/drone1/pose` (or your `input_topic`); the log shows `"drone1: no pose input"` |
 | `odom` very noisy | velocity from differencing | lower `velocity_lpf_hz` |
 | `drone_odom_publisher` odometry rotated | rigid body axes not FLU, or mocap world not z-up | redefine the body: x forward, y left, z up; fix the world frame in the mocap software |

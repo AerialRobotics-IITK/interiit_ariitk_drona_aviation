@@ -433,8 +433,8 @@ def finish(args, results, marker_rows, stations, board, test, log):
     # what the cameras give the tracking
     say("")
     say("=== the drone marker (%.0f mm) seen by the calibrated cameras: pixels across its edge ===" % (
-        1e3 * (args.marker_size or 0.05)))
-    ms = args.marker_size or 0.05
+        1e3 * (args.marker_size or 0.06)))
+    ms = args.marker_size or 0.06
     mc = marker_corners_marker(ms)
     for k, r in sorted(results.items()):
         cam = CameraModel(r["K"], r["R_wc"], r["c"])
@@ -581,7 +581,7 @@ def main():
     p.add_argument("--intrinsics-dir", nargs="+", default=["~/.magis/cameras", cc.OUT_DIR])
     p.add_argument("--square-mm", type=float, help="measured square size of the printed board")
     p.add_argument("--marker-mm", type=float, help="measured size of the test marker")
-    p.add_argument("--marker-size", type=float, default=0.05, help="drone marker size [m] for the visibility table")
+    p.add_argument("--marker-size", type=float, default=0.06, help="drone marker size [m] for the visibility table")
 
     args = ap.parse_args()
     if args.cmd == "plan":

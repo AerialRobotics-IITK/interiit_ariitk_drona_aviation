@@ -8,19 +8,19 @@ The lab's motion capture (Qualisys / OptiTrack) runs on a **ROS 1** PC. This pac
 2. **finds the camera's extrinsics in the mocap frame** (`mocap_extrinsics`). You move one ArUco plate that also carries
    mocap balls under the camera. The tool syncs the two streams in time, then solves for the camera pose in the
    mocap world and for where the marker sits on the mocap rigid body.
-3. **records everything into one bag** (`make mocap_record`): mocap, marker detections, raw and filtered camera
-   odometry, and x y z + roll pitch yaw of both.
-4. **measures the accuracy** (`mocap_compare`): position and attitude error, bias, RMSE, p95 and lag, with CSV and plots.
+3. is the **truth of the accuracy test of the vision positioning**: the package `localization_eval` (profile `real-vision-test`,
+   [its README](../localization_eval/README.md)) records the inputs (`make record`), compares the raw detection, the EKF and this mocap live
+   and in reports (`make eval`, `make report`, `make replay`). The old `make mocap_record` and `mocap_compare` are replaced by it.
 
 ```
  LAB PC (ROS 1)                                   OUR PC (ROS 2 Foxy, Docker)
- mocap driver ─ /qualisys/<body>/pose             C920 ─ make aruco ─ /real/camera/markers ─ ekf_fusion ─ /drone1/ekf2/px4/odom
+ mocap driver ─ /qualisys/<body>/pose             C920 ─ make aruco ─ /real/camera/markers ─ ekf_fusion ─ /ekf2/drone1/odom
         │                                                                                  │
  ros1_udp_sender_pose_velocity.py ─ UDP :5555 (364 B) ─► mocap_udp_receiver ─ /real/mocap/aruco_marker1/pose ┤
-                                                                                    ros2 bag record
+                                                                                    make record (bag) / make eval
                                                                                             │
-                         mocap_extrinsics (calibration bag) ──► calibration/output/cameras_mocap.yaml
-                         mocap_compare    (test bags)       ──► <bag>/compare/  report, CSV, plots
+                         mocap_extrinsics (calibration run) ──► calibration/output/cameras_mocap.yaml
+                         localization_eval (make eval, report, replay) ──► ~/.magis/vision_tests/<run>/report/
 ```
 
 ---
@@ -31,7 +31,7 @@ The lab's motion capture (Qualisys / OptiTrack) runs on a **ROS 1** PC. This pac
 |---|---|
 | Lens intrinsics | Already done with the checkerboard: `make aruco_calib` → `~/.magis/cameras/cam1_c920.yaml`. Recalibrate if the focus or resolution changed. |
 | Build | `make build` (the package is in `COLCON_PATHS`). |
-| Calibration plate | Print **marker id 1** (= `DRONE=1`) at a known size, e.g. 50 mm (`calibration/generate_drone_markers.py`, 3x3 dictionary, the same one you fly). Glue it **flat** on a stiff plate (acrylic or foam board). Measure the printed black square with calipers and use that number for `MARKER_MM`. |
+| Calibration plate | Print **marker id 1** (the calibration always uses marker 1) at a known size, 60 mm (`calibration/generate_drone_markers.py`, 3x3 dictionary, the same one you fly). Glue it **flat** on a stiff plate (acrylic or foam board). Measure the printed black square with calipers and give that size to `make aruco` (`MARKER_CM`): the PnP is done there. |
 | Mocap balls | Put 4–5 reflective balls on the plate in an **asymmetric** layout, **outside the black and white marker area**, about 2–5 cm from its edge. If the balls glint in the C920 image, use smaller balls or move them out. |
 | Rigid body | In the mocap software, define the plate as one rigid body while it lies flat. If you can, put the pivot on the marker centre. It isn't required: the offset is estimated. |
 | Network | Both PCs on the same LAN. Find your IP with `hostname -I`. Open the port with `sudo ufw allow 5555/udp` if ufw is on. |
@@ -90,8 +90,7 @@ lab 2-body from 192.168.1.73 | camera = body 1: 100 Hz at (0.040, 0.050, 2.930) 
   one near the ceiling, the bodies are swapped: use `MOCAP_NAMES=camera,aruco_marker1,drone1`.
 * `clock offset` is how far the lab PC's clock is off from ours (here 24.6 s). It is corrected automatically.
 * **z doesn't increase when you lift the plate**: the mocap world is Y-up. Add `MOCAP_YUP=true` to every `make mocap*` command.
-* Stop it with Ctrl-C. `make mocap_record` starts its own receiver, and the probe, receiver and recorder can't run at the
-  same time because they share the UDP port (`make stop` if one is left over).
+* Stop it with Ctrl-C. The probe and the receiver can't run at the same time because they share the UDP port (`make stop` if one is left over).
 
 ## 3. Calibrate: camera extrinsics in the mocap frame
 
@@ -102,10 +101,12 @@ make camera                     # terminal A1: the camera driver (/real/camera/.
 make aruco                      # terminal A2: the detector
 ```
 
-**Terminal B**, record:
+**Terminal B**, the receiver and the recording (profile `real-vision-test`):
 
 ```bash
-make mocap_record NAME=calib
+make use real-vision-test
+make mocap                      # terminal B1: the UDP receiver
+make record NAME=calib          # terminal B2: a bag of the inputs into the run calib_<date>_<time>
 ```
 
 Watch `/real/camera/debug_image` (`make run CMD="ros2 run rqt_image_view rqt_image_view /real/camera/debug_image"`). Each detected
@@ -120,26 +121,30 @@ Then **move the plate under the camera for 60–120 s**:
 * Move **slowly** (under 0.5 m/s; faster frames are dropped as blurred), and pause briefly here and there.
 * Keep your hands and head from hiding the balls from the mocap or the marker from the camera.
 
-Press Ctrl-C to stop. The bag goes to `mocap_bags/calib_<date>_<time>/`. Then solve:
+Press Ctrl-C to stop. The bag goes to the run folder `~/.magis/vision_tests/calib_<date>_<time>/bag/`. Then solve:
 
 ```bash
-make mocap_extrinsics BAG=mocap_bags/calib_20261118_101500 MARKER_MM=50
+make mocap_extrinsics RUN=calib_20261118_101500     # or RUN=latest
 ```
 
 ```
-  time offset, coarse (position only): +12.5 ms  (14.2 mm)
-  frames used: 2830 of 2911 (no mocap: 20, faster than 0.6 m/s: 61)
-  time offset, final: dt = +11.0 ms
+  detections 4735; 12 seen edge-on (marker normal > 60 deg from the line of sight) are dropped
+  time offset, coarse (position only): +65.0 ms  (15.7 mm)
+  frames used: 4634 of 4735 (no mocap: 1, faster than 0.6 m/s: 88)
+  time offset, final: dt = +68.5 ms;  1124 frames with a flipped / noisy rotation dropped (> 12 deg off the fit)
 camera 1 in the mocap frame
-  position          [0.0412, 0.0533, 2.9402] m    (1-sigma [0.6, 0.7, 0.5] mm)
-  optical axis      [-0.06, 0.08, -0.995]  (5.70 deg from straight down)
+  position          [-1.3937, -3.0993, 1.4087] m    (1-sigma [0.2, 0.2, 0.2] mm)
+  optical axis      [0.7305, 0.6671, -0.1459]  (81.61 deg from straight down)
 marker on the rigid body (T_BM)
-  centre            [1.2, -3.4, 8.0] mm
+  centre            [-3.1, -2.0, -11.7] mm
 fit
-  corner reprojection RMS 0.45 px ...   <- the quantity that is minimised
+  residual in the camera axes: sideways 6.1 mm per axis (accurate: this is the quality of the fit), depth 22.7 mm (a small marker's depth is noisy)
+  rotation residual median 3.00 deg, p95 9.63 deg
 ```
 
-**Good result:** reprojection RMS below 1 px, camera 1-sigma below 2–3 mm, and **no WARNING lines**. A warning tells
+**Good result:** the **sideways residual below about 8 mm** (the depth residual of a small marker is always larger and is down-weighted on purpose), a
+rotation residual median of a few degrees, and **no WARNING lines**. The printed 1-sigma is too optimistic; the real repeatability, from fitting the even
+and odd 10 s blocks of one recording separately, was 2.7 mm in position and 0.2 deg in orientation. A warning tells
 you what was missing: move over more area, lift the plate higher, or rotate it more. If you get one, record again.
 
 Outputs (in `calibration/output/`, which is not committed):
@@ -150,61 +155,22 @@ Outputs (in `calibration/output/`, which is not committed):
 | `cameras_mocap_report.txt` | The printout above. |
 | `cameras_mocap_residuals.png` | Residuals over time, coverage map, time-offset curve. |
 
-## 4. Record test runs (mocap + ArUco + x y z, roll pitch yaw)
+## 4. The test runs and the analysis
 
-Restart the camera in the **mocap frame**. Every camera topic then lives in the same frame as the mocap:
+Done by the profile `real-vision-test` and `src/localization_eval`: [its README](../localization_eval/README.md) and
+[docs/mocap/07-recording-analysis.md](../../docs/mocap/07-recording-analysis.md). In short: `make mocap`, `make camera`, `make aruco`,
+`make drones`, `make ekf_fusion` (the last three read `calibration/output/cameras_mocap.yaml`), `make eval NAME=static_01` (live window
+with the raw detection, the EKF and the mocap in one graph per quantity), `make record NAME=static_01`, then `make runs`,
+`make report RUN=latest`, `make replay RUN=static_01 SET="..."`. Suggested runs: static at about 9 grid points and 3 heights, 10 s each;
+slow hand sweeps; yaw turns; fast moves (lag); covering the marker for a moment (dropouts).
 
-```bash
-# terminal A (Ctrl-C the old one)
-make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_mocap.yaml"   # and make camera in another terminal
-# terminal B: one bag per test
-make mocap_record NAME=static_centre      # Ctrl-C when done, then the next one:
-make mocap_record NAME=hand_sweep
-make mocap_record NAME=flight1 IMAGES=1   # IMAGES=1 also records the compressed camera + debug image (big)
-```
-
-Don't use `make aruco_zero`, `WORLD_OFFSET` or `ATT_OFFSET` during these runs. They shift the camera output away from
-the mocap frame. `mocap_record` saves their values in `meta.yaml`, so you can check afterwards.
-
-Suggested test runs: static at about 9 grid points (centre, edges, corners) and 3 heights, 10 s each; slow hand
-sweeps; yaw turns; fast moves (lag); real flight; covering the marker for a moment (dropouts).
-
-### What's in each bag
+The mocap topics this package publishes (`/real/mocap/<body>/{pose,velocity}`):
 
 | Topic | Type | What |
 |---|---|---|
 | `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
-| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2: the ArUco plate's rigid body (what `mocap_extrinsics` / `mocap_compare` use) |
+| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2: the ArUco plate's rigid body (what `mocap_extrinsics` and the truth node use) |
 | `/real/mocap/drone1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 3 (3-body `!I45d` packets): the drone's rigid body |
-| `/real/camera/markers` | aruco_detection_msgs/MarkerDetections | Corner pixels of every detection (lets you redo everything offline) |
-| `/real/camera/camera_info` | CameraInfo | Intrinsics |
-| `/droneK/ekf2/px4/odom`, `/droneK/ekf2/camera_pnp`, `/droneK/odom` | Odometry | EKF output, its raw per-frame PnP, what the drone uses |
-| `/droneK/ekf2/px4/diag` | DiagnosticArray | EKF state |
-| `/real/camera/image_raw/compressed`, `/real/camera/debug/compressed` | CompressedImage | Only with `IMAGES=1` |
-
-Next to the bag: `meta.yaml` (cameras file, offsets, drones, port), `cameras_runtime.yaml` (a copy of the cameras file
-`make aruco` was running with) and `receiver.log`.
-
-Live view: `make run CMD="ros2 run rqt_plot rqt_plot /real/mocap/aruco_marker1/pose/pose/position/x /drone1/ekf2/px4/odom/pose/pose/position/x"`.
-
-## 5. Analyse
-
-```bash
-make mocap_compare BAG=mocap_bags/hand_sweep_20261118_103000 MARKER_MM=50
-```
-
-It compares two sources against the mocap (moved to base_link with T_BM, shifted by the calibrated `dt`):
-
-* `pnp`: single-frame PnP recomputed from `/real/camera/markers` with the mocap extrinsics. This is the pure measurement accuracy.
-* `ekf2_px4`: the live PX4-style EKF output of ekf_fusion.
-
-For each source it reports the bias, std, RMSE, p95 and max of x / y / z and roll / pitch / yaw, plus the **lag** against
-the mocap. Output goes to `<bag>/compare/`: `report.txt`, `pnp.csv`, `ekf2_px4.csv` (columns:
-`t, aruco_x..yaw, mocap_x..yaw, err_x..err_yaw`), and `*_trajectory.png` / `*_errors.png` (histograms and an error map over
-the floor).
-
-Bags recorded while `make aruco` ran with another cameras file (e.g. `cameras_calibrated.yaml`) still work: the odometry
-is converted with `cameras_runtime.yaml` from the bag folder.
 
 ## Reference
 
@@ -214,18 +180,17 @@ is converted with `cameras_runtime.yaml` from the bag folder.
 |---|---|
 | `make mocap` | Receiver, live only (options: `src/magis_bringup/config/real.yaml`) |
 | `make drones` (profile real-mocap) | Drones + `drone_odom_publisher` on `/real/mocap/{name}/{pose,velocity}` (same config file) |
-| `make mocap_record [N] NAME=x [IMAGES=1]` | Receiver + bag → `mocap_bags/x_<date>/` (N = number of drones whose topics are recorded) |
-| `make mocap_extrinsics BAG=... [DRONE=1] [MARKER_MM=50] [ARGS="--pivot 0,0,0.01"]` | → `calibration/output/cameras_mocap.yaml` |
-| `make mocap_compare BAG=... [DRONE=1] [MARKER_MM=50]` | → `<bag>/compare/` |
-| Common variables | `MOCAP_PORT=5555`, `MOCAP_STAMP=auto\|receive\|sender`, `MOCAP_YUP=false`, `MOCAP_FILE=` (extrinsics file), `MOCAP_BAGS=mocap_bags` |
+| `make record NAME=x [IMAGES=1]`, `make eval`, `make runs`, `make report RUN=...`, `make replay RUN=...` | the accuracy test (profile real-vision-test, package localization_eval) |
+| `make mocap_extrinsics RUN=calib_... [ARGS="--pivot 0,0,0.01"]` (or `BAG=<folder>`; always marker 1) | → `calibration/output/cameras_mocap.yaml` |
+| Common variables | `MOCAP_PORT=5555`, `MOCAP_STAMP=auto\|receive\|sender`, `MOCAP_YUP=false`, `MOCAP_FILE=` (extrinsics file) |
 
-`MARKER_MM=60,50,40` works as in `make aruco`: drone K's own size is used.
+Inputs: exactly `/real/mocap/aruco_marker1/pose` and `/raw_aruco_detection/drone1/odom` (its pose part only), converted back to the camera frame with the camera pose file `make aruco` used (the run's `cameras_runtime.yaml`, else `cameras_real.yaml`). The marker size is the one `make aruco` used.
 
 ### `mocap_extrinsics` options (via `ARGS=`)
 
 `--pivot x,y,z` and `--pivot-sigma` (where you think the marker centre is on the rigid body, default 0,0,0 ± 3 cm; only
 matters if the plate wasn't rotated much), `--max-speed 0.6`, `--time-offset` (skip the search),
-`--base-cameras` (whose intrinsics and marker section to keep), `--mocap-topic`, `--camera`.
+`--base-cameras` (whose intrinsics and marker section to keep), `--mocap-topic`, `--detection-topic`, `--detection-cameras FILE`, `--camera`.
 
 ### Receiver parameters
 
@@ -264,12 +229,15 @@ T_WB(i) is the mocap pose interpolated at the camera's exposure stamp + dt. The 
 extrinsics) and **T_BM** (the marker on the body), 12 numbers in all.
 
 1. **dt**: a grid search for the time shift that makes the two trajectories most rigidly alike.
-2. **First fit** on the PnP poses: Umeyama, then Levenberg–Marquardt with Huber reweighting. Each frame keeps whichever of the two IPPE solutions agrees with the mocap.
-3. **dt refined** with the full model.
-4. **Final fit** on the **corner reprojection error** in pixels. A 5 cm marker 2–3 m away has about 2 cm of depth noise per frame, skewed along the viewing ray, while its corners are sub-pixel. Minimising pixels removes the bias that a 3D-position fit picks up from that depth noise (about 1 cm in the synthetic test).
+2. **Gate:** frames where the marker is seen edge-on (normal more than 60° from the line of sight) are dropped.
+3. **Fit** on the detection poses: Umeyama, then Levenberg–Marquardt with Huber reweighting, the position residual weighed **per camera axis**: sideways tightly,
+   depth loosely (a small marker's PnP is accurate sideways and noisy in depth, growing with the range squared).
+4. **Rotation outliers** (flipped PnP solutions: more than max(12°, 2.5 × median) off the fit) are dropped and the fit repeated, up to 4 rounds; the time
+   offset is searched again with the full model (wide first, then narrow).
+The input is a pose per frame, not corner pixels; the corner-based fit (library function `calibrate()`) would be more accurate still.
 
 The 1-sigma values come from the Gauss–Newton covariance. `test/test_extrinsics.py` checks the whole fit on synthetic
-data: the camera is recovered within 4 mm and 0.2°, and dt within 2 ms.
+data, also with a fifth of the frames flipped: the camera is recovered within 12 mm, dt within 6 ms.
 
 ### Notes
 

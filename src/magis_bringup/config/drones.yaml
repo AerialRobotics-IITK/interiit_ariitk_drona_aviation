@@ -1,5 +1,7 @@
 # Real Pluto drones on the WiFi router (station mode). `make drones` reads this file when FCU is not given:
-# drone K is the K-th entry with `enabled: true` (namespace /droneK), connected at tcp://<ip>:<port>.
+# The drone NUMBER is the ArUco id of the marker mounted on that drone: `aruco_id: 3` -> namespace /drone3, its odometry is
+# /ekf2/drone3/odom, and the detections of marker 3 are assigned to it. Without `aruco_id` the entry gets its position in this file (1, 2, ...).
+# Ids must be unique. Connected at tcp://<ip>:<port>.
 #
 #   make drones              check every drone here (reachable? MSP port open? IP moved?)
 #   make drones                fly the enabled drones          make drones FCU=...   ignore this file
@@ -15,7 +17,7 @@ router:
   subnet: 192.168.1.0/24
 
 drones:
-  - name: drone1
+  - aruco_id: 1                      # the id of the ArUco marker on this drone = the drone number (/drone1)
     ip: 192.168.1.173
     port: 23
     mac: "2c:f4:32:51:af:3b"

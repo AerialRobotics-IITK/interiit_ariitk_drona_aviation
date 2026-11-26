@@ -17,4 +17,4 @@ ekf_fusion_real:
                                       # from calibration/locate_roof_camera.py. If it is missing the nominal pose of
                                       # aruco_detection/config/cameras_real.yaml is used and the launch says so: then /droneK/odom is
                                       # NOT in the room frame and the arena limits of the controller do not apply.
-  odom_input_topic: /{name}/ekf2/px4/odom   # drone_odom_publisher turns this into /droneK/odom ({name} = drone1, drone2, ...)
+  odom_input_topic: /ekf2/{name}/odom   # drone_odom_publisher turns this into /droneK/odom ({name} = drone1, drone2, ...)

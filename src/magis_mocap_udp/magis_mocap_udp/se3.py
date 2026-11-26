@@ -166,24 +166,28 @@ def pnp_both(uv, K, size):
 # ---------------------------------------------------------------------------------- hand-eye solver
 
 
-def _residuals(x, RZ0, RX0, pC, RCM, pWB, RWB, w, w_rot, tX_prior, prior_w):
+def _residuals(x, RZ0, RX0, pC, RCM, pWB, RWB, w, w_rot, tX_prior, prior_w, Wc=None):
     RZ = exp_so3(x[0:3]) @ RZ0
     tZ = x[3:6]
     RX = exp_so3(x[6:9]) @ RX0
     tX = x[9:12]
     rp = (pC @ RZ.T + tZ) - (pWB + np.einsum("nij,j->ni", RWB, tX))
+    if Wc is not None:
+        rp = (rp @ RZ) * Wc                      # the residual in the CAMERA axes (R_WC^T r), each axis scaled by its weight
     rr = log_so3(RX.T[None] @ np.transpose(RWB, (0, 2, 1)) @ RZ[None] @ RCM) * w_rot     # R_BM^-1 R_WB^-1 R_WC R_CM = I
     r = np.concatenate([rp, rr], axis=1) * w[:, None]
     return np.concatenate([r.ravel(), prior_w * (tX - tX_prior)])
 
 
-def solve_hand_eye(pC, RCM, pWB, RWB, tX_prior=None, tX_sigma=0.02, sigma_pos=0.005, w_rot=0.1, iters=30, init=None):
+def solve_hand_eye(pC, RCM, pWB, RWB, tX_prior=None, tX_sigma=0.02, sigma_pos=0.005, w_rot=0.1, iters=30, init=None, Wc=None):
     """Least squares (Levenberg-Marquardt, Huber-reweighted) for T_WC and T_BM.
 
     pC, RCM   (N,3), (N,3,3)  marker pose in the camera (PnP)
     pWB, RWB  (N,3), (N,3,3)  rigid body pose in mocap world (interpolated at the camera stamps)
     tX_prior  marker centre in the body frame you expect (default 0 = pivot set at the marker centre), tX_sigma its 1-sigma [m]
     w_rot     metres per radian: how much a rotation residual counts against a position residual (ArUco rotation is noisy)
+    Wc        (N,3) optional per-frame weights of the position residual in the CAMERA axes (x right, y down, z forward = depth):
+              a small marker is accurate sideways and noisy in depth, so depth gets a small weight. None: all directions equal.
     Returns dict(R_WC, t_WC, R_BM, t_BM, res_pos (N,3), res_rot_deg (N,), inliers (N,), cov (12x12), sigma).
     """
     N = len(pC)
@@ -198,7 +202,7 @@ def solve_hand_eye(pC, RCM, pWB, RWB, tX_prior=None, tX_sigma=0.02, sigma_pos=0.
     prior_w = sigma_pos / max(tX_sigma, 1e-6)
     w = np.ones(N)
     lam = 1e-3
-    args = lambda: (RZ0, RX0, pC, RCM, pWB, RWB, w, w_rot, tX_prior, prior_w)
+    args = lambda: (RZ0, RX0, pC, RCM, pWB, RWB, w, w_rot, tX_prior, prior_w, Wc)
     for it in range(iters):
         r = _residuals(x, *args())
         J = np.empty((len(r), 12))
@@ -219,7 +223,7 @@ def solve_hand_eye(pC, RCM, pWB, RWB, tX_prior=None, tX_sigma=0.02, sigma_pos=0.
         RZ0 = exp_so3(x[0:3]) @ RZ0; RX0 = exp_so3(x[6:9]) @ RX0; x[0:3] = 0; x[6:9] = 0
         # Huber weights from the position residual of each frame
         rp = (pC @ RZ0.T + x[3:6]) - (pWB + np.einsum("nij,j->ni", RWB, x[9:12]))
-        e = np.linalg.norm(rp, axis=1)
+        e = np.linalg.norm((rp @ RZ0) * Wc if Wc is not None else rp, axis=1)     # the residual as the solver weighs it
         s = 1.4826 * np.median(np.abs(e - np.median(e))) + 1e-4
         k = np.median(e) + 3 * s
         w = np.where(e <= k, 1.0, np.sqrt(k / e))
@@ -236,8 +240,9 @@ def solve_hand_eye(pC, RCM, pWB, RWB, tX_prior=None, tX_sigma=0.02, sigma_pos=0.
     RZ, tZ, RX, tX = RZ0, x[3:6], RX0, x[9:12]
     res_pos = (pC @ RZ.T + tZ) - (pWB + np.einsum("nij,j->ni", RWB, tX))
     res_rot = np.degrees(np.linalg.norm(log_so3(RX.T[None] @ np.transpose(RWB, (0, 2, 1)) @ RZ[None] @ RCM), axis=1))
+    e_fin = np.linalg.norm((res_pos @ RZ) * Wc, axis=1) if Wc is not None else np.linalg.norm(res_pos, axis=1)
     return dict(R_WC=RZ, t_WC=tZ, R_BM=RX, t_BM=tX, res_pos=res_pos, res_rot_deg=res_rot,
-                inliers=np.linalg.norm(res_pos, axis=1) <= k, cov=cov,
+                inliers=e_fin <= k, cov=cov,
                 sigma=dict(rot_WC_deg=np.degrees(np.sqrt(np.diag(cov)[0:3])), t_WC_mm=1e3 * np.sqrt(np.diag(cov)[3:6]),
                            rot_BM_deg=np.degrees(np.sqrt(np.diag(cov)[6:9])), t_BM_mm=1e3 * np.sqrt(np.diag(cov)[9:12])))
 

@@ -4,7 +4,7 @@
       imu_rate:=100 cameras_file:=~/.magis/sitl/cameras_sim.yaml record:=~/.magis/ekf2/run1
 
   modes         comma list: px4 (camera = per-frame PnP of the markers topic). Node /droneK/ekf2_<mode>, output
-                /droneK/ekf2/<mode>/odom.
+                /ekf2/droneK/odom.
   imu_rate      [Hz] must equal magisros' imu_rate: sets imu.nominal_rate
   cameras_file  aruco_detection cameras_*.yaml: the camera poses for the px4 mode's PnP
   record        folder for the CSV recording (ekf2_recorder, one process per drone); empty = no recording
@@ -90,12 +90,16 @@ def _spawn(context):
     base.update(read_yaml(arg("faults") or cfg("faults.yaml")))
     if arg("profile"):
         base.update(read_yaml(arg("profile")))
+    if arg("override"):
+        base.update(read_yaml(arg("override")))           # last word: the settings of one experiment (make replay SET=...)
     if arg("imu_rate"):
         base["imu.nominal_rate"] = float(arg("imu_rate"))
     if arg("tof"):
         base["tof.enabled"] = arg("tof").lower() == "true"
     if arg("cameras_file"):
         base.update(camera_params(arg("cameras_file")))
+    if arg("marker_size"):
+        base["pnp.marker_size"] = float(arg("marker_size"))      # the printed black square [m] (empty: node.yaml)
     base["use_sim_time"] = sim
 
     actions = []
@@ -129,5 +133,7 @@ def generate_launch_description():
         DeclareLaunchArgument("record", default_value="", description="recording folder (empty: no recording)"),
         DeclareLaunchArgument("faults", default_value="", description="faults YAML instead of config/faults.yaml"),
         DeclareLaunchArgument("profile", default_value="", description="extra YAML layered on top"),
+        DeclareLaunchArgument("marker_size", default_value="", description="printed marker side [m] for the PnP (empty: node.yaml pnp.marker_size)"),
+        DeclareLaunchArgument("override", default_value="", description="a last YAML layered over everything (an experiment's settings)"),
         OpaqueFunction(function=_spawn),
     ])

@@ -12,3 +12,8 @@ mocap_bags/
 *.pyc
 __pycache__/
 rosbag2_*/
+# editor / OS junk and generated graphs
+.DS_Store
+Thumbs.db
+graphify-out/
+*.bak

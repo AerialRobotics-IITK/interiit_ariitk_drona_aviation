@@ -9,12 +9,12 @@
 //     camera: node.markers_topic  aruco_detection_msgs/MarkerDetections -> per-frame PnP here (camera/pnp_camera)
 //     node.fault_start_topic (std_msgs/Empty): starts the fault clock of faults.yaml
 //   outputs
-//     /droneK/ekf2/<mode>/odom    nav_msgs/Odometry at node.output_rate, ONLY while TRACKING / COASTING (silent when
+//     /ekf2/droneK/odom    nav_msgs/Odometry at node.output_rate, ONLY while TRACKING / COASTING (silent when
 //                                 LOST, so magis_swarm_control's odometry timeout lands the drone): pose + covariance,
 //                                 twist.linear = WORLD-frame velocity (which the controller
 //                                 expects), twist.angular = body rates (gyro - estimated bias)
-//     /droneK/ekf2/<mode>/diag    diagnostic_msgs/DiagnosticArray: status, biases, horizon, counters
-//     /droneK/ekf2/camera_pnp     nav_msgs/Odometry, raw mode only: the per-frame PnP (marker centre, stamp = exposure)
+//     /ekf2/droneK/diag    diagnostic_msgs/DiagnosticArray: status, biases, horizon, counters
+//     /ekf2/droneK/camera_pnp     nav_msgs/Odometry, raw mode only: the per-frame PnP (marker centre, stamp = exposure)
 #pragma once
 
 #include <deque>

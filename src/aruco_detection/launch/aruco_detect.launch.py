@@ -7,6 +7,8 @@ mode:=real  HARDWARE: reads /real/camera/image_raw/compressed + /real/camera/cam
             make camera), publishes /real/camera/markers (camera 2: /real/camera2/...), wall clock
 mode:=sim   SIMULATION: reads /gazebo/camera/image_raw + camera_info (Gazebo camera, make camera), publishes /gazebo/camera/markers,
             simulation time
+The raw pose of every marker (single-frame PnP, no filter) is published too: /raw_aruco_detection/droneK/odom (K = marker id, world
+frame of the camera pose file; raw_pose:=false turns it off).
 The markers are the input of ekf_fusion (mode px4): it does the PnP per marker and the filtering. Which ids are kept
 (drones 1..10, floor references 40..43) is `ids` in config/detector.yaml.
 """
@@ -50,6 +52,11 @@ def _nodes(context):
                       corner_grow_px=float(LC("corner_grow_px").perform(context) or (0.25 if sim else 0.0)))
         nodes.append(Node(package="aruco_detection", executable="aruco_detector_node", name="detector_cam%d" % idx,
                           output="screen", parameters=[det_yaml, params], remappings=remap(idx)))
+    if LC("raw_pose").perform(context).lower() == "true":
+        pre = "/gazebo/camera" if sim else "/real/camera"
+        nodes.append(Node(package="aruco_detection", executable="raw_pose_node", name="raw_pose_node", output="screen",
+                          parameters=[{"use_sim_time": sim, "cameras_file": cams, "markers_topic": pre + "/markers",
+                                       "marker_size": float(LC("marker_size").perform(context))}]))
     print("[aruco_detection] %s: detectors for cameras %s" % (mode, cams))
     return nodes
 
@@ -61,6 +68,9 @@ def generate_launch_description():
         DeclareLaunchArgument("dictionary", default_value="", description="CUSTOM_3X3 (default: our 3x3 markers, aruco_detection/marker_dict.py) or DICT_4X4_50"),
         DeclareLaunchArgument("inject_latency_s", default_value="0.0", description="sim: delay the detections"),
         DeclareLaunchArgument("inject_sigma_px", default_value="0.0", description="sim: add corner pixel noise"),
+        DeclareLaunchArgument("raw_pose", default_value="true",
+                              description="also publish /raw_aruco_detection/droneK/odom (the raw single-frame pose, for the evaluation)"),
+        DeclareLaunchArgument("marker_size", default_value="0.06", description="marker black-border side [m] (raw_pose_node)"),
         DeclareLaunchArgument("roi_tracking", default_value="true",
                               description="search near the last detection (full frame every 10th); false for aruco_extrinsics"),
         DeclareLaunchArgument("corner_grow_px", default_value="",
