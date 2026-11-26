@@ -2,17 +2,21 @@
 # One use case (the make profiles) in a tmux session: every step of the profile in its own pane, plus the topic checklist.
 # A step's make command is typed into its pane only after the previous step's topics are flowing.
 #
-#   ./swarm_up.sh gazebo [N]          gazebo-camera: N simulated drones (default 2), Gazebo window
-#   ./swarm_up.sh camera              real-camera:   camera, drones, ekf_fusion
-#   ./swarm_up.sh mocap               real-mocap:    mocap, drones
-#   ./swarm_up.sh vision              real-vision-test: mocap, camera, drones, ekf_fusion (one drone, no flight)
-#   ./swarm_up.sh                     the saved profile (make use)
-#   ./swarm_up.sh stop                stop everything (also the controller and the command panes)
+#   ./swarm_up.sh real_mocap     1,2,3    mocap: the position comes from the mocap.  Checks: mocap pose + velocity of these drones, their magisros topics
+#   ./swarm_up.sh real_camera    1,3      camera: the position comes from the camera + EKF.  Checks: the camera, the detector, magisros topics of these drones
+#   ./swarm_up.sh gazebo_camera  1,2      simulation (drones 1..N in sequence, at most 4), the same checks as real_camera
+#   ./swarm_up.sh vision_test    1,2      accuracy test, no flight: mocap (camera + these drones), camera, magisros, EKF; each drone compared separately
+#   ./swarm_up.sh                         the saved use case (make use)
+#   ./swarm_up.sh stop                    stop everything (also the controller and the command panes)
 #
-#   Make settings follow the use case and go to every step:  ./swarm_up.sh camera IDS=1,3 TOF=true MODE=browser
-#   Settings of this script: ROS_DOMAIN_ID=21 GATE_TIMEOUT=120 NO_ATTACH=1, gazebo also COUNT=2 SPACING=0.6 GUI=true
+# The list = the drones of THIS experiment (1 to 4, drone K carries ArUco id K): 1,2,3  or  1 2 3  or  drone1,drone2. Their addresses come from their
+# entries in src/magis_bringup/config/drones.yaml; the others are left alone. Other bodies in the mocap packets are ignored. (Short words work too:
+# mocap, camera, gazebo, vision.) Without a list: the enabled drones of drones.yaml (Gazebo: 2 drones).
 #
-# Next: ./swarm_controller.sh (not in vision), then ./swarm_commands.sh.
+#   Make settings follow the use case and go to every step:  ./swarm_up.sh real_camera 1,3 TOF=true MODE=browser
+#   Settings of this script: ROS_DOMAIN_ID=21 GATE_TIMEOUT=120 NO_ATTACH=1, gazebo also SPACING=0.6 GUI=true
+#
+# Next: ./swarm_controller.sh (not in vision_test; there ./vision_compare.sh), then ./swarm_commands.sh.
 # Panes show their start-up, then only changes, warnings and errors; the checklist redraws only when something changes.
 # Full output: ~/.magis/logs/<use case>_<time>/
 # In tmux: click a pane to select it, scroll with the mouse, Ctrl-b d leaves (everything keeps running).
@@ -91,10 +95,11 @@ stop_all() {
     docker exec magis-monitor pkill -INT -f start_ros.py >/dev/null 2>&1 || true
     timeout 8 docker wait magis-monitor >/dev/null 2>&1 || true
   fi
-  for c in magis-monitor magis-view magis-cmd magis-mon $(docker ps --format '{{.Names}}' | grep '^magis-gate-' || true); do
+  for c in magis-monitor magis-view magis-cmd magis-mon magis-vcmp $(docker ps --format '{{.Names}}' | grep '^magis-gate-' || true); do
     running "$c" && { docker stop -t 3 "$c" >/dev/null 2>&1 || true; }
   done
   tmux kill-session -t "=$CMD_SESSION" 2>/dev/null || true
+  tmux kill-session -t "=${GZ_CMP_SESSION:-visioncmp}" 2>/dev/null || true
   tmux kill-session -t "=$CTL_SESSION" 2>/dev/null || true
   tmux kill-session -t "=$SESSION" 2>/dev/null || true
   clean_shared_memory
@@ -227,15 +232,17 @@ def camera(line):
         if not m:
             return False
         rate, seen = float(m.group(1)), int(m.group(2))
+        per = re.search(r"per marker: (.*)$", line)
+        per = "   per marker: " + re.sub(r"(\d+):(\d+%)", r"id \1 \2", per.group(1)) if per and per.group(1) != "none" else ""
         if first("detector"):
             say("detector running")
         good = seen >= 90
         if good and state["markers"] is None:
-            say("markers in view in %d%% of frames, %.0f frames/s" % (seen, rate), GREEN)
+            say("markers detected: at least one in %d%% of the frames, %.0f frames/s%s" % (seen, rate, per), GREEN)
         elif good and state["markers"] is False:
-            say("markers in view again: %d%% of frames" % seen, GREEN)
+            say("markers detected again: at least one in %d%% of the frames%s" % (seen, per), GREEN)
         elif not good and state["markers"]:
-            say("WARN markers seen in only %d%% of frames (%.0f frames/s)" % (seen, rate), YELLOW)
+            say("WARN markers detected in only %d%% of the frames (%.0f frames/s)%s" % (seen, rate, per), YELLOW)
         if good or state["markers"] is not None:
             state["markers"] = good
         if state["markers"] is not None and rate < 10 and not state["slow"]:
@@ -462,8 +469,13 @@ orchestrate() { # logdir env checklist_pane step=pane...  [-- make settings...]
           echo "$line" >>"$logdir/gate_$step.log"
           case $line in waiting*|"$step"*) status yellow "step $n/$total: $line" ;; esac
         done; then
-      status red "STOPPED at '$step': read that pane and $logdir/gate_$step.log | ./swarm_up.sh stop"
+      local why
+      why="$(grep -E '^ *(FAILED|look at)' "$logdir/gate_$step.log" 2>/dev/null | tr '\n' ' ')"
+      status red "STOPPED at '$step': ${why:-the topics did not come} | read that pane and $logdir/gate_$step.log | ./swarm_up.sh stop"
       exit 1
+    fi
+    if [ "$step" = camera ]; then   # the camera picture with the detected markers: its own window, minimise it and open it when wanted
+      (cd "$REPO" && setsid $make view "${settings[@]}" </dev/null >"$logdir/view.log" 2>&1 &)
     fi
   done
 
@@ -497,18 +509,28 @@ start() { # use case, then drone count and make settings
   [[ $ROS_DOMAIN_ID =~ ^[0-9]+$ ]] || die "ROS_DOMAIN_ID must be a number"
   [ -f "$REPO/install/setup.bash" ] || die "the workspace is not built: run  make build"
   local -a user=()
+  local listed=""
   for arg in "$@"; do
     case $arg in
-      [0-9]|10) count=$arg ;;
+      [0-9]*|drone[0-9]*) listed+=",${arg//drone/}" ;;     # the drones of this experiment: 1,2,3  or  1 2 3  or  drone1,drone2
       COUNT=*) count=${arg#COUNT=} ;;
       ROS_DOMAIN_ID=*) export ROS_DOMAIN_ID=${arg#*=} ;;
       GUI=*) export GUI=${arg#*=} ;;
       SPACING=*) export SPACING=${arg#*=} ;;
       GATE_TIMEOUT=*) export GATE_TIMEOUT=${arg#*=} ;;
       [A-Z]*=*) user+=("$arg") ;;
-      *) die "do not understand '$arg' (a drone count, or NAME=value)" ;;
+      *) die "do not understand '$arg' (the drones, e.g. 1,2,3, or NAME=value)" ;;
     esac
   done
+  listed=${listed#,}
+  local -a want=()
+  if [ -n "$listed" ]; then
+    [[ $listed =~ ^[0-9]+(,[0-9]+)*$ ]] || die "the drones must be numbers like 1,2,3 or drone1,drone2 (got '$listed')"
+    IFS=, read -r -a want <<<"$listed"
+    [ "${#want[@]}" -le 4 ] || die "at most 4 drones (got ${#want[@]}: $listed)"
+    [ "$(printf '%s\n' "${want[@]}" | sort -u | wc -l)" -eq "${#want[@]}" ] || die "a drone is listed twice ($listed)"
+    for k in "${want[@]}"; do [ "$k" -ge 1 ] && [ "$k" -le 4 ] || die "the drones are numbered 1 to 4 (got $k)"; done
+  fi
   if alive; then
     echo "already started (./swarm_up.sh stop to restart)"
     attach
@@ -529,24 +551,25 @@ start() { # use case, then drone count and make settings
   done
   [ ${#pipeline[@]} -gt 0 ] || die "the profile $profile has no step to start"
   if [ "$env" = gazebo ]; then
+    if [ -n "$listed" ]; then     # the simulation and the controller number the drones 1..N: the list must be that sequence
+      [ "$listed" = "$(seq -s, 1 "${#want[@]}")" ] || die "gazebo: the drones must be a sequence from 1 (1 or 1,2 or 1,2,3 or 1,2,3,4), got $listed"
+      count=${#want[@]}
+    fi
     count=${count:-2}
-    [[ $count =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] && [ "$count" -le 10 ] || die "drone count must be 1..10, got '$count'"
+    [[ $count =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] && [ "$count" -le 4 ] || die "gazebo: 1 to 4 drones, got '$count'"
     settings+=("COUNT=$count")
-  elif [ -n "$count" ]; then
-    die "$profile uses real drones: choose them with IDS=1,3 or FCU=... (or drones.yaml), not a count"
+  else
+    [ -z "$count" ] || die "$profile uses real drones: list them (./swarm_up.sh $profile 1,3), COUNT is for Gazebo only"
+    if [ -n "$listed" ]; then     # the listed drones use their own entries of drones.yaml (address, aruco id); the others are left alone
+      python3 -I "$REPO/src/magis_bringup/scripts/drones.py" validate "$REPO/src/magis_bringup/config/drones.yaml" "$listed" || exit 1
+      settings+=("IDS=$listed")
+    fi
   fi
   settings+=("${user[@]}")
 
   local ids
   ids="$(make_value CTRL_IDS "${settings[@]}")"
   [ -n "$ids" ] || die "no drones: enable one in src/magis_bringup/config/drones.yaml, or give IDS= / FCU="
-  if [ "$env" = real ] && [ -z "$has_controller" ] && [[ $ids == *,* ]]; then   # the accuracy test is for one drone
-    local fcu
-    fcu="$(make_value FCU "${settings[@]}" | cut -d, -f1)"
-    ids=${ids%%,*}
-    settings+=("FCU=$fcu" "IDS=$ids")
-    echo "accuracy test: one drone only, drone $ids"
-  fi
   if [[ " ${pipeline[*]} " == *" mocap "* ]]; then   # what can never become true is refused before anything starts
     local bad
     bad="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import start_gates as g
@@ -607,10 +630,10 @@ print(g.problems(env, steps, g.parse_ids(sys.argv[4]), g.parse_bodies(sys.argv[5
 
 use_case() { # word -> profile name, empty if the word is not a use case
   case $1 in
-    gazebo | gazebo-camera) echo gazebo-camera ;;
-    camera | real-camera) echo real-camera ;;
-    mocap | real-mocap) echo real-mocap ;;
-    vision | real-vision-test) echo real-vision-test ;;
+    gazebo | gazebo_camera | gazebo-camera) echo gazebo-camera ;;
+    camera | real_camera | real-camera) echo real-camera ;;
+    mocap | real_mocap | real-mocap) echo real-mocap ;;
+    vision | vision_test | vision-test | real-vision-test) echo real-vision-test ;;
   esac
 }
 

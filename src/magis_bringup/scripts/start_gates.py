@@ -44,22 +44,23 @@ def is_vision(profile):
     return "eval" in steps and "controller" not in steps
 
 
-def mocap_bodies(ids, bodies, vision):
-    """-> (required bodies, optional bodies) of the mocap set. Flight: the bodies of the drones; the camera and the stand only shown.
-    Accuracy test: the camera and the plate (the truth) are required, the drone is flown by nobody."""
-    if vision:
-        req = [b for b in ("camera", "aruco_marker1") if b in bodies]
-        return req, [b for b in bodies if b not in req and b != "-"]
-    req = [drone_body(k) for k in ids]
-    return req, [b for b in bodies if b not in req and b != "-"]
+MAX_DRONES = 4
+
+
+def mocap_bodies(ids, vision):
+    """The mocap bodies that must be tracked: the listed drones (pose + velocity), in the accuracy test also the camera.
+    Any other body in the packets is ignored: it is neither checked nor shown."""
+    return (["camera"] if vision else []) + [drone_body(k) for k in ids]
 
 
 def problems(env, pipeline, ids, bodies, vision=False):
     """Things that can never become true, found before anything is started. -> message or ''."""
     if not ids:
-        return "no drones: drones.yaml has no enabled drone (and no IDS= / COUNT= given)"
+        return "no drones: list them (./swarm_up.sh <use case> 1,2), or enable one in drones.yaml"
+    if len(ids) > MAX_DRONES or len(set(ids)) != len(ids) or any(not 1 <= k <= MAX_DRONES for k in ids):
+        return "the drones are numbered 1 to %d, each listed once (got %s)" % (MAX_DRONES, ",".join(map(str, ids)))
     if "mocap" in pipeline:
-        need = ["camera", "aruco_marker1"] if vision else [drone_body(k) for k in ids]
+        need = mocap_bodies(ids, vision)
         missing = [b for b in need if b not in bodies]
         if missing:
             return ("the mocap receiver's body_names (src/magis_bringup/config/real.yaml: %s) has no body %s, so /real/mocap/%s/pose can never arrive: "
@@ -72,30 +73,28 @@ def _it(group, member, topic, kind="fresh", max_age=FRESH, optional=False, hint=
     return dict(group=group, label=member, member=member, topic=topic, kind=kind, max_age=max_age, optional=optional, hint=hint)
 
 
-def gate_items(step, env, pipeline, ids, bodies, vision=False):
+def gate_items(step, env, pipeline, ids, bodies, vision=False, camera_test=False):
     """The topics that must flow after `step` has started."""
     items = []
     if step == "mocap":
-        req, opt = mocap_bodies(ids, bodies, vision)
-        hint = "is the lab sender running (target_ip = this PC, bodies in the order of body_names) and is the rigid body tracked in QTM? (make mocap_probe)"
-        for b in req:
+        for b in mocap_bodies(ids, vision):
+            hint = ("is the lab sender running with this drone in its list (drones:=...) and target_ip = this PC, and is the rigid body '%s' "
+                    "tracked in QTM? (make mocap_probe)" % b)
             items += [_it("mocap", b, "/real/mocap/%s/pose" % b, hint=hint), _it("mocap", b, "/real/mocap/%s/velocity" % b, hint=hint)]
-        for b in opt:
-            items += [_it("mocap", b, "/real/mocap/%s/pose" % b, optional=True), _it("mocap", b, "/real/mocap/%s/velocity" % b, optional=True)]
     elif step == "camera":
         if env == "gazebo":
             items += [_it("camera", "clock", "/clock", hint="Gazebo not up yet"),
                       _it("camera", "image", "/gazebo/camera/image_raw", hint="Gazebo / the simulated camera not up yet"),
                       _it("camera", "info", "/gazebo/camera/camera_info"),
-                      _it("camera", "markers", "/gazebo/camera/markers", hint="the ArUco detector not up yet")]
+                      _it("detection" if camera_test else "camera", "markers", "/gazebo/camera/markers", hint="the ArUco detector not up yet")]
+            debug = "/gazebo/camera/debug_image"
         else:
             items += [_it("camera", "image", "/real/camera/image_raw/compressed", hint="camera plugged in? (make camera prints the device)"),
                       _it("camera", "info", "/real/camera/camera_info"),
-                      _it("camera", "markers", "/real/camera/markers", hint="the ArUco detector needs the image first")]
-        if vision:
-            for k in ids:
-                items.append(_it("raw", drone_body(k), "/raw_aruco_detection/drone%d/odom" % k,
-                                 hint="the plate's ArUco marker must be in view of the camera (right size: MARKER_CM)"))
+                      _it("detection" if camera_test else "camera", "markers", "/real/camera/markers", hint="the ArUco detector needs the image first")]
+            debug = "/real/camera/debug_image"
+        if camera_test:                                       # the picture with the detected markers drawn in (published at 2 Hz)
+            items.append(_it("detection", "picture", debug, max_age=3.0, hint="the ArUco detector needs the image first"))
     elif step == "drones":
         for k in ids:
             hint = "drone powered and on the same WiFi? (make drones_check)"
@@ -106,6 +105,10 @@ def gate_items(step, env, pipeline, ids, bodies, vision=False):
             if "ekf_fusion" not in pipeline:           # the odometry comes from the mocap here (drone_odom_publisher, started by make drones)
                 items.append(_it("odom", drone_body(k), "/drone%d/odom" % k, hint="mocap pose + velocity of this drone must be arriving"))
     elif step == "ekf_fusion":
+        if vision:                                  # the single-frame detection of each drone: its marker must be in view
+            for k in ids:
+                items.append(_it("raw", drone_body(k), "/raw_aruco_detection/drone%d/odom" % k,
+                                 hint="the drone's ArUco marker must be in view of the camera (right size: MARKER_CM)"))
         for k in ids:
             hint = "the drone's ArUco marker must be in view of the camera (and the right size: MARKER_CM)"
             items += [_it("ekf", drone_body(k), "/ekf2/drone%d/odom" % k, hint=hint),
@@ -113,10 +116,10 @@ def gate_items(step, env, pipeline, ids, bodies, vision=False):
     return items
 
 
-def all_items(env, pipeline, ids, bodies, vision=False):
+def all_items(env, pipeline, ids, bodies, vision=False, camera_test=False):
     out, seen = [], set()
     for step in pipeline:
-        for it in gate_items(step, env, pipeline, ids, bodies, vision):
+        for it in gate_items(step, env, pipeline, ids, bodies, vision, camera_test):
             if it["topic"] not in seen:
                 seen.add(it["topic"])
                 out.append(it)

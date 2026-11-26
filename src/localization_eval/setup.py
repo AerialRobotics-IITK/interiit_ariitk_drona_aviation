@@ -23,6 +23,7 @@ setup(
     entry_points={"console_scripts": [
         "truth_node = localization_eval.truth_node:main",
         "eval_node = localization_eval.eval_node:main",
+        "live_compare = localization_eval.live_compare:main",
         "bag_player_node = localization_eval.bag_player_node:main",
         "localization_report = localization_eval.report:main",
         "localization_runs = localization_eval.runs:main",

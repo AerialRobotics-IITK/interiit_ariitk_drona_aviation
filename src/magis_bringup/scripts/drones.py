@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The real drones' addresses (config/drones.yaml).
 
-  drones.py fcu   [FILE]   comma separated fcu urls of the enabled drones (for make drones)
+  drones.py fcu   [FILE] [IDS]   comma separated fcu urls (for make drones): of the drones IDS (e.g. 1,3: those entries, enabled or not,
+                           in that order), else of the enabled drones
+  drones.py validate FILE IDS    exit 1 with a message when a listed drone is not in FILE, or more than 4 are listed
   drones.py ids   [FILE]   comma separated drone numbers = ArUco ids of the enabled drones, in the same order as fcu
   drones.py check [FILE]   per drone: MSP port reachable? and, by MAC, its current IP if it moved
 """
@@ -48,15 +50,38 @@ def load(path):
                 raise ValueError("%s: %s has no ip (or url)" % (path, d["name"]))
             d["url"] = "tcp://%s:%d" % (d["ip"], d["port"])
         out.append(d)
-    ids = [d["id"] for d in out if d["enabled"]]
+    ids = [d["id"] for d in out]
     if len(set(ids)) != len(ids):
-        raise ValueError("%s: aruco_id must be unique among the enabled drones (got %s)" % (path, ids))
+        raise ValueError("%s: aruco_id must be unique (got %s)" % (path, ids))
     if any(not 1 <= i <= 99 for i in ids):
         raise ValueError("%s: aruco_id must be 1..99 (got %s)" % (path, ids))
     return out
 
 
-def fcu(path):
+MAX_DRONES = 4
+
+
+def parse_ids(text):
+    return [int(v.replace("drone", "")) for v in str(text).replace(" ", ",").split(",") if v.strip()]
+
+
+def pick(path, want):
+    """The entries of the listed drones, in the listed order (enabled or not: a list given by hand wins over `enabled`)."""
+    want = parse_ids(want)
+    if not 1 <= len(want) <= MAX_DRONES:
+        raise ValueError("list 1 to %d drones (got %s)" % (MAX_DRONES, want))
+    if len(set(want)) != len(want):
+        raise ValueError("a drone is listed twice (%s)" % want)
+    by_id = {d["id"]: d for d in load(path)}
+    missing = [k for k in want if k not in by_id]
+    if missing:
+        raise ValueError("drone %s is not in %s (it has: %s)" % (", ".join(map(str, missing)), path, ", ".join(map(str, sorted(by_id)))))
+    return [by_id[k] for k in want]
+
+
+def fcu(path, want=None):
+    if want:
+        return ",".join(d["url"] for d in pick(path, want))
     urls = [d["url"] for d in load(path) if d["enabled"]]
     return ",".join(urls) if urls else AP_URL
 
@@ -114,15 +139,26 @@ def check(path):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("fcu", "ids", "check"):
+    if len(argv) < 2 or argv[1] not in ("fcu", "ids", "check", "validate"):
         print(__doc__.strip())
         return 2
     path = argv[2] if len(argv) > 2 else DEFAULT_FILE
+    if argv[1] == "validate":
+        try:
+            pick(path, argv[3] if len(argv) > 3 else "")
+        except ValueError as exc:
+            print("drones: %s" % exc, file=sys.stderr)
+            return 1
+        return 0
     if argv[1] in ("fcu", "ids"):
         if not os.path.isfile(path):
             print(AP_URL if argv[1] == "fcu" else "1")
             return 0
-        print(fcu(path) if argv[1] == "fcu" else ids(path))
+        try:
+            print(fcu(path, argv[3] if len(argv) > 3 else None) if argv[1] == "fcu" else ids(path))
+        except ValueError as exc:
+            print("drones: %s" % exc, file=sys.stderr)
+            return 1
         return 0
     return check(path)
 

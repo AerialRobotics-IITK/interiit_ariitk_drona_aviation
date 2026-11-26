@@ -35,10 +35,10 @@ name, seq, bodies = decode(datagram)      # bodies = [dict(stamp,p,q,vel_stamp,v
 `lab_pc/ros1_udp_sender_pose_velocity.py` (ROS 1 node `ros1_udp_sender`, Python 2 or 3):
 
 * reads `/qualisys/<body>/pose` (`PoseStamped`) and `/qualisys/<body>/velocity` (`TwistStamped`) for each name in `bodies`
-  (up to 3; default `[cam, marker_1, pluto_1]`, = packet slot 1, 2, 3);
-* a 100 Hz timer sends the `!I45d` packet to `target_ip:body_port` (port 5555) as soon as ANY pose has arrived; a body without
+  (up to 6; default `[cam, pluto_1, pluto_2, pluto_3, pluto_4, marker_1]`, = packet slot 1 to 6);
+* a 100 Hz timer sends the `!I45d` packet (up to 3 bodies) or the `!I90d` packet (4 to 6 bodies, 724 bytes) to `target_ip:body_port` (port 5555) as soon as ANY pose has arrived; a body without
   data is NaN. The last data repeats while nothing is new, the receiver drops the repeated stamps;
-* parameters (`~private`): `target_ip`, `body_port`, `bodies`, `pose_topic` and `velocity_topic` (patterns with `{body}`);
+* parameters (`~private`): `target_ip`, `body_port`, `drones` (e.g. `1,2,3`: the drones of the experiment, 1 to 4), `camera`, `marker` (true / false), `camera_body`, `drone_prefix`, `marker_body` (the QTM names), `bodies` (the OLD explicit list, overrides the others), `pose_topic` and `velocity_topic` (patterns with `{body}`);
 * logs the `frame_id` of every velocity, with a warning when it looks like a body frame.
 
 `rishabh_inter_iit.launch` (repo root) starts the Qualisys driver (`mocap_qualisys_node`) and this sender with

@@ -114,6 +114,7 @@ class EvalNode(Node):
         self.declare_parameter("drones", [1])
         self.declare_parameter("run_dir", "")
         self.declare_parameter("plot_drone", 0)
+        self.declare_parameter("plot_drones", [0])
         cfg = config.load(self.get_parameter("config").value)
         self.cfg = cfg
         self.drones = [int(d) for d in self.get_parameter("drones").value]
@@ -263,38 +264,43 @@ class EvalNode(Node):
             f.close()
 
 
-def run_plot(node, drone, cfg):
+def run_plot(node, drones, cfg):
+    """One live window per drone (each drone is compared with its own mocap body, never mixed): 3 x 3 curves, position x y z, velocity x y z,
+    roll pitch yaw [deg]. Returns when the windows are closed."""
     import matplotlib
     matplotlib.use("Qt5Agg")
     import matplotlib.pyplot as plt
     from matplotlib.animation import FuncAnimation
     from . import plots
     window = float(cfg["live"]["window_s"])
-    fig, axes, lines = plots.new_figure("drone%d: raw detection vs EKF vs mocap (last %.0f s)" % (drone, window))
+    anims = []
+    for drone in ([drones] if isinstance(drones, int) else drones):
+        fig, axes, lines = plots.new_figure("drone%d: raw detection vs EKF vs mocap (last %.0f s)" % (drone, window))
 
-    def refresh(_):
-        data, newest = node.snapshot(drone, window)
-        if newest <= 0:
-            return
-        plots.update(fig, axes, lines, data, t0=newest, t_from=newest - window, t_to=newest)
-        fig.suptitle(node.header_text(drone), fontsize=10)
-        fig.canvas.draw_idle()
+        def refresh(_, drone=drone, fig=fig, axes=axes, lines=lines):
+            data, newest = node.snapshot(drone, window)
+            if newest <= 0:
+                return
+            plots.update(fig, axes, lines, data, t0=newest, t_from=newest - window, t_to=newest)
+            fig.suptitle(node.header_text(drone), fontsize=10)
+            fig.canvas.draw_idle()
 
-    anim = FuncAnimation(fig, refresh, interval=1000.0 / float(cfg["live"]["refresh_hz"]), cache_frame_data=False)
-    fig._anim = anim
+        anims.append(FuncAnimation(fig, refresh, interval=1000.0 / float(cfg["live"]["refresh_hz"]), cache_frame_data=False))
+        fig._anim = anims[-1]
     plt.show()
 
 
 def main(args=None):
     rclpy.init(args=args)
     node = EvalNode()
-    drone = int(node.get_parameter("plot_drone").value)
+    plotted = [int(d) for d in node.get_parameter("plot_drones").value if int(d) > 0] or (
+        [int(node.get_parameter("plot_drone").value)] if int(node.get_parameter("plot_drone").value) else [])
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     try:
-        if drone:
+        if plotted:
             threading.Thread(target=executor.spin, daemon=True).start()
-            run_plot(node, drone, node.cfg)            # returns when the window is closed
+            run_plot(node, plotted, node.cfg)          # returns when the windows are closed
         else:
             executor.spin()
     except KeyboardInterrupt:

@@ -1,16 +1,16 @@
-# Profile real-vision-test: ACCURACY TEST of the vision positioning, no flight. The camera sees the ArUco plate on a drone (carried
-# or standing in the mocap lab); the real drone is connected through magisros (IMU, attitude, altitude); the mocap measures the
-# plate and the camera. The raw detection, the EKF and the mocap truth are compared live and saved.
-# Chosen once with  make use real-vision-test ;  then one terminal per step, each checked before the next:
-#   make mocap        the UDP receiver of the lab PC            -> /real/mocap/{camera,aruco_marker1}/{pose,velocity}
-#   make camera       the camera driver (usb or browser)        -> /real/camera/image_raw/compressed, camera_info
-#   make aruco        the ArUco detector + the raw detection    -> /real/camera/markers, /raw_aruco_detection/droneK/odom
+# Profile real-vision-test: ACCURACY TEST of the vision positioning, no flight. The camera sees the ArUco marker on each listed drone (carried
+# or standing in the mocap lab); the drones are connected through magisros (IMU, attitude, altitude); the mocap measures each drone and the
+# camera. The raw detection, the EKF and the mocap truth (the drone's OWN mocap body) are compared live and saved, drone by drone.
+# Start it:  ./swarm_up.sh vision_test 1,2   then  ./vision_compare.sh  and  ./swarm_commands.sh   (root README.md); or step by step here:
+# Chosen once with  make use real-vision-test ;  then one terminal per step, each checked before the next (IDS=1,2 lists the drones):
+#   make mocap        the UDP receiver of the lab PC            -> /real/mocap/{camera,droneK}/{pose,velocity}
+#   make camera       the camera driver + the ArUco detector    -> /real/camera/image_raw/compressed, camera_info, markers, /raw_aruco_detection/droneK/odom
 #   make drones       the real drones, magisros only            -> /droneK/magisros/{imu/data,attitude,altitude,...}   (no flight, no controller)
 #   make ekf_fusion   the EKF fusion                            -> /ekf2/droneK/odom, /droneK/odom
-#   make eval         truth + comparison: live window (raw vs EKF vs mocap), error topics, CSV  (NAME=static_01 NOTE="...")
+#   make eval         truth + comparison: one live window per drone (raw vs EKF vs mocap), error topics, CSV  (NAME=static_01 NOTE="...")
 #   make record       (optional) a bag of all the inputs, to repeat the analysis later          (NAME=static_01)
 # Afterwards:  make runs   make report RUN=...   make replay RUN=... SET="camera.pos_noise_xy=0.003"
-# FIRST TIME: the camera pose in the mocap frame:  make record NAME=calib (move the plate around under the camera),
+# FIRST TIME: the camera pose in the mocap frame:  make record NAME=calib (move a plate around under the camera),
 #   then make mocap_extrinsics RUN=calib_...  -> calibration/output/cameras_mocap.yaml (cameras_file below), then the test runs.
 # Every setting of the comparison is src/localization_eval/config/eval.yaml. The drone numbers are the ArUco ids (drones.yaml aruco_id).
 env: real

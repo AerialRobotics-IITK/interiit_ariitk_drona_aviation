@@ -43,14 +43,14 @@ Copy **`lab_pc/ros1_udp_sender_pose_velocity.py`** into the `mocap_qualisys` pac
 Then, with roscore running:
 
 ```bash
-rostopic list | grep -i qualisys      # cam, marker_1, pluto_1: each with pose, velocity (and odom, which is NOT used)
+rostopic list | grep -i qualisys      # cam, pluto_1..pluto_4, marker_1: each with pose, velocity (and odom, which is NOT used)
 roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> udp_port:=-1 target_ip:=<OUR PC IP>
 ```
 
 `<OUR PC IP>` is what `hostname -I` prints on our PC (e.g. `192.168.1.23`); it has no default and must be given. Both PCs must
 be on the **same network**. The sender reads `/qualisys/<body>/pose` and `/qualisys/<body>/velocity` (both inertial) of the bodies
-`[cam, marker_1, pluto_1]` and sends them as packet slot 1, 2, 3 (`camera`, `aruco_marker1`, `drone1` on our PC, `body_names` in
-`config/real.yaml`). To use other bodies change the `bodies` list in the launch file. At start it logs `slot 1 = cam: ...` and the
+`[cam, pluto_1, pluto_2, pluto_3, pluto_4, marker_1]` and sends them as packet slot 1 to 6 (`camera`, `drone1` to `drone4`,
+`aruco_marker1` on our PC, `body_names` in `config/real.yaml`, the same order; marker_1 is the plate on its stand, not on a drone). To use other bodies change the `bodies` list in the launch file. At start it logs `slot 1 = cam: ...` and the
 `frame_id` of every velocity; a warning says when a velocity looks like a body frame.
 If it logs **"No pose received yet"**, the driver is not publishing yet.
 
@@ -87,7 +87,7 @@ lab 2-body from 192.168.1.73 | camera = body 1: 100 Hz at (0.040, 0.050, 2.930) 
 ```
 
 * The receiver also explains failures: "NOTHING received", "packets stopped", "PROBLEM: body 1 and body 2 are IDENTICAL", or "plate pose not updating". If the plate is the
-  one near the ceiling, the bodies are swapped: use `MOCAP_NAMES=camera,aruco_marker1,drone1`.
+  one near the ceiling, the bodies are swapped: use `MOCAP_NAMES=camera,drone1,drone2,drone3,drone4,aruco_marker1`.
 * `clock offset` is how far the lab PC's clock is off from ours (here 24.6 s). It is corrected automatically.
 * **z doesn't increase when you lift the plate**: the mocap world is Y-up. Add `MOCAP_YUP=true` to every `make mocap*` command.
 * Stop it with Ctrl-C. The probe and the receiver can't run at the same time because they share the UDP port (`make stop` if one is left over).
@@ -169,8 +169,8 @@ The mocap topics this package publishes (`/real/mocap/<body>/{pose,velocity}`):
 | Topic | Type | What |
 |---|---|---|
 | `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
-| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2: the ArUco plate's rigid body (what `mocap_extrinsics` and the truth node use) |
-| `/real/mocap/drone1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 3 (3-body `!I45d` packets): the drone's rigid body |
+| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 6: the ArUco plate's rigid body on its stand (what `mocap_extrinsics` and the truth node use) |
+| `/real/mocap/drone1/pose` ... `drone4` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2 to 5: the rigid body of drone K (QTM `pluto_K`) |
 
 ## Reference
 
@@ -194,7 +194,7 @@ matters if the plate wasn't rotated much), `--max-speed 0.6`, `--time-offset` (s
 
 ### Receiver parameters
 
-`port` 5555, `bind_ip` 0.0.0.0, `body_names` camera,aruco_marker1,drone1 (packet slot 1, 2, 3; `-` skips one),
+`port` 5555, `bind_ip` 0.0.0.0, `body_names` camera,drone1,drone2,drone3,drone4,aruco_marker1 (packet slot 1 to 6; `-` skips one),
 `topic_prefix` /real/mocap, `frame_id` mocap, `y_up` false, `dedup` true (drop repeated stamps),
 `world_offset` [0,0,0], `world_yaw_deg` 0 (mocap frame -> room frame),
 `drift_ppm` 100, and `stamp`:
@@ -213,7 +213,7 @@ Nothing else is published by the receiver. Pose and velocity are BOTH in the ine
 
 | File | Where it runs | |
 |---|---|---|
-| `lab_pc/ros1_udp_sender_pose_velocity.py` | lab PC (ROS 1) | The sender: pose + inertial velocity of 3 bodies, `!I45d` |
+| `lab_pc/ros1_udp_sender_pose_velocity.py` | lab PC (ROS 1) | The sender: pose + inertial velocity of up to 6 bodies, `!I45d` (3) or `!I90d` (4 to 6) |
 | `rishabh_inter_iit.launch` (repo root) | lab PC | roslaunch: the Qualisys driver + the sender (`target_ip:=` required) |
 | `magis_mocap_udp/udp_receiver_node.py` | our PC | `mocap_udp_receiver` |
 | `magis_mocap_udp/probe.py` | our PC (no ROS needed: `python3 src/magis_mocap_udp/magis_mocap_udp/probe.py`) | Raw UDP check |

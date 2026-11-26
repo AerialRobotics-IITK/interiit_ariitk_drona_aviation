@@ -1,13 +1,15 @@
 # localization_eval: accuracy test of the vision positioning against the mocap
 
-A test with **no flight**. A drone (carried by hand or standing) with an ArUco plate is seen by the camera; the mocap measures the
-plate and the camera at the same time. Three estimates of the drone's pose are compared, live and afterwards:
+A test with **no flight**. One or more drones (carried by hand or standing), each carrying its ArUco marker, are seen by the camera; the
+mocap measures each drone and the camera at the same time. **Each drone is compared with its own mocap body, separately**; the drones are
+never mixed. Start it with `./swarm_up.sh vision_test 1,2`, then `./vision_compare.sh` (live numbers) and `./swarm_commands.sh` (eval with
+one window per drone, record, report; see the root `README.md`). Three estimates of the drone's pose are compared, live and afterwards:
 
 | Source | Topic | What it is |
 |---|---|---|
 | **raw detection** | `/raw_aruco_detection/droneK/odom` | single-frame PnP of the corner pixels (`make aruco`), no filter. Velocity = difference of two frames (noisy). |
 | **EKF** | `/ekf2/droneK/odom` | `ekf_fusion`: the same camera + the drone's IMU, attitude (and ToF) from `magisros` |
-| **mocap truth** | `/eval/truth/droneK/odom` | the mocap body of the plate, moved to the drone's base_link (`truth_node`) |
+| **mocap truth** | `/eval/truth/droneK/odom` | the mocap body of the drone itself, `/real/mocap/droneK/{pose,velocity}` (`truth_node`, `truth.source: mocap_drone`); its origin is the base_link unless `truth.body_to_base_m` says otherwise. The old way (the mocap body of an ArUco plate + T_BM) is `truth.source: mocap`. The `aruco_marker1` stand is not used. |
 
 K is the ArUco id of the marker on the drone. All three are for the drone's **base_link**, in the **same world frame** (the frame of the
 camera pose file given to `make aruco` and `make ekf_fusion`; in this test it is the camera pose **in the mocap frame**, so raw, EKF and
@@ -89,9 +91,9 @@ setting and see the errors without going back to the lab. Play at `RATE=1` (the 
 
 ## Settings: `config/eval.yaml`
 
-Topics, the mocap body names (`aruco_marker{k}`), the extrinsics file, the velocity timeout, `marker_dz`, the camera-motion warning, the
+Topics, the truth source and the mocap body names (`drone_body: drone{k}`, `body_to_base_m`; old way `body: aruco_marker{k}`), the extrinsics file (only its camera pose and time offset are used by `mocap_drone`), the velocity timeout, `marker_dz`, the camera-motion warning, the
 truth gap, the warm-up of the running RMSE, the window length. A missing key stops the node. The mocap receiver's `body_names`
-(`src/magis_bringup/config/real.yaml`) must name the bodies `camera` and `aruco_marker<K>` of the drones under test.
+(`src/magis_bringup/config/real.yaml`) must name the bodies `camera` and `drone<K>` of the drones under test (the default does: `camera, drone1..drone4, aruco_marker1`).
 
 ## Things to know
 

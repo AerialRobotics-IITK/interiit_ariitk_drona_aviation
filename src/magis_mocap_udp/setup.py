@@ -19,7 +19,7 @@ setup(
     zip_safe=True,
     maintainer="tanmaybardia",
     maintainer_email="tanmaybardia@users.noreply.github.com",
-    description="ROS 1 mocap over UDP -> ROS 2 /real/mocap/{camera,aruco_marker1,drone1}/{pose,velocity}; camera extrinsics in the mocap frame; camera vs mocap accuracy",
+    description="ROS 1 mocap over UDP -> ROS 2 /real/mocap/{camera,drone1..drone4,aruco_marker1}/{pose,velocity}; camera extrinsics in the mocap frame; camera vs mocap accuracy",
     license="GPL-3.0-or-later",
     entry_points={"console_scripts": [
         "mocap_udp_receiver = magis_mocap_udp.udp_receiver_node:main",
