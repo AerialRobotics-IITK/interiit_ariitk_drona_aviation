@@ -1,10 +1,10 @@
-"""Bag reading and the mocap-extrinsics file (shared by mocap_extrinsics and mocap_compare)."""
+"""Bag reading and the mocap-extrinsics file (used by mocap_extrinsics and localization_eval)."""
 import os
 
 import numpy as np
 import yaml
 
-from .se3 import pnp_both, quat_to_R
+from .se3 import quat_to_R
 
 # marker frame -> drone base_link (same as aruco_detection.geometry): marker +y = nose (+x), marker +x = -y, z = z;
 # the marker plane is MARKER_DZ above base_link
@@ -61,28 +61,28 @@ def mocap_series(msgs):
     return t[keep], p[keep], q[keep]
 
 
-def marker_observations(msgs, marker_id, size):
-    """/camK/markers -> t (N,), uv (N,4,2), list of PnP solution pairs, K (3x3) of the last message."""
-    ts, uvs, sols, K = [], [], [], None
+def odom_observations(msgs, R_wc, c, scale=1.0):
+    """/raw_aruco_detection/droneK/odom (the POSE part only: the drone base_link in the world frame of the camera pose file that
+    make aruco used, from raw_pose_node) -> t (N,), sols: per frame [(R_CM, t_CM, 0.0)], the MARKER pose in the camera.
+    R_wc, c = that camera pose file's pose of the camera (optical frame -> world, camera centre): the world pose is converted back to the
+    camera frame, undoing exactly what raw_pose_node did. One solution per frame (raw_pose_node has already chosen between the two
+    IPPE solutions). scale = true marker size / the size make aruco used: a PnP with a wrong model size scales every camera-frame
+    translation by size_used / size_true (the rotation is unchanged), so multiplying t_CM by scale puts it right."""
+    from aruco_detection.pnp import marker_in_camera
+    from .se3 import quat_to_R
+    R_wc, c = np.asarray(R_wc, float), np.asarray(c, float)
+    ts, sols = [], []
     for _, m in msgs:
-        K = np.array([[m.k[0], 0, m.k[2]], [0, m.k[1], m.k[3]], [0, 0, 1.0]])
-        for mk in m.markers:
-            if mk.id != marker_id:
-                continue
-            uv = np.array(mk.corners, float).reshape(4, 2)
-            s = pnp_both(uv, K, size)
-            if s:
-                ts.append(stamp(m.header)); uvs.append(uv); sols.append(s)
-    return np.array(ts), np.array(uvs), sols, K
-
-
-def pick_marker_size(single_m, sizes_csv, drone):
-    """MARKER_MM-style per-drone list wins over the single size."""
-    if sizes_csv:
-        vals = [float(v) for v in str(sizes_csv).split(",") if v.strip()]
-        if len(vals) >= drone and vals[drone - 1] > 0:
-            return vals[drone - 1]
-    return float(single_m)
+        q, p = m.pose.pose.orientation, m.pose.pose.position
+        R_wb = quat_to_R(np.array([q.x, q.y, q.z, q.w]))
+        R_cm, t_cm = marker_in_camera(R_wc.T @ R_wb, R_wc.T @ (np.array([p.x, p.y, p.z]) - c))
+        ts.append(stamp(m.header))
+        sols.append([(R_cm, scale * t_cm, 0.0)])
+    order = np.argsort(ts, kind="stable")
+    t = np.array(ts)[order]
+    sols = [sols[i] for i in order]
+    keep = np.r_[True, np.diff(t) > 0]                     # drop repeated stamps
+    return t[keep], [s_ for s_, k in zip(sols, keep) if k]
 
 
 # ---------------------------------------------------------------------------------- extrinsics file

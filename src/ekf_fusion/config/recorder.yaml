@@ -10,8 +10,8 @@ ekf2_recorder:
       odom_streams:                     # label=topic, {k} = drone id
         - truth=/drone{k}/gz/odom
         - odom=/drone{k}/odom
-        - pnp=/drone{k}/ekf2/camera_pnp
-      ekf2_topic: /drone{k}/ekf2/{mode}/odom
+        - pnp=/ekf2/drone{k}/camera_pnp
+      ekf2_topic: /ekf2/drone{k}/odom
       imu_topic: /drone{k}/magisros/imu/data
       attitude_topic: /drone{k}/magisros/attitude
       tof_topic: /drone{k}/magisros/tof

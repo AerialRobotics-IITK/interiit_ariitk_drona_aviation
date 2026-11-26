@@ -11,7 +11,7 @@ Output contract (per drone <name>, e.g. drone1):
 Sources (param `source`):
   pose    geometry_msgs/PoseStamped from a mocap system (OptiTrack / Vicon via vrpn_mocap, mocap4r2, ...),
           input_topic default /vrpn_mocap/{name}/pose ; velocity is estimated by differencing + low-pass
-  odom    nav_msgs/Odometry from any estimator (ekf_fusion, UWB, VIO), re-framed only; input_topic default /{name}/ekf2/px4/odom
+  odom    nav_msgs/Odometry from any estimator (ekf_fusion, UWB, VIO), re-framed only; input_topic default /ekf2/{name}/odom
   pose_velocity  the lab mocap (Qualisys): TWO topics per rigid body, both in the INERTIAL (world) frame:
           input_topic    geometry_msgs/PoseStamped   default /real/mocap/{name}/pose
           velocity_topic geometry_msgs/TwistStamped  default /real/mocap/{name}/velocity   (linear + angular, world frame)
@@ -38,7 +38,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from tf2_ros import TransformBroadcaster
 
-DEFAULT_INPUT = {"pose": "/vrpn_mocap/{name}/pose", "odom": "/{name}/ekf2/px4/odom",
+DEFAULT_INPUT = {"pose": "/vrpn_mocap/{name}/pose", "odom": "/ekf2/{name}/odom",
                  "pose_velocity": "/real/mocap/{name}/pose"}
 DEFAULT_VELOCITY = "/real/mocap/{name}/velocity"          # source pose_velocity
 

@@ -156,7 +156,7 @@ INIT --(every drone connected)--> PREFLIGHT --(ARM)--> ARMING --(all armed)--> A
             +--(LAND, HOVER only)--> LANDING --(all disarmed / land_timeout)--> LANDED
 ```
 
-Inside FORMATION_MAKING_*: PLANNING (worker thread) -> for each move group PRECHECK -> FLY_MOVE_GROUP -> SETTLE -> HOLD
+Step by step with every key: [docs/PLAN_EXECUTION.md](docs/PLAN_EXECUTION.md). Inside FORMATION_MAKING_*: PLANNING (worker thread) -> for each move group PRECHECK -> FLY_MOVE_GROUP -> SETTLE -> HOLD
 (`command_hold`) -> HOVER. A refused plan or too many replans (`max_replans`) goes straight back to HOVER.
 (with `planner.overlap_enabled` a move group starts while the one before it still flies, as soon as every earlier mover it conflicts with is `planner.release_margin` past the conflict zone, at most `W_max` movers in the air; each group has its own progress; the SETTLE then covers all of them)
 Inside WAVE: CHECK (a line for `linear`, a circle for `circular`; failure logs `not in the expected formation`) ->

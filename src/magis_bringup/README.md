@@ -116,7 +116,7 @@ make use gazebo-camera     # remembered in .magis_profile (git-ignored); `make u
 make camera                # 1  Gazebo + the room (aruco_room) + the simulated camera -> /gazebo/camera/image_raw, camera_info
 make aruco                 # 2  the ArUco detector on the Gazebo image                -> /gazebo/camera/markers
 make drones                # 3  the drones (+ firmware SITL + magisros) placed into that Gazebo -> /droneK/magisros/...
-make ekf_fusion            # 4  the EKF fusion + drone_odom_publisher                  -> /droneK/ekf2/px4/odom, /droneK/odom
+make ekf_fusion            # 4  the EKF fusion + drone_odom_publisher                  -> /ekf2/droneK/odom, /droneK/odom
 make controller            # 5  the controller (use_sim_time true), commands on /swarm/command
 ```
 
@@ -133,7 +133,7 @@ make ekf_fusion TOF=true             # the filter also uses the simulated ToF ra
 ```
 
 `make camera` must be running first: `make drones` places the drones into that Gazebo (it waits for the spawn service).
-The drones spawn on a grid around the centre of the 3 × 3 × 3 m `aruco_room` (0.4 m apart, a 5 cm marker on every drone, id =
+The drones spawn on a grid around the centre of the 3 × 3 × 3 m `aruco_room` (0.4 m apart, a 6 cm marker on every drone, id =
 drone number), drone *K* in `/droneK`; `~/.magis/sitl/swarm.yaml` lists every drone's spawn position, ports and drift values.
 The roof camera (C920x, 1920 × 1080, 70.4° HFOV, flat on the roof centre) is in
 [`aruco_detection/config/cameras_sim.yaml`](../aruco_detection/config/cameras_sim.yaml). Stop with Ctrl-C or `make stop`.
@@ -607,7 +607,7 @@ make drones_check                          # are the drones of drones.yaml reach
 ```
 
 **Drones on the router (`config/drones.yaml`).** Without `FCU=`, `make drones` flies every drone with `enabled: true`
-in `src/magis_bringup/config/drones.yaml` (drone *K* is the *K*-th enabled entry, `tcp://<ip>:<port>`); with neither, it
+in `src/magis_bringup/config/drones.yaml` (`tcp://<ip>:<port>`; **the drone number is the ArUco id of the marker mounted on it**: `aruco_id: 3` makes it `/drone3`, with odometry `/ekf2/drone3/odom`, and the detections of marker 3 go to it; without `aruco_id` the entry's position in the file is used; ids must be unique); with neither, it
 uses the one Pluto on its own WiFi (`tcp://192.168.4.1:23`). The file also holds the router (`ssid`, `subnet`) and the
 steps to put a Pluto on the router (laptop on the Pluto's own WiFi, `telnet 192.168.4.1 23`, then `+++AT MODE 3` and
 `+++AT STA <router ssid> <password>`; reserve each IP for the drone's MAC in the router). Keep the router password out
@@ -630,7 +630,7 @@ drone bodies are read, `camera` and `aruco_marker1` stay for analysis. Then `mak
 `docker run --rm -p 8080:8080 magis:latest`, open `http://localhost:8080`, press Start. `make docker` builds the
 `dev` target of the same Dockerfile (the Makefile mounts the workspace).
 
-Drone *K* is the *K*-th address in `FCU` (up to 10), in `/droneK`. `make drones` starts one
+With `FCU=...` on the command line the drones are 1, 2, ... in that order, or set the ArUco ids yourself: `IDS=1,3,4`. Drone *K* is `/droneK`. `make drones` starts one
 magisros per drone (and, in the real-mocap profile, `drone_odom_publisher` reading the mocap topics of `config/real.yaml`).
 
 The same by hand, e.g. from your own swarm manager, in a `make dev` shell (host networking;
@@ -663,7 +663,7 @@ make use real-camera
 make camera                  # 1  the camera driver  -> /real/camera/image_raw/compressed + camera_info   (MODE=usb|browser)
 make aruco                   # 2  the ArUco detector  -> /real/camera/markers   (3x3 markers; check /real/camera/debug_image)
 make drones                  # 3  the drones (magisros only) -> /droneK/magisros/{imu/data,attitude,state,...}
-make ekf_fusion              # 4  the filter + drone_odom_publisher -> /droneK/ekf2/px4/odom and /droneK/odom   (TOF=true: also the ToF)
+make ekf_fusion              # 4  the filter + drone_odom_publisher -> /ekf2/droneK/odom and /droneK/odom   (TOF=true: also the ToF)
 make controller              # 5  the controller (use_sim_time false)
 ```
 
@@ -673,6 +673,10 @@ Settings: the camera `src/camera_driver/config/camera_driver.yaml`, the drone IM
 `make drones` does not start the camera: `make camera` is the camera driver ([../camera_driver/README.md](../camera_driver/README.md): modes usb and
 browser, every setting in its `config/camera_driver.yaml`) and `make aruco` the detector. Camera setup (stable device name,
 calibration, positions, marker size): [../camera_driver/README.md](../camera_driver/README.md), [../aruco_detection/README.md](../aruco_detection/README.md).
+
+**Accuracy test of the vision positioning** (profile `real-vision-test`, no flight): `make use real-vision-test`, then `make mocap`, `make camera`,
+`make aruco`, `make drones`, `make ekf_fusion`, `make eval NAME=...` (live window: raw detection vs EKF vs mocap), optionally `make record NAME=...`; afterwards
+`make runs`, `make report RUN=latest`, `make replay RUN=... SET="key=value"`. Full description: [../localization_eval/README.md](../localization_eval/README.md).
 
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
 land (`/droneK/land`) or disarm ready. The kill switch is `/droneK/arm false`: it works at any
@@ -697,7 +701,8 @@ the issue tracker, issue #1).
 
 | Command | Does |
 |---|---|
-| `make use <profile>` | choose the test once: `real-camera`, `real-mocap`, `gazebo-camera` (`make use` shows the current one) |
+| `make use <profile>` | choose the test once: `real-camera`, `real-mocap`, `real-vision-test`, `gazebo-camera` (`make use` shows the current one) |
+| `make eval`, `make record`, `make runs`, `make report RUN=...`, `make replay RUN=...` | the accuracy test (profile real-vision-test; `eval` / `record` also work in gazebo-camera with `TRUTH=true`) |
 | `make camera`, `make aruco`, `make drones`, `make ekf_fusion`, `make mocap`, `make controller` | the steps of the profile (real or Gazebo, same words); `make drones COUNT=N DRIFT=0 HW=... MODEL=...` in the gazebo profile |
 | `make drones_check` | are the drones of `drones.yaml` reachable (laptop on their router) |
 | `make drones FCU=url1,url2,... [MOCAP=false]` | the real Plutos: magisros per drone (+ the mocap odometry in the real-mocap profile) |
@@ -726,6 +731,8 @@ written against the interface in section 7 runs unchanged on real drones.
 | Problem | Fix |
 |---|---|
 | `image magis-sim:foxy missing` | `make docker` |
+| `The message type 'aruco_detection_msgs/msg/MarkerDetections' is invalid`, or `Unknown package 'magisros_msgs'` (the same for `/droneK/magisros/state`, `/altitude`, `/battery`) | you looked in a **normal terminal**: your laptop (ROS 2 Humble) has not loaded this workspace and cannot decode our custom messages (standard ones like Odometry or Image read fine anywhere). Use the container: `make echo T=/real/camera/markers`, `make hz T=...`, `make topics`, `make info T=...`, or a `make dev` shell. A `make dev` shell opened **before** a `make build` does not know packages built since (open a new one, or `source install/setup.bash`); a `make dev` on an unbuilt workspace says so |
+| `ros2 topic hz` shows nothing on a camera / marker topic | Foxy's `ros2 topic hz` subscribes reliable and never connects to the best-effort camera and detector topics: use `make hz T=...` |
 | `drone count must be 1..10` | use a number from 1 to 10: `make drones COUNT=4` |
 | `ros2 topic pub ...` fails with `ValueError: Empty module name` | the message type is empty: a shell variable like `$P` isn't set in this terminal. Write the type out: `custom_msgs/msg/PlutoMsg` |
 | No Gazebo window / `cannot open display` | run from the desktop session; `xhost +local:` |
@@ -740,7 +747,7 @@ written against the interface in section 7 runs unchanged on real drones.
 | Drone is disarmed after landing / reconnecting, and `take_off` is refused again | by design: the arm latch is cleared on disarm, FCU self-disarm and link loss. Call `/droneK/arm true` again |
 | Drone disarmed by itself while waiting on the ground | firmware auto-disarm (`auto_disarm_delay`, 5 s with throttle low) only applies when arming by sticks. In Rx_ESP mode (AUX4 arm, throttle held at 1500 after arming) it should not trigger; if it does, the latch is cleared and `/droneK/arm true` is needed again |
 | Velocity commands only move up/down | no `/droneK/odom` (on real drones: check the mocap topic; with cameras: is `make aruco` running and tracking?) |
-| `take_off` refused, `no fresh odom` (gazebo profile) | the camera does not see the drone. Check `/gazebo/camera/debug_image` and `ros2 topic echo /drone1/ekf2/px4/diag`; the roof camera sees x ±0.70 h, y ±0.40 h below it (h = height below the camera), so a drone outside that footprint is not seen |
+| `take_off` refused, `no fresh odom` (gazebo profile) | the camera does not see the drone. Check `/gazebo/camera/debug_image` and `ros2 topic echo /ekf2/drone1/diag`; the roof camera sees x ±0.70 h, y ±0.40 h below it (h = height below the camera), so a drone outside that footprint is not seen |
 | Black camera images, `gzserver` GL errors | the simulated camera needs an OpenGL display like the window does: run from the desktop session, `xhost +local:`, or `GPU=0` |
 | `aruco_camera_node`: `UVC controls not accepted` / `gave 640x480 YUYV` | the camera or driver did not take the setting; see `v4l2-ctl -d /dev/video0 --list-formats-ext`, and `ARGS="cam_strict:=false"` to run anyway (not for flying) |
 | `ros2 topic echo /gazebo/camera/markers` shows nothing | the detections are best-effort: `ros2 topic echo --qos-reliability best_effort /gazebo/camera/markers` (or `ros2 topic hz`) |

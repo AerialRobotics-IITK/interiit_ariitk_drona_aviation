@@ -6,19 +6,19 @@ ekf2_node:
     node:
       drones: [1]
       mode: px4
-      output_rate: 100.0                # Hz, /droneK/ekf2/<mode>/odom
-      diag_rate: 1.0                    # Hz, /droneK/ekf2/<mode>/diag
+      output_rate: 100.0                # Hz, /ekf2/droneK/odom
+      diag_rate: 1.0                    # Hz, /ekf2/droneK/diag
       imu_topic: /drone{k}/magisros/imu/data
       attitude_topic: /drone{k}/magisros/attitude
       altitude_topic: /drone{k}/magisros/altitude
       tof_topic: /drone{k}/magisros/tof
       markers_topic: /cam{c}/markers           # px4 mode: aruco_detection detector output
-      pnp_topic: /drone{k}/ekf2/camera_pnp     # px4 mode: the per-frame PnP, published for analysis
-      out_topic: /drone{k}/ekf2/{mode}/odom
-      diag_topic: /drone{k}/ekf2/{mode}/diag
+      pnp_topic: /ekf2/drone{k}/camera_pnp     # px4 mode: the per-frame PnP, published for analysis
+      out_topic: /ekf2/drone{k}/odom
+      diag_topic: /ekf2/drone{k}/diag
       fault_start_topic: /ekf2/fault_start     # std_msgs/Empty: starts the fault clock of faults.yaml
     pnp:                                # px4 mode
-      marker_size: 0.05                 # m, sim.launch.py marker_size (MARKER_CM=5)
+      marker_size: 0.06                 # m, printed black square; make ekf_fusion overrides it with MARKER_CM (the profile's marker_cm)
       r_px: 0.8                         # px, aruco_detection ekf.yaml r_px
       camera_indices: [1]               # replaced by the launch file from the cameras file
       camera_R_wc: [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0]

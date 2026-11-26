@@ -24,6 +24,5 @@ setup(
     entry_points={"console_scripts": [
         "mocap_udp_receiver = magis_mocap_udp.udp_receiver_node:main",
         "mocap_extrinsics = magis_mocap_udp.extrinsics:main",
-        "mocap_compare = magis_mocap_udp.compare:main",
     ]},
 )

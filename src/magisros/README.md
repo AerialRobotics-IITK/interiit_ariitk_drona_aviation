@@ -62,7 +62,7 @@ One node serves every drone and publishes, per drone `<name>`:
 | `source` | Input (default `input_topic`) | Use |
 |---|---|---|
 | `pose` | `geometry_msgs/PoseStamped` `/vrpn_mocap/{name}/pose` | OptiTrack / Vicon (vrpn_mocap, mocap4r2, ...); velocity by differencing + low-pass (`velocity_lpf_hz`) |
-| `odom` | `nav_msgs/Odometry` `/{name}/ekf2/px4/odom` | any estimator (ekf_fusion, UWB, VIO), re-framed. ekf_fusion (mode px4: `make ekf_fusion`, in simulation and on hardware) publishes this. There is no Gazebo ground-truth source any more |
+| `odom` | `nav_msgs/Odometry` `/ekf2/{name}/odom` | any estimator (ekf_fusion, UWB, VIO), re-framed. ekf_fusion (mode px4: `make ekf_fusion`, in simulation and on hardware) publishes this. There is no Gazebo ground-truth source any more |
 | `pose_velocity` | `PoseStamped` `/real/mocap/{name}/pose` + `TwistStamped` `/real/mocap/{name}/velocity`, both in the inertial frame (`velocity_topic`, `velocity_timeout`) | the lab mocap (Qualisys): combined into one `/droneK/odom`; no odom while the velocity is older than `velocity_timeout` |
 
 ```bash

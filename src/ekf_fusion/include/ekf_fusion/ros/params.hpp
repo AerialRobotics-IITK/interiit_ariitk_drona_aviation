@@ -19,7 +19,7 @@ FlatParams flatParamsFromNode(rclcpp::Node& node);
 // declares every key the reader used (after a successful finish())
 void declareUsed(rclcpp::Node& node, const ParamReader& reader);
 
-// "/drone{k}/ekf2/{mode}/odom" -> "/drone1/ekf2/px4/odom"  (also {c} for camera indices)
+// "/ekf2/drone{k}/odom" -> "/ekf2/drone1/odom"  (also {c} for camera indices)
 std::string formatTopic(std::string pattern, int k, const std::string& mode = "", int c = -1);
 
 }  // namespace ekf_fusion

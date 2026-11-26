@@ -211,7 +211,7 @@ def generate_launch_description():
         D("spawn_center", default_value="0,0", description="part drones: x,y of the centre of the spawn grid [m]"),
         D("imu_rate", default_value="100", description="part drones: magisros IMU poll [Hz]"),
         D("attitude_rate", default_value="25", description="part drones: magisros attitude poll [Hz]"),
-        D("marker_size", default_value="0.05", description="marker black-border side [m]"),
+        D("marker_size", default_value="0.06", description="marker black-border side [m]"),
         D("marker_dict", default_value="3x3", description="marker family, 3x3 (custom) or 4x4"),
         D("marker_yaw", default_value="", description="yaw of the marker texture plane [rad] (default hardware.yaml aruco.yaw)"),
         D("run_dir", default_value="~/.magis/sitl"),

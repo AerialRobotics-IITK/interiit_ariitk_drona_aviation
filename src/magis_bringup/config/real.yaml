@@ -30,7 +30,8 @@ mocap:
   # ---- make mocap: magis_mocap_udp receiver ---------------------------------------------------------------------
   receiver:
     port: 5555                          # UDP port the lab sender sends to
-    body_names: camera,aruco_marker1,drone1   # name of packet slot 1, 2, 3 ("-" skips a slot)
+    body_names: camera,drone1,drone2,drone3,drone4,aruco_marker1   # name of packet slot 1..6 ("-" skips a slot): the SAME ORDER as `bodies` of the
+                                        # lab sender (rishabh_inter_iit.launch). drone K = the drone with ArUco id K; aruco_marker1 = the test stand
     topic_prefix: /real/mocap           # a body is published on <topic_prefix>/<body>/pose and /velocity
     frame_id: mocap                     # header.frame_id of those messages
     stamp: auto                         # auto | receive | sender

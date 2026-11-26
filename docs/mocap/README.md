@@ -32,7 +32,7 @@ There are **two separate mocap paths**. They are independent and can be used tog
 | [04-lab-pc-setup.md](04-lab-pc-setup.md) | the lab PC side: ROS 1 senders, the debug kit, the launch file |
 | [05-receiver.md](05-receiver.md) | `mocap_udp_receiver`: topics, parameters, time stamps, health messages, `make mocap`, `make mocap_probe` |
 | [06-calibration.md](06-calibration.md) | camera extrinsics in the mocap frame (`make mocap_extrinsics`) |
-| [07-recording-analysis.md](07-recording-analysis.md) | `make mocap_record`, bag contents, `make mocap_compare` |
+| [07-recording-analysis.md](07-recording-analysis.md) | the accuracy test of the vision positioning: profile `real-vision-test` and `src/localization_eval` (`make record`, `make eval`, `make report`, `make replay`) |
 | [08-troubleshooting.md](08-troubleshooting.md) | symptom -> cause -> fix |
 | [09-reference.md](09-reference.md) | every make target and variable, parameters, files, tests |
 
@@ -56,11 +56,12 @@ roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM IP> udp_p
 make mocap                       # logs every 5 s
 make run CMD="ros2 topic echo /real/mocap/aruco_marker1/pose"
 
-# 4. calibrate the camera in the mocap frame, then record and compare
-make aruco   # terminal A (camera node running, see 06)
-make mocap_record NAME=calib     # terminal B: move the plate for 60-120 s, Ctrl-C
-make mocap_extrinsics BAG=mocap_bags/calib_<date>_<time> MARKER_MM=50
-make mocap_compare   BAG=mocap_bags/<test bag> MARKER_MM=50
+# 4. calibrate the camera in the mocap frame, then run the accuracy test (profile real-vision-test)
+make use real-vision-test
+make aruco   # terminal A (the camera driver running, see 06)
+make record NAME=calib           # terminal B: move the plate for 60-120 s, Ctrl-C
+make mocap_extrinsics RUN=calib_<date>_<time>
+# then the test: make mocap, camera, aruco, drones, ekf_fusion, eval (live window), make report RUN=latest   (see 07)
 ```
 
 ## Quick start (path A, drones flying on mocap)
@@ -91,7 +92,7 @@ See [02-drone-odom-publisher.md](02-drone-odom-publisher.md).
 These pieces were ported from the `interiit_ariitk_drona_aviation` working repo into this repo. Two things differ:
 
 * There is no first-stage camera EKF any more (no `/droneK/odom_in`, `odom_filtered`): the detector publishes the marker corners
-  (`/real/camera/markers`) and `ekf_fusion` (mode px4) does the PnP and the filtering: `/droneK/ekf2/px4/odom`. `mocap_compare`
+  (`/real/camera/markers`) and `ekf_fusion` (mode px4) does the PnP and the filtering: `/ekf2/droneK/odom`. `localization_eval`
   compares that output and the recomputed single-frame PnP with the mocap. Details in [07](07-recording-analysis.md).
 * `make aruco` only starts the detector (options through `ARGS="cameras_file:=..."`).
-* `drone_odom_publisher` with `source:=odom` reads `/droneK/ekf2/px4/odom` by default.
+* `drone_odom_publisher` with `source:=odom` reads `/ekf2/droneK/odom` by default.

@@ -9,7 +9,7 @@ where the marker sits on the mocap rigid body. Result: `calibration/output/camer
 |---|---|
 | Lens intrinsics | `make aruco_calib` (checkerboard) -> `~/.magis/cameras/cam1_c920.yaml`. Redo if focus or resolution changed. |
 | Build | `make build` |
-| Calibration plate | Print **marker id 1** (drone 1) at a known size, e.g. 50 mm (`calibration/generate_drone_markers.py`, the dictionary you fly). Glue it **flat** on a stiff plate. Measure the printed black square with calipers and use that for `MARKER_MM`. |
+| Calibration plate | Print **marker id 1** (drone 1) at a known size, 60 mm (`calibration/generate_drone_markers.py`, the dictionary you fly). Glue it **flat** on a stiff plate. Measure the printed black square with calipers and give that size to `make aruco` (`MARKER_CM`): the PnP is done there. |
 | Mocap balls | 4-5 reflective balls, **asymmetric** layout, **outside** the marker area, 2-5 cm from its edge. If balls glint in the C920 image use smaller ones or move them. |
 | Rigid body | Define the plate as one rigid body while it lies flat. Pivot on the marker centre if possible (not required: the offset is estimated). |
 | Network | same LAN; `hostname -I`; `sudo ufw allow 5555/udp` |
@@ -19,7 +19,7 @@ where the marker sits on the mocap rigid body. Result: `calibration/output/camer
 Terminal A, camera and detector (any cameras file works, only raw detections are used):
 
 ```bash
-make aruco     # marker side 5 cm; the camera node must already run
+make aruco     # marker side 6 cm (the profile's marker_cm; MARKER_CM=.. for another size); the camera node must already run
 ```
 
 The camera driver and the detector are separate: the camera driver (`make camera`, mode usb or browser, settings in
@@ -29,7 +29,9 @@ then runs the detector on it.
 Terminal B:
 
 ```bash
-make mocap_record NAME=calib
+make use real-vision-test
+make mocap     # (own terminal: the UDP receiver)
+make record NAME=calib
 ```
 
 Watch `/real/camera/debug_image` (`make run CMD="ros2 run rqt_image_view rqt_image_view /real/camera/debug_image"`): steady axes mean a
@@ -43,33 +45,46 @@ Move the plate under the camera for **60-120 s**:
 * **slowly** (under 0.5 m/s; faster frames are dropped as blurred), pause now and then
 * do not hide the balls from the mocap or the marker from the camera
 
-Ctrl-C. The bag is `mocap_bags/calib_<date>_<time>/`.
+Ctrl-C. The bag is in the run folder `~/.magis/vision_tests/calib_<date>_<time>/bag/` (`make runs` lists it).
 
 ## Solve
 
 ```bash
-make mocap_extrinsics BAG=mocap_bags/calib_20261118_101500 MARKER_MM=50
+make mocap_extrinsics RUN=calib_20261118_101500     # or RUN=latest
 ```
 
 ```
-  time offset, coarse (position only): +12.5 ms  (14.2 mm)
-  frames used: 2830 of 2911 (no mocap: 20, faster than 0.6 m/s: 61)
-  time offset, final: dt = +11.0 ms
+  detections 4735; 12 seen edge-on (marker normal > 60 deg from the line of sight) are dropped
+  time offset, coarse (position only): +65.0 ms  (15.7 mm)
+  frames used: 4634 of 4735 (no mocap: 1, faster than 0.6 m/s: 88)
+  time offset, final: dt = +68.5 ms;  1124 frames with a flipped / noisy rotation dropped (> 12 deg off the fit)
 camera 1 in the mocap frame
-  position          [0.0412, 0.0533, 2.9402] m    (1-sigma [0.6, 0.7, 0.5] mm)
-  optical axis      [-0.06, 0.08, -0.995]  (5.70 deg from straight down)
+  position          [-1.3937, -3.0993, 1.4087] m    (1-sigma [0.2, 0.2, 0.2] mm)
+  optical axis      [0.7305, 0.6671, -0.1459]  (81.61 deg from straight down)
 marker on the rigid body (T_BM)
-  centre            [1.2, -3.4, 8.0] mm
+  centre            [-3.1, -2.0, -11.7] mm
 fit
-  corner reprojection RMS 0.45 px
+  residual in the camera axes: sideways 6.1 mm per axis (accurate: this is the quality of the fit), depth 22.7 mm (a small marker's depth is noisy)
+  rotation residual median 3.00 deg, p95 9.63 deg
 ```
+(a real recording of 201 s with a 60 mm marker; the camera here looks nearly horizontally.)
 
-**Good:** reprojection RMS below 1 px, camera 1-sigma below 2-3 mm, **no WARNING lines**. A warning says what was missing
-(more area, higher plate, more rotation): record again.
+**Good:** the **sideways residual below about 8 mm** (the depth residual of a small marker is always 20 mm or more and is down-weighted on purpose),
+a rotation residual median of a few degrees, a recording long enough that a few hundred frames survive, and **no WARNING lines**. A warning says what was
+missing (more area, higher plate, more rotation): record again. The printed 1-sigma (a fraction of a mm) is the statistical value and too optimistic:
+the honest check is to fit the even and odd 10 s blocks of one recording separately. On the real 201 s recording they agree to 2.7 mm in camera
+position, 0.2 deg in orientation, 1.5 ms in the time offset and 2.4 mm in the plate offset.
+
+**Inputs: always marker 1, exactly two topics** (both recorded by `make record`):
+`/real/mocap/aruco_marker1/pose` (the mocap pose of the plate) and `/raw_aruco_detection/drone1/odom` (the raw detection of marker 1: its
+**pose** part only, the twist is not used). The detection pose is in the world frame of the camera pose file that `make aruco` used, so the
+tool converts it back to the camera frame with that same file: the run's `cameras_runtime.yaml` (saved by `make record`), else the nominal
+`src/aruco_detection/config/cameras_real.yaml` (what `make aruco` uses before any calibrated file exists). The marker size is the one `make aruco`
+used (`MARKER_CM`, default 6): the PnP is done there, the calibration never needs it.
 
 Options via `ARGS=`: `--pivot x,y,z` and `--pivot-sigma` (where you think the marker centre is on the body, default 0,0,0 +- 3 cm),
 `--max-speed 0.6`, `--time-offset` (skip the search), `--base-cameras` (whose intrinsics and marker section to keep),
-`--mocap-topic`, `--camera`. Variables: `DRONE` (marker id, default 1), `MARKER_MM=60,50,40` (drone K uses its own size).
+`--mocap-topic`, `--detection-topic`, `--detection-cameras FILE` (the camera pose file `make aruco` used), `--camera`.
 
 ## Outputs (`calibration/output/`, git-ignored)
 
@@ -90,13 +105,18 @@ For every frame *i* that saw the marker (C camera, M marker, W mocap world, B ri
 
 `T_WB(i)` is the mocap pose interpolated at the exposure stamp + dt. Unknowns: **T_WC** and **T_BM** (12 numbers).
 
-1. **dt**: grid search for the time shift that makes both trajectories most rigidly alike.
-2. **First fit** on the PnP poses: Umeyama, then Levenberg-Marquardt with Huber reweighting; each frame keeps whichever of the two IPPE solutions agrees with the mocap.
-3. **dt refined** with the full model.
-4. **Final fit** on the **corner reprojection error** in pixels. A 5 cm marker 2-3 m away has about 2 cm depth noise per frame along the viewing ray while its corners are sub-pixel; minimising pixels removes the bias a 3D fit picks up (about 1 cm in the synthetic test).
+The input is a pose per frame (the raw detection), not the corner pixels. A small marker's PnP pose is accurate sideways (pixel level) and noisy in
+depth (about 3 cm at 2 m, growing with the range squared), and now and then the PnP picks the wrong one of its two solutions (a tilt flip). So:
 
-1-sigma values come from the Gauss-Newton covariance. `test/test_extrinsics.py` checks the whole fit on synthetic data
-(camera within 4 mm and 0.2 degrees, dt within 2 ms).
+1. **Gate:** frames where the marker is seen edge-on (its normal more than 60 deg from the line of sight) are dropped.
+2. **dt**: a coarse search on the positions, then (after the first fit) a search with the full model, wide first (+-60 ms), narrow after.
+3. **Fit** on the detection poses: Umeyama, then Levenberg-Marquardt with Huber reweighting, with the position residual weighed **per camera axis**:
+   sideways tightly (about 4 mm at 2 m), depth loosely (about 30 mm at 2 m, growing with the range squared). Depth noise and flips then no longer drag the result.
+4. **Rotation outliers:** frames whose rotation disagrees with the fit by more than max(12 deg, 2.5 x median) (the flips) are dropped, and the fit is repeated, up to 4 rounds.
+
+Fitting on the corner reprojection error instead would be more accurate still (the library function `calibrate()` supports it, with the corner pixels
+given), but the tool reads the raw detection pose as asked. `test/test_extrinsics.py` checks it on synthetic data, also with a fifth of the frames
+flipped (camera within 12 mm, dt within 6 ms).
 
 ## Notes
 

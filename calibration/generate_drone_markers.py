@@ -2,7 +2,7 @@
 """Printable drone markers (custom 3x3 dictionary CUSTOM_3X3, ids 1..10) on A4, one PDF per marker size, id written under each.
 
     python3 -I generate_drone_markers.py                    # 4, 5 and 6 cm -> boards/drone_markers_3x3_<N>cm_A4.pdf (+ .png per page)
-    python3 -I generate_drone_markers.py --sizes 5 --ids 1 2 3 4
+    python3 -I generate_drone_markers.py --sizes 6 --ids 1 2 3 4
 
 The size is the side of the BLACK BORDER (what `MARKER_CM` / `marker_size` means: 5 x 5 cells, 3 x 3 data cells). Every marker sits in a
 one-cell white quiet zone; cut along the thin grey line (the white margin must stay, the detector needs it). Print at 100 % ("actual

@@ -23,5 +23,6 @@ setup(
     entry_points={"console_scripts": [
         "aruco_detector_node = aruco_detection.detector_node:main",
         "aruco_extrinsics = aruco_detection.extrinsics:main",
+        "raw_pose_node = aruco_detection.raw_pose_node:main",
     ]},
 )

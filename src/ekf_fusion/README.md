@@ -38,7 +38,7 @@ The camera mode (the former `cascade` mode, which fed the aruco_detection EKF ou
 
 | Mode | Camera input | Output topic |
 |---|---|---|
-| `px4` (**PX4-only**, recommended) | per-frame PnP of the raw marker corners (`/camC/markers`), solved in this node | `/droneK/ekf2/px4/odom` |
+| `px4` (**PX4-only**, recommended) | per-frame PnP of the raw marker corners (`/camC/markers`), solved in this node | `/ekf2/droneK/odom` |
 
 ## 2. Inputs and outputs (per drone K)
 
@@ -57,9 +57,9 @@ The camera mode (the former `cascade` mode, which fed the aruco_detection EKF ou
 
 | Topic | Content |
 |---|---|
-| `/droneK/ekf2/<mode>/odom` | 100 Hz, **only while tracking**. Pose (ENU) with roll / pitch / yaw and covariance; `twist.linear` = velocity in the **world** frame (like aruco_detection, as `magis_swarm_control` expects); `twist.angular` = body rates (gyro − estimated bias). |
-| `/droneK/ekf2/<mode>/diag` | 1 Hz `DiagnosticArray`: status, biases, fusion horizon, camera age, fused / rejected / late counts per sensor, fault counts |
-| `/droneK/ekf2/camera_pnp` | px4 mode: the raw per-frame camera solution (marker centre, stamp = exposure), for analysis |
+| `/ekf2/droneK/odom` | 100 Hz, **only while tracking**. Pose (ENU) with roll / pitch / yaw and covariance; `twist.linear` = velocity in the **world** frame (like aruco_detection, as `magis_swarm_control` expects); `twist.angular` = body rates (gyro − estimated bias). |
+| `/ekf2/droneK/diag` | 1 Hz `DiagnosticArray`: status, biases, fusion horizon, camera age, fused / rejected / late counts per sensor, fault counts |
+| `/ekf2/droneK/camera_pnp` | px4 mode: the raw per-frame camera solution (marker centre, stamp = exposure), for analysis |
 
 ## 3. Data pipeline
 
@@ -82,7 +82,7 @@ The camera mode (the former `cascade` mode, which fed the aruco_detection EKF ou
                                          ▼
    OUTPUT at "now": the horizon state re-integrated over the buffered IMU samples (zero latency)
                                          ▼
-   /droneK/ekf2/<mode>/odom (100 Hz)  → drone_odom_publisher → /droneK/odom → magis_swarm_control
+   /ekf2/droneK/odom (100 Hz)  → drone_odom_publisher → /droneK/odom → magis_swarm_control
 ```
 
 **Step by step:**

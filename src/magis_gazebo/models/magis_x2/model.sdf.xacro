@@ -30,7 +30,7 @@
        against the ground-truth yaw). -->
   <xacro:arg name="marker" default="0"/>
   <xacro:arg name="marker_id" default="-1"/>
-  <xacro:arg name="marker_size" default="0.05"/>
+  <xacro:arg name="marker_size" default="0.06"/>
   <xacro:arg name="marker_yaw" default="-1.5707963"/>
   <!-- marker_dict 4x4 (DICT_4X4_50, 6x6 cells with the border) or 3x3 (CUSTOM_3X3, 5x5 cells, aruco_detection/marker_dict.py) -->
   <xacro:arg name="marker_dict" default="4x4"/>

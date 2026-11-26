@@ -141,13 +141,13 @@ simulator's ground truth is not used by anything that flies the drone.
 | `real-mocap` (real drones, lab mocap) | `make mocap`, `make drones`, `make controller` |
 
 Every step prints `profile: ...`; a step that is not part of the chosen profile says so. Guide, camera setup and details:
-**[src/aruco_detection/README.md](src/aruco_detection/README.md)**; evaluation results (from earlier runs against Gazebo truth): [evaluations/](evaluations/README.md).
+**[src/aruco_detection/README.md](src/aruco_detection/README.md)**.
 
 ### The camera
 
 Competition setup: **one** camera, laid flat against the roof in the centre of the 3 x 3 x 3 m room, looking straight down
 (0.5° tilt), long image side along x. World frame: ENU, origin at the centre of the floor, x east, y north, z up. Drones fly at
-about 1 m (the camera sees x ±0.7 h, y ±0.4 h at h below it). Markers: 5 cm, custom 3x3 dictionary.
+about 1 m (the camera sees x ±0.7 h, y ±0.4 h at h below it). Markers: 6 cm (60 mm), custom 3x3 dictionary.
 
 | I want to | Do |
 |---|---|
@@ -157,7 +157,7 @@ about 1 m (the camera sees x ±0.7 h, y ±0.4 h at h below it). Markers: 5 cm, c
 
 A camera entry in `cameras_*.yaml` can say where it looks in three ways (the same file drives Gazebo, the EKF and the
 real camera): `nadir_tilt_deg` + `tilt_toward`, `yaw_deg` + `pitch_deg`, or `forward` + `up_hint`; `up_hint` ends up on the image's
-"up" side. After changing it, check in simulation that the detections and `/droneK/ekf2/px4/odom` look right.
+"up" side. After changing it, check in simulation that the detections and `/ekf2/droneK/odom` look right.
 
 ### Calibration and depth (z) accuracy
 
@@ -165,17 +165,32 @@ real camera): `nadir_tilt_deg` + `tilt_toward`, `yaw_deg` + `pitch_deg`, or `for
   environment calibration (camera poses, marker size, the detector's corner bias) and a camera connection checker.
 * z is the weak axis (depth only through the marker's apparent size); `corner_bias:=true` exists but is best left off.
 
+## Accuracy test of the vision positioning (profile `real-vision-test`)
+
+No flight: the drone with its ArUco plate is seen by the camera in the mocap lab, the real drone is connected through `magisros`, and the
+**raw detection** (`/raw_aruco_detection/droneK/odom`), the **EKF** (`/ekf2/droneK/odom`) and the **mocap truth** are compared:
+
+```bash
+make use real-vision-test
+make mocap ; make camera ; make aruco ; make drones ; make ekf_fusion     # one terminal each
+make eval NAME=static_01 NOTE="drone on the floor"   # live window: position x y z, velocity x y z, roll pitch yaw; raw vs EKF vs mocap in one graph each
+make record NAME=static_01                            # optional bag of the inputs
+make runs ; make report RUN=latest ; make replay RUN=static_01 SET="camera.pos_noise_xy=0.003"
+```
+First time: `make record NAME=calib`, then `make mocap_extrinsics RUN=calib_...` (camera pose in the mocap frame). Details and the report:
+**[src/localization_eval/README.md](src/localization_eval/README.md)**, [docs/mocap/07-recording-analysis.md](docs/mocap/07-recording-analysis.md).
+
 ## Mocap: odometry bridge and ground truth over UDP
 
 Two mocap paths, fully documented in **[docs/mocap/](docs/mocap/README.md)**: `drone_odom_publisher` (pose source -> `/droneK/odom`, used by
-`make drones` in the real-mocap profile) and the lab's ROS 1 mocap over UDP (`make mocap_probe`, `make mocap`, `make mocap_record`, `make mocap_extrinsics`,
-`make mocap_compare`; the lab-PC sender in `src/magis_mocap_udp/lab_pc/`, `rishabh_inter_iit.launch`).
+`make drones` in the real-mocap profile) and the lab's ROS 1 mocap over UDP (`make mocap_probe`, `make mocap`, `make mocap_extrinsics`;
+the accuracy test of the vision positioning against the mocap is the profile `real-vision-test`, section below; the lab-PC sender in `src/magis_mocap_udp/lab_pc/`, `rishabh_inter_iit.launch`).
 
 ## State estimation: IMU + camera + ToF (ekf_fusion)
 
 `src/ekf_fusion` is a PX4-ekf2-style error-state EKF (C++), one per drone. It fuses the IMU telemetry, the overhead
 camera, a downward ToF and the flight controller's attitude into position, velocity, roll / pitch / yaw and body
-rates at 100 Hz, on `/droneK/ekf2/<mode>/odom`. In simulation it reaches 3.6 mm 3D position error (raw camera
+rates at 100 Hz, on `/ekf2/droneK/odom`. In simulation it reaches 3.6 mm 3D position error (raw camera
 7.5 mm) and 0.16 / 0.20° roll / pitch. It goes silent when the camera track is lost, so the
 controller's odometry timeout lands the drone.
 
@@ -196,7 +211,6 @@ magis_ws/                               the repo = a colcon workspace (run make 
 ├── Dockerfile                          the image: make docker (dev) / docker build -t magis . (standalone, webcam page :8080)
 ├── README.md                           this file
 ├── .github/workflows/ci.yml            CI: make docker, make build, make test
-├── evaluations/                        simulation results: final run graphs, camera placement comparison
 └── src/
     ├── magis_bringup/                  START HERE: make targets, launch files, Docker, docs
     │   ├── README.md                   the full user guide
@@ -245,7 +259,7 @@ created when you run things (not in git):  build/ install/ log/            colco
 | Run the simulation | `make use gazebo-camera`, then `make camera`, `aruco`, `drones`, `ekf_fusion`, `controller` |
 | Camera orientation and position | `src/aruco_detection/config/cameras_{sim,real}.yaml`, section above |
 | Real cameras: set up, calibrate, run | [src/aruco_detection/README.md](src/aruco_detection/README.md) |
-| How well does the tracking work (numbers, graphs) | [src/ekf_fusion/docs/RESULTS.md](src/ekf_fusion/docs/RESULTS.md), [evaluations/](evaluations/README.md) |
+| How well does the tracking work (numbers, graphs) | [src/ekf_fusion/docs/RESULTS.md](src/ekf_fusion/docs/RESULTS.md) |
 | Unit tests | `make test` (code in `src/*/test/`) |
 | Drone model, marker, camera model, worlds | `src/magis_gazebo/` |
 | Controller | `src/magis_swarm_control/` |
@@ -258,6 +272,7 @@ created when you run things (not in git):  build/ install/ log/            colco
 | [`src/magisros`](src/magisros) | ROS 2 ⇄ MSP bridge (pluto_ros2_package `plutonode` compatible), mocap odometry bridge |
 | [`src/magis_swarm_control`](src/magis_swarm_control) | C++ swarm controller: operator commands in (`ARM`, `TAKEOFF`, `FORMATION`, `WAVE`, `LAND`), `rpty` sticks out |
 | [`src/aruco_detection`](src/aruco_detection), [`aruco_detection_msgs`](src/aruco_detection_msgs) | Odometry from the camera (Gazebo or a C920x): ArUco detection + EKF |
+| [`src/localization_eval`](src/localization_eval) | Accuracy test of the vision positioning: raw detection vs EKF vs mocap, live window, runs, reports, replay (profile `real-vision-test`) |
 | [`src/magis_mocap_udp`](src/magis_mocap_udp) | Lab ROS 1 mocap over UDP into ROS 2 (`/mocap/plate/*`, `/real/mocap/camera/*`), camera extrinsics in the mocap frame, camera-vs-mocap accuracy. Docs: [docs/mocap](docs/mocap/README.md) |
 | [`src/ekf_fusion`](src/ekf_fusion) | State estimation: PX4-ekf2-style EKF (IMU + camera + ToF + FC attitude), mode PX4-only (raw per-frame camera) |
 | [`src/magis_bringup`](src/magis_bringup) | profiles (`make use`) and steps, Docker image, Makefile, user guide, design docs |

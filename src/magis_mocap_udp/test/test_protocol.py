@@ -51,3 +51,14 @@ def test_unknown_and_zero_quaternion():
     assert decode(b"x" * 50) == (None, None, [])
     zero_q = BODY1[:4] + [0, 0, 0, 0] + BODY1[8:]                         # lab receiver default (never received)
     assert decode(struct.pack("!I15d", 1, *zero_q))[2] == [None]
+
+
+def test_six_body_packet_swarm():
+    nan = float("nan")
+    blocks = []
+    for k in range(6):
+        blocks += [1.0 + k, 0.1 * k, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0 + k, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] if k != 2 else [nan] * 15
+    data = struct.pack("!I90d", 9, *blocks)
+    assert len(data) == 724
+    name, seq, b = decode(data)
+    assert name == "lab 6-body" and seq == 9 and len(b) == 6 and b[2] is None and abs(b[5]["p"][0] - 0.5) < 1e-9

@@ -7,15 +7,15 @@
 | `make mocap` | the UDP receiver (options: `config/real.yaml`), live only |
 | `make drones` (after `make use real-mocap`) | the drones + `drone_odom_publisher` on `/real/mocap/{name}/{pose,velocity}` (options: `config/real.yaml`) |
 | `make use real-mocap` | choose the mocap test: steps `make mocap`, `make drones`, `make controller` |
-| `make mocap_record [N] NAME=x [IMAGES=1]` | receiver + bag -> `mocap_bags/x_<date>_<time>/` |
-| `make mocap_extrinsics BAG=... [DRONE=1] [MARKER_MM=50] [ARGS="--pivot 0,0,0.01"]` | -> `calibration/output/cameras_mocap.yaml` |
-| `make mocap_compare BAG=... [DRONE=1] [MARKER_MM=50] [EKF="k=v ..."]` | -> `<bag>/compare/` |
+| `make record NAME=x [IMAGES=1]` | (profile real-vision-test) a bag of the inputs into the run `x_<date>_<time>` of `~/.magis/vision_tests` |
+| `make eval NAME=x [NOTE=...]`, `make runs`, `make report RUN=...`, `make replay RUN=... SET=...` | the accuracy test (src/localization_eval/README.md) |
+| `make mocap_extrinsics RUN=calib_... [ARGS="--pivot 0,0,0.01"]` (always marker 1; reads /real/mocap/aruco_marker1/pose and /raw_aruco_detection/drone1/odom) | -> `calibration/output/cameras_mocap.yaml` |
 | `make mocap_probe` | raw UDP check, no ROS |
 | `make run CMD="..."` | any command in a workspace container (e.g. `ros2 topic echo /real/mocap/aruco_marker1/pose`) |
 | `make stop` | stop all `magis-*` containers (frees the UDP port) |
 | `make drones FCU=... [MOCAP=false]` | real drones (+ `drone_odom_publisher` in the real-mocap profile) |
 
-`mocap_record` accepts a trailing drone count (`make mocap_record 3`); `make mocap` and `make drones` take no count.
+`make mocap` and `make drones` take no count.
 
 ## Variables
 
@@ -32,7 +32,6 @@
 | `NAME` | run | bag name prefix |
 | `IMAGES` | 0 | 1 = record compressed images |
 | `DRONE` | 1 | marker id / drone used by the extrinsics and compare tools |
-| `MARKER_MM` | (none) | marker size(s) in mm for the mocap tools: `50` or `60,50,40` (drone K its own). Without it `MARKER_CM` is used. |
 
 ## ROS interface
 
@@ -40,10 +39,10 @@
 |---|---|---|
 | `mocap_udp_receiver` | `magis_mocap_udp` | out: `/real/mocap/camera/pose`, `/real/mocap/aruco_marker1/pose`, `/real/mocap/drone1/pose` (Odometry, nothing else) |
 | `mocap_extrinsics` | `magis_mocap_udp` | offline CLI on a bag |
-| `mocap_compare` | `magis_mocap_udp` | offline CLI on a bag |
-| `drone_odom_publisher` | `magisros` | in: `/real/mocap/{name}/pose` + `/velocity`, `/vrpn_mocap/{name}/pose` or `/{name}/ekf2/px4/odom`; out: `/{name}/odom`, `/{name}/pose`, TF |
+| `truth_node`, `eval_node`, `localization_report` | `localization_eval` | live comparison, run folders, reports |
+| `drone_odom_publisher` | `magisros` | in: `/real/mocap/{name}/pose` + `/velocity`, `/vrpn_mocap/{name}/pose` or `/ekf2/{name}/odom`; out: `/{name}/odom`, `/{name}/pose`, TF |
 
-Run the CLIs directly: `ros2 run magis_mocap_udp mocap_extrinsics <bag> --drone 1 --marker-size 0.05 --out calibration/output/cameras_mocap.yaml`.
+Run the CLIs directly: `ros2 run magis_mocap_udp mocap_extrinsics <bag> --out calibration/output/cameras_mocap.yaml`.
 
 ## Files
 

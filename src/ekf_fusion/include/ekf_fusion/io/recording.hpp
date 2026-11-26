@@ -4,7 +4,7 @@
 //   column 1 = the message header stamp. Labels and the columns after [arrival, stamp]:
 //     truth      /droneK/gz/odom                 ODOM  (Gazebo ground truth)
 //     odom       /droneK/odom                    ODOM  (what the controller flew on)
-//     pnp        /droneK/ekf2/camera_pnp         ODOM  (raw per-frame PnP of the marker centre, stamp = exposure)
+//     pnp        /ekf2/droneK/camera_pnp         ODOM  (raw per-frame PnP of the marker centre, stamp = exposure)
 //     ekf2_<m>   /droneK/ekf2/<m>/odom           ODOM  (this filter, mode m)
 //     imu        /droneK/magisros/imu/data       gx gy gz ax ay az
 //     att        /droneK/magisros/attitude       roll pitch yaw

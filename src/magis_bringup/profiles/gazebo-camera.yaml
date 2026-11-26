@@ -5,12 +5,15 @@
 #   make drones       the drones (+ firmware SITL + magisros) placed into the running Gazebo -> /droneK/magisros/...
 #   make ekf_fusion   the EKF fusion + drone_odom_publisher       -> /droneK/odom
 #   make controller   the controller (use_sim_time true)
+#   make eval         (optional) the accuracy test against Gazebo's pose: needs truth: true (below) or make drones TRUTH=true; a dry run of
+#                     the evaluation tool, nothing that flies the drone reads the truth.   make record: a bag of the inputs.
 # Everything the simulated drone senses (IMU, attitude, baro, ToF, camera image) comes from simulated sensors, as on the real drone.
 env: gazebo
 test: camera
-steps: [camera, aruco, drones, ekf_fusion, controller]
+steps: [camera, drones, ekf_fusion, controller, eval, record]
 count: 1                    # number of drones: make drones places them, make controller flies them
 gui: true                   # the Gazebo window (false: headless)
 world: aruco_room           # world of magis_gazebo/worlds (3 x 3 x 3 m room, one camera on the roof)
 tof: false                  # false | true: the simulated drone HAS a downward ToF sensor (/droneK/magisros/tof); true makes ekf_fusion use it (make ekf_fusion TOF=true for one run)
+truth: false                # true: the drones publish /droneK/gz/odom (only for make eval, the dry run of the evaluation)
 use_sim_time: true

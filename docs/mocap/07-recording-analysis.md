@@ -1,67 +1,32 @@
-# 07. Recording test runs and analysing them
+# 07. Recording and analysing: the accuracy test (profile `real-vision-test`)
 
-## Record
-
-Restart the camera in the **mocap frame**, then one bag per test:
-
-```bash
-# terminal A
-make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_mocap.yaml"   # camera node running (see 06)
-# terminal B
-make mocap_record NAME=static_centre      # Ctrl-C when done
-make mocap_record NAME=hand_sweep
-make mocap_record NAME=flight1 IMAGES=1   # IMAGES=1 also records compressed camera + debug image (big)
-```
-
-`make mocap_record [N] NAME=x [IMAGES=1]` starts the receiver, waits 3 s, takes the cameras file from `CAMERAS_FILE` (the one ekf_fusion runs with), checks `/real/mocap/aruco_marker1/pose`, then runs `ros2 bag record` into `mocap_bags/x_<date>_<time>/`. `N` is the number
-of drones whose topics are recorded.
-
-Suggested runs: static at about 9 grid points (centre, edges, corners) and 3 heights, 10 s each; slow hand sweeps; yaw turns;
-fast moves (lag); real flight; covering the marker for a moment (dropouts).
-
-### Bag contents
-
-| Topic | Type | What |
-|---|---|---|
-| `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
-| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2: the ArUco plate's rigid body (what `mocap_extrinsics` / `mocap_compare` use) |
-| `/real/mocap/drone1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 3 (3-body `!I45d` packets): the drone's rigid body |
-| `/real/camera/markers` | `aruco_detection_msgs/MarkerDetections` | corner pixels of every detection (lets you redo everything offline) |
-| `/real/camera/camera_info` | CameraInfo | intrinsics |
-| `/droneK/ekf2/px4/odom`, `/droneK/ekf2/camera_pnp`, `/droneK/odom` | Odometry | the EKF output, its raw per-frame PnP, what the drone uses |
-| `/droneK/ekf2/px4/diag` | DiagnosticArray | EKF state |
-| `/tf_static` | | |
-| `/real/camera/image_raw/compressed`, `/real/camera/debug/compressed` | CompressedImage | only with `IMAGES=1` |
-
-
-Next to the bag: `meta.yaml` (name, date, cameras file, `world_offset`, `attitude_offset_deg`, drones, port, body names,
-stamp mode), `cameras_runtime.yaml` (copy of the cameras file `make aruco` ran with) and `receiver.log`. The `world_offset` /
-`attitude_offset_deg` entries are empty here because this `aruco_detection` has no such parameters.
-
-Live view: `make run CMD="ros2 run rqt_plot rqt_plot /real/mocap/aruco_marker1/pose/pose/position/x /drone1/ekf2/px4/odom/pose/pose/position/x"`.
-
-## Analyse
+The old `make mocap_record` and `make mocap_compare` are replaced by the profile **`real-vision-test`** and the package
+[`src/localization_eval`](../../src/localization_eval/README.md). It compares, for the drone's base_link and in one frame (the mocap frame),
+three things: the **raw detection** (`/raw_aruco_detection/droneK/odom`), the **EKF** (`/ekf2/droneK/odom`) and the **mocap** truth
+(`/eval/truth/droneK/odom`, the mocap body `aruco_marker<K>` moved to base_link with the plate offset of the extrinsics).
 
 ```bash
-make mocap_compare BAG=mocap_bags/hand_sweep_20261118_103000 MARKER_MM=50
+make use real-vision-test
+make mocap ; make camera ; make aruco ; make drones ; make ekf_fusion        # one terminal each, each checked
+make eval NAME=static_01 NOTE="drone on the floor"     # the live window: position, velocity, orientation, three curves each; CSV saved
+make record NAME=static_01                              # optional: a bag of the inputs, to replay later
 ```
 
-Truth is `/real/mocap/aruco_marker1/pose` moved to `base_link` with `T_BM` and shifted by the calibrated `dt`. Compared sources:
+Afterwards (no profile needed):
 
-| Source | What |
-|---|---|
-| `pnp` | single-frame PnP recomputed from `/real/camera/markers` with the mocap extrinsics: the pure measurement accuracy |
-| `ekf2_px4` | the live PX4-style EKF output of ekf_fusion (only where the topic was recorded) |
+```bash
+make runs                                  # every run: number, name, data, minutes, note, accuracy
+make report RUN=latest                     # RUN=<number> | <name> | a,b ; SEGMENT=12:40 ; DRONE_N=2
+make replay RUN=static_01 SET="camera.pos_noise_xy=0.003"   # the same recorded inputs through the chain again, with other settings
+```
 
-For each source: bias, std, RMSE, p95, max of x/y/z and roll/pitch/yaw, plus the **lag** against the mocap. Output in
-`<bag>/compare/`: `report.txt`, `<source>.csv` (columns `t, aruco_x..yaw, mocap_x..yaw, err_x..err_yaw`), and
-`*_trajectory.png` / `*_errors.png` (histograms, error map over the floor).
+The report (`~/.magis/vision_tests/<run>/report/`) has `summary.md` (per axis and 3D: rmse, mean, p95, max of position, velocity and the
+three angles, for the EKF and the raw detection, the best time shift, the EKF coverage), `overview_droneK.png` and `errors_droneK.png`.
 
-If the bag was recorded while ekf_fusion ran with another cameras file (e.g. `cameras_calibrated.yaml`) it still works: the estimate
-is converted with `cameras_runtime.yaml` from the bag folder.
+**Calibration first** (once per camera position): `make record NAME=calib`, move the plate under the camera for 60 to 120 s (see
+[06-calibration.md](06-calibration.md)), then `make mocap_extrinsics RUN=calib_<date>_<time>` writes
+`calibration/output/cameras_mocap.yaml` (camera pose in the mocap frame, where the plate sits on its mocap body, the time offset), which the
+profile gives to `make aruco`, `make ekf_fusion` and the truth. Without it the steps warn and use the nominal camera pose.
 
-## Rules for clean data
-
-* Do not shift the camera origin or attitude during these runs (the working repo's `WORLD_OFFSET` / `ATT_OFFSET` / `make aruco_zero` do not exist in this repo's `aruco_detection`); any shift moves the camera output away from the mocap frame.
-* Use `y_up` consistently (`MOCAP_YUP=true` on **every** `make mocap*` command if the world is Y-up).
-* Keep `MARKER_MM` identical for `mocap_extrinsics` and `mocap_compare`.
+Mocap bodies: the receiver's `body_names` (`config/real.yaml`) must contain `camera` and `aruco_marker<K>` for the drones under test.
+Everything else (topics, offsets, window length, thresholds): `src/localization_eval/config/eval.yaml`.
