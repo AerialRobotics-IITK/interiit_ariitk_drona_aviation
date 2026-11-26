@@ -1,0 +1,24 @@
+# Profile real-vision-test: ACCURACY TEST of the vision positioning, no flight. The camera sees the ArUco plate on a drone (carried
+# or standing in the mocap lab); the real drone is connected through magisros (IMU, attitude, altitude); the mocap measures the
+# plate and the camera. The raw detection, the EKF and the mocap truth are compared live and saved.
+# Chosen once with  make use real-vision-test ;  then one terminal per step, each checked before the next:
+#   make mocap        the UDP receiver of the lab PC            -> /real/mocap/{camera,aruco_marker1}/{pose,velocity}
+#   make camera       the camera driver (usb or browser)        -> /real/camera/image_raw/compressed, camera_info
+#   make aruco        the ArUco detector + the raw detection    -> /real/camera/markers, /raw_aruco_detection/droneK/odom
+#   make drones       the real drones, magisros only            -> /droneK/magisros/{imu/data,attitude,altitude,...}   (no flight, no controller)
+#   make ekf_fusion   the EKF fusion                            -> /ekf2/droneK/odom, /droneK/odom
+#   make eval         truth + comparison: live window (raw vs EKF vs mocap), error topics, CSV  (NAME=static_01 NOTE="...")
+#   make record       (optional) a bag of all the inputs, to repeat the analysis later          (NAME=static_01)
+# Afterwards:  make runs   make report RUN=...   make replay RUN=... SET="camera.pos_noise_xy=0.003"
+# FIRST TIME: the camera pose in the mocap frame:  make record NAME=calib (move the plate around under the camera),
+#   then make mocap_extrinsics RUN=calib_...  -> calibration/output/cameras_mocap.yaml (cameras_file below), then the test runs.
+# Every setting of the comparison is src/localization_eval/config/eval.yaml. The drone numbers are the ArUco ids (drones.yaml aruco_id).
+env: real
+test: camera                # make drones = magisros only (the odometry comes from ekf_fusion)
+steps: [mocap, camera, drones, ekf_fusion, eval, record]
+camera_mode: usb            # usb | browser   (make camera MODE=browser for one run)
+marker_cm: 6                # the printed black square of the plate [cm]: make aruco (raw detection) and make ekf_fusion both use it
+tof: false                  # false | true: fuse /droneK/magisros/tof
+cameras_file: calibration/output/cameras_mocap.yaml        # the camera pose in the MOCAP frame: given to aruco (raw detection) and ekf_fusion
+extrinsics_file: calibration/output/cameras_mocap.yaml     # T_BM (plate on its mocap body) + time offset, for the truth
+use_sim_time: false

@@ -247,18 +247,8 @@ MagisV2/
 │       └── PRIMUSX2/
 │
 ├── lib/                    ← Third-party libraries (CMSIS, VL53L1X, STM32 HAL)
-├── docs/                   ← Documentation and API wikis
-└── graphify-out/           ← Knowledge graph (interactive codebase explorer)
+└── docs/                   ← Documentation and API wikis
 ```
-
----
-
-## Interactive Codebase Explorer
-
-A pre-built knowledge graph of the entire codebase is included in [`graphify-out/`](graphify-out/):
-
-- **[`graphify-out/graph.html`](graphify-out/graph.html):** Download and open in any browser. Shows all 4,547 functions, modules, and relationships as an interactive graph with 477 detected communities.
-- **[`graphify-out/GRAPH_REPORT.md`](graphify-out/GRAPH_REPORT.md):** Plain-language audit report with god nodes, surprising connections, and suggested exploration questions.
 
 ---
 

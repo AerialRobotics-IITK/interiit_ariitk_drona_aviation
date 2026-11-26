@@ -21,16 +21,19 @@ make build
 
 ```bash
 make stop
-make sim 4 WORLD=aruco_room
+make use gazebo-camera
+make camera                # Gazebo + room + simulated camera
+make aruco                 # detector (own terminal)
+make drones COUNT=4        # 4 drones (own terminal)
+make ekf_fusion COUNT=4    # camera odometry /droneK/odom (own terminal)
 ```
 
-Wait until Gazebo shows 4 drones. Leave T1 alone. Odometry comes from Gazebo (no ArUco).
+Wait until Gazebo shows 4 drones and `/drone1/odom` is published. Leave these terminals alone. Odometry comes from the camera + ekf_fusion, never from Gazebo ground truth.
 
 ## 3. Start the controller (T2)
 
 ```bash
-make dev
-ros2 launch magis_swarm_control swarm_control.launch.py count:=4 use_sim_time:=true
+make controller COUNT=4      # = ros2 launch magis_swarm_control swarm_control.launch.py count:=4 use_sim_time:=true
 ```
 
 Expect `INIT -> PREFLIGHT` and all drones `READY_DISARMED`. Restart this command after every `make build`.
@@ -153,7 +156,7 @@ INIT --(every drone connected)--> PREFLIGHT --(ARM)--> ARMING --(all armed)--> A
             +--(LAND, HOVER only)--> LANDING --(all disarmed / land_timeout)--> LANDED
 ```
 
-Inside FORMATION_MAKING_*: PLANNING (worker thread) -> for each move group PRECHECK -> FLY_MOVE_GROUP -> SETTLE -> HOLD
+Step by step with every key: [docs/PLAN_EXECUTION.md](docs/PLAN_EXECUTION.md). Inside FORMATION_MAKING_*: PLANNING (worker thread) -> for each move group PRECHECK -> FLY_MOVE_GROUP -> SETTLE -> HOLD
 (`command_hold`) -> HOVER. A refused plan or too many replans (`max_replans`) goes straight back to HOVER.
 (with `planner.overlap_enabled` a move group starts while the one before it still flies, as soon as every earlier mover it conflicts with is `planner.release_margin` past the conflict zone, at most `W_max` movers in the air; each group has its own progress; the SETTLE then covers all of them)
 Inside WAVE: CHECK (a line for `linear`, a circle for `circular`; failure logs `not in the expected formation`) ->
@@ -221,8 +224,7 @@ issue of the running state.
 
 ## 13. Odometry, launch arguments and stdin
 
-- This branch takes odometry from Gazebo ground truth (`magis_mocap source:=gazebo`, started by `make sim`): no cameras, no ArUco.
-  `make sim_aruco_check` still starts the old controller path and does not work on this branch.
+- The odometry is whatever `/droneK/odom` carries: camera + ekf_fusion in the gazebo-camera and real-camera profiles, the lab mocap in real-mocap (`drone_odom_publisher`). The simulator's ground truth is not used.
 - Launch arguments (`""` means "use the YAML"): `count`, `use_sim_time`, `z_mode` (`althold` | `direct`; DIRECT needs a
   magisros that accepts `set_mode ANGLE` in flight, so it stays `althold`), `formation` (`circle` | `line`), `wave`
   (`linear` | `circular`), `h` (take-off and formation height), `profile` (an extra YAML layered on top), `bag`

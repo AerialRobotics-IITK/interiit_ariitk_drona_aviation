@@ -1,0 +1,18 @@
+# recorder.yaml: ekf2_recorder, CSV files for analysis and replay (io/recording.hpp). drones, modes and out_dir are
+# set by the launch file (one recorder per drone).
+ekf2_recorder:
+  ros__parameters:
+    recorder:
+      drones: [1]
+      modes: [px4]
+      out_dir: /tmp/ekf2_recording
+      flush_period: 5.0                 # s
+      odom_streams:                     # label=topic, {k} = drone id
+        - truth=/drone{k}/gz/odom
+        - odom=/drone{k}/odom
+        - pnp=/ekf2/drone{k}/camera_pnp
+      ekf2_topic: /ekf2/drone{k}/odom
+      imu_topic: /drone{k}/magisros/imu/data
+      attitude_topic: /drone{k}/magisros/attitude
+      tof_topic: /drone{k}/magisros/tof
+      altitude_topic: /drone{k}/magisros/altitude

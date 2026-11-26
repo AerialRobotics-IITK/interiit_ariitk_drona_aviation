@@ -1,0 +1,7 @@
+# profile_gazebo.yaml: SIMULATION topic names for ekf_fusion (env:=gazebo), layered on top of config/*.yaml like profile_real.yaml.
+# The simulated camera (make camera, profile gazebo-camera) -> the ArUco detector (make aruco, mode sim) publishes the marker corners on
+# /gazebo/camera/markers. Every other setting is the same as on the real drone. No ground truth is read.
+ekf2_node:
+  ros__parameters:
+    node:
+      markers_topic: /gazebo/camera/markers

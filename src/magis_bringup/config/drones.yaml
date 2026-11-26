@@ -1,0 +1,24 @@
+# Real Pluto drones on the WiFi router (station mode). `make drones` reads this file when FCU is not given:
+# The drone NUMBER is the ArUco id of the marker mounted on that drone: `aruco_id: 3` -> namespace /drone3, its odometry is
+# /ekf2/drone3/odom, and the detections of marker 3 are assigned to it. Without `aruco_id` the entry gets its position in this file (1, 2, ...).
+# Ids must be unique. Connected at tcp://<ip>:<port>.
+#
+#   make drones              check every drone here (reachable? MSP port open? IP moved?)
+#   make drones                fly the enabled drones          make drones FCU=...   ignore this file
+#
+# Put a Pluto on the router (laptop on the Pluto's own WiFi, `telnet 192.168.4.1 23`):
+#   +++AT MODE 3                        (AP + station: the Pluto hotspot stays up as a way back in)
+#   +++AT STA <router ssid> <password>  (wait for OK, leave telnet with Ctrl+] then quit), power-cycle
+# then find it from the router network: `nmap -p 23 --open 192.168.1.0/24` (or `make drones`, by MAC).
+# Reserve each IP for the drone's MAC in the router (DHCP reservation) so it does not move.
+
+router:
+  ssid: Qualisys
+  subnet: 192.168.1.0/24
+
+drones:
+  - aruco_id: 1                      # the id of the ArUco marker on this drone = the drone number (/drone1)
+    ip: 192.168.1.173
+    port: 23
+    mac: "2c:f4:32:51:af:3b"
+    enabled: true

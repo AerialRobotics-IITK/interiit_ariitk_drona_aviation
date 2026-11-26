@@ -34,12 +34,12 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calib_common as cc  # noqa: E402
 
-sys.path.insert(0, os.path.join(cc.REPO, "src", "magis_aruco"))
-from magis_aruco.detection import Detector  # noqa: E402
-from magis_aruco.geometry import CameraModel, load_cameras, marker_corners_marker  # noqa: E402
+sys.path.insert(0, os.path.join(cc.REPO, "src", "aruco_detection"))
+from aruco_detection.detection import Detector  # noqa: E402
+from aruco_detection.geometry import CameraModel, load_cameras, marker_corners_marker  # noqa: E402
 
 DEFAULT_BOARD = os.path.join(cc.BOARD_DIR, "charuco_4x3_50mm_A4.yaml")
-DEFAULT_CAMERAS = os.path.join(cc.REPO, "src", "magis_aruco", "config", "cameras_real.yaml")
+DEFAULT_CAMERAS = os.path.join(cc.REPO, "src", "aruco_detection", "config", "cameras_real.yaml")
 SESSIONS = os.path.join(cc.OUT_DIR, "sessions")
 
 
@@ -433,8 +433,8 @@ def finish(args, results, marker_rows, stations, board, test, log):
     # what the cameras give the tracking
     say("")
     say("=== the drone marker (%.0f mm) seen by the calibrated cameras: pixels across its edge ===" % (
-        1e3 * (args.marker_size or 0.05)))
-    ms = args.marker_size or 0.05
+        1e3 * (args.marker_size or 0.06)))
+    ms = args.marker_size or 0.06
     mc = marker_corners_marker(ms)
     for k, r in sorted(results.items()):
         cam = CameraModel(r["K"], r["R_wc"], r["c"])
@@ -581,7 +581,7 @@ def main():
     p.add_argument("--intrinsics-dir", nargs="+", default=["~/.magis/cameras", cc.OUT_DIR])
     p.add_argument("--square-mm", type=float, help="measured square size of the printed board")
     p.add_argument("--marker-mm", type=float, help="measured size of the test marker")
-    p.add_argument("--marker-size", type=float, default=0.05, help="drone marker size [m] for the visibility table")
+    p.add_argument("--marker-size", type=float, default=0.06, help="drone marker size [m] for the visibility table")
 
     args = ap.parse_args()
     if args.cmd == "plan":

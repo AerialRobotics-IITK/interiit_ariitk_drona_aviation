@@ -286,7 +286,7 @@ Findings about the firmware (real-drone relevant):
 - Pending: `magis_swarm` formation controller on `setpoint_velocity`.
 
 ### Phase 6 — world-frame odometry, real-drone launch, fidelity fixes ✅
-- `magis_mocap` (magisros): `/droneN/odom` (`world` → `droneN/base_link`, world-frame
+- `drone_odom_publisher` (magisros): `/droneN/odom` (`world` → `droneN/base_link`, world-frame
   twist), `/droneN/pose`, TF, for every drone. Source `gazebo` in sim, `pose` (mocap
   PoseStamped, velocity by differencing) on hardware, so sim and real drones expose the
   same topics. `make real FCU=url1,url2,...` runs magisros per Pluto plus the mocap bridge.

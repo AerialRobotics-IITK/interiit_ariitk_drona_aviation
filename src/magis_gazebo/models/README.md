@@ -29,7 +29,7 @@ model, only a hardware profile:
 ```bash
 cp src/magis_gazebo/models/magis_x2/hardware.yaml src/my_pluto.yaml   # keep it inside ~/magis_ws
 # edit mass, inertia, thrust_max, linear_drag, accel_bias, ...
-make sim 4 HW=src/my_pluto.yaml          # or, from your own swarm manager:
+make drones HW=src/my_pluto.yaml         # profile gazebo-camera (make camera running); or, from your own swarm manager:
 ros2 run magis_gazebo render_model.py --instance 0 --namespace drone1 --hardware src/my_pluto.yaml -o drone1.sdf
 ```
 
@@ -102,8 +102,8 @@ The firmware has one mixer, so a model for MagisV2 must be a quad X with this ch
 
 - the MagisPlugin `<plugin>` block: `fdm_port_in` = `9002 + 10 * instance` (one UDP port per
   drone), `lock_step`, `timeout_ms`;
-- the ground-truth `libgazebo_ros_p3d.so` plugin publishing `/<ns>/gz/odom` (`magis_mocap`
-  turns it into `/<ns>/odom`);
+- the downward ToF `<sensor name="tof">` (publishes `/<ns>/magisros/tof`) and the `truth`-guarded ground-truth
+  `libgazebo_ros_p3d.so` block (`/<ns>/gz/odom`, only with `truth:=1`, offline checks only);
 - the first `<link>` must be the body (name `base_link`, with `<inertial>`): the launch writes
   mass and inertia there.
 
@@ -115,7 +115,7 @@ make build                          # installs the new folder (models are instal
 make preview MODEL=my_quad          # looks right? axes: red +X (front), green +Y, blue +Z
 ```
 
-Then fly it: `make sim 1 MODEL=my_quad DRIFT=0`. Your own swarm manager uses
+Then fly it: `make drones MODEL=my_quad DRIFT=0` (profile gazebo-camera). Your own swarm manager uses
 `render_model.py ... --model my_quad` (`magis_bringup` README, section 4).
 
 Then, in `make dev`:

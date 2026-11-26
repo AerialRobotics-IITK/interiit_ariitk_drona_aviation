@@ -1,0 +1,21 @@
+# QoS overrides of `ros2 bag record` (make record): the recorder must subscribe BEST EFFORT to the topics that are published best effort,
+# otherwise it records nothing from them (the markers of the detector, the mocap streams). A best-effort subscriber also receives
+# reliable publishers, so these entries are safe either way. (Foxy wants history and depth in every entry.)
+/real/camera/markers: {history: keep_last, depth: 20, reliability: best_effort}
+/gazebo/camera/markers: {history: keep_last, depth: 20, reliability: best_effort}
+/real/mocap/camera/pose: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/camera/velocity: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/aruco_marker1/pose: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/aruco_marker1/velocity: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/aruco_marker2/pose: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/aruco_marker2/velocity: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/aruco_marker3/pose: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/aruco_marker3/velocity: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/aruco_marker4/pose: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/aruco_marker4/velocity: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/drone1/pose: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/drone1/velocity: {history: keep_last, depth: 50, reliability: best_effort}
+/drone1/gz/odom: {history: keep_last, depth: 50, reliability: best_effort}
+/drone2/gz/odom: {history: keep_last, depth: 50, reliability: best_effort}
+/drone3/gz/odom: {history: keep_last, depth: 50, reliability: best_effort}
+/drone4/gz/odom: {history: keep_last, depth: 50, reliability: best_effort}
