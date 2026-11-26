@@ -3,6 +3,8 @@
 This repository flies a small swarm (up to 4) of Pluto drones indoors. The drones find their position in one of two ways:
 from the **mocap** (the lab's motion capture) or from a **camera** on the roof that sees an **ArUco marker** on each drone.
 
+**First time in the lab? Read [LAB_SETUP.md](LAB_SETUP.md): the whole lab setup (lab PC files, camera, calibration, drones, order of the day).**
+
 You start everything with a few short commands. This page tells you **which command to use, and what each one is for**.
 
 ## 1. The four experiments
@@ -16,7 +18,7 @@ Pick the one you want. The numbers at the end are **the drones you use today** (
 | Gazebo test (simulation) | `./swarm_up.sh gazebo_camera 1,2` | the simulated camera | yes (simulated) |
 | Vision test | `./swarm_up.sh vision_test 1,2` | camera, compared with the mocap | **no**, it only measures how good the camera position is |
 
-Drone number K always means: ArUco marker K on the drone, the rigid body `pluto_K` in the mocap, the name `/droneK` in ROS.
+Drone number K always means: ArUco marker K on the drone, the rigid body `droneK` in the mocap, the name `/droneK` in ROS.
 
 ## 2. Set up once
 
@@ -47,7 +49,7 @@ Write the drones of **today's experiment** after the experiment name: `1,2,3` or
 
 * Use 1 to 4 drones, each one once.
 * The address (IP) of each drone is in `src/magis_bringup/config/drones.yaml`. Only the drones you list are used; the others are left alone.
-  Drones 2, 3 and 4 have **fake addresses** for now: write the real ones in.
+  All four drones have their real address now (drone 4 = Pluto_2026_2544). Check them with `make drones_check`.
 * **Gazebo:** list the drones as a sequence starting from 1 (`1`, `1,2`, `1,2,3` or `1,2,3,4`).
 * **The camera** is never in the list. The program finds the USB camera (C920) by its name by itself. You do not have to write `/dev/video4` or anything like it.
 * The mocap may show more bodies than you listed. That is fine, they are simply ignored.
@@ -107,7 +109,7 @@ roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> ud
 
 Options: `camera:=false` (do not send the camera body), `marker:=false` (do not send the marker stand).
 The sender always uses **six fixed places** in its message: camera, drone1, drone2, drone3, drone4, marker stand. A drone you did not list is
-sent as empty, so drone K is always `drone K` on our side. The QTM names are `cam`, `pluto_1` ... `pluto_4`, `marker_1`
+sent as empty, so drone K is always `drone K` on our side. The QTM names are `cam`, `drone1` ... `drone4`, `marker_1`
 (if your QTM names are different, change them in `rishabh_inter_iit.launch`).
 
 **On this PC:**
@@ -159,6 +161,34 @@ mocap position of **the same drone**. Every drone is compared on its own, never 
 
 Please look at topics with these `make` commands, **not** with plain `ros2 topic ...`: your own laptop does not know our message types.
 
+### Debugging one part (no profile, no `make use`)
+
+To test **one** part (only the camera, only the mocap, only the drones) you do not need a profile or the whole chain. These commands start
+what they check and show **live** if it works and, if not, **why**. They ignore the chosen profile and change nothing of `swarm_up.sh`,
+`make start` or the profiles (details and all options: `src/magis_bringup/debug/README.md`).
+
+| Command | Starts | What it shows |
+|---|---|---|
+| `make cam_check` | camera + ArUco detector, and the **picture window** (`rqt_image_view`, markers drawn in; `VIEW=false` = no window) | picture rate, camera_info, detector rate, **which markers are in view**, raw detection per drone |
+| `make mocap_check` | raw UDP probe, then the mocap receiver | every body: rate, position, **empty slot**, lost body (NaN), stale |
+| `make drones_live` | drone reachability check + `magisros` | `connected`, `ok_to_arm`, `armed`, battery / crash flags, imu / attitude / altitude rates (propellers off) |
+| `make doctor` | nothing | **one table of everything running** (camera, mocap, drones, EKF, `/droneK/odom`) and what is missing. Exit code 1 if something required is missing |
+| `make bag NAME=x` | `ros2 bag record` | records topics without a profile into `~/.magis/bags` (`T="/topic ..."` to choose them) |
+
+* Every row is `ok`, or `NO PUBLISHER` (step not running / wrong `ROS_DOMAIN_ID`), `SILENT` (no message), `STALE`, `SLOW`, with a hint below the table.
+* Drones: `IDS=1,3`. Simulation: `ENV=gazebo`. **Look only, start nothing** (for example while `swarm_up.sh` runs): `CHECK_ONLY=1`.
+  One snapshot and exit (for scripts): `ONCE=8`.
+* The domain of `swarm_up.sh` is 21: `ROS_DOMAIN_ID=21 make doctor`.
+* One program per device: stop a running camera before `cam_check`, a running `make drones` before `drones_live`, a running `make mocap` before `mocap_check`
+  (or use `CHECK_ONLY=1`).
+
+```bash
+make cam_check                      # do I see marker 1?
+make mocap_check                    # is the lab PC sending, which bodies are tracked?
+make drones_live IDS=1,3            # are the drones reachable and talking?
+ROS_DOMAIN_ID=21 make doctor        # the whole stack in one table
+```
+
 ## 8. How to stop
 
 | What | Command |
@@ -190,6 +220,8 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | Output of every start-up step | `~/.magis/logs/<experiment>_<time>/` |
 | Controller output | `~/.magis/logs/controller_<time>.log` |
 | Flight data of every drone (CSV) | `flight_logs/<time>/` |
+| Bag graphs (`make bag_plot [BAG=<name>]`: everything of a ros2 bag, overview + one figure per topic + events.txt) | `flight_logs/<run>/bag_<bagname>/` (the flight log folder that started just before the bag) |
+| Flight figures (PNG: every column, position, velocity, attitude, commands, error, top view) | the same folder `flight_logs/<time>/`. Made **automatically** when the controller stops (Ctrl-C, `./swarm_controller.sh` stop, `./swarm_up.sh stop`); by hand for all runs without figures: `make run CMD="python3 plot_flights.py"` (`--force` redoes them) |
 | Vision test runs | `~/.magis/vision_tests/` |
 
 ## 11. Problems and what to do

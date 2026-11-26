@@ -5,7 +5,7 @@ error is between the commanded height and the height it reaches.
 
 ## How take-off works (what you are measuring)
 `TAKEOFF [h]` calls `take_off` on each drone. magisros lifts the drone in firmware `ALTHOLD` by `liftoff_height`
-(`src/magisros/magisros/magisros/node.py`, now 0.10 m) and publishes one hand-off message. From the hand-off this node holds
+(`src/magisros/magisros/magisros/node.py`, now 0.08 m) and publishes one hand-off message. From the hand-off this node holds
 `(x0, y0, h)` with its own controller. The firmware has no horizontal hold, so the drone can drift sideways during the lift-off.
 `h` is `takeoff_height` (1.0 m in `mission.yaml`) or the number typed after `TAKEOFF`.
 
@@ -30,7 +30,7 @@ Real: props on, safety net up, hand on `KILL`.
 * **Height error:** `z` (mean of the last 2 s before the HOVER line) minus `h`; also the peak overshoot `max(z) - h`.
 * **Time:** `[STATE] <<< TAKING_OFF ENDED ... (N s)`.
 * **Xy error at HOVER:** `x - x_d`, `y - y_d` at the end.
-* Plot: `make run CMD="python3 flight_logs/plot_flight.py"`: `drone<K>_error.png` shows the settling.
+* Plots: made by themselves when the controller stops (`plot_flights.py`, see root README); by hand: `make run CMD="python3 plot_flights.py"`. `drone<K>_error.png` shows the settling, `drone<K>_overview.png` every column.
 
 ## Pass criteria (proposed, adjust)
 * every run reaches HOVER before `takeoff_timeout` (30 s);

@@ -43,13 +43,13 @@ Copy **`lab_pc/ros1_udp_sender_pose_velocity.py`** into the `mocap_qualisys` pac
 Then, with roscore running:
 
 ```bash
-rostopic list | grep -i qualisys      # cam, pluto_1..pluto_4, marker_1: each with pose, velocity (and odom, which is NOT used)
+rostopic list | grep -i qualisys      # cam, drone1..drone4, marker_1: each with pose, velocity (and odom, which is NOT used)
 roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> udp_port:=-1 target_ip:=<OUR PC IP>
 ```
 
 `<OUR PC IP>` is what `hostname -I` prints on our PC (e.g. `192.168.1.23`); it has no default and must be given. Both PCs must
 be on the **same network**. The sender reads `/qualisys/<body>/pose` and `/qualisys/<body>/velocity` (both inertial) of the bodies
-`[cam, pluto_1, pluto_2, pluto_3, pluto_4, marker_1]` and sends them as packet slot 1 to 6 (`camera`, `drone1` to `drone4`,
+`[cam, drone1, drone2, drone3, drone4, marker_1]` and sends them as packet slot 1 to 6 (`camera`, `drone1` to `drone4`,
 `aruco_marker1` on our PC, `body_names` in `config/real.yaml`, the same order; marker_1 is the plate on its stand, not on a drone). To use other bodies change the `bodies` list in the launch file. At start it logs `slot 1 = cam: ...` and the
 `frame_id` of every velocity; a warning says when a velocity looks like a body frame.
 If it logs **"No pose received yet"**, the driver is not publishing yet.
@@ -170,7 +170,7 @@ The mocap topics this package publishes (`/real/mocap/<body>/{pose,velocity}`):
 |---|---|---|
 | `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
 | `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 6: the ArUco plate's rigid body on its stand (what `mocap_extrinsics` and the truth node use) |
-| `/real/mocap/drone1/pose` ... `drone4` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2 to 5: the rigid body of drone K (QTM `pluto_K`) |
+| `/real/mocap/drone1/pose` ... `drone4` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2 to 5: the rigid body of drone K (QTM `droneK`) |
 
 ## Reference
 

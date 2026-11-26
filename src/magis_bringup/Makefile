@@ -131,6 +131,10 @@ help:
 	@echo "  make drones_check            check the drones of drones.yaml (reachable, IP moved)"
 	@echo "  steps (see make use): make camera [MODE=usb|browser], make aruco, make drones [FCU=...], make ekf_fusion [TOF=true|false],"
 	@echo "                               make mocap, make controller; settings: config/real.yaml, camera_driver.yaml, ekf_fusion/config/real.yaml"
+	@echo "  DEBUG, no profile needed (src/magis_bringup/debug/README.md): each one starts what it checks and shows live if it works"
+	@echo "  make cam_check | mocap_check | drones_live     camera+ArUco | mocap bodies | drones (magisros); CHECK_ONLY=1 = look only, start nothing"
+	@echo "  make doctor [ENV=gazebo] [IDS=1,2]             one snapshot of camera, mocap, drones, EKF, odom: what is missing and why"
+	@echo "  make bag [T=\"/topic ...\"] [NAME=x]             record topics without a profile (into ~/.magis/bags)"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
 	@echo "  make aruco_calib             intrinsics of the camera (camera_calibration, checkerboard)"
 	@echo ""
@@ -414,7 +418,11 @@ _real_controller _gazebo_controller: ws-check
 	@echo "controller: drones $(CTRL_IDS) (ArUco ids), use_sim_time $(CTRL_SIMTIME); commands: ARM, TAKEOFF, ... on /swarm/command (see magis_swarm_control/README.md)"
 	$(DOCKER_RUN) --name magis-controller $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) $(ARGS)'
+		START=$$(date +%s); \
+		trap : INT; \
+		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) $(ARGS); \
+		echo "controller stopped: plotting the flight log (plot_flights.py)"; \
+		python3 plot_flights.py --since $$START --quiet 2>&1 | grep -v Warning | grep -v tight_layout | grep -v savefig; true'
 
 # ---- the Gazebo steps (profile gazebo-camera): everything the drone senses comes from simulated sensors ---------------------------
 # camera: Gazebo + the room + the simulated camera (/gazebo/camera/...); drones: the drones, their firmware (SITL) and magisros are
@@ -591,3 +599,6 @@ clean-ws:
 clean: clean-ws
 	$(MAKE) -C $(FW) TARGET=SITL clean
 	rm -rf $(FW_FOXY_BUILD)
+
+# profile-free debug targets (cam_check, mocap_check, drones_live, doctor, bag): src/magis_bringup/debug/README.md
+include $(WS)/src/magis_bringup/debug/debug.mk

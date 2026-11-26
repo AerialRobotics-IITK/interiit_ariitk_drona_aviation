@@ -86,7 +86,7 @@ ros2 topic echo /drone1/rpty
 2. In the host terminal:
    ```bash
    make stop
-   make run CMD="python3 flight_logs/plot_flight.py"
+   make run CMD="python3 plot_flights.py"      # not needed after make controller: it plots by itself when it stops
    ```
    The CSV files and the PNG plots are in the newest folder `flight_logs/<date_time>/`.
 
@@ -239,8 +239,9 @@ issue of the running state.
 While a drone's controller is ACTIVE the node writes one CSV row per 50 Hz tick to `flight_logs/<date_time>/drone<K>.csv`
 (keys `debug.flight_log_enabled` and `debug.flight_log_dir` in `config/mission.yaml`). `flight_logs/` is not in git. The
 terminal also prints a `[TRACK] droneK pos err rms ... max ...` line every `debug.tracking_log_period` seconds.
-Plot a run with `make run CMD="python3 flight_logs/plot_flight.py"`; the columns, the four figures and what to look for are
-in `flight_logs/README.md`.
+The figures are made by `plot_flights.py` (repo root) by themselves when `make controller` stops (Ctrl-C / `./swarm_up.sh stop`), or by hand:
+`make run CMD="python3 plot_flights.py"` (`--force` redoes them). Per drone: `_overview` (every column), `_position`, `_velocity`, `_attitude`,
+`_commands`, `_error` (desired - actual), `_xy` (top view with the geofence); several drones: `swarm_xy.png`, `swarm_z.png`.
 
 ## 15. File map
 

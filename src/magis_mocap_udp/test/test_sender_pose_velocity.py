@@ -61,7 +61,7 @@ def make(params=None):
 
 
 def test_pose_and_inertial_velocity_of_three_bodies_in_one_packet():
-    s, sent = make({"target_ip": "10.0.0.5", "bodies": ["cam", "marker_1", "pluto_1"]})
+    s, sent = make({"target_ip": "10.0.0.5", "bodies": ["cam", "marker_1", "drone1"]})
     s._on_pose(pose_msg(100.0, 0.1, 0.2, 2.9), 0)
     s._on_velocity(vel_msg(100.001, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), 0)
     s._on_pose(pose_msg(100.002, 1.0, 2.0, 0.5, (0.0, 0.0, 0.7071068, 0.7071068)), 2)
@@ -100,9 +100,9 @@ def test_nothing_is_sent_before_any_pose():
 def test_drones_of_the_experiment_keep_their_fixed_slots():
     """drones:=1,3 -> the six fixed slots camera, drone1, -, drone3, -, marker: drone K is ALWAYS slot K+1, whichever drones are listed."""
     mod, _ = load_sender({})
-    assert mod.plan_bodies("1,3") == ["cam", "pluto_1", "-", "pluto_3", "-", "marker_1"]
-    assert mod.plan_bodies(2, camera=False, marker=False) == ["-", "-", "pluto_2", "-", "-", "-"]
-    assert mod.plan_bodies([4, 1]) == ["cam", "pluto_1", "-", "-", "pluto_4", "marker_1"]
+    assert mod.plan_bodies("1,3") == ["cam", "drone1", "-", "drone3", "-", "marker_1"]
+    assert mod.plan_bodies(2, camera=False, marker=False) == ["-", "-", "drone2", "-", "-", "-"]
+    assert mod.plan_bodies([4, 1]) == ["cam", "drone1", "-", "-", "drone4", "marker_1"]
     for bad in ("5", "1,1", "0"):
         try:
             mod.plan_bodies(bad)
@@ -113,10 +113,10 @@ def test_drones_of_the_experiment_keep_their_fixed_slots():
 
 def test_listed_drones_are_sent_in_the_six_slot_packet():
     s, sent = make({"target_ip": "10.0.0.5", "drones": "1,3", "camera": True, "marker": False})
-    assert s.bodies == ["cam", "pluto_1", "-", "pluto_3", "-", "-"]
+    assert s.bodies == ["cam", "drone1", "-", "drone3", "-", "-"]
     s._on_pose(pose_msg(100.0, 0.0, 0.0, 3.0), 0)                  # camera, slot 1
-    s._on_pose(pose_msg(100.0, 1.0, 0.0, 1.0), 1)                  # pluto_1, slot 2
-    s._on_pose(pose_msg(100.0, 3.0, 0.0, 1.0), 3)                  # pluto_3, slot 4
+    s._on_pose(pose_msg(100.0, 1.0, 0.0, 1.0), 1)                  # drone1, slot 2
+    s._on_pose(pose_msg(100.0, 3.0, 0.0, 1.0), 3)                  # drone3, slot 4
     s._send(None)
     data, _ = sent[0]
     assert len(data) == 724

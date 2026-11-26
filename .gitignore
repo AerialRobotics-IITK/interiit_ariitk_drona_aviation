@@ -17,3 +17,9 @@ rosbag2_*/
 Thumbs.db
 graphify-out/
 *.bak
+
+# flight logs (CSV + figures) and rosbags are data, never pushed
+/flight_logs/
+*.db3
+*.db3-wal
+*.db3-shm

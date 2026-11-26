@@ -27,7 +27,7 @@ ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"   # kill swit
 ```
 
 Arming is a safety switch: `take_off` is refused unless the drone was armed with `arm`.
-`take_off` only lifts the drone off the ground (`liftoff_height`, 0.25 m, firmware altitude hold).
+`take_off` only lifts the drone off the ground (`liftoff_height`, 0.08 m, firmware altitude hold).
 It records the pose from `/droneK/odom` when called (refused without fresh odom, `odom_timeout`
 0.3 s) and, at lift-off, publishes one `/droneK/cmd_pos` (x, y, yaw as recorded, z = start z +
 `altitude`). The [magis_swarm_control](../magis_swarm_control) controller must be running: it reads
