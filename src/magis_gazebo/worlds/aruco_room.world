@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-  ArUco camera room for MagisV2 SITL (make sim_aruco). World frame = mocap frame: ENU, origin at the floor centre, z up.
+  ArUco camera room for MagisV2 SITL (make camera (profile gazebo-camera)). World frame = mocap frame: ENU, origin at the floor centre, z up.
   No walls and no floor markers. The two ceiling cameras (c920_camera, 1280x720, spawned by sim.launch.py cameras:=true)
   at (0, -+0.5, 4) look down; the yellow 3 x 3 m outline on the floor is a VIRTUAL boundary (visual only, no collision)
   inside the area both cameras cover: keep the drones inside it.
@@ -8,7 +8,7 @@
   1 kHz physics: one step per SITL lockstep frame.
 -->
 <sdf version="1.6">
-  <world name="magis_aruco_room">
+  <world name="aruco_detection_room">
     <physics name="1ms" type="ode">
       <max_step_size>0.001</max_step_size>
       <real_time_factor>1.0</real_time_factor>

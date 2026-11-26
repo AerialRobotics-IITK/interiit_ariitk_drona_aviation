@@ -3,9 +3,9 @@
   * boards:      chessboard and ChArUco specs, their 3-D corner coordinates, detection (OpenCV 4.2 ... 5.x)
   * paper/print: board image rendering at an exact physical size, PNG + vector-free PDF writer
   * cameras:     opening a UVC camera with locked focus / manual exposure
-  * files:       intrinsics YAML in the format magis_aruco already reads, cameras YAML (position + R_wc)
+  * files:       intrinsics YAML in the format aruco_detection already reads, cameras YAML (position + R_wc)
 
-Frames (same as src/magis_aruco/magis_aruco/geometry.py):
+Frames (same as src/aruco_detection/aruco_detection/geometry.py):
   world   ENU, origin at the centre of the room floor, z up
   board   OpenCV board frame: x right and y down in the printed picture, z INTO the sheet (the corner at
           the top-left of the square grid is the origin)
@@ -364,7 +364,7 @@ def load_board(path):
 def board_to_world(board_w_m, board_h_m, centre_xy, z, yaw_deg):
     """Rotation and translation of the board frame in the world frame, for a sheet lying FLAT, face up, with
     its centre at (centre_xy, z) and its top edge toward heading yaw_deg (0 = +y, 90 = -x ... the same
-    convention as the reference markers of magis_aruco: top edge toward (-sin yaw, cos yaw)).
+    convention as the reference markers of aruco_detection: top edge toward (-sin yaw, cos yaw)).
     Returns R_wb (3x3), t_wb (3,) so that p_world = R_wb @ p_board + t_wb."""
     psi = math.radians(yaw_deg)
     right = np.array([math.cos(psi), math.sin(psi), 0.0])           # printed x (to the right), seen from above
@@ -436,7 +436,7 @@ UVC_NAMES = {
 
 
 def apply_uvc_controls(device, controls, log=print):
-    """Set the UVC controls with v4l2-ctl when present (same names as magis_aruco's camera node); returns
+    """Set the UVC controls with v4l2-ctl when present (same names as aruco_detection's camera node); returns
     the logical names that did not read back. Without v4l2-ctl focus and exposure are tried through OpenCV later."""
     if not shutil.which("v4l2-ctl"):
         log("  v4l2-ctl not installed (sudo apt install v4l-utils): using OpenCV properties for focus / exposure")
@@ -519,7 +519,7 @@ def have_display():
 # Files
 # =====================================================================================================
 def write_intrinsics_yaml(path, name, K, dist, size, extra=None):
-    """ROS camera_calibration style YAML, as read by magis_aruco.geometry.read_calibration_yaml."""
+    """ROS camera_calibration style YAML, as read by aruco_detection.geometry.read_calibration_yaml."""
     w, h = size
     K = np.asarray(K, dtype=float)
     d = np.asarray(dist, dtype=float).ravel()

@@ -4,13 +4,13 @@
 
   World frame = mocap frame: ENU, origin at the centre of the 8 x 8 m mat,
   red axis = +X, green = +Y, blue = +Z, 1 m grid. sim.launch.py spawns the drones
-  on a grid centred on the origin, and magis_mocap publishes /droneN/odom in this
+  on a grid centred on the origin, and drone_odom_publisher publishes /droneN/odom in this
   frame, as an OptiTrack / Vicon system would on hardware.
 
   1 kHz physics: one step per SITL lockstep frame.
 -->
 <sdf version="1.6">
-  <world name="magis_mocap_arena">
+  <world name="drone_odom_publisher_arena">
     <physics name="1ms" type="ode">
       <max_step_size>0.001</max_step_size>
       <real_time_factor>1.0</real_time_factor>

@@ -2,7 +2,7 @@
 
 Final setup: **one** Logitech C920x laid flat against the roof of the 3 x 3 x 3 m room, in the centre, looking straight down.
 A printed **chessboard** gives the lens (intrinsics); a **ChArUco board lying on the floor** gives the camera's exact position,
-height, tilt and heading in the room's ENU frame, so `/droneK/odom_in` is metric ENU. Run everything from `calibration/` with
+height, tilt and heading in the room's ENU frame, so `/ekf2/droneK/odom` is metric ENU. Run everything from `calibration/` with
 `python3 -I`. Tool details: [README.md](README.md).
 
 World frame: origin on the floor at the **room centre**, x east (along the long image side), y north (image up), z up.
@@ -44,10 +44,10 @@ Accuracy rule of thumb: tape errors in the board position go 1:1 into the odomet
 
 ## 4. Use it
 ```bash
-make real FCU=...                                                   # terminal 1: drone + camera
-make aruco MARKER_CM=5.0 ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=<value>"
+make use real-camera; make camera; make drones FCU=...             # terminal 1: camera driver; terminal 2: the drone (magisros)
+make aruco MARKER_CM=6.0 ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=<value>"
 ```
 
 ## 5. Check it
-Put a drone (3x3 marker on top) on the floor on a taped point; `ros2 topic echo /drone1/odom_in` should read that ENU point within
+Put a drone (3x3 marker on top) on the floor on a taped point; `ros2 topic echo /ekf2/drone1/odom` should read that ENU point within
 about 1 cm in x, y and z. Redo steps 2-3 whenever the camera is moved or refocused.

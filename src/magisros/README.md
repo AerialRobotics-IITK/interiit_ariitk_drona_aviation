@@ -49,7 +49,7 @@ magisros has no position or velocity controller. It exposes the sticks (`drone_c
 `ros2 run magisros plutonode` starts it as a drop-in for pluto_ros2_package's `plutonode`:
 no namespace, `tcp://192.168.4.1:23`, `/drone_command` (pluto_index 0), `/pluto_service`.
 
-## magis_mocap: world-frame odometry, same topics in sim and on hardware
+## drone_odom_publisher: world-frame odometry, same topics in sim and on hardware
 
 One node serves every drone and publishes, per drone `<name>`:
 
@@ -61,13 +61,13 @@ One node serves every drone and publishes, per drone `<name>`:
 
 | `source` | Input (default `input_topic`) | Use |
 |---|---|---|
-| `gazebo` | `nav_msgs/Odometry` `/{name}/gz/odom` | sim (Gazebo ground truth) |
 | `pose` | `geometry_msgs/PoseStamped` `/vrpn_mocap/{name}/pose` | OptiTrack / Vicon (vrpn_mocap, mocap4r2, ...); velocity by differencing + low-pass (`velocity_lpf_hz`) |
-| `odom` | `nav_msgs/Odometry` `/{name}/odom_in` | any other estimator (UWB, VIO), re-framed. The ArUco camera EKF (`magis_aruco`: `make sim_aruco`, `make real` + `make aruco`) publishes this |
+| `odom` | `nav_msgs/Odometry` `/ekf2/{name}/odom` | any estimator (ekf_fusion, UWB, VIO), re-framed. ekf_fusion (mode px4: `make ekf_fusion`, in simulation and on hardware) publishes this. There is no Gazebo ground-truth source any more |
+| `pose_velocity` | `PoseStamped` `/real/mocap/{name}/pose` + `TwistStamped` `/real/mocap/{name}/velocity`, both in the inertial frame (`velocity_topic`, `velocity_timeout`) | the lab mocap (Qualisys): combined into one `/droneK/odom`; no odom while the velocity is older than `velocity_timeout` |
 
 ```bash
-ros2 run magisros magis_mocap --ros-args -p count:=4 -p source:=gazebo
-ros2 run magisros magis_mocap --ros-args -p drones:="[drone1, drone2]" -p source:=pose -p input_topic:="/vrpn_mocap/{name}/pose"
+ros2 run magisros drone_odom_publisher --ros-args -p count:=4 -p source:=odom
+ros2 run magisros drone_odom_publisher --ros-args -p drones:="[drone1, drone2]" -p source:=pose -p input_topic:="/vrpn_mocap/{name}/pose"
 ```
 
 Define the mocap rigid bodies with x forward, y left, z up and the origin at the drone
@@ -116,6 +116,6 @@ ros2 topic pub -r 10 /drone1/rpty magisros_msgs/msg/Rpty "{roll: 1500, pitch: 15
 The default plugins are `sys_status, imu, altitude, battery, rc_io, command`. `pluto_compat`
 (`drone_command`) is **not** loaded by default; add it with `plugin_allowlist` to use
 `drone_command` or the keyboard teleop. Choose plugins with the `plugin_allowlist` parameter. From `magis_bringup` that's
-`make sim N PLUGINS=a,b,...` / `make real PLUGINS=...` (launch argument `plugins:=`).
+`make drones PLUGINS=a,b,...` (launch argument `plugins:=`), in the gazebo or a real profile.
 
 Python 3.8 (Foxy); no Foxy-specific APIs.

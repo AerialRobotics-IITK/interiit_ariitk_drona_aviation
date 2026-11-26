@@ -50,7 +50,7 @@ LANDING = "LANDING"
 
 # plugins loaded by default. pluto_compat (drone_command, the plutonode interface) is NOT in it:
 # fly with the arm / take_off / land services and rpty. Add it with plugin_allowlist or
-# PLUGINS=... (make sim / make real); `ros2 run magisros plutonode` always includes it.
+# PLUGINS=... (make drones); `ros2 run magisros plutonode` always includes it.
 DEFAULT_PLUGINS = ["sys_status", "imu", "altitude", "battery", "rc_io", "command"]
 PLUTONODE_PLUGINS = DEFAULT_PLUGINS + ["pluto_compat"]
 
@@ -445,7 +445,7 @@ class MagisRosNode(Node):
             # the hold position comes from odom: without fresh odom nothing could hold x/y
             odom_timeout = float(self.get_parameter("odom_timeout").value)
             if self.odom is None or time.monotonic() - self.odom[0] > odom_timeout:
-                return self._result(source, op, False, "no fresh odom, cannot hold position (is magis_mocap running?)")
+                return self._result(source, op, False, "no fresh odom, cannot hold position (is drone_odom_publisher running?)")
             _, x0, y0, z0, yaw0 = self.odom
             hold = (x0, y0, z0 + height, yaw0)      # cmd_pos sent at lift-off (world frame, z from odom)
             # firmware altitude: only the short lift-off, the controller does the rest

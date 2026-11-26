@@ -2,7 +2,7 @@
 
 **Doing it for real: [SETUP.md](SETUP.md)** (`calibrate_intrinsics.py --camera 1` = chessboard lens, `locate_roof_camera.py` = camera pose in ENU from a ChArUco board lying on the floor). The rest of this file describes the general (also two-camera) tools.
 
-Everything to calibrate the two Logitech C920 / C920x of `magis_aruco` lives in this folder, apart from the ROS packages.
+Everything to calibrate the two Logitech C920 / C920x of `aruco_detection` lives in this folder, apart from the ROS packages.
 Plain Python + OpenCV, no ROS, no Docker; it runs on the host (OpenCV 4.2 ... 5.x all work; on a machine with several
 Python installs use `python3 -I script.py` to get the system OpenCV).
 
@@ -13,12 +13,14 @@ Python installs use `python3 -I script.py` to get the system OpenCV).
 | `generate_charuco.py` | The ChArUco board for the **environment**: **A4** by default (4 × 3 squares of 50 mm, with a 50 mm test marker on the sheet); `--preset a1` for a plotter-size 8 × 6 × 85 mm board |
 | `calibrate_intrinsics.py` | Intrinsics of **one** camera (focal length, principal point, distortion), live or from images |
 | `calibrate_environment.py` | Camera **poses in the room** (height, tilt, spacing), the marker size seen from there, and the detector's **corner bias** |
+| `locate_roof_camera.py` | Pose of the **one** roof camera in the room's ENU frame from a ChArUco board lying on the floor (see SETUP.md) → `cameras_calibrated.yaml` |
+| `make mocap_extrinsics` | Not a script of this folder (it lives in `src/magis_mocap_udp`): camera pose in the **mocap frame** → `cameras_mocap.yaml` (section 4 below) |
 | `boards/` | The printable boards (generated, committed) |
-| `output/` | Results: `camN_c920.yaml`, `cameras_calibrated.yaml`, reports, stored frames, check images |
+| `output/` | Results: `camN_c920.yaml`, `cameras_calibrated.yaml`, `cameras_mocap.yaml`, reports, stored frames, check images |
 | `tests/` | `python3 -I -m pytest -q tests` renders boards through a distorted camera and checks the tools recover the truth |
 
 The cameras are not needed for the tests. Nothing here replaces the existing nodes: the results are files that
-`magis_aruco` already reads.
+`aruco_detection` already reads.
 
 ## 0. Is the hardware there?
 
@@ -63,7 +65,7 @@ python3 -I calibrate_intrinsics.py --camera 2
 ```
 
 The camera is opened in the mode the system uses (1920 × 1080 MJPEG, 30 fps) with the **focus locked** (`--focus`, default 0 =
-`aruco_camera_node`'s default). **The intrinsics only hold at that focus**: never calibrate with autofocus on, and fly with
+`camera_driver`'s default (`usb.focus_absolute`)). **The intrinsics only hold at that focus**: never calibrate with autofocus on, and fly with
 the same focus. Hold the printed chessboard in front of the camera. A view is stored automatically when the board is found,
 still, and different enough from the stored views; the overlay shows the 4 × 3 image cells that already have corners (green)
 and what to do next. Cover the corners of the image, vary distance and tilt the board up to 45° (a board facing the camera
@@ -82,14 +84,14 @@ fx 1352.38  fy 1352.38  cx 950.02  cy 542.12  (1 sigma: f 0.97, cx 0.72, cy 0.68
 ```
 
 (that is the tool on rendered images; real cameras will not reach 0.06 px: below 0.35 px is good). Output:
-`output/camN_c920.yaml` (the ROS camera_calibration format `magis_aruco` reads), `output/camN_intrinsics_report.json`, the stored
+`output/camN_c920.yaml` (the ROS camera_calibration format `aruco_detection` reads), `output/camN_intrinsics_report.json`, the stored
 frames (`output/captures/`, re-run offline with `--images 'dir/*.png'`) and an undistortion preview. `--install` copies the
 YAML to `~/.magis/cameras/`, where `cameras_real.yaml` looks for it (`intrinsics_file`). Warnings tell you what to fix
 (coverage holes, too little tilt, an fx more than 4 % from the nominal 1360 px = another lens / crop / video mode).
 
 ## 3. The environment: where the cameras are, and what the marker looks like from there
 
-World frame (as everywhere in `magis_aruco`): ENU, origin at the **centre of the floor**, x along the breadth, y from cam1 to
+World frame (as everywhere in `aruco_detection`): ENU, origin at the **centre of the floor**, x along the breadth, y from cam1 to
 cam2, z up. First look at what to expect with the nominal layout:
 
 ```bash
@@ -118,7 +120,7 @@ the tool prints how many corners each found.
 toward which heading, the heading of the image's right side, the 1-sigma of all that, the reprojection RMS of the board corners
 (< 0.5 px good), and the differences from the nominal `cameras_real.yaml`. Then the spacing of the two cameras, the
 triangulation angle at the room centre (z = 0.2 / 1.0 / 1.8 m: this is what separates a depth error from a bias), how many pixels
-the 50 mm drone marker has at z = 0 / 0.5 / 1.0 / 1.5 m over the room (the detector needs about 16), and the **corner bias**:
+the 60 mm drone marker has at z = 0 / 0.5 / 1.0 / 1.5 m over the room (the detector needs about 16), and the **corner bias**:
 
 ```
 === detector corner bias, measured on the test marker (id 1, 49.5 mm) ===
@@ -138,14 +140,62 @@ Results, written to `output/`:
   Use it as the camera file: `make aruco 2 ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=0.30"`
   (the same file works for `aruco_extrinsics`' refinement; `corner_grow_px` default is 0 on real cameras).
 * `environment_report.txt`, `check_camN_<station>.jpg` (green = detected, red = reprojected: they must sit on each other).
-* Write the measured marker size into `MARKER_CM` (`make aruco MARKER_CM=5.0`).
+* Write the measured marker size into `MARKER_CM` (`make aruco MARKER_CM=6.0`).
 
-## 4. Order
+## 4. The camera pose in the MOCAP frame (`make mocap_extrinsics`)
+
+For the accuracy test in the mocap lab (profile `real-vision-test`) the camera pose must be in the **mocap frame**, so that the raw
+detection, the EKF and the mocap are in one frame. The mocap measures it for you, no tape measure and no board on the floor.
+
+**Idea.** Move one ArUco plate that also carries mocap balls under the camera. The calibration **always uses marker 1** and exactly two
+topics: the mocap pose of the plate, **`/real/mocap/aruco_marker1/pose`**, and the raw detection of marker 1, **`/raw_aruco_detection/drone1/odom`**
+(only its pose part; `make aruco` publishes it). The detection pose is in the world frame of the camera pose file `make aruco` used, so the tool
+converts it back to the camera frame with that same file (the run's `cameras_runtime.yaml`, else the nominal `cameras_real.yaml`). From the
+two it solves where the camera is in the mocap frame, where the marker sits on the plate's mocap body (`T_BM`) and the time offset between the
+camera and the mocap clocks. (After the calibration the drone numbers K of `/raw_aruco_detection/droneK/odom` and `/ekf2/droneK/odom` are the
+ArUco ids of the markers on the drones, as always.)
+
+**Prepare once.** The plate: marker id 1 (`generate_drone_markers.py`), glued flat on a stiff plate, the black square measured with
+calipers (60 mm) and that size given to `make aruco` (`MARKER_CM`, the PnP is done there); 4-5 reflective balls in an asymmetric
+layout, outside the marker area, 2-5 cm from its edge; defined as the mocap rigid body `aruco_marker1`. The lens intrinsics first (section 2;
+`~/.magis/cameras/cam1_c920.yaml`). `make build`.
+
+**Run** (the full step list: [docs/mocap/06-calibration.md](../docs/mocap/06-calibration.md)):
+
+```bash
+make use real-vision-test
+make mocap                    # terminal 1: the mocap receiver (/real/mocap/{camera,aruco_marker1}/{pose,velocity})
+make camera                   # terminal 2: the camera driver
+make aruco                    # terminal 3: the detector + raw_pose_node (/raw_aruco_detection/drone1/odom); marker size MARKER_CM, default 6 (60 mm)
+make record NAME=calib        # terminal 4: record, then move the plate under the camera for 60-120 s (below), Ctrl-C
+make mocap_extrinsics RUN=calib_<date>_<time>        # or RUN=latest;  make runs lists the runs
+```
+
+While recording: cover the whole floor area under the camera (at 1 m below it about ±0.7 m × ±0.4 m), several heights (floor to about
+1.5 m), tilt ±20-30° both ways and turn a full yaw circle (rotation is what separates "where the camera is" from "where the marker sits on
+the body"), move slowly (under 0.5 m/s, faster frames are dropped), and never hide the balls from the mocap or the marker from the camera.
+
+**Result:** `calibration/output/cameras_mocap.yaml`, plus `cameras_mocap_report.txt` and `cameras_mocap_residuals.png`. Good: the
+**sideways residual below about 8 mm** (the printout line "residual in the camera axes"; the depth residual of a small marker is always larger and is
+down-weighted on purpose), a rotation residual median of a few degrees, **no WARNING lines** (a warning says what was missing: more area, a higher plate, more rotation; record again). Options through `ARGS=` (for example `--pivot 0,0,0.01`) are in
+[src/magis_mocap_udp/README.md](../src/magis_mocap_udp/README.md).
+
+**Same file format as `locate_roof_camera.py`.** Both write the normal cameras file, loaded by the same code
+(`aruco_detection.geometry.load_cameras`): `cameras: [{index, name, position: [x, y, z], R_wc: <9 numbers, camera optical frame ->
+world>, intrinsics: ...}]`. They differ in two things only: **the frame** (the floor board defines the room's ENU frame, the mocap
+defines the mocap frame) and an extra section (`calibration:` from the board tool; `mocap:` from `mocap_extrinsics`, holding `T_BM` and the
+time offset that the evaluation's truth needs). `mocap_extrinsics` starts from `cameras_calibrated.yaml` if it exists (so the lens
+intrinsics are kept) and replaces the pose. If the mocap frame is ENU and its origin is where the board's centre was (heading
+matching), the two files should agree: a good check of both.
+
+## 5. Order
 
 1. `check_cameras.py` until both C920 are listed → udev rule → `/dev/cam1`, `/dev/cam2`.
 2. Print both boards. 3. `calibrate_intrinsics.py --camera 1 --install`, then `--camera 2 --install`.
-4. Mount the cameras (`src/magis_aruco/config/cameras_real.yaml`), then `calibrate_environment.py` with ≥ 3 stations.
+4. Mount the cameras (`src/aruco_detection/config/cameras_real.yaml`), then `calibrate_environment.py` with ≥ 3 stations
+   (or `locate_roof_camera.py` for the one roof camera) → `cameras_calibrated.yaml`.
 5. `make aruco 2 ARGS="cameras_file:=... corner_grow_px:=..."`. Repeat step 4 whenever a camera is touched.
+6. In the mocap lab, for the accuracy test: section 4 (`make record NAME=calib`, `make mocap_extrinsics RUN=...`) → `cameras_mocap.yaml`.
 
 ## Tests
 

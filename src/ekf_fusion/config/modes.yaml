@@ -1,0 +1,10 @@
+# modes.yaml: what differs between the filter modes. The launch file (and ekf2_replay) applies modes.<mode>.* on top
+# of ekf2.yaml for the node of that mode; a key here that does not exist in ekf2.yaml is refused as unknown.
+#
+#   px4      the PX4-only filter: camera = per-frame PnP of the ArUco corners (/camC/markers), done in ekf2_node
+ekf2_node:
+  ros__parameters:
+    modes:
+      px4:
+        camera:
+          use_velocity: false               # a single PnP frame has no velocity

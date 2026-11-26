@@ -65,6 +65,10 @@ def _spawn(context):
         count = int(arg("count"))
         params["swarm.num_drones"] = count
         params["swarm.swarm_ids"] = list(range(1, count + 1))
+    if arg("ids"):
+        ids = [int(v) for v in arg("ids").split(",") if v.strip()]
+        params["swarm.num_drones"] = len(ids)
+        params["swarm.swarm_ids"] = ids              # drone numbers = the ArUco ids on the drones: /drone<id>
     if arg("z_mode"):
         params["low_level.z_mode"] = arg("z_mode")
     if arg("formation"):
@@ -81,9 +85,8 @@ def _spawn(context):
     actions = [Node(package=PACKAGE, executable=NODE_NAME, name=NODE_NAME, output="screen",
                     respawn=False, emulate_tty=True, parameters=[params])]
     if arg("bag").lower() == "true":
-        count = params.get("swarm.num_drones", 0)
         topics = []
-        for k in range(1, int(count) + 1):
+        for k in params["swarm.swarm_ids"]:
             topics += ["/drone%d/controller/tracking" % k, "/drone%d/magisros/state" % k]
         actions.append(ExecuteProcess(cmd=["ros2", "bag", "record"] + topics, output="screen"))
     return actions
@@ -92,6 +95,7 @@ def _spawn(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("count", default_value="", description="number of drones (empty: mission.yaml)"),
+        DeclareLaunchArgument("ids", default_value="", description="drone numbers = ArUco ids, e.g. 1,3,4 (overrides count)"),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("z_mode", default_value="", description="althold | direct (empty: YAML)"),
         DeclareLaunchArgument("formation", default_value="", description="circle | line (empty: YAML)"),
