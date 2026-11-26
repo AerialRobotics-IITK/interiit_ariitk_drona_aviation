@@ -16,7 +16,7 @@
 ## Data flow (ground truth path)
 
 ```
-Qualisys -> /qualisys/{cam,pluto_1..pluto_4,marker_1}/{pose,velocity} (ROS 1, lab PC)
+Qualisys -> /qualisys/{cam,drone1..drone4,marker_1}/{pose,velocity} (ROS 1, lab PC)
         -> sender: packs "!I90d" (seq + 6 bodies), 724 B ("!I45d", 364 B, for up to 3 bodies)
         -> UDP port 5555 -> our PC
         -> mocap_udp_receiver: decode, drop repeats, map clock, optional Y-up -> Z-up
@@ -24,7 +24,7 @@ Qualisys -> /qualisys/{cam,pluto_1..pluto_4,marker_1}/{pose,velocity} (ROS 1, la
         -> ros2 bag record (make record) -> mocap_extrinsics; and live: truth_node -> eval_node (make eval)
 ```
 
-Packet bodies: **body 1 = camera** (`/qualisys/cam`), **bodies 2 to 5 = the drones** (`/qualisys/pluto_1` to `pluto_4`: drone K is the
+Packet bodies: **body 1 = camera** (`/qualisys/cam`), **bodies 2 to 5 = the drones** (`/qualisys/drone1` to `drone4`: drone K is the
 drone with ArUco id K), **body 6 = the ArUco plate on its stand** (`/qualisys/marker_1`, not on a drone), as `bodies` in
 `rishabh_inter_iit.launch`. The receiver default `body_names:=camera,drone1,drone2,drone3,drone4,aruco_marker1` (slots 1 to 6) follows this.
 

@@ -8,7 +8,7 @@ swarm_control_node:
       pos_kp_xy: 1.0 # per second - for correcting error in xy plane - this, multiplied by position error(in m) gives required velocity
       pos_kp_z: 1.0 # per second - for correcting error in z-axis - this, multiplied by position error(in m) gives required velocity
       max_vel_xy: 1.0 # m/s, maximum velocity in xy plane
-      max_vel_z: 0.4 # m/s, maximum velocity along z axis
+      max_vel_z: 0.8 # m/s, maximum velocity along z axis
       # velocity PID (inner loop) -> acceleration
       vel_kp_xy: 3.0 # per second - for correcting error in xy plane - this, multiplied by velocity error(in m/s) gives required acceleration
       vel_ki_xy: 1.0 # per second^2 - for correcting error in integral offsets
