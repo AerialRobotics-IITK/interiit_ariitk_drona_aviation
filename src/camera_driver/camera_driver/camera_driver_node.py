@@ -58,7 +58,7 @@ def apply_uvc(device, controls, log):
             r = v4l2(device, "-c", "%s=%d" % (name, want))
             if r.returncode != 0:
                 continue
-            got = v4l2(device, "-C", name).stdout.strip().split(":")[-1].strip()
+            got = v4l2(device, "-C", name).stdout.strip().split(":")[-1].strip().split(" ")[0]   # menus: "1 (Manual Mode)"
             if got == str(want):
                 log.info("%s: %s=%d" % (device, name, want))
                 done = True
@@ -105,6 +105,7 @@ class CameraDriverNode(Node):
         strict = bool(g("strict"))
         W, H, FPS = int(g("width")), int(g("height")), int(g("fps"))
 
+        self.uvc = None                  # the controls, applied again once the stream runs (see _loop)
         if bool(g("apply_uvc")):
             controls = {"focus_automatic_continuous": 0, "focus_absolute": g("focus_absolute"), "auto_exposure": 1,
                         "exposure_time_absolute": g("exposure_time_absolute"), "exposure_dynamic_framerate": 0,
@@ -114,6 +115,7 @@ class CameraDriverNode(Node):
                 if "=" in item:
                     k, v = item.split("=", 1)
                     controls[k.strip()] = int(v)
+            self.uvc = controls
             bad = apply_uvc(self.device, controls, self.get_logger())
             if bad:
                 msg = "%s: UVC controls not accepted: %s" % (self.device, ", ".join(bad))
@@ -169,10 +171,18 @@ class CameraDriverNode(Node):
         return info
 
     def _loop(self):
+        frames = 0
         while self.running and rclpy.ok():
             if not self.cap.grab():
                 time.sleep(0.01)
                 continue
+            frames += 1
+            if frames == 10 and self.uvc is not None:
+                # a C920 sets its own exposure time (e.g. 312 = 31 ms, one frame time) when the stream starts, overwriting
+                # the value applied before opening: apply the controls again now that it streams
+                bad = apply_uvc(self.device, self.uvc, self.get_logger())
+                self.get_logger().info("%s: UVC controls applied again after the stream started%s" % (
+                    self.device, ": NOT accepted: " + ", ".join(bad) if bad else ""))
             t_grab = self.get_clock().now().nanoseconds * 1e-9
             ok, frame = self.cap.retrieve()
             if not ok:
