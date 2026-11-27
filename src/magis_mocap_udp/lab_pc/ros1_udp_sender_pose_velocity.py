@@ -20,9 +20,9 @@ stamps. The datagram goes out every 10 ms once ANY pose arrived; the receiver dr
 Parameters (private, ~name):
     target_ip      IP of the ROS 2 PC (the one running  make mocap)
     body_port      UDP port (5555)
-    drones         the drones of this experiment, e.g. 1,2,3 (1 to 4; default 1,2,3,4): drone K is the rigid body pluto_K, packet slot K+1
+    drones         the drones of this experiment, e.g. 1,2,3 (1 to 4; default 1,2,3,4): drone K is the rigid body droneK, packet slot K+1
     camera, marker  true / false: send the camera body (slot 1, "cam") / the plate on its stand (slot 6, "marker_1")      (default true)
-    camera_body, drone_prefix, marker_body   the QTM names (default cam, pluto_, marker_1)
+    camera_body, drone_prefix, marker_body   the QTM names (default cam, drone, marker_1)
     bodies         OLD way: an explicit list of rigid body names, slot 1 to 6 ("-" = unused slot); overrides the four lines above
     pose_topic     topic pattern, {body} is replaced by the name   (default /qualisys/{body}/pose)
     velocity_topic topic pattern                                   (default /qualisys/{body}/velocity)
@@ -49,7 +49,7 @@ def as_list(value):
     return [int(v) for v in str(value).replace("[", "").replace("]", "").split(",") if v.strip()]
 
 
-def plan_bodies(drones, camera=True, marker=True, camera_body="cam", drone_prefix="pluto_", marker_body="marker_1"):
+def plan_bodies(drones, camera=True, marker=True, camera_body="cam", drone_prefix="drone", marker_body="marker_1"):
     """The six FIXED packet slots: camera, drone 1 to 4, the plate on its stand. A slot that is not used is "-" (an empty block: nothing is
     published for it on the receiver). The drone K always has the same slot, whichever drones you list, so the names on the receiving PC
     (camera, drone1 .. drone4, aruco_marker1: body_names in config/real.yaml) never shift."""
@@ -73,7 +73,7 @@ class UdpSender(object):
         else:                # the normal way: which drones, and camera / marker yes or no (launch arguments of rishabh_inter_iit.launch)
             self.bodies = plan_bodies(rospy.get_param("~drones", "1,2,3,4"), flag(rospy.get_param("~camera", True)),
                                       flag(rospy.get_param("~marker", True)), str(rospy.get_param("~camera_body", "cam")),
-                                      str(rospy.get_param("~drone_prefix", "pluto_")), str(rospy.get_param("~marker_body", "marker_1")))
+                                      str(rospy.get_param("~drone_prefix", "drone")), str(rospy.get_param("~marker_body", "marker_1")))
         if not 1 <= len(self.bodies) <= MAX_BODIES:
             raise ValueError("bodies must list 1 to %d names, got %s" % (MAX_BODIES, self.bodies))
         self.slots = 3 if len(self.bodies) <= 3 else 6

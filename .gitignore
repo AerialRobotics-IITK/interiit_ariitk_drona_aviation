@@ -17,3 +17,11 @@ rosbag2_*/
 Thumbs.db
 graphify-out/
 *.bak
+
+# flight logs: only the figures (PNG) are pushed; the CSV files, text files and rosbags are data, never pushed
+/flight_logs/**/*.csv
+/flight_logs/**/*.txt
+*.db3
+*.db3-wal
+*.db3-shm
+.~lock.*#
