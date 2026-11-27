@@ -17,11 +17,16 @@ VelocityLoop::VelocityLoop(const LowLevelParams& params) : p_(params) {}
 // clears the integral, the filtered D term and the last acceleration
 void VelocityLoop::reset() { s_ = VelocityLoopState(); }
 
-// position P (capped) plus the reference velocity (feed-forward), capped again
+// position P (capped) plus the reference velocity (feed-forward), capped again.
+// z has no inner velocity loop in althold mode (thrust.cpp maps the rate request straight to a stick for the
+// firmware's own barometer altitude hold), so a pure P here is a gain wrapped around a laggy, unseen actuator:
+// it settles into a sustained oscillation instead of damping out (seen on a real drone, 27 Nov, ~0.2 m amplitude,
+// never decaying). pos_kd_z subtracts a share of the actual climb rate from the request, so the controller backs
+// off as soon as it is moving fast towards the target instead of only reacting to the position error.
 Vec3 VelocityLoop::velocitySetpoint(const DroneState& state, const ReferencePoint& ref) const {
   const Vec3 err = ref.position - state.position;
   Vec3 vel_sp = limitNormXY(Vec3(p_.pos_kp_xy * err.x(), p_.pos_kp_xy * err.y(), 0.0), p_.max_vel_xy);
-  vel_sp.z() = clamp(p_.pos_kp_z * err.z(), -p_.max_vel_z, p_.max_vel_z);
+  vel_sp.z() = clamp(p_.pos_kp_z * err.z() - p_.pos_kd_z * state.velocity.z(), -p_.max_vel_z, p_.max_vel_z);
   vel_sp += ref.velocity;
   vel_sp = limitNormXY(vel_sp, p_.max_vel_xy);
   vel_sp.z() = clamp(vel_sp.z(), -p_.max_vel_z, p_.max_vel_z);
