@@ -169,7 +169,7 @@ The mocap topics this package publishes (`/real/mocap/<body>/{pose,velocity}`):
 | Topic | Type | What |
 |---|---|---|
 | `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
-| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 6: the ArUco plate's rigid body on its stand (what `mocap_extrinsics` and the truth node use) |
+| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 6: the ArUco plate's rigid body on its stand (only for the old plate way of calibration and truth) |
 | `/real/mocap/drone1/pose` ... `drone4` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2 to 5: the rigid body of drone K (QTM `droneK`) |
 
 ## Reference
@@ -184,7 +184,7 @@ The mocap topics this package publishes (`/real/mocap/<body>/{pose,velocity}`):
 | `make mocap_extrinsics RUN=calib_... [ARGS="--pivot 0,0,0.01"]` (or `BAG=<folder>`; always marker 1) | → `calibration/output/cameras_mocap.yaml` |
 | Common variables | `MOCAP_PORT=5555`, `MOCAP_STAMP=auto\|receive\|sender`, `MOCAP_YUP=false`, `MOCAP_FILE=` (extrinsics file) |
 
-Inputs: exactly `/real/mocap/aruco_marker1/pose` and `/raw_aruco_detection/drone1/odom` (its pose part only), converted back to the camera frame with the camera pose file `make aruco` used (the run's `cameras_runtime.yaml`, else `cameras_real.yaml`). The marker size is the one `make aruco` used.
+Inputs: exactly `/real/mocap/drone1/pose` (a plate instead: `ARGS="--mocap-topic /real/mocap/aruco_marker1/pose"`) and `/raw_aruco_detection/drone1/odom` (its pose part only), converted back to the camera frame with the camera pose file `make aruco` used (the run's `cameras_runtime.yaml`, else `cameras_real.yaml`). The marker size is the one `make aruco` used.
 
 ### `mocap_extrinsics` options (via `ARGS=`)
 
