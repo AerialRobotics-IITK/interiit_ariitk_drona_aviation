@@ -337,4 +337,4 @@ More: `docs/mocap/08-troubleshooting.md`, `src/magis_bringup/debug/README.md`, `
 | Profiles (what each experiment uses) | `src/magis_bringup/profiles/` |
 | Boards and marker PDFs | `calibration/boards/` |
 | Calibration results | `calibration/output/`, `~/.magis/cameras/` |
-| Logs, runs, bags | `~/.magis/logs/`, `~/.magis/vision_tests/`, `~/.magis/bags/`, `flight_logs/` (CSV and, made automatically when the controller stops, the figures: `plot_flights.py`) |
+| Logs, runs, bags | `~/.magis/logs/`, `~/.magis/vision_tests/`, `~/.magis/bags/`, `flight_logs/` (CSV), `analysis/` (recorded tests; graphs with `./analyze.sh`) |

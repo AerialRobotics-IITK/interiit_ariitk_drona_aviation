@@ -48,9 +48,9 @@ TAKEOFF -> swarm_control_node (mission_decision.cpp: TAKING_OFF, controller IDLE
 |---|---|
 | `make cam_check` / `mocap_check` / `drones_live` / `doctor` | one part at a time, no profile (`src/magis_bringup/debug/`) |
 | `make bag [NAME=..]` | records ALL topics into `~/.magis/bags/<NAME>_<UTC time>/`; **the domain must match the stack** (`ROS_DOMAIN_ID=21` for `swarm_up.sh`, 0 for a hand-started `make mocap`) |
-| `make bag_plot [BAG=..]` | `plot_bag.py`: every topic of a bag + `00_overview.png` + `events.txt` into `flight_logs/<run>/bag_<name>/` |
-| `plot_flights.py` | figures of every flight-log column; runs by itself when the controller stops |
 | `tmp/mocap_yaw.py` | temporary: mocap quaternion -> roll / pitch / yaw / body-axis headings, published on `/mocap_yaw/<body>/...` |
+
+Note (27 Nov): the figure tools used in this investigation were replaced by `./analyze.sh` (root README, section 7).
 
 ## 3. All runs (drone 2, real-mocap profile)
 
@@ -144,7 +144,7 @@ Throttle stick during the lift-off: 1660 us in every run, roll / pitch / yaw sti
 | "Already flying" from odom (0.10 m above the floor z), barometer only as fallback | `node.py` | uncommitted |
 | Start-up and `take_off` log lines say which height source runs and the numbers | `node.py` | uncommitted |
 | New QTM body for drone 2 (upright, nose +x = yaw 0) | QTM | done by the operator |
-| Debug targets, bag recording / plotting, flight-log figures | `debug.mk`, `plot_bag.py`, `plot_flights.py` | pushed (`057ede1`) |
+| Debug targets, bag recording | `debug.mk` | pushed (`057ede1`); its figure tools were later replaced by `./analyze.sh` |
 | **2.4, simplified: cmd_pos take-off is now the ONLY path** (no `handoff_mode` toggle, no `at_lift` blind climb, no drift guard: there is nothing left to drift-guard against). `take_off` always publishes `cmd_pos` the instant it is accepted; the existing swarm controller (unchanged) holds x/y/yaw and climbs the whole way itself from the first tick. `_climb_to` and the 2.2 drift guard were removed outright rather than kept as an unused option (27 Nov, at the operator's request after comparing all three in Gazebo) | `magisros/node.py` (`request_takeoff`, `_watch_liftoff`), tests in `test_liftoff.py` (pass) | **implemented, uncommitted, validated in Gazebo twice (27 Nov): cmd_pos sent at take_off, "lift-off crossed" logged ~0.10 m, TAKING_OFF -> HOVER in 7.2 s (baseline-with-blind-climb was 7.6 s), pos err rms 0.02-0.10 m. NOT yet on a real drone** |
 
 ## 6. The solution
@@ -193,7 +193,7 @@ time, body-frame drift direction, commanded-vs-measured direction after the hand
 ### Phase 3 – the test protocol (every real take-off)
 1. Drone level, **nose along +x**, at the arena centre; check `tmp/mocap_yaw.py` reads yaw ~0, z up +1.
 2. `ROS_DOMAIN_ID=<stack domain> make bag NAME=takeoff_<drone>_<n>` before `ARM`; `TAKEOFF 0.5`; hand on `KILL`; net or tether.
-3. Afterwards: `make takeoff_metrics BAG=..` and `make bag_plot BAG=..`; write the row into section 3.
+3. Afterwards: `make takeoff_metrics BAG=..` and `./analyze.sh <experiment> <test>`; write the row into section 3.
 4. **Accepted take-off:** hand-off in < 1.5 s, drift at the hand-off < 15 cm, peak gyro roll rate < 0.6 rad/s, HOVER reached, max distance from the
    start < 40 cm in the first 5 s.
 

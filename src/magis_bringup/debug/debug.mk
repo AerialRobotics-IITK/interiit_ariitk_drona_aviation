@@ -30,10 +30,10 @@ DBG_BAG_DEFAULT = /real/camera/markers /real/camera/camera_info /real/camera/ima
 	$(foreach d,$(subst $(comma), ,$(DBG_IDS)),/raw_aruco_detection/drone$(d)/odom /drone$(d)/magisros/imu/data /drone$(d)/magisros/attitude /drone$(d)/magisros/altitude /drone$(d)/magisros/tof /drone$(d)/magisros/state /ekf2/drone$(d)/odom) \
 	$(foreach b,$(filter-out -,$(subst $(comma), ,$(DBG_BODIES))),/real/mocap/$(b)/pose /real/mocap/$(b)/velocity)
 
-.PHONY: cam_check mocap_check drones_live doctor bag bag_plot
+.PHONY: cam_check mocap_check drones_live doctor bag
 
 # these targets ignore the chosen profile (its camera pose file, camera mode, ...): the nominal settings of the config files are used
-cam_check mocap_check drones_live doctor bag bag_plot: PROFILE :=
+cam_check mocap_check drones_live doctor bag: PROFILE :=
 
 # camera driver + detector (same two programs as make camera) + the checker, one container, all stop together
 cam_check: ws-check
@@ -101,11 +101,3 @@ bag: ws-check
 	$(DOCKER_RUN) --name magis-dbg-bag -v $(BAG_DIR):/home/magis/.magis/bags $(IMAGE) bash -c '\
 		source install/setup.bash && cd /home/magis/.magis/bags && \
 		ros2 bag record -o $(or $(NAME),bag)_$$(date +%Y%m%d_%H%M%S) --qos-profile-overrides-path $(WS)/src/localization_eval/config/bag_qos.yaml $(BAG_TOPICS)'
-
-# graphs of EVERYTHING in a bag (plot_bag.py) into the matching flight log folder: make bag_plot [BAG=<name in ~/.magis/bags or a path>] [OUT=<folder>] [T="/topic ..."]
-# default: the newest bag; figures in flight_logs/<run>/bag_<bagname>/ (00_overview.png, one figure per topic, events.txt)
-bag_plot: ws-check
-	@mkdir -p $(BAG_DIR)
-	$(DOCKER_RUN) --name magis-dbg-bagplot-$$$$ -v $(BAG_DIR):/home/magis/.magis/bags $(IMAGE) bash -c '\
-		source install/setup.bash && \
-		python3 plot_bag.py $(if $(BAG),$(if $(filter /%,$(BAG)),$(BAG),/home/magis/.magis/bags/$(BAG))) $(if $(OUT),--out $(OUT)) $(if $(T),--topics $(T)) 2>&1 | grep -v Warning | grep -v tight_layout'

@@ -419,11 +419,7 @@ _real_controller _gazebo_controller: ws-check
 	@echo "controller: drones $(CTRL_IDS) (ArUco ids), use_sim_time $(CTRL_SIMTIME); commands: ARM, TAKEOFF, ... on /swarm/command (see magis_swarm_control/README.md)"
 	$(DOCKER_RUN) --name magis-controller $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		START=$$(date +%s); \
-		trap : INT; \
-		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) $(ARGS); \
-		echo "controller stopped: plotting the flight log (plot_flights.py)"; \
-		python3 plot_flights.py --since $$START --quiet 2>&1 | grep -v Warning | grep -v tight_layout | grep -v savefig; true'
+		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) $(ARGS)'
 
 # ---- the Gazebo steps (profile gazebo-camera): everything the drone senses comes from simulated sensors ---------------------------
 # camera: Gazebo + the room + the simulated camera (/gazebo/camera/...); drones: the drones, their firmware (SITL) and magisros are
@@ -603,3 +599,6 @@ clean: clean-ws
 
 # profile-free debug targets (cam_check, mocap_check, drones_live, doctor, bag): src/magis_bringup/debug/README.md
 include $(WS)/src/magis_bringup/debug/debug.mk
+
+# automatic recording of every test + graphs (analyze.sh): src/magis_bringup/analysis/README.md
+include $(WS)/src/magis_bringup/analysis/analysis.mk
