@@ -12,6 +12,8 @@ topics:
   truth: /eval/truth/drone{k}/odom
   error_prefix: /eval/error            # <prefix>/<ekf|raw>/droneK/<position|velocity|orientation>  (Vector3Stamped; orientation = roll pitch yaw error [rad])
   stats: /eval/stats                   # DiagnosticArray, one status per drone and source, every stats_period_s
+  imu: /drone{k}/magisros/imu/data     # the drone's own IMU (magisros): plotted in the IMU window, saved as imu_droneK.csv
+  attitude: /drone{k}/magisros/attitude   # the flight controller's own roll / pitch / yaw: in the roll / pitch graphs, fc_attitude_droneK.csv
 truth:
   source: mocap_drone                  # mocap_drone | mocap | gazebo
                                        #   mocap_drone  the mocap body of the drone itself (drone{k}); the marker is on the drone. Each drone is compared
@@ -37,4 +39,5 @@ compare:
 live:
   window_s: 30.0                       # the live window shows the last window_s seconds
   refresh_hz: 5.0
+  imu_window: true                     # a second window per drone: accelerometer + gyro vs the mocap, |a| vs g, the EKF accelerometer bias
 stats_period_s: 1.0

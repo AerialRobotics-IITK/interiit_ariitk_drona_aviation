@@ -39,9 +39,12 @@ make mocap_extrinsics RUN=calib_...     # -> calibration/output/cameras_mocap.ya
 the mocap and the camera. `make aruco`, `make ekf_fusion` and the truth all read it (`cameras_file` / `extrinsics_file` of the profile).
 Without it the nominal camera pose is used and every step prints a warning: the numbers are then not comparable.
 
-## The live window
+## The live windows
 
-A 3 x 3 figure of the last 30 s (`live.window_s`), three curves in every graph: mocap (black), raw detection (orange), EKF (blue):
+Two windows per drone (`live.imu_window: false` = only the first).
+
+**1. Position window.** A 3 x 3 figure of the last 30 s (`live.window_s`), three curves in every graph: mocap (black), raw detection
+(orange), EKF (blue), plus the top view x-y on the right:
 
 | | x / roll | y / pitch | z / yaw |
 |---|---|---|---|
@@ -49,9 +52,39 @@ A 3 x 3 figure of the last 30 s (`live.window_s`), three curves in every graph: 
 | velocity [m/s] | vx | vy | vz |
 | orientation [deg] | roll | pitch | yaw |
 
-In the velocity and angle graphs the y range follows the mocap and the EKF (plus a margin), because the raw detection is much noisier (its
-velocity is a difference of two frames); raw points further out leave the graph. The title shows the EKF status (TRACKING / COASTING / LOST) and the message counts of the three sources. In the terminal the node logs once a
-second the running RMSE of the raw detection and of the EKF (position per axis and 3D, velocity, roll / pitch / yaw).
+The roll and pitch graphs also show the **flight controller's own roll / pitch** (green, `/droneK/magisros/attitude`; an EKF input; its yaw
+is magnetic and is not drawn). In the velocity and angle graphs the y range follows the mocap and the EKF (plus a margin), because the raw
+detection is much noisier; raw points further out leave the graph.
+
+Under the graphs, the **error table** (estimate - mocap) of the last window, for the EKF and the raw detection:
+
+```
+last 30 s: est - mocap         x       y       z  |      vx      vy      vz  |    roll   pitch     yaw      units: mm | cm/s | deg
+EKF  mean (offset)          -2.1     0.8   -66.7  |    -0.4     0.2   -19.8  |   -3.75   -1.95    1.32    n 3000
+     rmse                    8.3    15.1    69.3  |     3.1     5.2    20.2  |    3.81    2.29    1.88
+raw  mean (offset)   ...
+whole run rmse:  EKF pos ... raw pos ...
+FC attitude - mocap, mean of the window:  roll +1.73  pitch -1.16 deg
+```
+
+The **mean** is the constant offset; when the rmse is about the same as the mean, the error is almost all offset, not noise.
+
+**2. IMU window.** The drone's own IMU (`/droneK/magisros/imu/data`, body FLU, the EKF's prediction input) against what it should read
+according to the mocap:
+
+| | x | y | z | |
+|---|---|---|---|---|
+| accelerometer [m/s^2] | ax | ay | az | \|a\| against g |
+| gyro [deg/s] | gx | gy | gz | the EKF's learned accelerometer bias (diag, 1 Hz) |
+
+"Expected from mocap" = `R^T (dv/dt + g)` from the mocap velocity and attitude (the specific force an ideal accelerometer would measure)
+and the mocap body rates. The text under it gives the window means: the accelerometer, `|a|` against g, **IMU - expected** (the
+accelerometer's own error in body axes: bias, scale), the gyro mean (at rest = its bias), FC attitude - mocap and the EKF's learned biases.
+An accelerometer error larger than `imu.accel_bias_limit` cannot be learned by the EKF: its z position then sits below or above the
+camera by a constant amount. The comparison assumes the mocap body of the drone is defined level with the nose along +x (its axes = the
+IMU's axes).
+
+In the terminal the node logs once a second the running RMSE of the raw detection and of the EKF.
 
 ## Topics of the evaluation
 
@@ -69,7 +102,8 @@ They are standard types: `rqt_plot` and PlotJuggler read them too. The truth is 
 
 Every `make eval` / `make record` works in a run folder `~/.magis/vision_tests/<NAME>_<date>_<time>/` (the same NAME within two hours shares
 one folder between `eval` and `record`): `meta.yaml` (profile, drones, camera pose file, TOF, notes, git commit), the camera and extrinsics
-files used, the CSVs (`ekf_`, `raw_`, `truth_drone<K>.csv`, `status_drone<K>.csv`), `bag/` (the inputs) and `report/`.
+files used, the CSVs (`ekf_`, `raw_`, `truth_drone<K>.csv`, `status_drone<K>.csv`, and `imu_drone<K>.csv` = t ax ay az gx gy gz,
+`fc_attitude_drone<K>.csv` = t roll pitch yaw [rad], `ekf_diag_drone<K>.csv` = the EKF's accel / gyro bias, camera z bias, position sigma, horizon, camera age at 1 Hz), `bag/` (the inputs) and `report/`.
 
 ```bash
 make runs                                       # the list: number, name, data, minutes, note, accuracy
