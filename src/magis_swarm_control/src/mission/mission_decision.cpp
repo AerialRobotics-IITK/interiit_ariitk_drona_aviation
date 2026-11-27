@@ -74,9 +74,10 @@ bool isFormationState(SwarmState s) {
   return s == SwarmState::FORMATION_MAKING_CIRCLE || s == SwarmState::FORMATION_MAKING_LINEAR;
 }
 
-// true if the drone is on the ground and not armed (disconnected, not ready, ready to arm)
+// true if the drone is on the ground and not armed (disconnected, not ready, ready to arm, landed)
 bool isGround(FlightState s) {
-  return s == FlightState::DISCONNECTED || s == FlightState::NOT_READY || s == FlightState::READY_DISARMED;
+  return s == FlightState::DISCONNECTED || s == FlightState::NOT_READY || s == FlightState::READY_DISARMED ||
+         s == FlightState::LANDED;
 }
 
 }  // namespace
@@ -268,6 +269,14 @@ void MissionDecision::updateDrones(const SwarmSnapshot& snap, double now, Missio
         if (!d.fcu.connected) changeFlight(r, FlightState::DISCONNECTED, "link lost", now, out);
         else if (!readyToArm(d)) changeFlight(r, FlightState::NOT_READY, "no longer ready", now, out);
         break;
+      // landed (a normal LAND, or an in-flight KILL): once it is confirmed disarmed on the ground, it re-enters
+      // the same DISCONNECTED/NOT_READY/READY_DISARMED cycle as at start-up, so the swarm can be armed again
+      // without restarting the controller
+      case FlightState::LANDED:
+        if (!d.fcu.connected) changeFlight(r, FlightState::DISCONNECTED, "link lost", now, out);
+        else if (readyToArm(d)) changeFlight(r, FlightState::READY_DISARMED, "landed, ready to arm again", now, out);
+        else changeFlight(r, FlightState::NOT_READY, "landed, not yet ready to arm", now, out);
+        break;
       default:
         break;
     }
@@ -308,6 +317,14 @@ void MissionDecision::updateSwarm(double now, MissionOutput& out) {
     case SwarmState::WAVE:
       updateWave(now, out);
       break;
+    // LANDED: same threshold as INIT -> PREFLIGHT (every drone reconnected); ARM itself still checks every
+    // drone is READY_DISARMED, same as any other PREFLIGHT
+    case SwarmState::LANDED: {
+      bool all = !records_.empty();
+      for (const auto& r : records_) all = all && r.flight != FlightState::DISCONNECTED;
+      if (all) changeState(SwarmState::PREFLIGHT, "every drone landed and reconnected", now, out);
+      break;
+    }
     default:
       break;
   }
