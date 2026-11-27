@@ -19,7 +19,7 @@ truth:
                                        #   mocap        the OLD way: the mocap body of an ArUco plate (body below) + T_BM of make mocap_extrinsics
                                        #   gazebo       needs the drones started with truth:=true: only for a dry run of this tool
   drone_body: drone{k}                 # mocap_drone: the mocap body of drone K (/real/mocap/<drone_body>/{pose,velocity})
-  body_to_base_m: [0.0, 0.0, 0.0]      # mocap_drone: where the drone's base_link (the point the EKF gives) is, in the axes of the mocap body, from the
+  body_to_base_m: [0.0039, -0.0097, -0.0422]   # (drone1, from make mocap_extrinsics 2026-11-28) mocap_drone: where the drone's base_link (the point the EKF gives) is, in the axes of the mocap body, from the
                                        # body origin [m]. 0 = the origin of the rigid body is the base_link. Measure it if the body origin is elsewhere.
   body: aruco_marker{k}                # mocap (old way): the mocap body of the ArUco plate of drone K
   pose_topic: /real/mocap/{body}/pose
