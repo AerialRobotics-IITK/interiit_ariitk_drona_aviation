@@ -287,6 +287,7 @@ void load(Loader& l, SafetyParams& p) {
 void load(Loader& l, LowLevelParams& p) {
   l.get("low_level.pos_kp_xy", p.pos_kp_xy);
   l.get("low_level.pos_kp_z", p.pos_kp_z);
+  l.get("low_level.pos_kd_z", p.pos_kd_z);
   l.get("low_level.max_vel_xy", p.max_vel_xy);
   l.get("low_level.max_vel_z", p.max_vel_z);
   l.get("low_level.vel_kp_xy", p.vel_kp_xy);

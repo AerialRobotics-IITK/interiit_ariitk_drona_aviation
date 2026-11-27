@@ -20,7 +20,12 @@ authority. The controller maths itself is correct (replayed exactly, below).
 
 ---
 
-## 1. The take-off chain (verified in the code)
+## 1. The take-off chain (verified in the code at the time, 26-27 Nov morning)
+
+**Superseded 27 Nov evening** (section 7's 2.4): `_climb_to` and its blind climb are gone. `request_takeoff` now publishes
+`cmd_pos` immediately and nobody sends a stick for the take-off any more; "between TAKEOFF and the hand-off nobody controls
+x/y" below no longer applies; there is no hand-off delay to describe. Kept as-is for the historical record of what every
+finding in section 4 was diagnosing.
 
 ```
 TAKEOFF -> swarm_control_node (mission_decision.cpp: TAKING_OFF, controller IDLE) -> service take_off(h - z0)
@@ -63,6 +68,7 @@ TAKEOFF -> swarm_control_node (mission_decision.cpp: TAKING_OFF, controller IDLE
 | Gazebo test | odom, 0.08 m | `lift-off done at z=0.099 m (odom)`, hand-off, HOVER in 6.4 s, LAND: the odom rule works |
 | bag `yaw_20261127_004952` | (no flight) | **new QTM body**: upright, a hand turn of 90 deg reads +89.1 deg about a vertical axis; nose along +x reads yaw +0.89 deg |
 | bag `005456` | odom, 0.10 m | rose 5.4 cm, no hand-off, 111 cm in 1.2 s at 2.5 m/s; roll kick +2.55 rad/s, mocap roll +22 deg, flight controller ~0 deg |
+| 27 Nov session (`magis-real`, no bag) | odom, 0.10 m | **clean hand-off** at z=0.147 m, drift only 3 cm (x=0.03, y=0.02) -- then **FCU disarmed itself 0.58 s later** (`FCU disarmed (land / failsafe / crash)`). New: the hand-off itself was fine this time; the failure moved to just after it. No bag recorded, so no attitude/accel data for this one; worth bagging the next attempt specifically to see what the FC's crash/failsafe flag was at that moment |
 
 ### The same numbers for every take-off bag
 
@@ -139,6 +145,7 @@ Throttle stick during the lift-off: 1660 us in every run, roll / pitch / yaw sti
 | Start-up and `take_off` log lines say which height source runs and the numbers | `node.py` | uncommitted |
 | New QTM body for drone 2 (upright, nose +x = yaw 0) | QTM | done by the operator |
 | Debug targets, bag recording / plotting, flight-log figures | `debug.mk`, `plot_bag.py`, `plot_flights.py` | pushed (`057ede1`) |
+| **2.4, simplified: cmd_pos take-off is now the ONLY path** (no `handoff_mode` toggle, no `at_lift` blind climb, no drift guard: there is nothing left to drift-guard against). `take_off` always publishes `cmd_pos` the instant it is accepted; the existing swarm controller (unchanged) holds x/y/yaw and climbs the whole way itself from the first tick. `_climb_to` and the 2.2 drift guard were removed outright rather than kept as an unused option (27 Nov, at the operator's request after comparing all three in Gazebo) | `magisros/node.py` (`request_takeoff`, `_watch_liftoff`), tests in `test_liftoff.py` (pass) | **implemented, uncommitted, validated in Gazebo twice (27 Nov): cmd_pos sent at take_off, "lift-off crossed" logged ~0.10 m, TAKING_OFF -> HOVER in 7.2 s (baseline-with-blind-climb was 7.6 s), pos err rms 0.02-0.10 m. NOT yet on a real drone** |
 
 ## 6. The solution
 
@@ -177,9 +184,9 @@ time, body-frame drift direction, commanded-vs-measured direction after the hand
 | Step | What | Where | Test | Done when |
 |---|---|---|---|---|
 | 2.1 | **Pre-flight checks in `take_off`:** refuse if the flight controller attitude at rest is more than `preflight_max_tilt` (2.5 deg) from level, if the mocap body is not upright (z up < 0.95), or if the heading is more than `preflight_max_yaw` (20 deg) from the controller's yaw target; the message says what to fix | `magisros/node.py` (+ the controller passes its yaw target, or a parameter) | unit tests (like `test_liftoff.py`), Gazebo | refuses a tilted / turned drone with a clear message; normal take-off unchanged |
-| 2.2 | **Drift guard:** during the lift-off, odom xy farther than `liftoff_max_drift` (0.20 m) from the start -> hand off at once (the controller brakes) and log it | `node.py` `_climb_to` | unit test; replay of `005456` would trigger at ~+0.7 s | hand-off happens before 0.2 m in a drifting take-off |
-| 2.3 | **Take-off heading = current heading:** during `TAKING_OFF` the yaw reference is the start yaw (no spin on the floor); in HOVER it turns slowly (`max_yaw_rate`) to `formation.yaw` | `mission_decision.cpp` (`setHold` with yaw), `high_level_controller.cpp`, a parameter `takeoff_yaw: hold\|formation` | Gazebo with the drone started at 90 deg | no yaw stick saturation during the take-off |
-| 2.4 | **Early hand-off** (`handoff_mode: early\|at_lift`, default `at_lift`): `magisros` publishes `cmd_pos` when `take_off` starts and does **not** set the climb stick (it only watches the odom and logs); the controller holds x0, y0, yaw from the first tick and climbs with its own altitude-hold stick (1672 us ~ the old 1660 us) | `node.py` (+ mission side unchanged: ACTIVE on the hand-off) | Gazebo, then real with a bag | drift at +1.2 s < 15 cm on the real drone, HOVER reached |
+| 2.2 | **Drift guard** was built, Gazebo-tested (hand-off at z=0.071 m instead of 0.12 m when forced, HOVER still reached), then **removed** on 27 Nov: superseded by making 2.4's cmd_pos hand-off the only path, which needs no guard (the controller has full x/y authority from the first tick, there is no blind phase left for anything to drift during) | — (deleted, `_climb_to` is gone) | — | superseded, see 2.4 |
+| 2.3 | **Take-off heading = current heading:** during `TAKING_OFF` the yaw reference is the start yaw (no spin on the floor); in HOVER it turns slowly (`max_yaw_rate`) to `formation.yaw` | `mission_decision.cpp` (`setHold` with yaw), `high_level_controller.cpp`, a parameter `takeoff_yaw: hold\|formation` | Gazebo with the drone started at 90 deg | no yaw stick saturation during the take-off — **not started** (out of scope of the 2.2/2.4 fix below) |
+| 2.4 | **cmd_pos hand-off, now the only take-off path** (no toggle): `magisros` publishes `cmd_pos` the instant `take_off` is accepted and never sets a climb stick; the existing swarm controller (unchanged) holds x0, y0, yaw from the first tick and climbs itself | `node.py` (+ mission side unchanged: ACTIVE on the hand-off) | unit tests pass; **Gazebo done twice** (27 Nov): cmd_pos sent immediately, logged "lift-off crossed at odom z ~0.10 m", TAKING_OFF -> HOVER in 7.2 s, pos err rms converged to 0.02-0.10 m; **still needs a real bag before trusting it on a drone** | drift at +1.2 s < 15 cm on the real drone, HOVER reached |
 | 2.5 | **Attitude-offset compensation** (only if phase 1 does not fix F5): the controller subscribes to `/droneK/magisros/attitude`, computes `offset = attitude_fc - attitude_mocap` (low-pass ~2 Hz, sign convention measured from a bag with a hand-tilt test), and adds it to its roll / pitch commands (clamped +-10 deg, parameter `fc_attitude_compensation`, default off) | `subscriber.cpp`, `low_level_controller.cpp`, `attitude.cpp`, `low_level_controller.yaml` | replay of `005456` offline, Gazebo with an injected offset, real with a bag | the hidden tilt no longer saturates the commands; commanded vs measured direction < 15 deg |
 | 2.6 | **(later) z without the barometer:** `z_mode: direct` exists in the controller, but `magisros` refuses `ANGLE` while armed (`command.py`); needs a safe armed ANGLE switch and a direct-throttle test | `command.py`, `low_level_controller.yaml` | Gazebo, tethered real test | climb follows the mocap z, independent of the barometer |
 
@@ -192,6 +199,33 @@ time, body-frame drift direction, commanded-vs-measured direction after the hand
 
 ### Phase 4 – the other drones
 Same QTM body definition (level, nose +x, x forward / y left / z up), accelerometer calibration, A/B metrics, then multi-drone take-off.
+
+## 7a. 27 Nov evening: real flight with the cmd_pos take-off (phase 2.4) — xy fixed, z oscillates
+
+Flown for real (drone2, `real-mocap`), log `~/.magis/logs/real-mocap_20261127_100028/`, flight CSV
+`flight_logs/20261127_043045/drone2.csv`. `cmd_pos` sent immediately on `take_off` (x=0.09, y=0.09, z=1.00) as designed.
+
+* **xy: fixed.** x and y stayed within 0.06–0.12 m of the start for the whole 27 s climb — no drift at all, unlike every earlier
+  real run in section 3. The early cmd_pos hand-off worked exactly as intended.
+* **z: new problem.** Altitude climbed smoothly to about 0.5 m, then oscillated (~0.7–1.1 m, period roughly 1.5–2 s) for the
+  rest of the flight without ever settling inside `initial_settle_pos_tol` (0.05 m); never reached `HOVER`. The operator
+  disarmed manually at +27 s (`FCU disarmed (land / failsafe / crash)` in the magisros log) rather than wait for
+  `takeoff_timeout` (30 s) — but **`LAND` was refused** at that point because the swarm state was never `HOVER` ("LAND needs
+  HOVER"), forcing a raw disarm instead of a controlled descent.
+* **Root cause (code, not tuning data):** `velocity_loop.cpp`'s z velocity setpoint was a bare `pos_kp_z * err.z()` — no
+  damping term at all. x/y has a full velocity PID cascade (fast actuator: attitude/ANGLE mode); z in `z_mode: althold` has
+  no inner loop, the climb-rate request goes straight to the firmware's own barometer-based ALTHOLD (`thrust.cpp altHold`,
+  a slow, unseen actuator). A plain P gain around a laggy actuator is a standard oscillation recipe.
+* **Fixes (uncommitted, same session):**
+  1. `landCommand` no longer requires `state_ == HOVER`; it lands any drone that is `HOVER` or `TAKING_OFF` at once, and
+     `LAND` is now in the "urgent" command set (never queued behind a formation/wave). Verified in Gazebo: `LAND` 1.5 s into
+     a climb goes `TAKING_OFF -> LANDING -> LANDED` immediately.
+  2. Added `pos_kd_z` (0.6, unitless): `vel_sp.z() = pos_kp_z * err.z() - pos_kd_z * state.velocity.z()`, damping the z
+     request with the actual measured climb rate. Starting value, **not tuned on a real flight yet** — Gazebo's SITL
+     althold has much less lag than the real firmware, so it never reproduced the oscillation and cannot validate the fix,
+     only confirm no regression (Gazebo: TAKING_OFF -> HOVER in 8.3 s, same ~0.02-0.03 m settled tracking as before).
+* **Still needed:** a real flight with `make bag` to see whether `pos_kd_z 0.6` actually damps the real oscillation, and to
+  retune it if not (raise for more damping / lower `pos_kp_z` too if still marginal).
 
 ## 8. Rules learned (do not repeat)
 * Never decide anything from the firmware altitude indoors (lift-off, "flying", landing): use the mocap z.
