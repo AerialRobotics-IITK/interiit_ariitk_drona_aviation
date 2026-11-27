@@ -1,5 +1,5 @@
-"""The 3 x 3 figure of the evaluation (live window and report): position x y z, velocity x y z, roll pitch yaw, each with three curves
-(mocap truth, raw detection, EKF). No ROS."""
+"""The figure of the evaluation (live window and report): 3 x 3 time graphs (position x y z, velocity x y z, roll pitch yaw) and a top view
+x-y, each with three curves (mocap truth, raw detection, EKF). No ROS."""
 import numpy as np
 
 # source -> (legend, colour, line style, line width, marker size)
@@ -34,11 +34,35 @@ def _with_wrap_gaps(t, y, jump=180.0):
     return np.insert(t, j + 1, np.nan), np.insert(y, j + 1, np.nan)
 
 
-def new_figure(title, size=(15, 9)):
+def new_figure(title, size=(19, 9)):
+    """3 x 3 time graphs (axes, a 3 x 3 array) plus, on the right, the top view x-y of the same sources (fig.xy_axis)."""
     import matplotlib.pyplot as plt
-    fig, axes = plt.subplots(3, 3, figsize=size, sharex=True)
+    fig = plt.figure(figsize=size)
+    grid = fig.add_gridspec(3, 4, width_ratios=(1, 1, 1, 1.3))
+    axes = np.empty((3, 3), dtype=object)
+    for r in range(3):
+        for c in range(3):
+            axes[r, c] = fig.add_subplot(grid[r, c], sharex=axes[0, 0] if (r or c) else None)
+            if r < 2:
+                plt.setp(axes[r, c].get_xticklabels(), visible=False)
     fig.suptitle(title, fontsize=11)
     lines = {}
+    xy = fig.add_subplot(grid[:, 3])
+    xy.set_title("top view: x-y [m] (dot = newest position)", fontsize=9, loc="left")
+    xy.set_xlabel("x [m]", fontsize=8)
+    xy.set_ylabel("y [m]", fontsize=8)
+    xy.grid(True, alpha=0.3)
+    xy.tick_params(labelsize=8)
+    xy.set_aspect("equal", adjustable="box")
+    for src in ORDER:
+        label, colour, ls, lw, ms = STYLE[src]
+        (ln,) = xy.plot([], [], ls, color=colour, lw=lw, label=label, marker="." if ms else None, ms=ms)
+        (now,) = xy.plot([], [], "o", color=colour, ms=7, mec="white", mew=0.8)
+        ln.set_zorder({"truth": 5, "ekf": 4, "raw": 3}[src])
+        now.set_zorder(6)
+        lines[(src, "xy")], lines[(src, "now")] = ln, now
+    xy.legend(fontsize=8, loc="upper right")
+    fig.xy_axis = xy
     for i, ax in enumerate(axes.ravel()):
         ax.set_title(TITLES[i], fontsize=9, loc="left")
         ax.grid(True, alpha=0.3)
@@ -79,6 +103,45 @@ def update(fig, axes, lines, data, t0, t_from=None, t_to=None):
             _fit_to_reference(ax, [data.get(src) for src in ("truth", "ekf")], i, t_from, t_to)
         if t_from is not None:
             ax.set_xlim(t_from - t0, (t_to if t_to is not None else t_from + 1) - t0)
+    _update_top_view(fig, lines, data, t_from, t_to)
+
+
+def _update_top_view(fig, lines, data, t_from, t_to, margin=0.15, min_span=0.4):
+    """The x-y track of every source in the shown time span, a dot on its newest point. The view follows the mocap + EKF (the noisy
+    raw detection does not stretch it), square, at least min_span m wide."""
+    xy = getattr(fig, "xy_axis", None)
+    if xy is None:
+        return
+    ref = []
+    for src in ORDER:
+        s = data.get(src)
+        if s is not None and len(s) and t_from is not None:
+            s = s.clip(t_from, t_to if t_to is not None else np.inf)
+        if s is None or len(s) == 0:
+            lines[(src, "xy")].set_data([], [])
+            lines[(src, "now")].set_data([], [])
+            continue
+        x, y = s.p[:, 0], s.p[:, 1]
+        lines[(src, "xy")].set_data(x, y)
+        lines[(src, "now")].set_data([x[-1]], [y[-1]])
+        if src in ("truth", "ekf"):
+            ref.append(s.p[:, :2])
+    if not ref:
+        for src in ("raw",):                     # only the raw detection arrives: follow it
+            s = data.get(src)
+            if s is not None and len(s):
+                ref.append(s.p[:, :2])
+    if not ref:
+        return
+    pts = np.concatenate(ref)
+    pts = pts[np.all(np.isfinite(pts), axis=1)]
+    if len(pts) == 0:
+        return
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    mid = 0.5 * (lo + hi)
+    half = 0.5 * max(float(np.max(hi - lo)) * (1 + 2 * margin), min_span)
+    xy.set_xlim(mid[0] - half, mid[0] + half)
+    xy.set_ylim(mid[1] - half, mid[1] + half)
 
 
 def _fit_to_reference(ax, series, i, t_from, t_to, spread=2.5, min_span=(0.1, 1.0)):
