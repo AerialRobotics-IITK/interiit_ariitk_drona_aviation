@@ -30,7 +30,7 @@ CTL_SESSION="${GZ_CTL_SESSION:-swarmctl}"
 PROFILES_DIR="$REPO/src/magis_bringup/profiles"
 # every container a use case can start, in the order they are stopped
 ALL_CONTAINERS="magis-controller magis-eval magis-record magis-replay magis-ekf-fusion magis-drones-sim magis-real \
-magis-camera magis-gazebo magis-mocap"
+magis-camera magis-gazebo magis-mocap magis-bag"     # magis-bag last: it records the shutdown too
 
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-21}"
 export SPACING="${SPACING:-0.6}"       # gazebo: metres between drones at spawn; the planner needs more than 0.40
@@ -71,6 +71,23 @@ clean_shared_memory() {
     [ -O "$f" ] || continue
     fuser -s "$f" 2>/dev/null || rm -f "$f"
   done
+}
+
+# Nothing of ours runs yet, so any robot topic seen on this ROS domain comes from SOMEBODY ELSE: usually another computer on the same
+# network running this repository on the same domain. Two simulations on one domain break each other (two /clock, two /spawn_entity: the
+# drones never appear, the camera pictures stop). Refuse to start, and say what to do.   SKIP_DOMAIN_CHECK=1 starts anyway.
+check_domain_free() {
+  [ -z "${SKIP_DOMAIN_CHECK:-}" ] || return 0
+  docker image inspect magis-sim:foxy >/dev/null 2>&1 || return 0
+  echo "checking that nobody else is using ROS domain $ROS_DOMAIN_ID ..."
+  local seen
+  seen="$(docker run --rm --init --network host --ipc host --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_DOMAIN_ID="$ROS_DOMAIN_ID" \
+    --name magis-gate-domain magis-sim:foxy bash -c 'source /opt/ros/foxy/setup.bash && timeout 30 ros2 topic list --no-daemon --spin-time 5' 2>/dev/null |
+    grep -E '^/(clock$|gazebo/|real/|ekf2/|drone[0-9]+/|swarm/)' || true)"
+  [ -z "$seen" ] && return 0
+  echo "swarm_up: ROS domain $ROS_DOMAIN_ID is ALREADY IN USE by something that is not this run, for example:" >&2
+  printf '%s\n' "$seen" | head -6 | sed 's/^/    /' >&2
+  die "not started. Probably another computer on this network (ask your team), or a program left running here. Use your own domain:  ./swarm_up.sh <experiment> <drones> ROS_DOMAIN_ID=37   (SKIP_DOMAIN_CHECK=1 to start anyway)"
 }
 
 # ---------------------------------------------------------------- stop
@@ -449,6 +466,9 @@ orchestrate() { # logdir env checklist_pane step=pane...  [-- make settings...]
   for arg in "${settings[@]}"; do common+=" $(printf '%q' "$arg")"; done
   local filter="2>&1 | ./$(basename "$SELF") _filter"
 
+  if [ -f "$logdir/analysis_run" ]; then     # the recording of this test starts first, so the start-up is in it too
+    (cd "$REPO" && setsid $make _record_run ANALYSIS_RUN="$(cat "$logdir/analysis_run")" "${settings[@]}" </dev/null >"$logdir/bag.log" 2>&1 &)
+  fi
   sleep 1
   width=$(tmux display-message -p -t "$p_topics" '#{pane_width}')
   type_in "$p_topics" "$make _monitor$common TTY=\"-t -e COLUMNS=$width\" $filter checklist '$logdir' $env"
@@ -518,6 +538,9 @@ start() { # use case, then drone count and make settings
       GUI=*) export GUI=${arg#*=} ;;
       SPACING=*) export SPACING=${arg#*=} ;;
       GATE_TIMEOUT=*) export GATE_TIMEOUT=${arg#*=} ;;
+      SKIP_DOMAIN_CHECK=*) SKIP_DOMAIN_CHECK=${arg#*=} ;;
+      RUN_NAME=*) RUN_NAME=${arg#*=} ;;                  # a name for this test: analysis/<case>/<time>_<name>
+      BAG_IMAGES=*) export BAG_IMAGES=${arg#*=} ;;       # all | debug (default: no camera pictures in the recording)
       [A-Z]*=*) user+=("$arg") ;;
       *) die "do not understand '$arg' (the drones, e.g. 1,2,3, or NAME=value)" ;;
     esac
@@ -579,10 +602,24 @@ print(g.problems(env, steps, g.parse_ids(sys.argv[4]), g.parse_bodies(sys.argv[5
     [ -z "$bad" ] || die "cannot start: $bad"
   fi
 
+  check_domain_free
   (cd "$REPO" && make --no-print-directory use "$profile")
   clean_shared_memory
   local logdir="$HOME/.magis/logs/${profile}_$(date +%Y%m%d_%H%M%S)"
+  # every test is recorded by itself: analysis/<case>/<time>[_<name>]/bag (all topics) + run.txt; ./analyze.sh <case> makes the graphs
+  local case_dir run_dir
+  case $profile in
+    real-mocap) case_dir=real_mocap ;;
+    real-camera) case_dir=real_camera ;;
+    gazebo-camera) case_dir=gazebo_camera ;;
+    *) case_dir=vision_test ;;
+  esac
+  run_dir="$REPO/analysis/$case_dir/$(date +%Y%m%d_%H%M%S)${RUN_NAME:+_${RUN_NAME//[^A-Za-z0-9_.-]/_}}"
+  mkdir -p "$run_dir"
+  printf 'case=%s\ndrones=%s\ndomain=%s\nprofile=%s\nstarted=%s\ncameras_file=%s\n' "$case_dir" "$ids" "$ROS_DOMAIN_ID" "$profile" \
+    "$(date -Is)" "$(profile_value "$profile" cameras_file)" >"$run_dir/run.txt"
   mkdir -p "$logdir"
+  echo "$run_dir" >"$logdir/analysis_run"
   [ -n "$has_controller" ] || : >"$logdir/no_controller"
 
   # one pane per step plus the topic checklist, tiled in start order
@@ -625,6 +662,7 @@ print(g.problems(env, steps, g.parse_ids(sys.argv[4]), g.parse_bodies(sys.argv[5
   setsid bash "$SELF" _orchestrate "$logdir" "$env" "$p_topics" "${pairs[@]}" -- "${settings[@]}" \
     </dev/null >"$logdir/orchestrator.log" 2>&1 &
   echo "$profile: drones $ids, ROS domain $ROS_DOMAIN_ID, logs in $logdir"
+  echo "recording this test (all topics) into ${run_dir#$REPO/}/bag  ->  ./analyze.sh $case_dir"
   attach
 }
 

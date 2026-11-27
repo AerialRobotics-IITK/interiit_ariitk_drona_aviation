@@ -12,7 +12,6 @@ They live in `debug.mk` (included at the end of `src/magis_bringup/Makefile`) an
 | `make drones_live` | `drones_check` (reachable?) + `magisros` of the drones | `connected`, `ok_to_arm`, `armed`, mode, battery/crash/signal flags, imu / attitude / altitude / ToF rates |
 | `make doctor` | **nothing** | one snapshot of everything running: camera, mocap, drones, EKF (`/ekf2/droneK/odom`), `/droneK/odom`. Exit code 1 if something required is missing |
 | `make bag` | `ros2 bag record` | profile-free `make record`: `T="/topic ..."`, `NAME=x`, into `~/.magis/bags` |
-| `make bag_plot [BAG=<name>]` | nothing | graphs of **everything in a bag** (default: the newest in `~/.magis/bags`) into `flight_logs/<run>/bag_<bagname>/`: `00_overview.png` (commands, arm state, position, speed, attitude of the flight controller and of the mocap, altitude, IMU, battery, RC sticks, controller output, with the events as vertical lines), one figure per topic, `events.txt` (commands and /rosout). `OUT=<folder>`, `T="/topic ..."` |
 | `make view` (existing) | the picture with the markers drawn | `make view VIEW_TOPIC=/real/camera/debug_image` works without a profile |
 
 Every row is `ok` or says why not:

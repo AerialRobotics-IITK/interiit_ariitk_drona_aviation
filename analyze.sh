@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# The graphs of a recorded test. Every test started with ./swarm_up.sh (or make start) is recorded by itself into
+# analysis/<case>/<time>[_<name>]/bag ; this makes the figures from it, the same way for the four experiments.
+#
+#   ./analyze.sh real_mocap                 the newest recorded test of that case
+#   ./analyze.sh real_mocap test_one        the test whose folder name contains "test_one" (or a time like 20261127_1530)
+#   ./analyze.sh vision_test T=10:40        only seconds 10 to 40 of the recording  (T=all: the whole recording; default for the
+#                                           flying cases: from 5 s before the first command to 5 s after the controller stopped)
+#   ./analyze.sh real_camera drones=2       only drone 2 (default: the drones of that test)
+#   ./analyze.sh list [case]                the recorded tests
+#
+# case: real_mocap | real_camera | gazebo_camera | vision_test  (also: mocap, camera, gazebo, vision)
+# Name a test when you start it:  ./swarm_up.sh real_mocap 1,2 RUN_NAME=test_one
+# The figures go to analysis/<case>/<test>/plots/ (+ summary.txt with the rms and max difference of every graph).
+set -euo pipefail
+
+REPO="$(dirname "$(readlink -f "$0")")"
+CASES="real_mocap real_camera gazebo_camera vision_test"
+
+die() { echo "analyze: $*" >&2; exit 1; }
+
+norm_case() { # word -> case folder name
+  case ${1//-/_} in
+    real_mocap | mocap) echo real_mocap ;;
+    real_camera | camera) echo real_camera ;;
+    gazebo_camera | gazebo) echo gazebo_camera ;;
+    vision_test | vision | real_vision_test) echo vision_test ;;
+  esac
+}
+
+runs_of() { # case -> run folder names (with a bag), oldest first
+  local d
+  for d in "$REPO/analysis/$1"/*/; do
+    if [ -d "${d}bag" ]; then basename "$d"; fi
+  done | sort || true
+}
+
+case "${1:-}" in
+  "" | -h | --help | help) sed -n '2,16p' "$0"; exit 0 ;;
+  list)
+    cases="$CASES"
+    if [ -n "${2:-}" ]; then
+      cases="$(norm_case "$2")"
+      [ -n "$cases" ] || die "unknown case '$2'"
+    fi
+    for c in $cases; do
+      echo "$c:"
+      runs_of "$c" | sed 's/^/   /'
+    done
+    exit 0 ;;
+esac
+
+case_name="$(norm_case "$1")"
+[ -n "$case_name" ] || die "unknown case '$1' (one of: $CASES)"
+shift
+run="" window="" drones=""
+for arg in "$@"; do
+  case $arg in
+    T=*) window=${arg#T=} ;;
+    drones=*) drones=${arg#drones=} ;;
+    *=*) die "do not understand '$arg'" ;;
+    *) run=$arg ;;
+  esac
+done
+
+if [ -n "$run" ]; then
+  match="$(runs_of "$case_name" | grep -F -- "$run" | tail -1 || true)"
+  [ -n "$match" ] || die "no $case_name test matching '$run' (./analyze.sh list $case_name)"
+else
+  match="$(runs_of "$case_name" | tail -1)"
+  [ -n "$match" ] || die "no recorded $case_name test yet: start one with ./swarm_up.sh $case_name <drones>"
+fi
+path="$REPO/analysis/$case_name/$match"
+echo "analysing $case_name / $match"
+cd "$REPO"
+make --no-print-directory analyze CASE="$case_name" RUN_PATH="$path" ${window:+T="$window"} ${drones:+DRONES_LIST="$drones"}
+echo
+echo "figures: $path/plots/"

@@ -71,6 +71,11 @@ def orchestrate(a, env, pipeline, has_ctrl, ids, bodies, panes, logdir):
     timeout = a.timeout or (120 if env == "gazebo" else 60)
     common = "--profile %s --ws %s --ids %s --bodies %s" % (a.profile, shlex.quote(a.ws), a.ids, shlex.quote(a.bodies))
     tmux("send-keys", "-t", panes["topics"], make_cmd(a, "_monitor"), "Enter")
+    run_file = os.path.join(logdir, "analysis_run")
+    if os.path.isfile(run_file):                           # every test is recorded by itself (analysis/<case>/<run>/bag), start-up included
+        subprocess.Popen(make_cmd(a, "_record_run", "ANALYSIS_RUN=%s" % shlex.quote(open(run_file).read().strip())), shell=True, cwd=a.ws,
+                         start_new_session=True, stdin=subprocess.DEVNULL, stdout=open(os.path.join(logdir, "bag.log"), "w"),
+                         stderr=subprocess.STDOUT)
     time.sleep(SETTLE_S)
     for step in pipeline:
         if not session_alive():
@@ -155,6 +160,16 @@ def main():
                        shell=True, cwd=a.ws)
     else:
         subprocess.run("make --no-print-directory stop", shell=True, cwd=a.ws, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not a.camera_test:
+        case = {"real-mocap": "real_mocap", "real-camera": "real_camera", "gazebo-camera": "gazebo_camera"}.get(a.profile, "vision_test")
+        run_dir = os.path.join(a.ws, "analysis", case, time.strftime("%Y%m%d_%H%M%S"))
+        os.makedirs(run_dir, exist_ok=True)
+        with open(os.path.join(run_dir, "run.txt"), "w") as f:
+            f.write("case=%s\ndrones=%s\ndomain=%s\nprofile=%s\nstarted=%s\ncameras_file=%s\n" % (
+                case, a.ids, os.environ.get("ROS_DOMAIN_ID", "0"), a.profile, time.strftime("%Y-%m-%dT%H:%M:%S"), prof.get("cameras_file", "")))
+        with open(os.path.join(logdir, "analysis_run"), "w") as f:
+            f.write(run_dir + "\n")
+        print("recording this test (all topics) into analysis/%s/%s/bag  ->  ./analyze.sh %s" % (case, os.path.basename(run_dir), case))
     panes = build(a, pipeline, has_ctrl, logdir)
     status("preparing: %s, logs %s" % ("camera test (%s)" % env if a.camera_test else "profile %s, drones %s, steps %s" % (a.profile, a.ids, " -> ".join(pipeline + (["controller"] if has_ctrl else []))), logdir))
     argv = sys.argv[1:]

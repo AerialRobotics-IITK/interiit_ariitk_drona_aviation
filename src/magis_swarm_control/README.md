@@ -80,15 +80,14 @@ ros2 topic echo /drone1/magisros/state --once
 ros2 topic echo /drone1/rpty
 ```
 
-## 6. Stop and plot
+## 6. Stop
 
 1. In T2: press **Ctrl-C** (stops the controller; the flight log is saved).
 2. In the host terminal:
    ```bash
    make stop
-   make run CMD="python3 plot_flights.py"      # not needed after make controller: it plots by itself when it stops
    ```
-   The CSV files and the PNG plots are in the newest folder `flight_logs/<date_time>/`.
+   The flight log CSV files are in the newest folder `flight_logs/<date_time>/`. Graphs of a recorded test: `./analyze.sh` (root README).
 
 ## 7. Typing commands directly (optional)
 
@@ -234,14 +233,12 @@ issue of the running state.
 - magisros: set `rpty_timeout` to about 0.3 s (default 0 holds the last sticks forever), so that magisros takes the sticks
   back if this node dies. magisros itself is not changed by this package.
 
-## 14. Flight log and plots
+## 14. Flight log and graphs
 
 While a drone's controller is ACTIVE the node writes one CSV row per 50 Hz tick to `flight_logs/<date_time>/drone<K>.csv`
 (keys `debug.flight_log_enabled` and `debug.flight_log_dir` in `config/mission.yaml`). `flight_logs/` is not in git. The
 terminal also prints a `[TRACK] droneK pos err rms ... max ...` line every `debug.tracking_log_period` seconds.
-The figures are made by `plot_flights.py` (repo root) by themselves when `make controller` stops (Ctrl-C / `./swarm_up.sh stop`), or by hand:
-`make run CMD="python3 plot_flights.py"` (`--force` redoes them). Per drone: `_overview` (every column), `_position`, `_velocity`, `_attitude`,
-`_commands`, `_error` (desired - actual), `_xy` (top view with the geofence); several drones: `swarm_xy.png`, `swarm_z.png`.
+Graphs are made from the recording of a test with `./analyze.sh <experiment> [test]` (root `README.md`, section 7).
 
 ## 15. File map
 

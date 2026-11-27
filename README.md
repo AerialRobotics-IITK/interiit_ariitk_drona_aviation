@@ -40,6 +40,7 @@ Every experiment uses up to three terminals. Each terminal runs one script.
 | 2 | `./vision_compare.sh` | **Vision test only.** Shows live numbers: camera/EKF position against mocap position, one pane per drone. |
 | 3 | `./swarm_commands.sh` | **Your buttons.** One pane per command (`ARM`, `TAKEOFF`, `LAND`, ...). You type, press Enter. In the vision test: `eval`, `record`, `report`, ... |
 | any | `./swarm_up.sh stop` | **Stops everything.** |
+| after the test | `./analyze.sh <experiment>` | **Draws the graphs** of a recorded test (every test is recorded by itself): set point vs actual, command vs actual, EKF vs mocap. See section 7. |
 
 Always start terminal 1 first and wait for the **green READY bar** at the bottom before you go on.
 
@@ -145,7 +146,62 @@ mocap position of **the same drone**. Every drone is compared on its own, never 
 * **First time only:** the camera's position in the mocap frame must be measured once. Use pane `record` (name it `calib`, move a marker plate under the
   camera), then pane `mocap_extrinsics`. Details: `calibration/README.md`.
 
-## 7. Other useful commands
+## 7. Every test is recorded, and `./analyze.sh` draws the graphs
+
+You do not have to do anything to record. **Every test started with `./swarm_up.sh` (or `make start`) records all its topics by itself**
+into the folder `analysis/`. It starts together with the other steps, so the start-up is in the recording too.
+
+```
+analysis/
+  real_mocap/       one folder per test, named by date and time:  20261127_153000/   (or 20261127_153000_test_one)
+  real_camera/        bag/      the recording (a rosbag)
+  gazebo_camera/      run.txt   which drones, which ROS domain
+  vision_test/        plots/    the graphs (made by ./analyze.sh)
+```
+
+* Give a test a name when you start it: `./swarm_up.sh real_mocap 1,2 RUN_NAME=test_one`.
+* The recording has **no camera pictures** (they are huge). Add `BAG_IMAGES=all` for everything, or `BAG_IMAGES=debug` to also keep the
+  picture with the detected markers: `./swarm_up.sh real_camera 1,3 BAG_IMAGES=debug`.
+* Stop with `./swarm_up.sh stop` as always; this also closes the recording.
+* The bags stay on your computer (git ignores `analysis/*/*/`).
+
+**Making the graphs** (after the test, no need to start anything):
+
+```bash
+./analyze.sh list                      # which tests are recorded
+./analyze.sh real_mocap                # the newest test of that experiment
+./analyze.sh real_mocap test_one       # the test whose folder name contains "test_one" (or part of the time)
+./analyze.sh real_mocap T=10:40        # only seconds 10 to 40 after ARM (T=all: everything; default: ARM to landed)
+./analyze.sh real_camera drones=2      # only drone 2
+```
+
+The figures are written to `analysis/<experiment>/<test>/plots/`, with `summary.txt` (the numbers). Each folder in `analysis/<experiment>/`
+is one separate test (one start of `swarm_up.sh`).
+
+**How to read a figure**
+* **One continuous time axis for the whole flight.** 0 = the moment the drone was armed. Every quantity is one full-width graph with two curves.
+* **Coloured bands = the phases of that drone**, named on top: `ARMED`, `TAKEOFF`, `HOVER 1`, `FORMATION`, `HOVER 2`, `WAVE`, `HOVER 3`,
+  `LANDING`. They come from the controller's log, so each drone has its own. A command that was refused makes no phase (you only see its dotted line).
+* In every band: the **rms difference of that phase**; the **worst phase is written in red**. Dotted lines are the commands you sent.
+* **`droneK_phase_errors.png`**: one table, quantities against phases (rms and max), the **worst phase of every row framed**. Colours compare the
+  phases inside one row only. `-` means there is no set point or command in that phase (for example `LANDING`: the drone lands by itself).
+* A big position z error in `TAKEOFF` is expected: the set point jumps to the take-off height at once and the drone needs time to climb.
+
+| Experiment | Figures for every drone |
+|---|---|
+| `real_mocap` (controller tuning) | **`droneK_setpoint_vs_actual.png`**: x, y, z and vx, vy, vz: what the high level controller wanted (black) and what the drone really did (blue, from the mocap `/real/mocap/droneK/{pose,velocity}`). **`droneK_attitude_command_vs_actual.png`**: roll, pitch, yaw angle, yaw rate and climb rate: what the low level controller commanded (black) and what the mocap says (blue; the quaternion is turned into roll, pitch, yaw) |
+| `real_camera`, `gazebo_camera` | the same two figures, but the blue curve is the **EKF** (`/ekf2/droneK/odom`) instead of the mocap |
+| `vision_test` | **`droneK_ekf_vs_mocap_room.png`**: 9 graphs, x, y, z, vx, vy, vz, roll, pitch, yaw: EKF (blue) and the drone's own mocap body (black), in the room axes. **`droneK_ekf_vs_mocap_camera.png`**: the same, both moved into the camera's axes with the saved camera pose (`calibration/output/cameras_mocap.yaml`) |
+
+What the controller commands, and how it is drawn:
+* The high level controller gives **position and velocity set points** (published in `/droneK/controller/tracking`).
+* The low level controller does not give velocities. It gives **sticks** (`/droneK/rpty`, in microseconds). The graphs turn them back into what
+  they mean: roll and pitch stick into degrees (with the measured tilt table of `low_level_controller.yaml`), the yaw stick into a turn rate, and
+  the throttle stick into a **climb-rate request** (the drone's own altitude hold turns that into thrust; there is no thrust number to draw).
+* The yaw angle graph shows the fixed reference yaw (`formation.yaw`). The actual yaw rate is the change of the yaw angle per second.
+* Each drone is drawn on its own, drones are never mixed.
+
+## 8. Other useful commands
 
 | Command | What it is for |
 |---|---|
@@ -189,7 +245,7 @@ make drones_live IDS=1,3            # are the drones reachable and talking?
 ROS_DOMAIN_ID=21 make doctor        # the whole stack in one table
 ```
 
-## 8. How to stop
+## 9. How to stop
 
 | What | Command |
 |---|---|
@@ -202,7 +258,7 @@ ROS_DOMAIN_ID=21 make doctor        # the whole stack in one table
 
 Closing the terminal window does **not** stop anything. Always use a stop command.
 
-## 9. tmux in 30 seconds
+## 10. tmux in 30 seconds
 
 | You want to | Keys |
 |---|---|
@@ -213,18 +269,17 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | come back | `tmux attach -t swarm` (other names: `swarmctl`, `swarmcmd`, `visioncmp`, `magis`, `magiscam`) |
 | copy text | hold `Shift`, drag with the mouse, then `Ctrl+Shift+C` |
 
-## 10. Where are the logs?
+## 11. Where are the logs?
 
 | What | Where |
 |---|---|
 | Output of every start-up step | `~/.magis/logs/<experiment>_<time>/` |
 | Controller output | `~/.magis/logs/controller_<time>.log` |
 | Flight data of every drone (CSV) | `flight_logs/<time>/` |
-| Bag graphs (`make bag_plot [BAG=<name>]`: everything of a ros2 bag, overview + one figure per topic + events.txt) | `flight_logs/<run>/bag_<bagname>/` (the flight log folder that started just before the bag) |
-| Flight figures (PNG: every column, position, velocity, attitude, commands, error, top view) | the same folder `flight_logs/<time>/`. Made **automatically** when the controller stops (Ctrl-C, `./swarm_controller.sh` stop, `./swarm_up.sh stop`); by hand for all runs without figures: `make run CMD="python3 plot_flights.py"` (`--force` redoes them) |
+| Recorded tests and their graphs (section 7) | `analysis/<experiment>/<test>/` |
 | Vision test runs | `~/.magis/vision_tests/` |
 
-## 11. Problems and what to do
+## 12. Problems and what to do
 
 | What you see | What to do |
 |---|---|
@@ -234,6 +289,7 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | `gazebo: the drones must be a sequence from 1` | Use `1`, `1,2`, `1,2,3` or `1,2,3,4`. |
 | Mocap check fails for a drone | Is the lab sender running with that drone in `drones:=...` and the right `target_ip`? Is the drone tracked in QTM? Try `make mocap_probe`. |
 | EKF check fails | The drone's ArUco marker must be in view of the camera. The checklist shows which marker ids the camera sees. |
+| `ROS domain 21 is ALREADY IN USE` | Someone else on the same network (or a program left running on this computer) uses the same ROS domain. Two simulations on one domain break each other: the drones do not appear and the camera pictures stop. Start with your own number, for example `./swarm_up.sh gazebo_camera 1,2 ROS_DOMAIN_ID=37`, and use that number in every other command (`make topics ROS_DOMAIN_ID=37`). Agree on one number per person. |
 | `already started` or `container ... is already running` | `./swarm_up.sh stop` (or `make stop`). |
 | `the workspace is not built` | `make build`. |
 | Controller: `... is not running` | Start `./swarm_up.sh` and wait for READY. |
@@ -243,7 +299,7 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | Formation refused: `two starts closer than d_safe` | Restart the simulation, or use a bigger `SPACING`. |
 | `ODOM_LOST` during a formation | A drone left the camera's view (about ±1.4 m in x and ±0.8 m in y at 1 m height), or its marker was missed. |
 
-## 12. Which file is for what?
+## 13. Which file is for what?
 
 | File or folder | What it is for |
 |---|---|
@@ -261,6 +317,7 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | `src/magisros/` | Talks to each real drone. |
 | `src/magis_swarm_control/` | The controller: takeoff, formations, wave, landing, safety. |
 | `src/localization_eval/` | The vision test: comparison with the mocap, plots, reports. |
+| `analyze.sh`, `analysis/` | The graphs of a recorded test, and the folders where every test is recorded (section 7). The code is `src/magis_bringup/analysis/`. |
 | `src/magis_gazebo/` | The simulation: room, drone model, camera. |
 | `calibration/` | How to calibrate the camera. |
 | `docs/mocap/` | Detailed notes about the mocap part. |

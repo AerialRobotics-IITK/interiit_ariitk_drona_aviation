@@ -30,7 +30,7 @@ Real: props on, safety net up, hand on `KILL`.
 * **Height error:** `z` (mean of the last 2 s before the HOVER line) minus `h`; also the peak overshoot `max(z) - h`.
 * **Time:** `[STATE] <<< TAKING_OFF ENDED ... (N s)`.
 * **Xy error at HOVER:** `x - x_d`, `y - y_d` at the end.
-* Plots: made by themselves when the controller stops (`plot_flights.py`, see root README); by hand: `make run CMD="python3 plot_flights.py"`. `drone<K>_error.png` shows the settling, `drone<K>_overview.png` every column.
+* Graphs: `./analyze.sh <experiment> [test]` (root README, section 7): `droneK_setpoint_vs_actual.png` shows the settling, `droneK_phase_errors.png` the error of the TAKEOFF phase.
 
 ## Pass criteria (proposed, adjust)
 * every run reaches HOVER before `takeoff_timeout` (30 s);
