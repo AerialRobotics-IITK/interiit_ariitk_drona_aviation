@@ -195,7 +195,7 @@ MissionOutput MissionDecision::step(const SwarmSnapshot& snap, const std::vector
   }
   for (const auto& cmd : commands) {
     const bool urgent = cmd.type == OperatorCommandType::STOP || cmd.type == OperatorCommandType::KILL ||
-                        cmd.type == OperatorCommandType::STATUS;
+                        cmd.type == OperatorCommandType::STATUS || cmd.type == OperatorCommandType::LAND;
     if (!urgent && (inFormationState() || inWaveState() || !pending_.empty())) queueCommand(cmd, out);
     else handleCommand(cmd, now, out);
   }
@@ -1061,16 +1061,25 @@ void MissionDecision::landDrone(DroneRecord& d, const char* caller, double now, 
   d.condition_since = now;                // land_timeout counts from the request
 }
 
-// LAND command: refused unless HOVER; goes to LANDING and lands every hovering drone
+// a drone LAND can act on right now: hovering, or already in the air during its own take-off (handed off or
+// not: landDrone works either way) -- never waits for the swarm to settle into HOVER first
+bool MissionDecision::landable(FlightState f) { return f == FlightState::HOVER || f == FlightState::TAKING_OFF; }
+
+// LAND command: lands every landable drone at once. Used to be refused unless the whole swarm had already
+// reached HOVER, so a take-off that never settles (altitude oscillating, tolerance never met) could only be
+// stopped with KILL (an uncontrolled disarm) instead of a normal descent. Now it always works while any drone
+// is hovering or mid-take-off.
 void MissionDecision::landCommand(double now, MissionOutput& out) {
-  if (state_ != SwarmState::HOVER) {
-    warn(std::string("LAND refused: swarm is in ") + toString(state_) + ", LAND needs HOVER", out);
+  bool any = false;
+  for (const auto& r : records_) any = any || landable(r.flight);
+  if (!any) {
+    warn(std::string("LAND refused: swarm is in ") + toString(state_) + ", no drone is hovering or taking off", out);
     return;
   }
   clearExistingFormation("LAND started", out);
   changeState(SwarmState::LANDING, "LAND command", now, out);
   for (auto& r : records_)
-    if (r.flight == FlightState::HOVER) landDrone(r, "LAND command", now, out);   // a drone in F1 lands too
+    if (landable(r.flight)) landDrone(r, "LAND command", now, out);   // a drone in F1 lands too
 }
 
 // a landing drone is LANDED when the firmware reports disarmed after the request, or after land_timeout

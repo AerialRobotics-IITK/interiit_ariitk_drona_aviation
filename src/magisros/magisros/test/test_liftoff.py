@@ -1,5 +1,5 @@
-"""The lift-off logic of MagisRosNode (hand-off decided on odom z, odom lost, timeout, "already flying" from odom), without ROS or an FCU:
-the methods are called on a small stand-in object that has the members they use."""
+"""The take-off / lift-off logic of MagisRosNode ("already flying" from odom, the lift-off watcher), without ROS
+or an FCU: the methods are called on a small stand-in object that has the members they use."""
 import threading
 import time
 import types
@@ -36,7 +36,8 @@ class Pub:
 
 def fake(odom_z=0.07, armed=True, source="odom", altitude=0.0):
     f = types.SimpleNamespace()
-    params = {"liftoff_source": source, "odom_timeout": 0.3, "liftoff_odom_lost": 0.4, "flying_height": 0.10}
+    params = {"liftoff_source": source, "odom_timeout": 0.3, "flying_height": 0.10,
+              "liftoff_height": 0.10, "liftoff_tolerance": 0.02}
     f.get_parameter = lambda n: types.SimpleNamespace(value=params[n])
     f.state_lock = threading.Lock()
     f.armed = armed
@@ -56,19 +57,14 @@ def fake(odom_z=0.07, armed=True, source="odom", altitude=0.0):
     return f
 
 
-def run_climb(f, target, tol=0.02, use_odom=True, timeout=2.0):
-    hold = (0.1, 0.2, 0.57, 0.0)
-    N._climb_to(f, target, 0.4, 1, hold, use_odom, tol, timeout)
-
-
-def test_hand_off_when_odom_reaches_the_lift_off_height():
+def test_watch_liftoff_logs_the_crossing_and_clears_phase():
+    """cmd_pos is sent by request_takeoff itself (not tested here, it needs the full service plumbing);
+    this watcher only logs the crossing and clears TAKING_OFF, it never touches cmd_pos_pub."""
     f = fake(odom_z=0.07)
 
     def rise():
-        time.sleep(0.3)
-        f.odom = (time.monotonic(), 0.0, 0.0, 0.10, 0.0)      # +3 cm: not yet (needs z0 + 0.08 - 0.02 = 0.13)
-        time.sleep(0.3)
-        f.odom = (time.monotonic(), 0.0, 0.0, 0.14, 0.0)      # reached
+        time.sleep(0.2)
+        f.odom = (time.monotonic(), 0.0, 0.0, 0.18, 0.0)       # z0 (0.07) + liftoff_height (0.10) = 0.17
     threading.Thread(target=rise, daemon=True).start()
 
     def keep_fresh():
@@ -76,46 +72,32 @@ def test_hand_off_when_odom_reaches_the_lift_off_height():
             time.sleep(0.05)
             f.odom = (time.monotonic(),) + f.odom[1:]
     threading.Thread(target=keep_fresh, daemon=True).start()
-    run_climb(f, target=0.15)
-    assert len(f.cmd_pos_pub.sent) == 1
-    assert "takeoff" not in f._sticks and f._phase is None
-    assert any("lift-off done" in m and "odom" in m for _, m in f.log.lines)
+    N._watch_liftoff(f, 1, 0.07, 1.0, True, timeout=2.0)
+    assert f.cmd_pos_pub.sent == []
+    assert f._phase is None
+    assert any(k == "info" and "lift-off crossed" in m for k, m in f.log.lines)
 
 
-def test_no_hand_off_when_the_drone_does_not_rise():
+def test_watch_liftoff_warns_and_clears_phase_on_timeout():
     f = fake(odom_z=0.07)
-    stop = threading.Event()
 
     def keep_fresh():
-        while not stop.is_set():
+        while True:
             time.sleep(0.05)
             f.odom = (time.monotonic(),) + f.odom[1:]
     threading.Thread(target=keep_fresh, daemon=True).start()
-    run_climb(f, target=0.15, timeout=0.8)
-    stop.set()
-    assert f.cmd_pos_pub.sent == []
-    assert any(k == "warn" and "timeout" in m for k, m in f.log.lines)
-    assert "takeoff" not in f._sticks
+    N._watch_liftoff(f, 1, 0.07, 1.0, True, timeout=0.5)
+    assert f._phase is None
+    assert any(k == "warn" and "not confirmed" in m for k, m in f.log.lines)
 
 
-def test_odom_lost_during_the_climb_aborts_without_hand_off():
-    f = fake(odom_z=0.07)          # odom is never refreshed: stale after 0.3 s, lost after 0.4 s more
-    run_climb(f, target=0.15, timeout=3.0)
-    assert f.cmd_pos_pub.sent == []
-    assert any(k == "warn" and "odom lost" in m for k, m in f.log.lines)
-
-
-def test_barometer_does_not_decide_when_the_source_is_odom():
-    f = fake(odom_z=0.07, altitude=-0.85)      # firmware altitude far below: irrelevant
-    f.odom = (time.monotonic(), 0.0, 0.0, 0.20, 0.0)
-    run_climb(f, target=0.15)
-    assert len(f.cmd_pos_pub.sent) == 1
-
-
-def test_fc_source_still_works():
-    f = fake(source="fc", altitude=0.30)
-    run_climb(f, target=0.32, tol=0.05, use_odom=False)
-    assert len(f.cmd_pos_pub.sent) == 1
+def test_watch_liftoff_cancelled_leaves_whoever_cancelled_it_in_charge():
+    """land / disarm / FCU-lost bump _motion_gen: the watcher must not touch _phase or log anything then."""
+    f = fake(odom_z=0.07)
+    f._motion_gen = 2       # already moved on from gen 1
+    N._watch_liftoff(f, 1, 0.07, 1.0, True, timeout=0.3)
+    assert f._phase is nodemod.TAKING_OFF    # untouched: whoever bumped the generation owns _phase
+    assert f.log.lines == []
 
 
 def test_already_flying_comes_from_odom_not_from_the_barometer():

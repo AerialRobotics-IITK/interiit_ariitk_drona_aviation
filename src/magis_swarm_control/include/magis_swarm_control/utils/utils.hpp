@@ -249,7 +249,7 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
 
 struct LowLevelParams {  // low_level_controller.yaml
   // position + velocity
-  double pos_kp_xy, pos_kp_z, max_vel_xy, max_vel_z;
+  double pos_kp_xy, pos_kp_z, pos_kd_z, max_vel_xy, max_vel_z;
   double vel_kp_xy, vel_ki_xy, vel_kd_xy;
   double vel_d_lpf_hz, vel_i_max;
   double max_accel_xy, max_accel_slew, drag_ff_xy;

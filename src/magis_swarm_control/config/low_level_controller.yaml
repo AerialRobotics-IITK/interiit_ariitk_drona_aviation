@@ -7,6 +7,11 @@ swarm_control_node:
       # position P (outer loop)
       pos_kp_xy: 1.0 # per second - for correcting error in xy plane - this, multiplied by position error(in m) gives required velocity
       pos_kp_z: 1.0 # per second - for correcting error in z-axis - this, multiplied by position error(in m) gives required velocity
+      pos_kd_z: 0.6 # unitless damping - subtracted share of the actual climb rate (m/s) from the z velocity request, so the
+                    # request backs off on its own as the drone closes in fast, instead of only reacting to position error.
+                    # No inner velocity loop exists for z in althold mode (see thrust.cpp altHold), so this is the only
+                    # damping there is; added 27 Nov after a real drone's altitude oscillated (~0.2 m, never settled)
+                    # climbing to a plain pos_kp_z target. Starting value, not yet tuned on a real flight.
       max_vel_xy: 1.0 # m/s, maximum velocity in xy plane
       max_vel_z: 0.4 # m/s, maximum velocity along z axis
       # velocity PID (inner loop) -> acceleration
