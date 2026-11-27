@@ -270,6 +270,7 @@ _real_ekf_fusion: ws-check
 	@test -f $(WS)/install/ekf_fusion/share/ekf_fusion/package.xml || $(MAKE) --no-print-directory build
 	@test "$(TOF)" = true -o "$(TOF)" = false || { echo "TOF must be true or false (got '$(TOF)')"; exit 1; }
 	@echo "ekf fusion: drones $(EKF_DRONES), tof $(TOF), imu_rate $(call RC,camera.imu_rate,25)  (settings: $(EKF_CONFIG))"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(EKF_DRONES) tof=$(TOF) imu_rate=$(call RC,camera.imu_rate,25) marker_cm=$(MARKER_CM) corner_grow_px=$(CORNER_GROW) $(ARGS)" real "$(CAMFILE_USE)" "$(EKF_CONFIG)"
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch ekf_fusion ekf_fusion.launch.py config:=$(EKF_CONFIG) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) marker_size:=$(MARKER_M) drones:=$(EKF_DRONES) tof:=$(TOF) imu_rate:=$(call RC,camera.imu_rate,25) $(ARGS)'
@@ -419,6 +420,7 @@ CTRL_SIMTIME = $(call PCFG,use_sim_time,false)
 _real_controller _gazebo_controller: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
 	@echo "controller: drones $(CTRL_IDS) (ArUco ids), use_sim_time $(CTRL_SIMTIME); commands: ARM, TAKEOFF, ... on /swarm/command (see magis_swarm_control/README.md)"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) controller "ids=$(CTRL_IDS) $(ARGS)"
 	$(DOCKER_RUN) --name magis-controller $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) $(ARGS)'
@@ -453,6 +455,7 @@ _gazebo_ekf_fusion: ws-check
 	@test -f $(WS)/install/ekf_fusion/share/ekf_fusion/package.xml || $(MAKE) --no-print-directory build
 	@test "$(TOF)" = true -o "$(TOF)" = false || { echo "TOF must be true or false (got '$(TOF)')"; exit 1; }
 	@echo "ekf fusion (gazebo): drones $(shell seq -s, 1 $(GZ_COUNT)), tof $(TOF), imu_rate $(GZ_IMU)"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(shell seq -s, 1 $(GZ_COUNT)) tof=$(TOF) imu_rate=$(GZ_IMU) marker_cm=$(MARKER_CM) $(ARGS)" gazebo
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch ekf_fusion ekf_fusion.launch.py env:=gazebo marker_size:=$(MARKER_M) drones:=$(shell seq -s, 1 $(GZ_COUNT)) tof:=$(TOF) imu_rate:=$(GZ_IMU) $(ARGS)'

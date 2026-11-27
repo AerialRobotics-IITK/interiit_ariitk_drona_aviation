@@ -127,3 +127,14 @@ def test_worst_phase_and_the_table(tmp_path):
     assert lines[1].rstrip().endswith("WAVE") and (tmp_path / "t.png").stat().st_size > 3000
     an.draw(str(tmp_path / "g.png"), "g", [pn], [(10.0, "WAVE")], phases=phases, window=(0, 30))
     assert (tmp_path / "g.png").stat().st_size > 5000
+
+
+def test_settings_saved_with_the_test_are_used(tmp_path):
+    low, note = an.run_settings(str(tmp_path))
+    assert "NOT SAVED" in note and low["z_mode"] == "althold"
+    for name, kp in (("101010", 2.0), ("111111", 2.5)):
+        d = tmp_path / "params" / name
+        d.mkdir(parents=True)
+        (d / "low_level_controller.yaml").write_text("swarm_control_node:\n  ros__parameters:\n    low_level:\n      vel_kp_xy: %s\n" % kp)
+    low, note = an.run_settings(str(tmp_path))
+    assert low == {"vel_kp_xy": 2.5} and "111111" in note and "DIFFERENT" in note
