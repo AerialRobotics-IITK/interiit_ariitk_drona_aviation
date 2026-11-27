@@ -136,6 +136,13 @@ while True:
         continue
     except EOFError:
         break
+    # tolerate re-typing the pane's own word (a common habit: "TAKEOFF 0.5" instead of just "0.5" in a pane
+    # already labelled TAKEOFF) by dropping one leading copy before building the command, instead of sending
+    # it twice (which TAKEOFF silently misreads as "no height" -> default altitude, and every other command
+    # refuses outright with a usage error)
+    first, _, rest = text.partition(" ")
+    if first.upper() == word:
+        text = rest.strip()
     if required and not text:
         print("values needed: %s %s   (%s)" % (word, values, hint))
         continue
