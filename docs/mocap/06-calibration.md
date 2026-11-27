@@ -3,6 +3,9 @@
 `mocap_extrinsics` (`magis_mocap_udp/extrinsics.py`) finds, from one recorded bag, the camera pose in the mocap world and
 where the marker sits on the mocap rigid body. Result: `calibration/output/cameras_mocap.yaml`.
 
+**The default body is drone 1** (marker id 1 mounted on it, mocap body `drone1`): move the drone where this page says "plate".
+A separate plate still works with `ARGS="--mocap-topic /real/mocap/aruco_marker1/pose"`.
+
 ## Before the lab day (once)
 
 | What | How |
@@ -76,7 +79,7 @@ the honest check is to fit the even and odd 10 s blocks of one recording separat
 position, 0.2 deg in orientation, 1.5 ms in the time offset and 2.4 mm in the plate offset.
 
 **Inputs: always marker 1, exactly two topics** (both recorded by `make record`):
-`/real/mocap/aruco_marker1/pose` (the mocap pose of the plate) and `/raw_aruco_detection/drone1/odom` (the raw detection of marker 1: its
+`/real/mocap/drone1/pose` (the mocap pose of drone 1) and `/raw_aruco_detection/drone1/odom` (the raw detection of marker 1: its
 **pose** part only, the twist is not used). The detection pose is in the world frame of the camera pose file that `make aruco` used, so the
 tool converts it back to the camera frame with that same file: the run's `cameras_runtime.yaml` (saved by `make record`), else the nominal
 `src/aruco_detection/config/cameras_real.yaml` (what `make aruco` uses before any calibrated file exists). The marker size is the one `make aruco`

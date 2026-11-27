@@ -18,6 +18,8 @@ test: camera                # make drones = magisros only (the odometry comes fr
 steps: [mocap, camera, drones, ekf_fusion, eval, record]
 camera_mode: usb            # usb | browser   (make camera MODE=browser for one run)
 marker_cm: 6                # the printed black square of the plate [cm]: make aruco (raw detection) and make ekf_fusion both use it
+corner_grow_px: 3.2         # the detector sees the black square too small: each edge is grown by this many px (fitted against the mocap
+                            # together with the lens file ~/.magis/cameras/cam1_c920.yaml; change one -> refit, then make mocap_extrinsics)
 tof: false                  # false | true: fuse /droneK/magisros/tof
 cameras_file: calibration/output/cameras_mocap.yaml        # the camera pose in the MOCAP frame: given to aruco (raw detection) and ekf_fusion
 extrinsics_file: calibration/output/cameras_mocap.yaml     # T_BM (plate on its mocap body) + time offset, for the truth

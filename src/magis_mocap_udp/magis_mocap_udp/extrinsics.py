@@ -1,10 +1,11 @@
-"""Camera extrinsics in the mocap frame, from one bag in which an ArUco plate (with mocap balls) was moved under the camera.
+"""Camera extrinsics in the mocap frame, from one bag in which drone 1 (ArUco marker 1 on it) was moved under the camera.
 
   ros2 run magis_mocap_udp mocap_extrinsics BAG [--detection-cameras FILE] [--base-cameras FILE] [--out FILE]
   (make mocap_extrinsics RUN=calib_...)
 
-The calibration always uses ArUco marker 1 (the plate, mocap body aruco_marker1). Exactly two inputs, both recorded by `make record`:
-  /real/mocap/aruco_marker1/pose          the mocap pose of the plate in the mocap frame           (mocap_udp_receiver)
+The calibration always uses ArUco marker 1, by default with the mocap body drone1 (for a plate: --mocap-topic
+/real/mocap/aruco_marker1/pose). Exactly two inputs, both recorded by `make record`:
+  /real/mocap/drone1/pose                 the mocap pose of drone 1 in the mocap frame             (mocap_udp_receiver)
   /raw_aruco_detection/drone1/odom        the raw detection of marker 1: its POSE part only         (raw_pose_node, started by make aruco)
 The detection pose is the drone base_link in the world frame of the camera pose file that make aruco used. The tool converts it back to
 the camera frame with that same file (the run's cameras_runtime.yaml saved by make record, else the nominal cameras_real.yaml that
@@ -233,7 +234,8 @@ def calibrate_poses(t_c, sols, t_m, p_m, q_m, prior=(0, 0, 0), pivot_sigma=0.03,
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("bag")
-    ap.add_argument("--mocap-topic", default="/real/mocap/aruco_marker1/pose", help="mocap pose of the plate (aruco_marker1)")
+    ap.add_argument("--mocap-topic", default="/real/mocap/drone1/pose",
+                    help="mocap pose of the body that carries marker 1 (default: drone 1; a plate: /real/mocap/aruco_marker1/pose)")
     ap.add_argument("--detection-topic", default="/raw_aruco_detection/drone1/odom",
                     help="raw detection of marker 1 (only its pose is used)")
     ap.add_argument("--detection-cameras", default="",
@@ -368,7 +370,7 @@ def main(argv=None):
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w") as f:
         f.write("# camera pose in the MOCAP frame, written by mocap_extrinsics. Use: ekf_fusion cameras_file:=%s\n"
-                "# (/ekf2/droneK/odom is then in the mocap frame and matches the mocap /real/mocap/aruco_marker1/pose moved by T_BM)\n" % a.out)
+                "# (/ekf2/droneK/odom is then in the mocap frame; T_BM below = marker 1 on the body of %s)\n" % (a.out, a.mocap_topic))
         yaml.safe_dump(doc, f, sort_keys=False)
     stem = os.path.splitext(a.out)[0]
     with open(stem + "_report.txt", "w") as f:

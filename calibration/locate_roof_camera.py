@@ -41,6 +41,9 @@ def main():
     ap.add_argument("--device", help="e.g. /dev/video0 (default /dev/cam1 or the first Logitech)")
     ap.add_argument("--frames", type=int, default=15)
     ap.add_argument("--focus", type=int, default=0, help="the locked focus used for the intrinsics")
+    ap.add_argument("--exposure", type=int, default=50,
+                    help="manual exposure, 100 us units (default 50 = 5 ms, as camera_driver.yaml); -1 = leave the camera as it is")
+    ap.add_argument("--gain", type=int, default=100, help="gain (default 100, as camera_driver.yaml); -1 = leave it")
     ap.add_argument("--cameras-file", default=env.DEFAULT_CAMERAS, help="nominal pose (start value, comparison)")
     ap.add_argument("--square-mm", type=float, help="MEASURED square size of the printed board")
     ap.add_argument("--marker-mm", type=float, help="measured size of the test marker")
@@ -58,7 +61,8 @@ def main():
             yaw = float(ask("heading of the board's top edge [deg, 0 = +y, 90 = -x]", dyaw))
             cap = argparse.Namespace(board=a.board, out=a.out, session=a.session, station="p%d" % (n + 1), board_xy=xy,
                                      board_z=z, board_yaw=yaw, cameras=[1], device1=a.device, device2=None,
-                                     frames=a.frames, focus=a.focus, exposure=None, gain=None)
+                                     frames=a.frames, focus=a.focus,
+                                     exposure=None if a.exposure < 0 else a.exposure, gain=None if a.gain < 0 else a.gain)
             env.capture(cap)
             n += 1
             if n >= 3 and ask("another placement? (y/n)", "y" if n < 4 else "n").lower() != "y":
