@@ -10,7 +10,7 @@ and does four things:
       /eval/error/<ekf|raw>/droneK/<position|velocity|orientation>   Vector3Stamped (m, m/s, rad: roll pitch yaw)
   * every stats_period_s logs the running RMSE and publishes it on /eval/stats (DiagnosticArray)
   * writes the three series (and the EKF status) of every drone into run_dir as CSV, for the report
-  * plot:=true opens the live window (3 x 3: position, velocity, orientation; truth, raw, EKF in one graph)
+  * plot:=true opens the live window (3 x 3: position, velocity, orientation, plus the top view x-y; truth, raw, EKF in one graph)
 """
 import bisect
 import collections
@@ -266,7 +266,7 @@ class EvalNode(Node):
 
 def run_plot(node, drones, cfg):
     """One live window per drone (each drone is compared with its own mocap body, never mixed): 3 x 3 curves, position x y z, velocity x y z,
-    roll pitch yaw [deg]. Returns when the windows are closed."""
+    roll pitch yaw [deg], and the top view x-y. Returns when the windows are closed."""
     import matplotlib
     matplotlib.use("Qt5Agg")
     import matplotlib.pyplot as plt
