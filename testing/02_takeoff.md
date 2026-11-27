@@ -5,7 +5,7 @@ error is between the commanded height and the height it reaches.
 
 ## How take-off works (what you are measuring)
 `TAKEOFF [h]` calls `take_off` on each drone. magisros lifts the drone in firmware `ALTHOLD` by `liftoff_height`
-(`src/magisros/magisros/magisros/node.py`, now 0.08 m) and publishes one hand-off message. From the hand-off this node holds
+(`src/magisros/magisros/magisros/node.py`, now 0.10 m; the height climbed is read from the mocap / EKF z of `/droneK/odom`, `liftoff_source: odom`, not from the firmware barometer) and publishes one hand-off message. From the hand-off this node holds
 `(x0, y0, h)` with its own controller. The firmware has no horizontal hold, so the drone can drift sideways during the lift-off.
 `h` is `takeoff_height` (1.0 m in `mission.yaml`) or the number typed after `TAKEOFF`.
 
