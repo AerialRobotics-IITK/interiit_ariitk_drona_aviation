@@ -312,8 +312,9 @@ test: ws-check
 		(cd $(WS)/src/camera_driver && python3 -m pytest -q -p no:cacheprovider test); CAMERA=$$?; \
 		(cd $(WS)/src/localization_eval && python3 -m pytest -q -p no:cacheprovider test); EVALP=$$?; \
 		(cd $(WS)/src/magis_mocap_udp && python3 -m pytest -q -p no:cacheprovider test); MOCAP=$$?; \
+		(cd $(WS)/src/magisros/magisros && python3 -m pytest -q -p no:cacheprovider test); MAGISROS=$$?; \
 		build/ekf_fusion/ekf_fusion_tests; FUSION=$$?; \
-		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$FUSION -eq 0'
+		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$MAGISROS -eq 0 && test $$FUSION -eq 0'
 
 dev: ws-check
 	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev --group-add dialout \

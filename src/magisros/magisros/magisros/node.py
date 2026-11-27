@@ -21,7 +21,8 @@ Safety interlock (arming is a hard switch):
   * take-off, land and arm share one state machine: request_arm, request_takeoff,
     request_land. The firmware's own MSP take-off command is never sent.
 
-Take-off hand-off: take_off only lifts the drone off the ground (liftoff_height, ALTHOLD climb).
+Take-off hand-off: take_off only lifts the drone off the ground (liftoff_height, ALTHOLD climb). How far it has climbed is read
+from odom z (liftoff_source odom, default; the firmware altitude is a barometer and unusable indoors) or from the firmware altitude (fc).
 The pose from `odom` is recorded when the service is called; when lift-off is reached one
 `cmd_pos` (x0, y0, z0 + altitude, yaw0) is published for the magis_control controller, which
 climbs the rest of the way and holds the position, so the drone does not drift.
@@ -76,9 +77,15 @@ class MagisRosNode(Node):
         self.declare_parameter("takeoff_alt_max", 2.5)              # m
         self.declare_parameter("arm_timeout", 2.0)                  # s to wait for the FCU to confirm arm / disarm
         self.declare_parameter("takeoff_climb_rate", 0.4)           # m/s
-        self.declare_parameter("liftoff_height", 0.08)              # m: take_off climbs this far itself, then cmd_pos takes over
+        self.declare_parameter("liftoff_height", 0.10)              # m: take_off climbs this far itself, then cmd_pos takes over
                                                                     # (must be above GROUND_ALT)
         self.declare_parameter("odom_timeout", 0.3)                 # s: odom older than this is not fresh
+        # where the lift-off height comes from: odom (the mocap / EKF z of /droneK/odom: the trustworthy height) or fc (the firmware
+        # altitude, barometer + accelerometer: it drops by ~0.8 m when the motors idle and cannot be used indoors)
+        self.declare_parameter("liftoff_source", "odom")            # odom | fc
+        self.declare_parameter("liftoff_tolerance", 0.02)           # m: lift-off is done at odom z >= z0 + liftoff_height - this
+        self.declare_parameter("liftoff_odom_lost", 1.0)            # s: odom lost this long during the lift-off aborts it (no cmd_pos)
+        self.declare_parameter("flying_height", 0.10)               # m above the floor (odom z - z at disarm): "already flying" (odom source)
 
         self.frame_id = self.get_parameter("frame_id").value
         self.rc_timeout = float(self.get_parameter("rc_override_timeout").value)
@@ -103,6 +110,7 @@ class MagisRosNode(Node):
         self._force_low_until = 0.0   # arming: hold throttle low
         self.last_rc = [NEUTRAL, NEUTRAL, THROTTLE_LOW, NEUTRAL] + self.aux
         self.odom = None              # (t_monotonic, x, y, z, yaw) from `odom` (world ENU), for the take-off hand-off
+        self.ground_z = None          # odom z while disarmed (the drone is on the floor): the reference of "flying" and of the lift-off
         self._log_lock = threading.Lock()     # guards the two log bookkeeping members below only
         self._warn_times = {}         # throttled log keys
         self._deprecated_warned = set()
@@ -125,6 +133,9 @@ class MagisRosNode(Node):
             except ImportError as e:
                 self.get_logger().warn("plugin '%s' disabled: %s" % (name, e))
         self.get_logger().info("[%s] fcu_url %s, plugins: %s" % (self.tag, url, ", ".join(p.name for p in self.plugins)))
+        self.get_logger().info("[%s] take-off: lift-off height read from %s, liftoff_height %.2f m, tolerance %.2f m (code: %s)" % (
+            self.tag, "ODOM z" if str(self.get_parameter("liftoff_source").value) == "odom" else "the FIRMWARE altitude (barometer)",
+            float(self.get_parameter("liftoff_height").value), float(self.get_parameter("liftoff_tolerance").value), __file__))
 
         self._rc_stop = threading.Event()
         self._rc_thread = threading.Thread(target=self._rc_loop, name="rc_stream", daemon=True)
@@ -137,6 +148,8 @@ class MagisRosNode(Node):
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         with self.state_lock:
             self.odom = (time.monotonic(), p.x, p.y, p.z, yaw)
+            if not self.armed:
+                self.ground_z = p.z           # frozen from the moment of arming
 
     # ---- RC arbitration -------------------------------------------------------
     def set_sticks(self, source, roll=NEUTRAL, pitch=NEUTRAL, throttle=None, yaw=NEUTRAL):
@@ -320,9 +333,19 @@ class MagisRosNode(Node):
             return TAKING_OFF
         if self._phase == LANDING:
             return LANDING
-        if self.altitude is not None and self.altitude >= GROUND_ALT:
+        if self._flying_locked():
             return FLYING
         return ARMED_ON_GROUND
+
+    def _odom_fresh_locked(self):
+        return self.odom is not None and time.monotonic() - self.odom[0] <= float(self.get_parameter("odom_timeout").value)
+
+    def _flying_locked(self):
+        """In the air? With liftoff_source odom: odom z at least flying_height above the floor (z when it was disarmed); the firmware
+        altitude (baro) is only the fallback when there is no fresh odom, because it reads +0.25 m on the floor after the motors stop."""
+        if str(self.get_parameter("liftoff_source").value) == "odom" and self._odom_fresh_locked() and self.ground_z is not None:
+            return self.odom[3] - self.ground_z >= float(self.get_parameter("flying_height").value)
+        return self.altitude is not None and self.altitude >= GROUND_ALT
 
     def flight_state(self):
         with self.state_lock:
@@ -440,7 +463,8 @@ class MagisRosNode(Node):
             aux3 = self._full[1][6] if self._full else self.aux[2]
             if aux3 < 1300:
                 return self._result(source, op, False, "take-off needs ALTHOLD mode")
-            if self.altitude is None:
+            use_odom = str(self.get_parameter("liftoff_source").value) == "odom"
+            if not use_odom and self.altitude is None:
                 return self._result(source, op, False, "no altitude estimate from the FCU yet (altitude plugin?)")
             # the hold position comes from odom: without fresh odom nothing could hold x/y
             odom_timeout = float(self.get_parameter("odom_timeout").value)
@@ -448,41 +472,73 @@ class MagisRosNode(Node):
                 return self._result(source, op, False, "no fresh odom, cannot hold position (is drone_odom_publisher running?)")
             _, x0, y0, z0, yaw0 = self.odom
             hold = (x0, y0, z0 + height, yaw0)      # cmd_pos sent at lift-off (world frame, z from odom)
-            # firmware altitude: only the short lift-off, the controller does the rest
+            # only the short lift-off is climbed here (firmware altitude hold, throttle stick), the controller does the rest.
+            # How far it has climbed is read from odom z (liftoff_source odom, default) or from the firmware altitude (fc)
             lift = min(float(self.get_parameter("liftoff_height").value), height)
-            target = self.altitude + lift
+            tol = min(float(self.get_parameter("liftoff_tolerance").value), 0.5 * lift) if use_odom else 0.05
+            target = (z0 + lift) if use_odom else (self.altitude + lift)
             rate = float(self.get_parameter("takeoff_climb_rate").value)
             self._phase = TAKING_OFF
             self._motion_gen += 1
             gen = self._motion_gen
-        threading.Thread(target=self._climb_to, args=(target, rate, gen, hold), name="takeoff_climb", daemon=True).start()
-        return self._result(source, op, True, "lifting off, then cmd_pos to z=%.2f m" % hold[2])
+        threading.Thread(target=self._climb_to, args=(target, rate, gen, hold, use_odom, tol), name="takeoff_climb", daemon=True).start()
+        how = ("odom z %.3f m -> needs %.3f m (liftoff_source odom)" % (z0, target - tol)) if use_odom else (
+            "firmware altitude %.2f m -> needs %.2f m (liftoff_source fc, barometer!)" % (self.altitude, target - tol))
+        return self._result(source, op, True, "lifting off (%s), then cmd_pos to z=%.2f m" % (how, hold[2]))
 
-    def _climb_to(self, target, rate, gen, hold):
+    def _climb_to(self, target, rate, gen, hold, use_odom=False, tol=0.05, timeout=10.0):
+        """Throttle stick up (a climb-rate request to the firmware altitude hold) until the lift-off height is reached, then ONE cmd_pos
+        hands the drone to the controller. The height is odom z (use_odom: target = z0 + lift) or the firmware altitude. Nothing is
+        sent when it is not reached within `timeout`, or when the odom is lost for liftoff_odom_lost seconds during the climb."""
         stick = int(1500 + 400 * max(0.15, min(rate, 1.2)))     # (rc-1500)/4 cm/s
-        end = time.monotonic() + 10.0       # lift-off only, not the full climb
+        lost_limit = float(self.get_parameter("liftoff_odom_lost").value)
+        end = time.monotonic() + timeout       # lift-off only, not the full climb
         reached = False
+        lost_since = None
+        reason = "timeout"
         while time.monotonic() < end:
             with self.state_lock:
                 if gen != self._motion_gen or not self.armed or not self.arm_enabled:
                     return                  # cancelled (land, disarm, FCU lost): whoever did it cleaned up
-                alt = self.altitude
-                if alt is not None and alt >= target - 0.05:
-                    reached = True
-                    break
-                # set under the lock, after the cancel check: a cancelled climb cannot leave a stale stick
-                self._sticks["takeoff"] = (time.monotonic(), [NEUTRAL, NEUTRAL, stick, NEUTRAL])
+                blind = False
+                if use_odom:
+                    if self._odom_fresh_locked():
+                        lost_since = None
+                        if self.odom[3] >= target - tol:
+                            reached = True
+                            break
+                    else:
+                        lost_since = lost_since or time.monotonic()
+                        if time.monotonic() - lost_since > lost_limit:
+                            reason = "odom lost"
+                            break
+                        blind = True
+                else:
+                    alt = self.altitude
+                    if alt is not None and alt >= target - tol:
+                        reached = True
+                        break
+                if blind:
+                    self._sticks.pop("takeoff", None)      # no height feedback: centre the stick (altitude hold) until odom is back
+                else:
+                    # set under the lock, after the cancel check: a cancelled climb cannot leave a stale stick
+                    self._sticks["takeoff"] = (time.monotonic(), [NEUTRAL, NEUTRAL, stick, NEUTRAL])
             time.sleep(0.05)
         with self.state_lock:
             if gen != self._motion_gen:
                 return
-            self._phase = None              # climb finished: FLYING is derived from the altitude
+            self._phase = None              # climb finished: FLYING is derived from the height
             self._sticks.pop("takeoff", None)      # stick centred: alt hold
             alt = self.altitude
+            odom_z = self.odom[3] if self.odom else None
         if not reached:
             # no cmd_pos: the drone stays in the firmware altitude hold, as before
-            self.get_logger().warn("[%s] take-off: lift-off timeout at %.2f m, no cmd_pos sent, holding altitude" % (
-                self.tag, alt or 0.0))
+            if use_odom:
+                self.get_logger().warn("[%s] take-off: lift-off %s (odom z %s, needed %.3f m), no cmd_pos sent, holding altitude" % (
+                    self.tag, reason, "%.3f m" % odom_z if odom_z is not None else "unknown", target - tol))
+            else:
+                self.get_logger().warn("[%s] take-off: lift-off timeout at %.2f m, no cmd_pos sent, holding altitude" % (
+                    self.tag, alt or 0.0))
             return
         # hand over to the controller: one cmd_pos (held by the controller), published outside state_lock
         msg = Twist()
@@ -491,8 +547,9 @@ class MagisRosNode(Node):
             self.get_logger().warn("[%s] take-off: nobody listens to cmd_pos (is the magis_control controller running?), "
                                    "hovering at lift-off height" % self.tag)
         self.cmd_pos_pub.publish(msg)
-        self.get_logger().info("[%s] take-off: lift-off done at %.2f m, cmd_pos x=%.2f y=%.2f z=%.2f yaw=%.2f" % (
-            self.tag, alt or 0.0, hold[0], hold[1], hold[2], hold[3]))
+        self.get_logger().info("[%s] take-off: lift-off done at %s, cmd_pos x=%.2f y=%.2f z=%.2f yaw=%.2f" % (
+            self.tag, ("z=%.3f m (odom)" % odom_z) if use_odom else ("%.2f m (firmware altitude)" % (alt or 0.0)),
+            hold[0], hold[1], hold[2], hold[3]))
 
     def request_land(self, value=True, source="service"):
         """land true: the firmware LAND command (descends, touches down, disarms)."""

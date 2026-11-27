@@ -27,7 +27,13 @@ ros2 service call /drone1/arm std_srvs/srv/SetBool "{data: false}"   # kill swit
 ```
 
 Arming is a safety switch: `take_off` is refused unless the drone was armed with `arm`.
-`take_off` only lifts the drone off the ground (`liftoff_height`, 0.08 m, firmware altitude hold).
+`take_off` only lifts the drone off the ground (`liftoff_height`, 0.10 m, firmware altitude hold: the throttle stick asks for a climb).
+How far it has climbed is read from **odom z** (`liftoff_source: odom`, default): the lift-off is done when `odom z >= z0 + liftoff_height -
+liftoff_tolerance` (0.02 m), z0 = odom z when `take_off` was called. The firmware altitude (barometer + accelerometer) is NOT used any more: indoors
+it drops by about 0.8 m when the motors idle and reads +0.25 m on the floor after they stop. `liftoff_source: fc` brings the old behaviour back.
+If the odom is lost for `liftoff_odom_lost` (1 s) during the climb, or the height is not reached in 10 s, no `cmd_pos` is sent and the log says why
+("lift-off odom lost / timeout (odom z ..., needed ...)"). "Already flying" is odom z at least `flying_height` (0.10 m) above the floor
+(odom z while disarmed), with the firmware altitude only as the fallback when there is no fresh odom.
 It records the pose from `/droneK/odom` when called (refused without fresh odom, `odom_timeout`
 0.3 s) and, at lift-off, publishes one `/droneK/cmd_pos` (x, y, yaw as recorded, z = start z +
 `altitude`). The [magis_swarm_control](../magis_swarm_control) controller must be running: it reads
