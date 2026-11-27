@@ -475,6 +475,19 @@ def load_low_level(path=LOW_LEVEL_YAML):
     return dict(doc["swarm_control_node"]["ros__parameters"]["low_level"])
 
 
+def run_settings(run):
+    """The controller settings of a test -> (low level values, text saying where they come from). They are saved into <run>/params/<time>/
+    each time the controller starts; a test without them (recorded before, or without a controller) uses today's file, which may differ."""
+    saved = sorted(glob.glob(os.path.join(run, "params", "*", "low_level_controller.yaml")))
+    if not saved:
+        return load_low_level(), "NOT SAVED with this test: today's low_level_controller.yaml is used (it may differ from the one flown)"
+    note = "saved with the test: %s" % os.path.relpath(os.path.dirname(saved[-1]), run)
+    values = [load_low_level(p) for p in saved]
+    if any(v != values[-1] for v in values):
+        note += "; the controller was started %d times with DIFFERENT values, the last ones are used" % len(saved)
+    return values[-1], note
+
+
 def read_run_info(run):
     info = {}
     p = os.path.join(run, "run.txt")
@@ -558,8 +571,17 @@ def main(argv=None):
             cam = (c["R_wc"], np.asarray(c["c"], float))
         except Exception as exc:
             print("camera axes figure skipped: cannot read the camera pose (%s): %s" % (cfile, exc))
-    low = load_low_level()
+    low, settings_note = run_settings(run)
     summary = []
+    if case != "vision_test":
+        print("controller settings: " + settings_note)
+    if case != "real_mocap":                                    # the cases whose position comes from the camera + EKF
+        ekf = sorted(glob.glob(os.path.join(run, "params", "ekf_*")))
+        ekf_note = ("saved with the test: " + ", ".join(os.path.relpath(d, run) for d in ekf)) if ekf else "NOT SAVED with this test"
+        print("EKF settings: " + ekf_note)
+        summary.append("== EKF settings: %s\n" % ekf_note)
+    if case != "vision_test":
+        summary.append("== low level controller settings (%s)\n%s\n" % (settings_note, "\n".join("%-24s %s" % kv for kv in low.items())))
     for k in ids:
         figs = vision_figures(data, k, cam, events) if case == "vision_test" else flight_figures(data, case, k, low, events)
         if a.window == "all":

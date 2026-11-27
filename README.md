@@ -5,6 +5,9 @@ from the **mocap** (the lab's motion capture) or from a **camera** on the roof t
 
 **First time in the lab? Read [LAB_SETUP.md](LAB_SETUP.md): the whole lab setup (lab PC files, camera, calibration, drones, order of the day).**
 
+**New to the team? Read [TEAM_MANUAL.pdf](TEAM_MANUAL.pdf): how to test, record, plot and tune, with flowcharts and the reason for each
+step.** (Edit it in `docs/manual/make_manual.py`, then `python3 docs/manual/make_manual.py`.)
+
 You start everything with a few short commands. This page tells you **which command to use, and what each one is for**.
 
 ## 1. The four experiments
@@ -157,7 +160,22 @@ analysis/
   real_camera/        bag/      the recording (a rosbag)
   gazebo_camera/      run.txt   which drones, which ROS domain
   vision_test/        plots/    the graphs (made by ./analyze.sh)
+                      params/   the settings used in that test, saved by itself
 ```
+
+* **Settings are copied into every test**, so you can change a value for the next run and the old test still knows its own values.
+  This only copies **into** the test folder; your files are never changed.
+
+  | Experiment | `params/controller_<time>/` | `params/ekf_<time>/` |
+  |---|---|---|
+  | `real_mocap` | yes | no (no EKF) |
+  | `real_camera`, `gazebo_camera` | yes | yes |
+  | `vision_test` | no (no controller) | yes |
+
+  `controller_...` = the YAML files of `magis_swarm_control/config`, copied when the controller starts. `ekf_...` = the YAML files of
+  `ekf_fusion/config`, `magis_bringup/config/real.yaml` and the camera pose (and lens) file used, copied when the EKF starts. Each has an
+  `info.txt` (what it was started with, git commit, uncommitted changes). `./analyze.sh` says what was saved. Older tests have none.
+  Compare two tests: `diff -r analysis/<experiment>/<test A>/params/ekf_*/ analysis/<experiment>/<test B>/params/ekf_*/`.
 
 * Give a test a name when you start it: `./swarm_up.sh real_mocap 1,2 RUN_NAME=test_one`.
 * The recording has **no camera pictures** (they are huge). Add `BAG_IMAGES=all` for everything, or `BAG_IMAGES=debug` to also keep the
