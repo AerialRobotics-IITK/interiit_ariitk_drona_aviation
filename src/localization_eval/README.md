@@ -32,10 +32,10 @@ Each in its own terminal, each checked before the next. `PLOT=false make eval` =
 ### First time: the camera pose in the mocap frame
 
 ```bash
-make record NAME=calib                  # move the plate around under the camera (the mocap bodies camera and aruco_marker1 on), Ctrl-C
+make record NAME=calib                  # move drone 1 (marker 1 on it) around under the camera (mocap bodies camera and drone1 on), Ctrl-C
 make mocap_extrinsics RUN=calib_...     # -> calibration/output/cameras_mocap.yaml
 ```
-`cameras_mocap.yaml` holds the camera pose in the mocap frame, where the plate sits on its mocap body (T_BM) and the time offset between
+`cameras_mocap.yaml` holds the camera pose in the mocap frame, where marker 1 sits on its mocap body (T_BM) and the time offset between
 the mocap and the camera. `make aruco`, `make ekf_fusion` and the truth all read it (`cameras_file` / `extrinsics_file` of the profile).
 Without it the nominal camera pose is used and every step prints a warning: the numbers are then not comparable.
 

@@ -239,6 +239,8 @@ CAMERA_PORT = $(or $(CAM_PORT),$(call CAMCFG,camera_driver.browser.port,8080))
 #   direct from the camera:  /real/camera/image_raw/compressed, /real/camera/camera_info
 #   after the detection:     /real/camera/markers, /real/camera/debug_image, /raw_aruco_detection/droneK/odom
 # ARGS = extra launch arguments of the camera driver, ARUCO_ARGS = of the detector.
+# CORNER_GROW [px] = the detector's corner_grow_px, from the profile's corner_grow_px (not set: 0).
+CORNER_GROW ?= $(call PCFG,corner_grow_px,)
 _real_camera: ws-check
 	@test -f $(WS)/install/aruco_detection/lib/aruco_detection/raw_pose_node -a -f $(WS)/install/camera_driver/share/camera_driver/package.xml || $(MAKE) --no-print-directory build
 	@test "$(MODE)" = usb -o "$(MODE)" = browser || { echo "MODE must be usb or browser (got '$(MODE)')"; exit 1; }
@@ -252,7 +254,7 @@ _real_camera: ws-check
 		cleanup() { trap - EXIT INT TERM; kill -INT 0 2>/dev/null; }; trap cleanup EXIT INT TERM; \
 		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(MODE) \
 		$(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(CAM_PORT),port:=$(CAM_PORT)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) & \
-		ros2 launch aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(ARUCO_ARGS) & \
+		ros2 launch aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(if $(CORNER_GROW),corner_grow_px:=$(CORNER_GROW)) $(ARUCO_ARGS) & \
 		wait -n; echo "one of the two (camera driver / detector) stopped: stopping both"'
 
 # ---- the EKF fusion for the camera test (src/ekf_fusion): the filter + drone_odom_publisher -> /droneK/odom ----------------------
@@ -334,10 +336,10 @@ preview: ws-check
 
 # ---- Mocap ground truth: the lab's ROS 1 mocap over UDP (docs/mocap/README.md) -----------------------------
 # lab PC:  src/magis_mocap_udp/lab_pc/ (debug kit + senders, see its README.txt)
-#   profile real-vision-test: make record NAME=calib (move the plate around, Ctrl-C), then make mocap_extrinsics RUN=calib_...
+#   profile real-vision-test: make record NAME=calib (move drone 1 around, Ctrl-C), then make mocap_extrinsics RUN=calib_...
 #   -> calibration/output/cameras_mocap.yaml (the camera pose in the mocap frame), which the profile gives to aruco and ekf_fusion
-# the extrinsics calibration always uses ArUco marker 1: the mocap body aruco_marker1 and the raw detection /raw_aruco_detection/drone1/odom;
-# the marker size is the one make aruco used (MARKER_CM)
+# the extrinsics calibration always uses ArUco marker 1: the mocap body drone1 and the raw detection /raw_aruco_detection/drone1/odom;
+# the marker size is the one make aruco used (MARKER_CM). A plate instead: ARGS="--mocap-topic /real/mocap/aruco_marker1/pose"
 # the receiver's options come from config/real.yaml (mocap.receiver); MOCAP_PORT=... etc. on the command line override one run
 MOCAP_PORT  ?= $(call RC,mocap.receiver.port,5555)
 MOCAP_STAMP ?= $(call RC,mocap.receiver.stamp,auto)
