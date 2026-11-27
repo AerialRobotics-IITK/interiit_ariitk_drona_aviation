@@ -4,7 +4,7 @@
   <topic_prefix>/<body>/velocity  geometry_msgs/TwistStamped   linear + angular velocity of the body in the world frame
 
   /real/mocap/camera/pose,        /real/mocap/camera/velocity         packet body 1   (the mocap body on the camera)
-  /real/mocap/drone1/pose,        /real/mocap/drone1/velocity         packet body 2   (drone 1 = ArUco id 1; QTM name pluto_1)
+  /real/mocap/drone1/pose,        /real/mocap/drone1/velocity         packet body 2   (drone 1 = ArUco id 1; QTM name drone1)
   /real/mocap/drone2/...  drone3  drone4                              packet body 3, 4, 5   (the other drones, same pattern)
   /real/mocap/aruco_marker1/pose, /real/mocap/aruco_marker1/velocity  packet body 6   (the ArUco plate on its stand, not on a drone)
 

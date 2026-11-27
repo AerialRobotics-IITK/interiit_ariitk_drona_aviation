@@ -13,7 +13,7 @@ Start (the launch file is rishabh_inter_iit.launch, repo root):
 
   target_ip has no default: it is the IP of the PC that runs  make mocap  (hostname -I there).
   drones:=1,2,3 says which drones you fly in THIS experiment (1 to 4; default 1,2,3,4); camera:=false / marker:=false switch those bodies off.
-  The packet has six FIXED slots: 1 cam, 2 to 5 pluto_1 to pluto_4, 6 marker_1 = on our PC camera, drone1..drone4, aruco_marker1
+  The packet has six FIXED slots: 1 cam, 2 to 5 drone1 to drone4, 6 marker_1 = on our PC camera, drone1..drone4, aruco_marker1
   (body_names in src/magis_bringup/config/real.yaml). A drone that is not listed is an empty slot, so the names never shift.
   The QTM names are camera_body / drone_prefix / marker_body in the launch file. The sender reads
   /qualisys/<body>/pose and /qualisys/<body>/velocity, NOT /odom (its twist is in the body frame).
