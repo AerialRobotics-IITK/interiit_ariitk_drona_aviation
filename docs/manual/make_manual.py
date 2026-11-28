@@ -208,7 +208,7 @@ make build                     # build the code
                ["<font face='Courier'>RUN_NAME=hover_1</font>", "name of the test folder, so you find it later"],
                ["<font face='Courier'>ROS_DOMAIN_ID=37</font>", "your own ROS network number (default 21). Use one number per person"],
                ["<font face='Courier'>BAG_IMAGES=debug</font>", "also record the picture with the markers (<font face='Courier'>all</font> = every picture; default none)"],
-               ["<font face='Courier'>GUI=false</font>", "Gazebo without a window. Gazebo drones must be 1..N (1,2,3...)"]], [0.30, 0.70]))
+               ["<font face='Courier'>GUI=false</font>", "Gazebo without a window. Gazebo takes any drone numbers, like the real tests (4, or 1,3)"]], [0.30, 0.70]))
     add(p("<b>Why the domain number matters:</b> two computers on the same WiFi with the same number see each other. Two simulations then break "
           "each other, and on real drones one person's ARM or KILL can reach the other's controller. swarm_up.sh refuses to start if the number is "
           "already in use, but it only checks at start."))

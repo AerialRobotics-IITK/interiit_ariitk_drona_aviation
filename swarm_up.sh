@@ -4,7 +4,7 @@
 #
 #   ./swarm_up.sh real_mocap     1,2,3    mocap: the position comes from the mocap.  Checks: mocap pose + velocity of these drones, their magisros topics
 #   ./swarm_up.sh real_camera    1,3      camera: the position comes from the camera + EKF.  Checks: the camera, the detector, magisros topics of these drones
-#   ./swarm_up.sh gazebo_camera  1,2      simulation (drones 1..N in sequence, at most 4), the same checks as real_camera
+#   ./swarm_up.sh gazebo_camera  1,3      simulation (any of drones 1 to 4), the same checks as real_camera
 #   ./swarm_up.sh real_mocap_camera 1,2   camera + EKF fly the drones, the mocap only watches (for the graphs): checks of both
 #   ./swarm_up.sh vision_test    1,2      accuracy test, no flight: mocap (camera + these drones), camera, magisros, EKF; each drone compared separately
 #   ./swarm_up.sh                         the saved use case (make use)
@@ -575,13 +575,13 @@ start() { # use case, then drone count and make settings
   done
   [ ${#pipeline[@]} -gt 0 ] || die "the profile $profile has no step to start"
   if [ "$env" = gazebo ]; then
-    if [ -n "$listed" ]; then     # the simulation and the controller number the drones 1..N: the list must be that sequence
-      [ "$listed" = "$(seq -s, 1 "${#want[@]}")" ] || die "gazebo: the drones must be a sequence from 1 (1 or 1,2 or 1,2,3 or 1,2,3,4), got $listed"
-      count=${#want[@]}
+    if [ -n "$listed" ]; then     # the listed drones are simulated: drone K = /droneK with ArUco marker K, as on the real ones
+      settings+=("IDS=$listed")
+    else
+      count=${count:-2}
+      [[ $count =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] && [ "$count" -le 4 ] || die "gazebo: 1 to 4 drones, got '$count'"
+      settings+=("COUNT=$count")
     fi
-    count=${count:-2}
-    [[ $count =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] && [ "$count" -le 4 ] || die "gazebo: 1 to 4 drones, got '$count'"
-    settings+=("COUNT=$count")
   else
     [ -z "$count" ] || die "$profile uses real drones: list them (./swarm_up.sh $profile 1,3), COUNT is for Gazebo only"
     if [ -n "$listed" ]; then     # the listed drones use their own entries of drones.yaml (address, aruco id); the others are left alone
