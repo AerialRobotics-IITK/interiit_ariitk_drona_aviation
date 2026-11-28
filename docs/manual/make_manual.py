@@ -176,7 +176,7 @@ def story():
                ["<b>real_mocap</b>", "lab mocap (QTM)", "yes", "tune the controller: the position is trustworthy"],
                ["<b>real_camera</b>", "roof camera + EKF", "yes", "the competition setup (one camera)"],
                ["<b>vision_test</b>", "camera + EKF, compared with mocap", "<b>no</b>", "measure and tune how accurate the camera position is"],
-               ["<b>real_mocap_camera</b>", "camera + EKF (mocap only watches)", "yes", "check a camera flight against the mocap (page 7)"]],
+               ["<b>real_mocap_camera</b>", "camera + EKF (mocap only watches)", "yes", "check a camera flight against the mocap (section 8)"]],
               [0.19, 0.27, 0.11, 0.43]))
     add(p("<b>Drone number K</b> is the same everywhere: ArUco marker K on the drone = <font face='Courier'>aruco_id: K</font> in drones.yaml = "
           "QTM body <font face='Courier'>droneK</font> = ROS name <font face='Courier'>/droneK</font>. If one of these differs, a drone gets "
@@ -213,8 +213,58 @@ make build                     # build the code
           "each other, and on real drones one person's ARM or KILL can reach the other's controller. swarm_up.sh refuses to start if the number is "
           "already in use, but it only checks at start."))
     add(PageBreak())
+    # ------------------------------------------------------------------ checks of single parts
+    add(p("2. Check each part alone, before a test", H1))
+    add(p("Test one part at a time, so that when something fails you already know where. None of these needs <font face='Courier'>make use</font> "
+          "or an experiment. Run them from the repository folder in a normal terminal (not inside make dev). <b>Propellers off.</b> "
+          "<font face='Courier'>Ctrl-C</font> ends a live check."))
+    add(p("Order on a lab day", H2))
+    add(Diagram(42, {
+        "a": (0.000, 0, 0.215, 38, "1. Drones", ["make drones_check"], ORANGE),
+        "b": (0.262, 0, 0.215, 38, "2. Mocap", ["make mocap_check"], ORANGE),
+        "c": (0.524, 0, 0.215, 38, "3. Camera", ["make cam_check"], BLUE),
+        "d": (0.785, 0, 0.215, 38, "4. Everything", ["make doctor"], GREEN),
+    }, [("a", "b", ""), ("b", "c", ""), ("c", "d", "")]))
+    add(p("Use only what your experiment needs: a camera test has no mocap step, and a mocap flight has no camera step."))
+    add(table([["Command", "What it checks (and starts)", "Good looks like", "If not"],
+        ["<b>make drones_check</b>", "is every <b>enabled</b> drone of drones.yaml reachable on its WiFi address (port 23); IDS= does not narrow it. Starts nothing",
+         "every line OK", "UNREACHABLE: drone off, wrong WiFi, IP changed (it says the new IP if it knows it)"],
+        ["<b>make drones_live IDS=1,3</b>", "the same, then connects (magisros) and shows the live data",
+         "connected, ok_to_arm, imu, attitude, altitude flowing", "battery / crash / signal flags; not ok_to_arm"],
+        ["<b>make mocap_probe</b>", "raw packets from the lab PC, without ROS",
+         "about 100 packets/s from the lab PC, body positions", "nothing: sender not running, wrong target_ip, other network, firewall"],
+        ["<b>make mocap_check</b>", "the probe, then the receiver: one row per mocap body",
+         "droneK ok with a position that changes when you move it", "EMPTY slot: not in drones:= or not in QTM; NaN: body lost"],
+        ["<b>make cam_check IDS=1</b>", "camera + detector, live table and the picture window",
+         "about 30 pictures/s, your marker id in view", "no camera: replug; no marker: lighting, size, out of view"],
+        ["<b>make camera_test</b>", "camera + detector in a tmux window with a topic board and the picture",
+         "all true, ids with the share of frames", "close with make stop"],
+        ["<b>make doctor</b>", "one table of everything that is running now; starts nothing",
+         "every needed row ok", "the line under the table names the likely cause"],
+        ["<b>make view</b>", "only the picture with the detected markers drawn", "boxes on your markers", "is the camera step running?"],
+        ["<b>make topics</b> / <b>hz</b> / <b>echo</b>", "any single topic (section 11)", "the rate you expect", "wrong ROS_DOMAIN_ID"],
+        ["<b>make test</b>", "the code's unit tests (no hardware)", "all pass", "run make build first"]],
+        [0.23, 0.29, 0.22, 0.26]))
+    add(p("Options, and checking while an experiment runs", H2))
+    add(code("""
+make cam_check IDS=1,3                       # also the raw detection of drones 1 and 3
+make cam_check VIEW=false                    # no picture window
+ROS_DOMAIN_ID=21 make doctor                 # look at a running swarm_up.sh (use your domain number)
+ROS_DOMAIN_ID=21 make doctor ENV=gazebo IDS=1,2
+make cam_check CHECK_ONLY=1 ROS_DOMAIN_ID=21 # start nothing, only watch what already runs
+make doctor ONCE=8                           # one snapshot after 8 s, then exit
+"""))
+    add(table([["Word in a check table", "Meaning"],
+               ["ok", "flowing"], ["NO PUBLISHER", "that program is not running, or you use the wrong ROS_DOMAIN_ID"],
+               ["SILENT", "announced, but no message arrived"], ["STALE / SLOW", "it stopped / it is slower than needed"]], [0.28, 0.72]))
+    add(p("<b>One owner at a time.</b> One program per camera, one connection per drone, one receiver per mocap port. So stop "
+          "<font face='Courier'>swarm_up.sh</font> or <font face='Courier'>make drones</font> before drones_check, drones_live, mocap_probe, "
+          "mocap_check, cam_check or camera_test; or watch with <font face='Courier'>make doctor</font> / <font face='Courier'>CHECK_ONLY=1</font>. "
+          "<font face='Courier'>make stop</font> clears left-over check programs. There is no command called camera_check: use cam_check "
+          "(table) or camera_test (window)."))
+    add(PageBreak())
     # ------------------------------------------------------------------ 3 gazebo
-    add(p("2. gazebo_camera: the simulation", H1))
+    add(p("3. gazebo_camera: the simulation", H1))
     add(p("The same programs as the real camera test, but the room, camera, drones and their firmware are simulated. Nothing reads the "
           "simulator's true position, so what works here uses only what a real drone would have."))
     add(Diagram(122, {
@@ -229,13 +279,13 @@ make build                     # build the code
     add(code("""
 ./swarm_up.sh gazebo_camera 1,2 ROS_DOMAIN_ID=37 RUN_NAME=sim_1     # terminal 1, wait for READY
 ./swarm_controller.sh                                               # terminal 2, wait for READY_DISARMED
-./swarm_commands.sh                                                 # terminal 3: fly (page 6)
+./swarm_commands.sh                                                 # terminal 3: fly (section 6)
 ./swarm_controller.sh stop && ./swarm_up.sh stop                    # after LANDED
 ./analyze.sh gazebo_camera sim_1                                    # graphs
 """))
     add(p("<b>Remember:</b> gains that work in Gazebo are a starting point only. The real drone has WiFi delay, a slower height hold and "
           "motors that differ."))
-    add(p("3. real_camera: fly on the roof camera", H1))
+    add(p("4. real_camera: fly on the roof camera", H1))
     add(Diagram(122, {
         "cam": (0.00, 0, 0.26, 42, "C920 camera", ["found by its name,", "any /dev/videoN"], BLUE),
         "det": (0.37, 0, 0.26, 42, "ArUco detector", ["marker corners"], BLUE),
@@ -260,7 +310,7 @@ make camera_test                              # only camera + detector + picture
           "±1.4 m by ±0.8 m at 1 m height."))
     add(PageBreak())
     # ------------------------------------------------------------------ 5 mocap
-    add(p("4. real_mocap: fly on the lab mocap", H1))
+    add(p("5. real_mocap: fly on the lab mocap", H1))
     add(p("The mocap is the most accurate position we have, so use this test to <b>tune the controller</b>: errors come from the controller or "
           "the drone, not from the camera."))
     add(chain([
@@ -290,7 +340,7 @@ make mocap_check                                # is droneK "ok" with a position
                ["Take off soon after ARM, start low, net or tether, one person on KILL", "see docs/TAKEOFF_INVESTIGATION.md"]], [0.62, 0.38]))
     add(PageBreak())
     # ------------------------------------------------------------------ 6 flying
-    add(p("5. Flying: states and commands", H1))
+    add(p("6. Flying: states and commands", H1))
     add(Diagram(150, {
         "nr": (0.00, 0, 0.22, 38, "NOT_READY", ["connected"], RED),
         "rd": (0.26, 0, 0.22, 38, "READY_DISARMED", ["all checks ok"], SLATE),
@@ -318,7 +368,7 @@ make mocap_check                                # is droneK "ok" with a position
           "climbs. The drone's own altitude hold turns the climb request into thrust. <b>Land and disarm before stopping anything.</b>"))
     add(PageBreak())
     # ------------------------------------------------------------------ 7 vision
-    add(p("6. vision_test: how accurate is the camera position?", H1))
+    add(p("7. vision_test: how accurate is the camera position?", H1))
     add(p("No flying. You carry or place the drones; each is compared <b>only with its own</b> mocap body. This is where the EKF is tuned."))
     add(Diagram(172, {
         "cam": (0.00, 0, 0.28, 40, "Camera + detector", ["raw = one picture,", "no filter"], BLUE),
@@ -346,7 +396,7 @@ make mocap_check                                # is droneK "ok" with a position
           "re-measure the camera. Details: calibration/README.md, docs/CAMERA_TEST_GUIDE.pdf."))
     add(PageBreak())
     # ------------------------------------------------------------------ camera flight with mocap watching
-    add(p("7. real_mocap_camera: fly on the camera, check with the mocap", H1))
+    add(p("8. real_mocap_camera: fly on the camera, check with the mocap", H1))
     add(p("The drones fly exactly as in real_camera. The mocap <b>never reaches the controller or the EKF</b>: it is recorded, then drawn next "
           "to what we asked for and what the EKF believed. So one flight answers two questions: did the drone follow (control), and did it know "
           "where it was (estimation)?"))
@@ -373,7 +423,7 @@ make mocap_check                                # is droneK "ok" with a position
           "adds a few cm to EKF - mocap.", SMALL))
     add(PageBreak())
     # ------------------------------------------------------------------ 8 analysis
-    add(p("8. Recording and graphs", H1))
+    add(p("9. Recording and graphs", H1))
     add(chain([
         ("swarm_up.sh starts a recorder", ["all topics of your drones", "(camera pictures left out)"], BLUE,
          "Nothing to remember: every test can be studied later. Pictures are huge, so they are off unless you ask."),
@@ -401,7 +451,7 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
     add(p("The recordings stay on your laptop: git ignores <font face='Courier'>analysis/*/*/</font>, logs and bags. To share a test, send its folder."))
     add(PageBreak())
     # ------------------------------------------------------------------ 9 reading graphs
-    add(p("9. How to read the graphs", H1))
+    add(p("10. How to read the graphs", H1))
     add(table([["File (one per drone K)", "Black line", "Blue line", "Question it answers"],
                ["droneK_setpoint_vs_actual<br/>(flying tests)", "set point of the high level: x y z, vx vy vz", "actual: mocap (real_mocap) or EKF", "does the drone go where it is told?"],
                ["droneK_attitude_command_vs_actual", "low level command: roll, pitch, yaw, yaw rate, climb rate", "actual", "does the drone obey the sticks, and how late?"],
@@ -425,7 +475,7 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
           "we only ask the drone for a climb rate."))
     add(PageBreak())
     # ------------------------------------------------------------------ 10 topics
-    add(p("10. How topics are named", H1))
+    add(p("11. How topics are named", H1))
     add(Diagram(52, {
         "a": (0.00, 0, 0.31, 48, "/real/...  or  /gazebo/...", ["where a sensor lives:", "real world or simulation"], BLUE),
         "b": (0.345, 0, 0.31, 48, "/droneK/...", ["belongs to drone K", "(K = ArUco id)"], GREEN),
@@ -454,7 +504,7 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
 """))
     add(PageBreak())
     # ------------------------------------------------------------------ 11 tuning
-    add(p("11. The low level controller and how to tune it", H1))
+    add(p("12. The low level controller and how to tune it", H1))
     add(chain([
         ("1. Position loop", ["wanted velocity = pos_kp x position error", "+ reference velocity (height: - pos_kd_z x climb)"], GREEN,
          "Decides how fast to go back to the set point."),
@@ -484,27 +534,22 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
           "reasons: it can be sure and wrong. A tuner that suggests values automatically is planned for later, once real flights show which rules work."))
     add(PageBreak())
     # ------------------------------------------------------------------ 12 problems
-    add(p("12. When something is wrong", H1))
+    add(p("13. When something is wrong", H1))
     add(table([["You see", "Reason", "Do"],
                ["red bar STOPPED at '&lt;step&gt;'", "that step's topics did not come", "read the bar and the pane; fix; ./swarm_up.sh stop; start again"],
                ["ROS domain ... ALREADY IN USE", "someone else uses your number", "add ROS_DOMAIN_ID=&lt;your number&gt;"],
                ["drones not appearing in Gazebo, camera very slow", "two simulations on one domain", "same as above"],
-               ["drone NOT_READY", "not ok_to_arm, stale position, or outside arena", "page 'Flying'"],
-               ["no camera / no markers", "camera unplugged, marker out of view or wrong size", "make camera_test"],
+               ["drone NOT_READY", "not ok_to_arm, stale position, or outside arena", "section 6, Flying"],
+               ["no camera / no markers", "camera unplugged, marker out of view or wrong size", "make cam_check"],
                ["mocap check fails", "sender not running, wrong target_ip, drone not in drones:=", "make mocap_check; make mocap_probe"],
                ["drone unreachable / link lost", "off, battery, WiFi, IP changed", "ping it; make drones_check"],
                ["message type is invalid", "plain terminal", "use make echo / make dev"],
                ["already started / container running", "old run still alive", "./swarm_up.sh stop  or  make stop"],
                ["new program receives nothing", "left-over shared memory", "./swarm_up.sh stop, start again"],
                ["a command does nothing", "different ROS domains", "check the number in every terminal"]], [0.30, 0.33, 0.37]))
-    add(p("Check one part alone (no experiment needed)", H2))
-    add(code("""
-make cam_check        camera + detector, live check          make mocap_check     mocap table per body
-make drones_live      drones + live check (props off)        make doctor          snapshot of all that runs
-make camera_test      camera, detector and picture window
-"""))
+    add(p("To find which part is broken, use the single checks of section 2."))
     add(p("Note: <font face='Courier'>make bag NOIMAGES=1</font> does not work on our ROS version; use the automatic recording."))
-    add(p("13. Where things are, and team rules", H1))
+    add(p("14. Where things are, and team rules", H1))
     add(table([["Path", "What"],
                ["swarm_up.sh, swarm_controller.sh, swarm_commands.sh, vision_compare.sh, analyze.sh", "the scripts you run"],
                ["src/magis_bringup/", "Makefile, profiles/, config (drones.yaml, real.yaml), scripts/start_gates.py (the checks), analysis/"],
