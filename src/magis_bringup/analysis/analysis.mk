@@ -28,13 +28,15 @@ BAG_TOPICS     = $(if $(filter all,$(BAG_IMAGES)),-a,$(BAG_SHARED) $(BAG_PER_DRO
 _record_run analyze: PROFILE :=
 
 # ANALYSIS_RUN = the absolute run folder (made by swarm_up.sh / start.py). The bag is run/bag. Stop with Ctrl-C / SIGINT so the bag closes cleanly.
+# record_run.py runs ros2 bag record and watches it: a topic that exists but is not recorded for 8 s (Foxy's discovery can stop for good)
+# is recorded by an extra recorder into run/bag/late_<n>/ (WARN line in bag.log); bag_reader.py reads those with the main bag.
 _record_run: ws-check
 	@test -n "$(ANALYSIS_RUN)" || { echo "_record_run needs ANALYSIS_RUN=<analysis/<case>/<run>>"; exit 1; }
 	@mkdir -p $(ANALYSIS_RUN)
 	@echo "recording $(if $(filter all,$(BAG_IMAGES)),ALL topics with every picture,every topic of drones $(CTRL_IDS) and the shared ones$(if $(filter debug,$(BAG_IMAGES)), + the picture with the boxes,, no camera pictures)) into $(ANALYSIS_RUN)/bag (ROS_DOMAIN_ID=$(ROS_DOMAIN_ID))"
 	@$(DOCKER_RUN) --name magis-bag $(IMAGE) bash -c '\
 		source install/setup.bash && cd $(ANALYSIS_RUN) && \
-		ros2 bag record -o bag --qos-profile-overrides-path $(BAG_QOS_FILE) $(BAG_TOPICS)'
+		python3 -u $(WS)/src/magis_bringup/analysis/record_run.py --out bag --qos $(BAG_QOS_FILE) -- $(BAG_TOPICS)'
 
 # RUN_PATH = the run folder (absolute), CASE = its case; the graphs go to RUN_PATH/plots. Runs in the container (it reads the bag with rclpy).
 analyze: ws-check
