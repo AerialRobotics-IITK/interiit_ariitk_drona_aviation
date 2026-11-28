@@ -270,7 +270,7 @@ _real_ekf_fusion: ws-check
 	@test -f $(WS)/install/ekf_fusion/share/ekf_fusion/package.xml || $(MAKE) --no-print-directory build
 	@test "$(TOF)" = true -o "$(TOF)" = false || { echo "TOF must be true or false (got '$(TOF)')"; exit 1; }
 	@echo "ekf fusion: drones $(EKF_DRONES), tof $(TOF), imu_rate $(call RC,camera.imu_rate,25)  (settings: $(EKF_CONFIG))"
-	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(EKF_DRONES) tof=$(TOF) imu_rate=$(call RC,camera.imu_rate,25) marker_cm=$(MARKER_CM) corner_grow_px=$(CORNER_GROW) $(ARGS)" real "$(CAMFILE_USE)" "$(EKF_CONFIG)"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(EKF_DRONES) tof=$(TOF) imu_rate=$(call RC,camera.imu_rate,25) marker_cm=$(MARKER_CM) corner_grow_px=$(CORNER_GROW) $(ARGS)" real "$(CAMFILE_USE)" "$(EKF_CONFIG)" "$(if $(call PCFG,extrinsics_file,),$(EXTR_FILE_ABS))"
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch ekf_fusion ekf_fusion.launch.py config:=$(EKF_CONFIG) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) marker_size:=$(MARKER_M) drones:=$(EKF_DRONES) tof:=$(TOF) imu_rate:=$(call RC,camera.imu_rate,25) $(ARGS)'

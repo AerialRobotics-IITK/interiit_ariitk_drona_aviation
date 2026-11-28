@@ -149,7 +149,7 @@ def main():
         sys.exit("make start has nothing to start for the profile %s" % a.profile)
     if subprocess.run(["which", "tmux"], capture_output=True).returncode != 0:
         sys.exit("tmux is not installed:  sudo apt install tmux")
-    bad = "" if a.camera_test else g.problems(env, pipeline, ids, bodies, vision)
+    bad = "" if a.camera_test else (g.problems(env, pipeline, ids, bodies, vision) or g.missing_files(a.ws, prof))
     if bad:
         sys.exit("cannot start: " + bad)
     logdir = os.path.expanduser("~/.magis/logs/" + time.strftime("%Y%m%d_%H%M%S"))
@@ -161,7 +161,8 @@ def main():
     else:
         subprocess.run("make --no-print-directory stop", shell=True, cwd=a.ws, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not a.camera_test:
-        case = {"real-mocap": "real_mocap", "real-camera": "real_camera", "gazebo-camera": "gazebo_camera"}.get(a.profile, "vision_test")
+        case = {"real-mocap": "real_mocap", "real-camera": "real_camera", "gazebo-camera": "gazebo_camera",
+                "real-mocap-camera": "real_mocap_camera"}.get(a.profile, "vision_test")
         run_dir = os.path.join(a.ws, "analysis", case, time.strftime("%Y%m%d_%H%M%S"))
         os.makedirs(run_dir, exist_ok=True)
         with open(os.path.join(run_dir, "run.txt"), "w") as f:
