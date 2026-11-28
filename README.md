@@ -93,10 +93,33 @@ Then fly with the command panes. After each command, wait for the state in the s
 | 1 | `ARM` | Enter | `ARMED` |
 | 2 | `TAKEOFF` | Enter (or a height like `1.0`) | `HOVER` |
 | 3 | `FORMATION` | `2 line` (or `2 circle`) | `HOVER` |
-| 4 | `WAVE` | Enter | `HOVER` |
+| 4 | `WAVE` | Enter (one drone alone: `bob` or `circle`, see below) | `HOVER` |
 | 5 | `LAND` | Enter | `LANDED` |
 
 Extra options: `GUI=false` (no Gazebo window), `SPACING=0.7` (distance between drones at the start), `ROS_DOMAIN_ID=37` (another ROS domain).
+
+### One drone alone: smooth up and down, or a circle (`WAVE bob`, `WAVE circle`)
+
+The formation waves need 2 drones (line) or 3 (circle). With **exactly one drone in the air** you can still test how well it follows a
+moving set point. It works in every flying experiment. `ARM`, `TAKEOFF`, wait for `HOVER`, then type in the `WAVE` pane:
+
+| You type | The drone does | Values |
+|---|---|---|
+| `bob` | smooth up and down around its hover height, x and y fixed | 0.15 m, 4 s per cycle, 3 cycles (16 s) |
+| `bob 0.2 4 3` | the same with your values | height [m], seconds per cycle, cycles |
+| `circle` | a horizontal circle, height and yaw fixed | radius 0.30 m, 8 s per lap, 3 laps (26 s) |
+| `circle 0.3 6 3` | the same with your values | radius [m], seconds per lap, laps |
+| Enter | the formation wave, as before | |
+
+* The circle starts where the drone hovers; its centre is one radius away **toward the room centre** (already there: toward -x). The speed
+  builds up in 2 s, stays **constant**, then slows down, and it ends on the start point.
+* Suggested order, slow to fast: `circle 0.3 10 2`, `circle`, `circle 0.3 6 3`, `circle 0.3 5 3`. First time on a real drone: `bob`.
+* `STOP`: bob shrinks smoothly back to the start height; the circle finishes its lap (the next one when it is too late to slow down).
+  `LAND` and `KILL` as always. A fault during a circle lands the drone at once; during a bob it is handled like in hover.
+* Refused (with the reason in the pane): more or less than one drone in the air, faster than 0.40 m/s, radius below 0.15 m, a cycle or lap
+  shorter than 3 s, or a path that leaves the arena or the camera cone.
+* Defaults and limits: `src/magis_swarm_control/config/wave_parameters.yaml` (restart the controller after a change).
+* Afterwards `./analyze.sh <experiment>` draws `droneK_wave.png`: how well it followed (section 7.3).
 
 ### Real camera
 
@@ -270,6 +293,7 @@ K = drone number; each drone is drawn on its own.
 | `droneK_phase_errors` | table: error of every quantity in every phase, worst one framed (MC: against the mocap) | x | x | x | x | |
 | `swarm_paths` | **all drones** in the XY, XZ and YZ planes: commanded path (dashed), actual path (solid) | x | x | x | x | |
 | `swarm_paths_by_phase` | the same, one row per phase (phase times of the first drone that flew) | x | x | x | x | |
+| `droneK_wave` | one row per `WAVE`: top view, height and the numbers of its steady part. Circle: radius flown, centre shift, distance from the circle, delay. Up and down: % of the commanded height reached, delay | x | x | x | x | |
 
 **Estimation: how good is the camera position?**
 
@@ -414,6 +438,7 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | Commands do nothing | The ROS domains differ. Do not set `ROS_DOMAIN_ID` yourself, the scripts find it. |
 | Drones not `READY_DISARMED` after a controller restart | `./swarm_controller.sh stop` and start it again. If that fails, restart everything. (Seen 2 times in 16 restarts, cause unknown.) |
 | Formation refused: `two starts closer than d_safe` | Restart the simulation, or use a bigger `SPACING`. |
+| `WAVE bob/circle refused` | The pane says why: one drone only in the air, speed, radius, time, arena or camera cone (section 6). |
 | `ODOM_LOST` during a formation | A drone left the camera's view (about ±1.4 m in x and ±0.8 m in y at 1 m height), or its marker was missed. |
 
 ## 13. Which file is for what?

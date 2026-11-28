@@ -191,6 +191,30 @@ def test_sensor_figures_and_the_paths(tmp_path):
     assert an.path_rows({1: phases}, [1])[1] == [("HOVER", 0, 10)]
 
 
+def test_wave_tracking_measures_a_known_circle_and_bob(tmp_path):
+    t = np.arange(0, 30, 0.02)
+    w, r = 2 * math.pi / 8.0, 0.3
+    cmd = np.stack([r * np.cos(w * t) - r, r * np.sin(w * t), 0 * t + 1.0], 1)
+    late = t - 0.2                                                           # flown 0.2 s late, 10 % too big, centre 2 cm off, 3 cm high
+    act = np.stack([1.1 * r * np.cos(w * late) - r + 0.02, 1.1 * r * np.sin(w * late), 0 * t + 1.03], 1)
+    res = an.wave_tracking(t, cmd, t, act)
+    n = res["numbers"]
+    assert res["kind"] == "circle" and abs(n["radius commanded [cm]"] - 30) < 0.01 and abs(n["radius flown [cm]"] - 33) < 0.05
+    assert abs(n["centre shift x [cm]"] - 2) < 0.05 and abs(n["delay [s]"] - 0.2) < 0.011 and abs(n["height error mean [cm]"] - 3) < 1e-6
+    z = 1.0 + 0.15 * np.sin(2 * math.pi * t / 4.0)
+    cmd = np.stack([0 * t, 0 * t, z], 1)
+    act = np.stack([0 * t + 0.01, 0 * t, 1.02 + 0.8 * 0.15 * np.sin(2 * math.pi * (t - 0.3) / 4.0)], 1)
+    res = an.wave_tracking(t, cmd, t, act)
+    n = res["numbers"]
+    assert res["kind"] == "up-down" and abs(n["up-down reached [% of commanded]"] - 80) < 1.5 and abs(n["height delay [s]"] - 0.3) < 0.011
+    assert abs(n["sideways error rms [cm]"] - 1) < 1e-6 and abs(n["height error mean [cm]"] - 2) < 0.5
+    phases = [dict(start=0, end=30, state="WAVE", name="WAVE")]
+    lines = an.wave_figure(str(tmp_path / "w.png"), 1, phases, t, cmd, [("EKF", t, act)])
+    assert "up-down" in lines[0] and (tmp_path / "w.png").stat().st_size > 10000
+    still = np.tile([0.0, 0, 1], (len(t), 1))
+    assert an.wave_tracking(t, still, t, act)["kind"] is None and an.wave_figure(str(tmp_path / "n.png"), 1, phases, t, still, [("EKF", t, act)]) == []
+
+
 def _log(t, line):
     return (t, "log", "swarm_control_node: " + line)
 

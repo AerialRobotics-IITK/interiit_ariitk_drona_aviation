@@ -65,7 +65,7 @@ SPECS = {
     "ARM": ("", "press Enter", False),
     "TAKEOFF": ("[height m]", "Enter = default height, or e.g. 1.0", False),
     "FORMATION": ("<n> <circle|line>", "e.g. 2 line", True),
-    "WAVE": ("", "press Enter (after a formation)", False),
+    "WAVE": ("[bob|circle]", "Enter = formation wave. One drone alone: bob [height m] [s/cycle] [cycles]  or  circle [radius m] [s/lap] [laps]", False),
     "LAND": ("", "press Enter", False),
     "STOP": ("", "press Enter: stop the running move", False),
     "GOTO": ("<drone> <x> <y> <z>  or  <drone a> <drone b>", "e.g. 1 0.3 0.0 1.0", True),
@@ -117,7 +117,7 @@ def send(command):
     if word == "STATUS":
         wanted = r"^\[STATUS\]|^\s+drone\d+\s"
     else:
-        wanted = r"^(WARN|ERROR)|refused|usage|^queued|^\[FSM\] [A-Z_]+ ->|^\[STOP\]|^\[GOTO\]"
+        wanted = r"^(WARN|ERROR)|refused|usage|^queued|^\[FSM\] [A-Z_]+ ->|^\[STOP\]|^\[GOTO\]|^\[WAVE\]"
     shown = [line for line in list(replies) if re.search(wanted, line)]
     for line in shown[:8]:
         print(paint("33" if re.search(r"^(WARN|ERROR)|refused|usage", line) else "36", "  " + line))

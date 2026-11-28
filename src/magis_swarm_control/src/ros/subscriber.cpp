@@ -66,13 +66,31 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     return false;
   };
 
-  if (word == "ARM" || word == "WAVE" || word == "STOP" || word == "LAND" || word == "STATUS") {
+  if (word == "ARM" || word == "STOP" || word == "LAND" || word == "STATUS") {
     if (nargs != 0) return usage((word + " (no arguments)").c_str());
     cmd.type = word == "ARM"      ? OperatorCommandType::ARM
-               : word == "WAVE"   ? OperatorCommandType::WAVE
                : word == "STOP"   ? OperatorCommandType::STOP
                : word == "LAND"   ? OperatorCommandType::LAND
                                   : OperatorCommandType::STATUS;
+  } else if (word == "WAVE") {   // WAVE = the formation wave; WAVE bob|circle [values] = one drone alone
+    cmd.type = OperatorCommandType::WAVE;
+    const char* text = "WAVE   or   WAVE bob [height_m] [s_per_cycle] [cycles]   or   WAVE circle [radius_m] [s_per_lap] [laps]";
+    if (nargs > 4) return usage(text);
+    if (nargs >= 1) {
+      cmd.shape = lower(w[1]);
+      if (cmd.shape != "bob" && cmd.shape != "circle") return usage(text);
+      for (std::size_t i = 2; i < w.size(); ++i) {
+        double v = 0.0;
+        int n = 0;
+        const bool count = i == 4;   // the third value is a number of cycles / laps
+        if (count ? (!toInt(w[i], n) || n < 1) : (!toDouble(w[i], v) || v <= 0.0)) {
+          error = std::string("WAVE ") + cmd.shape + ": " + (count ? "the number of cycles / laps must be a whole number >= 1" : "values must be numbers > 0") +
+                  ", got '" + w[i] + "'";
+          return false;
+        }
+        cmd.values.push_back(count ? n : v);
+      }
+    }
   } else if (word == "TAKEOFF") {
     cmd.type = OperatorCommandType::TAKEOFF;
     if (nargs > 1) return usage("TAKEOFF [height_m]");
@@ -131,7 +149,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
       cmd.target = id;
     }
   } else {
-    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
+    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE [bob|circle], STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
     return false;
   }
   out = cmd;
