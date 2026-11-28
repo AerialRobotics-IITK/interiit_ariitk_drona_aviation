@@ -16,10 +16,21 @@ Placements (default board: A2 7 x 5 x 70 mm, 49 mm markers: 32 px squares from 3
   4. (recommended) board on a table / box at the FLIGHT height (~1 m, measure the surface height): pins the camera height and tilt
      in the volume the drones fly in.
 Measure each board centre with a tape (+-2 mm) and keep the sheet FLAT and still while it captures (15 frames).
+
+BOARD IS THE WORLD (--board-is-world): nothing to measure but the board thickness (and a table height if you use one).
+    python3 -I locate_roof_camera.py --board-is-world --board boards/charuco_8x6_85mm_A1.yaml --device /dev/video2
+  1. the board flat on the floor, roughly at the room centre, its top edge (of the print) toward where you want +y. Its grid
+     centre BECOMES the origin, its top edge +y, the floor under it z = 0 (its surface is at z = the board thickness).
+  2.. more floor placements ANYWHERE, any heading, nothing typed: put them near the 4 corners of the picture (fully visible).
+     They are solved together with the camera and pin its tilt.
+  +   (recommended) one on a table: type only the table's surface height. It checks the height / scale where the drones fly.
+Re-solve stored frames the same way: --session <name> --solve-only (the placements remember they are free).
 """
 import argparse
 import os
 import sys
+
+import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calib_common as cc  # noqa: E402
@@ -49,9 +60,13 @@ def main():
     ap.add_argument("--marker-mm", type=float, help="measured size of the test marker")
     ap.add_argument("--marker-size", type=float, default=0.06, help="drone marker size [m]")
     ap.add_argument("--solve-only", action="store_true")
+    ap.add_argument("--board-is-world", action="store_true",
+                    help="no positions to measure: placement 1 defines the frame, the others are solved (see above)")
     ap.add_argument("--out", default=cc.OUT_DIR)
     a = ap.parse_args()
-    if not a.solve_only:
+    if not a.solve_only and a.board_is_world:
+        capture_board_is_world(a)
+    elif not a.solve_only:
         n = 0
         while True:
             dxy, dz, dyaw = PLACEMENTS[min(n, len(PLACEMENTS) - 1)]
@@ -71,6 +86,50 @@ def main():
                              intrinsics_dir=["~/.magis/cameras", cc.OUT_DIR], square_mm=a.square_mm, marker_mm=a.marker_mm,
                              marker_size=a.marker_size)
     env.solve(sol)
+
+
+def capture_board_is_world(a):
+    """placement 1 = the frame, then free floor / table placements; the station files say which is which"""
+    def grab(name, z, reference):
+        cap = argparse.Namespace(board=a.board, out=a.out, session=a.session, station=name, board_xy=[0.0, 0.0], board_z=z,
+                                 board_yaw=0.0, cameras=[1], device1=a.device, device2=None, frames=a.frames, focus=a.focus,
+                                 exposure=None if a.exposure < 0 else a.exposure, gain=None if a.gain < 0 else a.gain)
+        rc = env.capture(cap)
+        path = os.path.join(a.out, "sessions", a.session, name, "station.yaml")
+        with open(path) as f:
+            info = yaml.safe_load(f)
+        info.update(reference=bool(reference), free=not reference)
+        if not reference:
+            info["note"] = "free placement: board_xy / board_yaw_deg are solved, not measured"
+        with open(path, "w") as f:
+            yaml.safe_dump(info, f, sort_keys=False)
+        if rc:
+            print("  -> the camera hardly saw the board: move it fully into the picture and capture this placement again")
+        return rc
+
+    print("BOARD IS THE WORLD. Keep the board FLAT and STILL while each placement captures (%d frames)." % a.frames)
+    thick = float(ask("board thickness: its printed surface above the floor [m] (0 = the board surface is z = 0)", 0.0))
+    print("\n--- placement 1 (defines the frame): flat on the floor, roughly at the room centre, top edge of the print toward "
+          "+y ---")
+    input("press Enter when it lies still ")
+    while grab("p1", thick, True):
+        input("press Enter to capture placement 1 again ")
+    n = 1
+    while True:
+        print("\n--- placement %d: anywhere, any heading, fully in the picture (best: near a corner of the picture). Nothing "
+              "to measure on the floor. ---" % (n + 1))
+        hint = "floor" if n < 5 else "done"
+        kind = ask("floor / table / done", hint).strip().lower()
+        if kind.startswith("d"):
+            if n < 4:
+                print("  note: %d placement(s). 3 or more extra ones near the picture corners make the tilt reliable." % n)
+            break
+        z = thick
+        if kind.startswith("t"):
+            z = float(ask("height of the board's printed surface above the floor [m] (table + board thickness)", 1.0))
+        name = "p%d" % (n + 1)
+        if grab(name, z, False) == 0:
+            n += 1
 
 
 if __name__ == "__main__":
