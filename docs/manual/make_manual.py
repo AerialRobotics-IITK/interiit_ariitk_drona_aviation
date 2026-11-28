@@ -489,7 +489,8 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
         ["droneK_sensor_phase_errors", "table: sensor - reference in each phase", "x", "x", "x", "x", ""],
         ["summary.txt", "all rms and max numbers as text, and which settings were saved", "x", "x", "x", "x", "x"]],
         [0.33, 0.42, 0.05, 0.05, 0.05, 0.05, 0.05]))
-    add(p("Phase bands and phase tables need a controller that flew. If nothing flew you still get the sensor graphs over the whole recording. "
+    add(p("A drone that <b>never flew</b> gets no control, path or wave graphs (there are no set points): analyze.sh prints why, for example "
+          "ARM refused, or its position outside the allowed area. "
           "<font face='Courier'>T=10:40</font> picks seconds after ARM, <font face='Courier'>T=all</font> the whole recording, "
           "<font face='Courier'>drones=2</font> one drone.", SMALL))
     add(PageBreak())

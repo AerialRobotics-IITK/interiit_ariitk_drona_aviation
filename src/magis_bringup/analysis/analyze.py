@@ -21,7 +21,8 @@ lines are the commands. drone<K>_phase_errors.png: a table of the difference of 
 Also summary.txt in the same folder (plots/): the numbers of every graph.
 Every experiment, per drone, its own sensors against the reference (mocap, or the EKF, or both): droneK_imu.png (accelerometer and gyro; the
 accelerometer expected from the reference motion), droneK_attitude_altitude.png (flight controller roll / pitch / yaw, barometer altitude and
-climb speed), droneK_battery.png, droneK_sensor_phase_errors.png. Flying experiments also: swarm_paths.png and swarm_paths_by_phase.png, all
+climb speed), droneK_battery.png, droneK_sensor_phase_errors.png. A drone that never flew (no set points) gets no control graphs: the reason is printed and written in
+summary.txt. Flying experiments also: swarm_paths.png and swarm_paths_by_phase.png, all
 drones in the XY, XZ, YZ planes, commanded against actual; droneK_wave.png when the drone flew a WAVE: radius, delay, centre shift (circle),
 how much of the height was reached (up and down), from the steady part of the wave. With the EKF as reference the IMU comparison is not independent (the EKF uses it).
 Camera flight with the mocap watching (real_mocap_camera): three curves, set point (or command), EKF and mocap, in room and camera axes; the
@@ -43,6 +44,7 @@ WS = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 CASES = ("real_mocap", "real_camera", "gazebo_camera", "vision_test", "real_mocap_camera")
 EVAL_YAML = os.path.join(WS, "src", "localization_eval", "config", "eval.yaml")
 LOW_LEVEL_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "low_level_controller.yaml")
+MISSION_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "mission.yaml")
 RAD2DEG = 180.0 / math.pi
 COL_A, COL_B, COL_C = "#111111", "#1f6fd1", "#e8710a"   # first curve (set point / mocap), second (what the drone did / EKF), third (mocap, real_mocap_camera)
 
@@ -1096,6 +1098,48 @@ def find_drones(data):
     return sorted(ids)
 
 
+def arena_limits(run):
+    """(arena_min, arena_max) the test was flown with (saved with the test), else today's mission.yaml."""
+    saved = sorted(glob.glob(os.path.join(run, "params", "*", "mission.yaml")))
+    with open(saved[-1] if saved else MISSION_YAML) as f:
+        swarm = yaml.safe_load(f)["swarm_control_node"]["ros__parameters"]["swarm"]
+    return swarm["arena_min"], swarm["arena_max"]
+
+
+def why_not_flown(texts, k, phases, position, arena):
+    """Why drone k has no set points, from the commands sent and the controller's log -> one sentence (or two).
+    phases: of this drone; position: (N,3) where it was (None: no position recorded); arena: (min, max)."""
+    logs = [s.split("swarm_control_node: ", 1)[1] for _, kind, s in texts if kind == "log" and s.startswith("swarm_control_node: ")]
+    if not logs:
+        return "the controller was not running (nothing from it in this recording)"
+    sent = [s.split()[0].upper() for _, kind, s in texts if kind == "command" and s.strip()]
+    armed = any(p["state"] == "READY_ARMED" or p["state"] in FLYING for p in phases)
+    word = "TAKEOFF" if armed else "ARM"
+    refused = [line for line in logs if re.match(r"(WARN|ERROR) %s refused" % word, line)]
+    refused = [line for line in refused if "drone%d " % k in line] or refused
+    if word not in sent:
+        why = "it was armed, but TAKEOFF was never sent" if armed else "ARM was never sent"
+        if "KILL" in sent:
+            why += " (KILL was sent)"
+    elif refused:
+        why = refused[-1].split(" ", 1)[1]
+    elif armed:
+        why = "TAKEOFF was sent, but the controller never took over the drone (see drones.log of this test)"
+    else:
+        why = "ARM was sent, but it did not arm"
+    if armed:
+        return why
+    state = phases[-1]["name"] if phases else "never seen by the controller"
+    why += ". Last state: %s" % state
+    if position is None or not len(position):
+        return why + "; there is no position of it in this recording"
+    x, y = np.nanmedian(np.asarray(position, float)[:, :2], axis=0)
+    lo, hi = arena
+    if not (lo[0] <= x <= hi[0] and lo[1] <= y <= hi[1]):
+        why += "; its position x %.2f, y %.2f m is OUTSIDE the allowed area (x %g to %g, y %g to %g m)" % (x, y, lo[0], hi[0], lo[1], hi[1])
+    return why
+
+
 def command_events(texts):
     keep = ("ARM", "TAKEOFF", "LAND", "KILL", "FORMATION", "WAVE", "GOTO", "STOP")
     return [(t, s.split()[0] if s else s) for t, kind, s in texts if kind == "command" and s and s.split()[0].upper() in keep]
@@ -1200,6 +1244,20 @@ def main(argv=None):
         else:
             refs = [("EKF", data, "real_camera")]
         sensors = sensor_figures(data, k, refs)
+        t_sp, _ = series(data, "/drone%d/controller/tracking" % k, ["data[1]"])
+        flown = case == "vision_test" or (t_sp is not None and len(t_sp) > 0)
+        if not flown:                                           # nothing to compare with: say why instead of drawing empty graphs
+            act = get_actual(data, "real_mocap" if case == "real_mocap" else "real_camera", k)
+            note = "drone%d never flew: %s" % (k, why_not_flown(texts, k, phases[k], act["p"], arena_limits(run)))
+            print(note + "\n   -> no set points, so no control, path or wave graphs for it")
+            summary.append("== %s\n   no set points, so no control, path or wave graphs for it\n" % note)
+            control = [f for f in figs if "setpoint" in f[0] or "command" in f[0]]
+            figs = [f for f in figs if f not in control]
+            old = [f[0] for f in control] + ["drone%d_phase_errors.png" % k, "drone%d_wave.png" % k]
+            for name in old:                                    # left from an earlier run of this script
+                if os.path.exists(os.path.join(out_dir, name)):
+                    os.remove(os.path.join(out_dir, name))
+            tables = [t for t in tables or [] if "estimation" in t[0]]
         for name, title, panels in figs + sensors:
             lines = draw(os.path.join(out_dir, name), title, panels, events, phases=phases[k], window=window, xlabel=xlabel)
             summary.append("== %s\n%s\n" % (name, "\n".join(lines)))
