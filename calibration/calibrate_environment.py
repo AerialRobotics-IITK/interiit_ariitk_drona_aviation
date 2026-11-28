@@ -252,6 +252,122 @@ def solve_pose(world, img, K, dist, R0=None, c0=None, log=print):
                 sigma_rot_deg=math.degrees(math.sqrt(np.trace(cov6[:3, :3]) / 3.0)), err=err, keep=keep)
 
 
+def _board_pnp(xyz_b, img, K, dist):
+    """pose of the board in the camera from its own corners (planar IPPE, the better of its two answers, refined)"""
+    ok, rvs, tvs, _ = cv2.solvePnPGeneric(xyz_b.reshape(-1, 1, 3), img.reshape(-1, 1, 2), K, dist, flags=cv2.SOLVEPNP_IPPE,
+                                          reprojectionError=np.zeros((0, 1)))
+    best = None
+    for rv, tv in zip(rvs, tvs):
+        ok, rv, tv = cv2.solvePnP(xyz_b.reshape(-1, 1, 3), img.reshape(-1, 1, 2), K, dist, rv, tv, useExtrinsicGuess=True,
+                                  flags=cv2.SOLVEPNP_ITERATIVE)
+        proj, _ = cv2.projectPoints(xyz_b.reshape(-1, 1, 3), rv, tv, K, dist)
+        e = float(np.mean(np.linalg.norm(proj.reshape(-1, 2) - img, axis=1)))
+        if best is None or e < best[2]:
+            best = (rv, tv, e)
+    R_cb, _ = cv2.Rodrigues(best[0])
+    return R_cb, best[1].ravel()
+
+
+def solve_free(per_station, xyz, bw, bh, K, dist, log=print):
+    """BOARD IS THE WORLD: the reference placement defines the frame (its grid centre = origin, its top edge = +y, its surface
+    height = its board_z); every other placement lies flat at its known height (floor or a measured table) but at an UNKNOWN
+    x, y and heading. One least-squares fit of all corners: the camera pose (6) + (x, y, heading) of each free placement.
+    The free placements are what pins the camera tilt: one flat board seen from 3 m leaves tilt and sideways shift coupled.
+    Updates each station's board_xy / board_yaw_deg (and ps['world']) to the solved values. -> dict like solve_pose."""
+    from scipy.optimize import least_squares
+    names = list(per_station)
+    refs = [n for n in names if per_station[n]["info"].get("reference")] or \
+        [n for n in names if not per_station[n]["info"].get("free")]
+    if not refs:
+        raise SystemExit("board-is-world: no reference placement (the first one defines the frame)")
+    ref = refs[0]
+    free = [n for n in names if n != ref]
+    s0 = per_station[ref]["info"]
+    R_wb0, t_wb0 = cc.board_to_world(bw, bh, s0["board_xy"], s0["board_z"], s0["board_yaw_deg"])
+    r0 = solve_pose(xyz[per_station[ref]["ids"]] @ R_wb0.T + t_wb0, per_station[ref]["px"], K, dist, log=log)
+    p0 = [*r0["rvec"].ravel(), *r0["tvec"].ravel()]
+    centre_b = np.array([bw / 2.0, bh / 2.0, 0.0])
+    for n in free:                     # start values: each board's own PnP, carried into the world by the reference camera pose
+        ps = per_station[n]
+        R_cb, t_cb = _board_pnp(xyz[ps["ids"]], ps["px"], K, dist)
+        p_w = r0["R_wc"] @ (R_cb @ centre_b + t_cb) + r0["c"]
+        x_w = r0["R_wc"] @ R_cb[:, 0]
+        p0 += [p_w[0], p_w[1], math.degrees(math.atan2(x_w[1], x_w[0]))]
+    p0 = np.array(p0, float)
+
+    def world_of(n, p):
+        s = per_station[n]["info"]
+        if n == ref:
+            xy, yaw = s["board_xy"], s["board_yaw_deg"]
+        else:
+            j = 6 + 3 * free.index(n)
+            xy, yaw = p[j:j + 2], p[j + 2]
+        R_wb, t_wb = cc.board_to_world(bw, bh, xy, s["board_z"], yaw)
+        return xyz[per_station[n]["ids"]] @ R_wb.T + t_wb
+
+    masks = {n: np.ones(len(per_station[n]["ids"]), bool) for n in names}
+
+    def errors(p):
+        out = {}
+        for n in names:
+            proj, _ = cv2.projectPoints(world_of(n, p).reshape(-1, 1, 3), p[:3], p[3:6], K, dist)
+            out[n] = proj.reshape(-1, 2) - per_station[n]["px"]
+        return out
+
+    def residual(p):
+        e = errors(p)
+        return np.concatenate([e[n][masks[n]].ravel() for n in names])
+
+    for _ in range(3):                 # fit, drop corners > 3 x rms (at least 1 px), fit again
+        sol = least_squares(residual, p0, method="lm", x_scale="jac")
+        p0 = sol.x
+        e = errors(p0)
+        allm = np.concatenate([np.linalg.norm(e[n], axis=1)[masks[n]] for n in names])
+        thr = max(1.0, 3.0 * float(np.sqrt(np.mean(allm ** 2))))
+        new = {n: np.linalg.norm(e[n], axis=1) < thr for n in names}
+        if all((new[n] == masks[n]).all() for n in names) or any(new[n].sum() < 6 for n in names):
+            break
+        masks = new
+    p = sol.x
+    r = sol.fun
+    dof = max(1, len(r) - len(p))
+    sigma_px = float(np.sqrt(np.sum(r ** 2) / dof))
+    J = sol.jac
+    cov = np.linalg.pinv(J.T @ J) * max(sigma_px, 0.05) ** 2
+    rvec, tvec = p[:3].reshape(3, 1), p[3:6].reshape(3, 1)
+    R_wc, c = pose_to_camera(rvec, tvec)
+
+    def centre(q):
+        return pose_to_camera(q[:3].reshape(3, 1), q[3:6].reshape(3, 1))[1]
+    Jc = np.zeros((3, 6))
+    for i in range(6):                 # camera centre covariance by a numerical Jacobian of c(rvec, tvec)
+        d = np.zeros(len(p))
+        d[i] = 1e-6
+        Jc[:, i] = (centre(p + d) - centre(p - d)) / 2e-6
+    cov_c = Jc @ cov[:6, :6] @ Jc.T
+    e = errors(p)
+    err = np.concatenate([np.linalg.norm(e[n], axis=1) for n in names])
+    keep = np.concatenate([masks[n] for n in names])
+    for n in names:                    # write the solved placements back: the marker check, the report and the check images use them
+        ps = per_station[n]
+        s = ps["info"]
+        if n != ref:
+            j = 6 + 3 * free.index(n)
+            sd = np.sqrt(np.clip(np.diag(cov)[j:j + 3], 0, None))
+            s["board_xy"] = [float(p[j]), float(p[j + 1])]
+            s["board_yaw_deg"] = float((p[j + 2] + 180.0) % 360.0 - 180.0)
+            s["solved_sigma"] = [float(1e3 * sd[0]), float(1e3 * sd[1]), float(sd[2])]
+            # its own PnP plane against the floor: a board that is not flat (or a wrong height) shows here
+            R_cb, _ = _board_pnp(xyz[ps["ids"]], ps["px"], K, dist)
+            s["own_tilt_deg"] = float(math.degrees(math.acos(np.clip(-(R_wc @ R_cb[:, 2])[2], -1, 1))))
+        ps["world"] = world_of(n, p)
+    return dict(R_wc=R_wc, c=c, rvec=rvec, tvec=tvec, rms=float(np.sqrt(np.mean(err[keep] ** 2))),
+                max_err=float(err[keep].max()), n=int(keep.sum()), n_rejected=int((~keep).sum()),
+                sigma_c=np.sqrt(np.clip(np.diag(cov_c), 0, None)),
+                sigma_rot_deg=math.degrees(math.sqrt(max(np.trace(cov[:3, :3]), 0) / 3.0)), err=err, keep=keep,
+                reference=ref, free=free)
+
+
 def load_stations(session_dir):
     st = []
     for d in sorted(glob.glob(os.path.join(session_dir, "*", "station.yaml"))):
@@ -320,8 +436,11 @@ def solve(args, log=print):
             continue
         K, dist, ifile, iextra = load_intrinsics(k, args.intrinsics_dir, size, log)
         nom = nominal.get(k)
-        res = solve_pose(np.vstack(world_all), np.vstack(img_all), K, dist,
-                         nom["R_wc"] if nom else None, nom["c"] if nom else None, log)
+        if any(s.get("free") or s.get("reference") for s in stations):     # board is the world (locate_roof_camera.py --board-is-world)
+            res = solve_free(per_station, xyz, bw, bh, K, dist, log)
+        else:
+            res = solve_pose(np.vstack(world_all), np.vstack(img_all), K, dist,
+                             nom["R_wc"] if nom else None, nom["c"] if nom else None, log)
         res.update(K=K, dist=dist, size=size, ifile=ifile, per_station=per_station, nominal=nom)
         results[k] = res
         # per-station residuals with the joint pose
@@ -378,9 +497,35 @@ def finish(args, results, marker_rows, stations, board, test, log):
         log(t)
 
     say("")
-    say("=== camera poses in the room (world: ENU, origin = floor centre, x breadth, y cam1 -> cam2, z up) ===")
+    free_mode = any(s.get("free") or s.get("reference") for s in stations)
     zs = sorted({round(float(s["board_z"]), 3) for s in stations})
-    if zs[-1] - zs[0] < 0.4:
+    if free_mode:
+        say("=== camera pose, BOARD IS THE WORLD: origin = grid centre of placement %s, +y = its top edge, z up ===" %
+            next((s["name"] for s in stations if s.get("reference")), stations[0]["name"]))
+        for s in stations:
+            if s.get("free") and "solved_sigma" in s:
+                say("  placement %-4s (%s, z %.3f m): solved at x %+.3f y %+.3f m, heading %+.1f deg (1 sigma %.1f %.1f mm, "
+                    "%.2f deg); its own plane is %.2f deg from the floor" % (
+                        s["name"], "table" if s["board_z"] > 0.05 else "floor", s["board_z"], s["board_xy"][0],
+                        s["board_xy"][1], s["board_yaw_deg"], *s["solved_sigma"], s.get("own_tilt_deg", 0.0)))
+                if s.get("own_tilt_deg", 0.0) > 2.0:
+                    say("    [WARN] placement %s does not look flat at its height (> 2 deg): a bent board, a sloped table or a "
+                        "wrong table height. Fix it or leave that placement out (delete its folder, --solve-only)" % s["name"])
+        n_free = sum(1 for s in stations if s.get("free"))
+        if n_free == 0:
+            say("[WARN] one placement only: tilt and sideways position of the camera are coupled (a 0.3 deg tilt error looks "
+                "like a 1.5 cm shift), so heights away from the floor can be off by several mm. Add 3 or more floor "
+                "placements near the corners of the picture (nothing to measure).")
+        elif n_free < 3:
+            say("[note] %d extra placement(s): 3 or more spread to the corners of the picture pin the tilt better." % n_free)
+        if zs[-1] - zs[0] < 0.4:
+            say("[note] no raised placement: the camera height comes from the board size and the lens only. One placement on a "
+                "table (measure only its height) checks the scale where the drones fly.")
+    else:
+        say("=== camera poses in the room (world: ENU, origin = floor centre, x breadth, y cam1 -> cam2, z up) ===")
+    if free_mode:
+        pass
+    elif zs[-1] - zs[0] < 0.4:
         say("[WARN] all stations are at the same height (z = %s m). One flat board seen from 4 m leaves the camera's tilt and "
             "position partly ambiguous: the pose can be several cm off while the 1-sigma below still looks small. Add stations "
             "with the board raised by >= 0.5 m (a box, a table), and shifted sideways." % ", ".join("%.2f" % z for z in zs))
@@ -403,7 +548,7 @@ def finish(args, results, marker_rows, stations, board, test, log):
                 "focus, and --board-xy / --board-yaw are surveyed accurately" % lvl)
         if r["ifile"] is None:
             say("      [WARN] no intrinsics file: nominal lens, no distortion")
-        nom = r.get("nominal")
+        nom = None if free_mode else r.get("nominal")     # board is the world: no nominal room frame to compare with
         if nom is not None:
             dpos = c - nom["c"]
             dtilt = angle_between_deg(R, nom["R_wc"])
