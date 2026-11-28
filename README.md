@@ -10,7 +10,7 @@ step.** (Edit it in `docs/manual/make_manual.py`, then `python3 docs/manual/make
 
 You start everything with a few short commands. This page tells you **which command to use, and what each one is for**.
 
-## 1. The four experiments
+## 1. The experiments
 
 Pick the one you want. The numbers at the end are **the drones you use today** (1 to 4).
 
@@ -20,6 +20,7 @@ Pick the one you want. The numbers at the end are **the drones you use today** (
 | Real camera test | `./swarm_up.sh real_camera 1,3` | the roof camera + ArUco markers | yes |
 | Gazebo test (simulation) | `./swarm_up.sh gazebo_camera 1,2` | the simulated camera | yes (simulated) |
 | Vision test | `./swarm_up.sh vision_test 1,2` | camera, compared with the mocap | **no**, it only measures how good the camera position is |
+| Camera flight, mocap watching | `./swarm_up.sh real_mocap_camera 1,2` | the roof camera; the mocap is **only recorded and plotted** | yes |
 
 Drone number K always means: ArUco marker K on the drone, the rigid body `droneK` in the mocap, the name `/droneK` in ROS.
 
@@ -182,6 +183,38 @@ analysis/
   picture with the detected markers: `./swarm_up.sh real_camera 1,3 BAG_IMAGES=debug`.
 * Stop with `./swarm_up.sh stop` as always; this also closes the recording.
 * The bags stay on your computer (git ignores `analysis/*/*/`).
+
+### real_mocap_camera: fly on the camera, check with the mocap
+
+The drones fly exactly as in `real_camera`. The mocap is never used for flying; it is recorded and drawn next to the set point and the EKF.
+It needs **two camera files**, both for the camera where it stands now (it refuses to start without them):
+
+| File | What | How to make it |
+|---|---|---|
+| `calibration/output/cameras_calibrated.yaml` | the camera pose in the room: the EKF flies with it | `calibration/SETUP.md` |
+| `calibration/output/cameras_mocap.yaml` | the same camera in the mocap frame: only for the graphs | `make mocap_extrinsics` (`calibration/README.md`) |
+
+```bash
+# lab PC: start the mocap sender with drones:=1,2 (section 6), then
+./swarm_up.sh real_mocap_camera 1,2 RUN_NAME=check_1   # mocap, camera, drones, EKF: each must deliver, the mocap too
+./swarm_controller.sh                                  # then ./swarm_commands.sh and fly
+./analyze.sh real_mocap_camera check_1
+```
+
+The mocap is drawn **relative to the camera** (its position seen from the camera in the mocap frame, then placed with the calibrated pose), so
+the two frames need not match. Figures per drone:
+
+| Figure | Curves | Error shown in the bands |
+|---|---|---|
+| `droneK_setpoint_vs_ekf_vs_mocap_room` / `_camera` | set point (black), EKF (blue), mocap (orange): x y z, vx vy vz | set point - mocap |
+| `droneK_attitude_command_vs_ekf_vs_mocap` | command, EKF, mocap | command - mocap |
+| `droneK_ekf_vs_mocap_room` / `_camera` | mocap, EKF | EKF - mocap |
+| `droneK_phase_errors` | table: **control** error per phase (set point or command - mocap) | |
+| `droneK_estimation_phase_errors` | table: **estimation** error per phase (EKF - mocap) | |
+
+`summary.txt` also gives set point - EKF (the error the controller saw). The mocap body origin is corrected with
+`truth.body_to_base_m` of `localization_eval/config/eval.yaml` (measured on drone 1 only). Recording times of the two sources are not
+aligned for the clock delay, so during fast motion a few cm of the EKF - mocap difference can be timing.
 
 **Making the graphs** (after the test, no need to start anything):
 

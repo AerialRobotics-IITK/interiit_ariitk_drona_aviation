@@ -5,6 +5,7 @@
 #   ./swarm_up.sh real_mocap     1,2,3    mocap: the position comes from the mocap.  Checks: mocap pose + velocity of these drones, their magisros topics
 #   ./swarm_up.sh real_camera    1,3      camera: the position comes from the camera + EKF.  Checks: the camera, the detector, magisros topics of these drones
 #   ./swarm_up.sh gazebo_camera  1,2      simulation (drones 1..N in sequence, at most 4), the same checks as real_camera
+#   ./swarm_up.sh real_mocap_camera 1,2   camera + EKF fly the drones, the mocap only watches (for the graphs): checks of both
 #   ./swarm_up.sh vision_test    1,2      accuracy test, no flight: mocap (camera + these drones), camera, magisros, EKF; each drone compared separately
 #   ./swarm_up.sh                         the saved use case (make use)
 #   ./swarm_up.sh stop                    stop everything (also the controller and the command panes)
@@ -601,6 +602,10 @@ print(g.problems(env, steps, g.parse_ids(sys.argv[4]), g.parse_bodies(sys.argv[5
       "$REPO/src/magis_bringup/scripts" "$REPO" "$profile" "$ids" "$(make_value BODIES "${settings[@]}")")"
     [ -z "$bad" ] || die "cannot start: $bad"
   fi
+  local missing                                         # calibration files a profile cannot do without (needs_files)
+  missing="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import start_gates as g
+print(g.missing_files(sys.argv[2], g.load_profile(sys.argv[2], sys.argv[3])))' "$REPO/src/magis_bringup/scripts" "$REPO" "$profile")"
+  [ -z "$missing" ] || die "cannot start: $missing"
 
   check_domain_free
   (cd "$REPO" && make --no-print-directory use "$profile")
@@ -612,6 +617,7 @@ print(g.problems(env, steps, g.parse_ids(sys.argv[4]), g.parse_bodies(sys.argv[5
     real-mocap) case_dir=real_mocap ;;
     real-camera) case_dir=real_camera ;;
     gazebo-camera) case_dir=gazebo_camera ;;
+    real-mocap-camera) case_dir=real_mocap_camera ;;
     *) case_dir=vision_test ;;
   esac
   run_dir="$REPO/analysis/$case_dir/$(date +%Y%m%d_%H%M%S)${RUN_NAME:+_${RUN_NAME//[^A-Za-z0-9_.-]/_}}"
@@ -672,6 +678,7 @@ use_case() { # word -> profile name, empty if the word is not a use case
     camera | real_camera | real-camera) echo real-camera ;;
     mocap | real_mocap | real-mocap) echo real-mocap ;;
     vision | vision_test | vision-test | real-vision-test) echo real-vision-test ;;
+    mocap_camera | real_mocap_camera | real-mocap-camera) echo real-mocap-camera ;;
   esac
 }
 

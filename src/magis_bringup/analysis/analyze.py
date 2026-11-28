@@ -19,6 +19,9 @@ Every graph has two curves on ONE continuous time axis (0 = ARM). The coloured b
 FORMATION, WAVE, LANDING), read from the controller's log; each band shows the rms difference of that phase (red = the worst phase), dotted
 lines are the commands. drone<K>_phase_errors.png: a table of the difference of every quantity in every phase, the worst one framed.
 Also summary.txt in the same folder (plots/): the numbers of every graph.
+Camera flight with the mocap watching (real_mocap_camera): three curves, set point (or command), EKF and mocap, in room and camera axes; the
+error of those graphs is against the MOCAP; EKF vs mocap figures and a second phase table for the estimation error. The mocap is drawn
+relative to the camera (its pose in the mocap frame), then placed with the calibrated camera pose the drones flew with.
 """
 import argparse
 import glob
@@ -32,10 +35,11 @@ import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-CASES = ("real_mocap", "real_camera", "gazebo_camera", "vision_test")
+CASES = ("real_mocap", "real_camera", "gazebo_camera", "vision_test", "real_mocap_camera")
+EVAL_YAML = os.path.join(WS, "src", "localization_eval", "config", "eval.yaml")
 LOW_LEVEL_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "low_level_controller.yaml")
 RAD2DEG = 180.0 / math.pi
-COL_A, COL_B = "#111111", "#1f6fd1"        # first curve (the set point / the mocap), second curve (what the drone did / the EKF)
+COL_A, COL_B, COL_C = "#111111", "#1f6fd1", "#e8710a"   # first curve (set point / mocap), second (what the drone did / EKF), third (mocap, real_mocap_camera)
 
 
 # ------------------------------------------------------------------------------------------------ maths (no ROS, tested)
@@ -140,9 +144,14 @@ def difference(a, b, angle=False):
 
 # ------------------------------------------------------------------------------------------------ the graphs
 
-def panel(title, unit, a, b, angle=False):
-    """One graph = two curves. a, b = (label, t, y); the difference is taken on the times of the first one."""
-    return dict(title=title, unit=unit, a=a, b=b, angle=angle)
+def panel(title, unit, a, b, angle=False, c=None):
+    """One graph = two curves (a, b), or three (c). Each = (label, t, y). The error of the graph (bands, table) is between a and the LAST
+    curve: with three curves that is the set point / command against the mocap, the real error."""
+    return dict(title=title, unit=unit, a=a, b=b, c=c, angle=angle)
+
+
+def error_pair(p):
+    return p["a"], (p["c"] if p.get("c") is not None else p["b"])
 
 
 PHASE_NAMES = {"DISCONNECTED": "disconnected", "NOT_READY": "not ready", "READY_DISARMED": "ready", "READY_ARMED": "ARMED",
@@ -203,7 +212,7 @@ def flight_window(phases, before=3.0, after=5.0):
 
 def phase_difference(panel_, start, end):
     """(rms, max) of the two curves of a graph within one phase, or None (a curve is missing there)."""
-    (_, ta, ya), (_, tb, yb) = panel_["a"], panel_["b"]
+    (_, ta, ya), (_, tb, yb) = error_pair(panel_)
     if not len(ta) or not len(tb):
         return None
     ta = np.asarray(ta, float)
@@ -244,13 +253,14 @@ def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time 
     fig, axes = plt.subplots(n, 1, figsize=(18, 2.15 * n + 1.6), squeeze=False, sharex=True)
     axes = axes[:, 0]
     if window is None:
-        ends = [x for pn in panels for c in (pn["a"], pn["b"]) if len(c[1]) for x in (c[1][0], c[1][-1])]
+        ends = [x for pn in panels for c in (pn["a"], pn["b"], pn.get("c")) if c is not None and len(c[1]) for x in (c[1][0], c[1][-1])]
         window = (min(ends), max(ends)) if ends else (0.0, 1.0)
     span = max(window[1] - window[0], 1e-3)
     flying, rows = phase_table(panels, phases)
     lines = []
     for r, (ax, pn) in enumerate(zip(axes, panels)):
         (la, ta, ya), (lb, tb, yb) = pn["a"], pn["b"]
+        third = pn.get("c")
         for ph in phases:
             if ph["end"] < window[0] or ph["start"] > window[1]:
                 continue
@@ -258,11 +268,21 @@ def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time 
             ax.axvline(ph["start"], color="#777777", lw=0.7)
         ax.plot(*_gaps(ta, ya), "-", color=COL_A, lw=1.3, label=la)
         ax.plot(*_gaps(tb, yb), "-", color=COL_B, lw=1.0, label=lb)
-        diff = difference(ya, resample(tb, yb, ta), pn["angle"]) if len(ta) and len(tb) else None
+        if third is not None:
+            ax.plot(*_gaps(third[1], third[2]), "-", color=COL_C, lw=1.0, label=third[0])
+        (_, te, ye), (_, tf, yf) = error_pair(pn)
+        diff = difference(ye, resample(tf, yf, te), pn["angle"]) if len(te) and len(tf) else None
         text = pn["title"] + (" [%s]" % pn["unit"] if pn["unit"] else "")
         if diff:
             text += "      whole recording: rms %.3g  max %.3g" % diff
-        lines.append("%-34s %s" % (pn["title"], ("rms %.4g  max %.4g %s" % (diff + (pn["unit"],))) if diff else "no data on both curves"))
+        line = "%-34s %s" % (pn["title"], ("rms %.4g  max %.4g %s" % (diff + (pn["unit"],))) if diff else "no data on both curves")
+        if third is not None:                                   # three curves: also the error the controller saw, and the estimator's
+            for name, (p1, p2) in (("set - EKF", (pn["a"], pn["b"])), ("EKF - mocap", (third, pn["b"]))):
+                d = difference(p1[2], resample(p2[1], p2[2], p1[1]), pn["angle"]) if len(p1[1]) and len(p2[1]) else None
+                line += "   | %s rms %s" % (name, "%.4g" % d[0] if d else "-")
+            if diff:
+                text = pn["title"] + (" [%s]" % pn["unit"] if pn["unit"] else "") + "      %s - mocap: rms %.3g  max %.3g" % ((la.split(" (")[0],) + diff)
+        lines.append(line)
         ax.set_title(text, fontsize=9, loc="left")
         ax.grid(True, alpha=0.3)
         ax.tick_params(labelsize=8)
@@ -467,6 +487,128 @@ def vision_figures(data, k, cam, events):
     return figs
 
 
+# ------------------------------------------------------------------------------------------------ real_mocap_camera: camera flies, mocap watches
+
+def R_to_quat(R):
+    """(N,3,3) -> (N,4) xyzw."""
+    R = np.asarray(R, float)
+    q = np.empty((len(R), 4))
+    for i, m in enumerate(R):
+        t = np.trace(m)
+        if t > 0:
+            s = math.sqrt(t + 1.0) * 2.0
+            q[i] = [(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, 0.25 * s]
+        else:
+            j = int(np.argmax(np.diag(m)))
+            k, n = (j + 1) % 3, (j + 2) % 3
+            s = math.sqrt(max(1.0 + m[j, j] - m[k, k] - m[n, n], 1e-12)) * 2.0
+            v = [0.0, 0.0, 0.0, 0.0]
+            v[j] = 0.25 * s
+            v[k] = (m[k, j] + m[j, k]) / s
+            v[n] = (m[n, j] + m[j, n]) / s
+            v[3] = (m[n, k] - m[k, n]) / s
+            q[i] = v
+    return q
+
+
+def _put(data, topic, names, values):
+    f = dict(data[topic]["f"])
+    for i, n in enumerate(names):
+        f[n] = values[:, i]
+    data[topic] = {"t": data[topic]["t"], "f": f}
+
+
+def mocap_to_room(data, k, mocap_cam, room_cam, offset=(0.0, 0.0, 0.0)):
+    """The mocap of drone K expressed in the room frame THROUGH THE CAMERA: relative to the camera as the mocap sees it (mocap_cam = (R_wc, c)
+    in the mocap frame), then placed with the calibrated camera pose (room_cam = (R_wc, c) in the room). offset: base_link in the axes of the
+    mocap body. -> a new data dict (the given one is not changed)."""
+    out = dict(data)
+    a = actual_topics("real_mocap", k)
+    R_conv = np.asarray(room_cam[0], float) @ np.asarray(mocap_cam[0], float).T      # mocap axes -> room axes
+    c_m, c_r = np.asarray(mocap_cam[1], float), np.asarray(room_cam[1], float)
+    _, p = series(data, a["pose"], a["pos"])
+    _, q = series(data, a["pose"], a["quat"])
+    if p is not None and q is not None:
+        R_mb = quat_to_R(q)
+        p = p + np.einsum("nij,j->ni", R_mb, np.asarray(offset, float))
+        _put(out, a["pose"], a["pos"], (p - c_m) @ R_conv.T + c_r)
+        _put(out, a["pose"], a["quat"], R_to_quat(np.einsum("ij,njk->nik", R_conv, R_mb)))
+    _, v = series(data, a["vel_topic"], a["vel"])
+    if v is not None:
+        _put(out, a["vel_topic"], a["vel"], v @ R_conv.T)
+    return out
+
+
+def to_camera_axes(data, k, room_cam):
+    """Set point, EKF and mocap (already in the room) of drone K in the calibrated camera's axes. -> a new data dict."""
+    out = dict(data)
+    R_cw = np.asarray(room_cam[0], float).T
+    c = np.asarray(room_cam[1], float)
+    for case in ("real_mocap", "real_camera"):
+        a = actual_topics(case, k)
+        _, p = series(data, a["pose"], a["pos"])
+        _, q = series(data, a["pose"], a["quat"])
+        if p is not None and q is not None:
+            _put(out, a["pose"], a["pos"], (p - c) @ R_cw.T)
+            _put(out, a["pose"], a["quat"], R_to_quat(np.einsum("ij,njk->nik", R_cw, quat_to_R(q))))
+        _, v = series(out if a["vel_topic"] == a["pose"] else data, a["vel_topic"], a["vel"])
+        if v is not None:
+            _put(out, a["vel_topic"], a["vel"], v @ R_cw.T)
+    topic = "/drone%d/controller/tracking" % k
+    pos, vel = ["data[%d]" % i for i in (1, 2, 3)], ["data[%d]" % i for i in (7, 8, 9)]
+    _, p = series(data, topic, pos)
+    _, v = series(data, topic, vel)
+    if p is not None:
+        _put(out, topic, pos, (p - c) @ R_cw.T)
+        _put(out, topic, vel, v @ R_cw.T)
+    return out
+
+
+def _three(ekf_panels, mocap_panels):
+    return [panel(e["title"], e["unit"], e["a"], e["b"], e["angle"], c=m["b"]) for e, m in zip(ekf_panels, mocap_panels)]
+
+
+def mocap_camera_figures(data, k, low, mocap_cam, room_cam, events, offset=(0.0, 0.0, 0.0)):
+    """-> (figures [(file, title, panels)], tables [(file, title, panels)]) for real_mocap_camera: set point / command, EKF and mocap."""
+    room = mocap_to_room(data, k, mocap_cam, room_cam, offset)
+    cam = to_camera_axes(room, k, room_cam)
+    figs, control = [], []
+    for frame, d in (("room", room), ("camera", cam)):
+        ekf = flight_figures(d, "real_camera", k, low, events)
+        moc = flight_figures(d, "real_mocap", k, low, events)
+        ps = _three(ekf[0][2], moc[0][2])
+        figs.append(("drone%d_setpoint_vs_ekf_vs_mocap_%s.png" % (k, frame),
+                     "drone%d: set point, EKF and mocap, %s axes (real_mocap_camera; flown on the EKF)" % (k, frame), ps))
+        if frame == "room":
+            att = _three(ekf[1][2], moc[1][2])
+            figs.append(("drone%d_attitude_command_vs_ekf_vs_mocap.png" % k,
+                         "drone%d: commanded by the low level controller, EKF and mocap (real_mocap_camera)" % k, att))
+            control = ps + att
+    est = vision_figures(room, k, room_cam, events)          # EKF against mocap: room and camera axes
+    figs += est
+    tables = [("drone%d_phase_errors.png" % k, "drone%d: CONTROL error, set point / command - mocap" % k, control),
+              ("drone%d_estimation_phase_errors.png" % k, "drone%d: ESTIMATION error, EKF - mocap (room axes)" % k, est[0][2])]
+    return figs, tables
+
+
+def run_camera_poses(run):
+    """(camera in the mocap frame, calibrated camera in the room) of a test, each (R_wc, c): the copies saved with the test, else today's."""
+    sys.path.insert(0, os.path.join(WS, "src", "aruco_detection"))
+    from aruco_detection.geometry import load_cameras
+    out = []
+    for saved, today, what in (("camera_pose_mocap.yaml", "cameras_mocap.yaml", "camera in the mocap frame (make mocap_extrinsics)"),
+                               ("camera_pose_used.yaml", "cameras_calibrated.yaml", "calibrated camera pose in the room (calibration/SETUP.md)")):
+        found = sorted(glob.glob(os.path.join(run, "params", "ekf_*", saved)))
+        path = found[-1] if found else os.path.join(WS, "calibration", "output", today)
+        if not os.path.isfile(path):
+            sys.exit("cannot compare with the mocap: no %s: %s is not there" % (what, path))
+        if not found:
+            print("WARNING: this test has no saved copy of the %s: today's %s is used" % (what, today))
+        c = load_cameras(path)["cameras"][0]
+        out.append((np.asarray(c["R_wc"], float), np.asarray(c["c"], float)))
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ main
 
 def load_low_level(path=LOW_LEVEL_YAML):
@@ -571,6 +713,12 @@ def main(argv=None):
             cam = (c["R_wc"], np.asarray(c["c"], float))
         except Exception as exc:
             print("camera axes figure skipped: cannot read the camera pose (%s): %s" % (cfile, exc))
+    offset = (0.0, 0.0, 0.0)
+    mocap_cam = room_cam = None
+    if case == "real_mocap_camera":
+        mocap_cam, room_cam = run_camera_poses(run)
+        with open(EVAL_YAML) as f:                              # where base_link is on the mocap body (the vision test's measured value)
+            offset = yaml.safe_load(f)["truth"].get("body_to_base_m", offset)
     low, settings_note = run_settings(run)
     summary = []
     if case != "vision_test":
@@ -583,7 +731,11 @@ def main(argv=None):
     if case != "vision_test":
         summary.append("== low level controller settings (%s)\n%s\n" % (settings_note, "\n".join("%-24s %s" % kv for kv in low.items())))
     for k in ids:
-        figs = vision_figures(data, k, cam, events) if case == "vision_test" else flight_figures(data, case, k, low, events)
+        tables = None
+        if case == "real_mocap_camera":
+            figs, tables = mocap_camera_figures(data, k, low, mocap_cam, room_cam, events, offset)
+        else:
+            figs = vision_figures(data, k, cam, events) if case == "vision_test" else flight_figures(data, case, k, low, events)
         if a.window == "all":
             window = None
         elif a.window:
@@ -596,12 +748,14 @@ def main(argv=None):
             lines = draw(os.path.join(out_dir, name), title, panels, events, phases=phases[k], window=window, xlabel=xlabel)
             summary.append("== %s\n%s\n" % (name, "\n".join(lines)))
             print("wrote %s" % os.path.join(out_dir, name))
-        table_name = "drone%d_phase_errors.png" % k
-        table = draw_phase_table(os.path.join(out_dir, table_name), "drone%d (%s)" % (k, case), [p for _, _, ps in figs for p in ps], phases[k])
-        if table:
-            print("wrote %s" % os.path.join(out_dir, table_name))
-            summary.append("== %s   (phases: %s)\n%s\n" % (table_name, ", ".join("%s %.1f-%.1f s" % (p["name"], p["start"], p["end"])
-                                                          for p in phases[k] if p["state"] in FLYING), "\n".join(table)))
+        if tables is None:
+            tables = [("drone%d_phase_errors.png" % k, "drone%d (%s)" % (k, case), [p for _, _, ps in figs for p in ps])]
+        for table_name, table_title, panels in tables:
+            table = draw_phase_table(os.path.join(out_dir, table_name), table_title, panels, phases[k])
+            if table:
+                print("wrote %s" % os.path.join(out_dir, table_name))
+                summary.append("== %s: %s   (phases: %s)\n%s\n" % (table_name, table_title, ", ".join(
+                    "%s %.1f-%.1f s" % (p["name"], p["start"], p["end"]) for p in phases[k] if p["state"] in FLYING), "\n".join(table)))
     with open(os.path.join(out_dir, "summary.txt"), "w") as f:
         f.write("run %s, case %s, drones %s\n\n%s" % (run, case, ids, "\n".join(summary)))
     print("\n" + "\n".join(summary))

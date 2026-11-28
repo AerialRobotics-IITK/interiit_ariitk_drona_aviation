@@ -91,6 +91,52 @@ def test_vision_figures_room_and_camera(tmp_path):
     assert [f[0] for f in an.vision_figures(_synthetic("vision_test"), 1, None, [])] == ["drone1_ekf_vs_mocap_room.png"]
 
 
+def test_mocap_is_drawn_relative_to_the_camera(tmp_path):
+    def rz(a):
+        return np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.0]])
+    down = np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1.0]])
+    room_cam = (down, np.array([0.0, 0.0, 3.0]))
+    # the mocap frame is the room frame turned by 90 deg and shifted: the same camera seen in it
+    R_mr, t_mr = rz(math.pi / 2), np.array([1.0, 2.0, 0.0])
+    mocap_cam = (R_mr @ room_cam[0], R_mr @ room_cam[1] + t_mr)
+    data = _synthetic("gazebo_camera")
+    ek_t = data["/ekf2/drone1/odom"]["t"]
+    _, p = an.series(data, "/ekf2/drone1/odom", an.actual_topics("real_camera", 1)["pos"])
+    _, q = an.series(data, "/ekf2/drone1/odom", an.actual_topics("real_camera", 1)["quat"])
+    pm = p @ R_mr.T + t_mr                                              # the same drone, in mocap coordinates
+    qm = an.R_to_quat(np.einsum("ij,njk->nik", R_mr, an.quat_to_R(q)))
+    t = an.actual_topics("real_mocap", 1)
+    data[t["pose"]] = {"t": ek_t, "f": dict({n: pm[:, i] for i, n in enumerate(t["pos"])}, **{n: qm[:, i] for i, n in enumerate(t["quat"])})}
+    data[t["vel_topic"]] = {"t": ek_t, "f": {n: (np.array([0.1, 0, 0]) @ R_mr.T)[i] * np.ones(len(ek_t)) for i, n in enumerate(t["vel"])}}
+    room = an.mocap_to_room(data, 1, mocap_cam, room_cam)
+    _, back = an.series(room, t["pose"], t["pos"])
+    assert np.allclose(back, p, atol=1e-9)                              # the same positions as the EKF, in the room
+    _, vb = an.series(room, t["vel_topic"], t["vel"])
+    assert np.allclose(vb[0], [0.1, 0, 0], atol=1e-9)
+    cam = an.to_camera_axes(room, 1, room_cam)
+    _, pc = an.series(cam, t["pose"], t["pos"])
+    assert np.allclose(pc, (p - room_cam[1]) @ down, atol=1e-9) and np.allclose(an.series(data, t["pose"], t["pos"])[1], pm)
+    figs, tables = an.mocap_camera_figures(data, 1, LOW, mocap_cam, room_cam, [])
+    assert [f[0] for f in figs] == ["drone1_setpoint_vs_ekf_vs_mocap_room.png", "drone1_attitude_command_vs_ekf_vs_mocap.png",
+                                    "drone1_setpoint_vs_ekf_vs_mocap_camera.png", "drone1_ekf_vs_mocap_room.png", "drone1_ekf_vs_mocap_camera.png"]
+    first = figs[0][2][0]
+    assert first["b"][0] == "EKF" and first["c"][0] == "mocap" and an.error_pair(first)[1] is first["c"]
+    lines = an.draw(str(tmp_path / "three.png"), "t", figs[0][2], [])
+    assert "EKF - mocap rms" in lines[0] and (tmp_path / "three.png").stat().st_size > 5000
+    phases = [dict(start=0, end=5, state="HOVER", name="HOVER"), dict(start=5, end=10, state="WAVE", name="WAVE")]
+    for name, title, panels in tables:
+        assert an.draw_phase_table(str(tmp_path / name), title, panels, phases)
+
+
+def test_missing_calibration_files_are_reported(tmp_path):
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+    import start_gates as g
+    prof = {"needs_files": ["cameras_file"], "cameras_file": "a.yaml"}
+    assert "a.yaml" in g.missing_files(str(tmp_path), prof)
+    (tmp_path / "a.yaml").write_text("x")
+    assert g.missing_files(str(tmp_path), prof) == "" and g.missing_files(str(tmp_path), {}) == ""
+
+
 def _log(t, line):
     return (t, "log", "swarm_control_node: " + line)
 

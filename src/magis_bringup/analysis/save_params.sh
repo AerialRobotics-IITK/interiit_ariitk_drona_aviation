@@ -6,7 +6,7 @@
 # So real_mocap gets the controller's, vision_test the EKF's, real_camera and gazebo_camera both. One folder per start, so a restart with
 # other values is kept too. It only COPIES into the test folder, never changes a setting. Nothing is recorded -> nothing saved. Never fails.
 #   save_params.sh <repo> controller "<started with>"
-#   save_params.sh <repo> ekf        "<started with>" real|gazebo [camera pose file] [ekf run file (real.yaml)]
+#   save_params.sh <repo> ekf        "<started with>" real|gazebo [camera pose file] [ekf run file (real.yaml)] [camera in the mocap frame]
 set -u
 ws="${1:?repo path}"
 what="${2:?controller or ekf}"
@@ -14,6 +14,7 @@ started_with="${3:-}"
 env_name="${4:-real}"
 cameras="${5:-}"
 ekf_config="${6:-}"
+extrinsics="${7:-}"
 
 # the running recorder (container magis-bag) says which test folder is being recorded
 run="$(docker inspect magis-bag --format '{{join .Config.Cmd " "}}' 2>/dev/null | sed -n 's|.*cd \([^ ]*/analysis/[^ ]*\) .*|\1|p' | head -1)"
@@ -48,6 +49,7 @@ if [ "$what" = ekf ]; then
     [ -f "$cameras" ] || cameras="$ws/src/aruco_detection/config/cameras_real.yaml"      # the nominal one, as the launch file does
   fi
   copy "$cameras" camera_pose_used.yaml
+  [ -z "$extrinsics" ] || copy "$extrinsics" camera_pose_mocap.yaml   # for the graphs that compare with the mocap
   intrinsics="$(sed -n 's/^ *intrinsics_file: *\([^ #]*\).*/\1/p' "$cameras" 2>/dev/null | head -1)"
   [ -z "$intrinsics" ] || [ "$env_name" = gazebo ] || copy "${intrinsics/#\~/$HOME}" camera_intrinsics_used.yaml
 fi

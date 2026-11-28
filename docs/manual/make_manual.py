@@ -170,12 +170,13 @@ def story():
         "fc": (0.00, 72, 0.30, 46, "Drone flight controller", ["holds tilt and height,", "drives the motors"], ORANGE),
         "rec": (0.20, 132, 0.60, 34, "Every test is recorded by itself", ["afterwards: ./analyze.sh draws the graphs"], PURPLE),
     }, [("pos", "odom", ""), ("odom", "high", ""), ("high", "low", "set point"), ("low", "mag", "rpty"), ("mag", "fc", "sticks")]))
-    add(p("The four experiments", H2))
+    add(p("The experiments", H2))
     add(table([["Experiment", "Position from", "Flies?", "Use it to"],
                ["<b>gazebo_camera</b>", "simulated camera + EKF", "simulation", "try code safely, with no hardware"],
                ["<b>real_mocap</b>", "lab mocap (QTM)", "yes", "tune the controller: the position is trustworthy"],
                ["<b>real_camera</b>", "roof camera + EKF", "yes", "the competition setup (one camera)"],
-               ["<b>vision_test</b>", "camera + EKF, compared with mocap", "<b>no</b>", "measure and tune how accurate the camera position is"]],
+               ["<b>vision_test</b>", "camera + EKF, compared with mocap", "<b>no</b>", "measure and tune how accurate the camera position is"],
+               ["<b>real_mocap_camera</b>", "camera + EKF (mocap only watches)", "yes", "check a camera flight against the mocap (page 7)"]],
               [0.19, 0.27, 0.11, 0.43]))
     add(p("<b>Drone number K</b> is the same everywhere: ArUco marker K on the drone = <font face='Courier'>aruco_id: K</font> in drones.yaml = "
           "QTM body <font face='Courier'>droneK</font> = ROS name <font face='Courier'>/droneK</font>. If one of these differs, a drone gets "
@@ -344,8 +345,35 @@ make mocap_check                                # is droneK "ok" with a position
           "(the detector sees the black square slightly small); it was fitted together with the lens file, so if one changes, fit again and "
           "re-measure the camera. Details: calibration/README.md, docs/CAMERA_TEST_GUIDE.pdf."))
     add(PageBreak())
+    # ------------------------------------------------------------------ camera flight with mocap watching
+    add(p("7. real_mocap_camera: fly on the camera, check with the mocap", H1))
+    add(p("The drones fly exactly as in real_camera. The mocap <b>never reaches the controller or the EKF</b>: it is recorded, then drawn next "
+          "to what we asked for and what the EKF believed. So one flight answers two questions: did the drone follow (control), and did it know "
+          "where it was (estimation)?"))
+    add(Diagram(122, {
+        "cam": (0.00, 0, 0.26, 42, "Camera + EKF", ["/droneK/odom"], BLUE),
+        "ctl": (0.37, 0, 0.26, 42, "Controller + drone", ["flies on the EKF"], GREEN),
+        "an": (0.74, 0, 0.26, 42, "./analyze.sh", ["set point, EKF, mocap"], PURPLE),
+        "moc": (0.37, 78, 0.26, 42, "Mocap", ["recorded only"], ORANGE),
+    }, [("cam", "ctl", "odom"), ("ctl", "an", "recording"), ("moc", "an", "pose")]))
+    add(table([["Needed file (camera where it stands now)", "Used for"],
+               ["calibration/output/cameras_calibrated.yaml (calibration/SETUP.md)", "the EKF flies with it"],
+               ["calibration/output/cameras_mocap.yaml (make mocap_extrinsics)", "graphs only: the mocap is drawn relative to the camera"]], [0.62, 0.38]))
+    add(code("""
+./swarm_up.sh real_mocap_camera 1,2 RUN_NAME=check_1   # starts only if camera files and mocap are there
+./swarm_controller.sh          ./swarm_commands.sh     # fly
+./analyze.sh real_mocap_camera check_1
+"""))
+    add(table([["Graph / table (per drone)", "Tells you"],
+               ["setpoint_vs_ekf_vs_mocap (room and camera axes)", "black = asked, blue = believed, orange = really flown"],
+               ["attitude_command_vs_ekf_vs_mocap", "did the drone obey the sticks"],
+               ["phase_errors", "CONTROL error per phase: asked - mocap. Bad here: tune the controller"],
+               ["ekf_vs_mocap + estimation_phase_errors", "ESTIMATION error: EKF - mocap. Bad here: calibration or EKF"]], [0.45, 0.55]))
+    add(p("Limits: the mocap body offset is the value measured on drone 1; the two recordings are not corrected for clock delay, so fast motion "
+          "adds a few cm to EKF - mocap.", SMALL))
+    add(PageBreak())
     # ------------------------------------------------------------------ 8 analysis
-    add(p("7. Recording and graphs", H1))
+    add(p("8. Recording and graphs", H1))
     add(chain([
         ("swarm_up.sh starts a recorder", ["all topics of your drones", "(camera pictures left out)"], BLUE,
          "Nothing to remember: every test can be studied later. Pictures are huge, so they are off unless you ask."),
@@ -368,12 +396,12 @@ analysis/<experiment>/<date_time>_<name>/
 diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/controller_*/
 """))
     add(table([["Experiment", "Settings saved"],
-               ["real_mocap", "controller"], ["real_camera, gazebo_camera", "controller and EKF (with the camera pose / lens files used)"],
+               ["real_mocap", "controller"], ["real_camera, gazebo_camera, real_mocap_camera", "controller and EKF (with the camera pose / lens files used)"],
                ["vision_test", "EKF"]], [0.35, 0.65]))
     add(p("The recordings stay on your laptop: git ignores <font face='Courier'>analysis/*/*/</font>, logs and bags. To share a test, send its folder."))
     add(PageBreak())
     # ------------------------------------------------------------------ 9 reading graphs
-    add(p("8. How to read the graphs", H1))
+    add(p("9. How to read the graphs", H1))
     add(table([["File (one per drone K)", "Black line", "Blue line", "Question it answers"],
                ["droneK_setpoint_vs_actual<br/>(flying tests)", "set point of the high level: x y z, vx vy vz", "actual: mocap (real_mocap) or EKF", "does the drone go where it is told?"],
                ["droneK_attitude_command_vs_actual", "low level command: roll, pitch, yaw, yaw rate, climb rate", "actual", "does the drone obey the sticks, and how late?"],
@@ -397,7 +425,7 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
           "we only ask the drone for a climb rate."))
     add(PageBreak())
     # ------------------------------------------------------------------ 10 topics
-    add(p("9. How topics are named", H1))
+    add(p("10. How topics are named", H1))
     add(Diagram(52, {
         "a": (0.00, 0, 0.31, 48, "/real/...  or  /gazebo/...", ["where a sensor lives:", "real world or simulation"], BLUE),
         "b": (0.345, 0, 0.31, 48, "/droneK/...", ["belongs to drone K", "(K = ArUco id)"], GREEN),
@@ -426,7 +454,7 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
 """))
     add(PageBreak())
     # ------------------------------------------------------------------ 11 tuning
-    add(p("10. The low level controller and how to tune it", H1))
+    add(p("11. The low level controller and how to tune it", H1))
     add(chain([
         ("1. Position loop", ["wanted velocity = pos_kp x position error", "+ reference velocity (height: - pos_kd_z x climb)"], GREEN,
          "Decides how fast to go back to the set point."),
@@ -456,7 +484,7 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
           "reasons: it can be sure and wrong. A tuner that suggests values automatically is planned for later, once real flights show which rules work."))
     add(PageBreak())
     # ------------------------------------------------------------------ 12 problems
-    add(p("11. When something is wrong", H1))
+    add(p("12. When something is wrong", H1))
     add(table([["You see", "Reason", "Do"],
                ["red bar STOPPED at '&lt;step&gt;'", "that step's topics did not come", "read the bar and the pane; fix; ./swarm_up.sh stop; start again"],
                ["ROS domain ... ALREADY IN USE", "someone else uses your number", "add ROS_DOMAIN_ID=&lt;your number&gt;"],
@@ -476,7 +504,7 @@ make drones_live      drones + live check (props off)        make doctor        
 make camera_test      camera, detector and picture window
 """))
     add(p("Note: <font face='Courier'>make bag NOIMAGES=1</font> does not work on our ROS version; use the automatic recording."))
-    add(p("12. Where things are, and team rules", H1))
+    add(p("13. Where things are, and team rules", H1))
     add(table([["Path", "What"],
                ["swarm_up.sh, swarm_controller.sh, swarm_commands.sh, vision_compare.sh, analyze.sh", "the scripts you run"],
                ["src/magis_bringup/", "Makefile, profiles/, config (drones.yaml, real.yaml), scripts/start_gates.py (the checks), analysis/"],
