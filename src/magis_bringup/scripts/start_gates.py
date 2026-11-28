@@ -47,6 +47,20 @@ def is_vision(profile):
 MAX_DRONES = 4
 
 
+def missing_files(ws, profile):
+    """The calibration files named in the profile's `needs_files` that are not there -> message or ''."""
+    gone = []
+    for key in profile.get("needs_files") or []:
+        path = str(profile.get(key) or "")
+        full = path if os.path.isabs(path) else os.path.join(ws, path)
+        if not path or not os.path.isfile(full):
+            gone.append("%s (%s)" % (path or "not set", key))
+    if not gone:
+        return ""
+    return ("missing calibration: %s. cameras_file = the calibrated camera pose in the room (calibration/SETUP.md); extrinsics_file = the camera "
+            "in the mocap frame (make mocap_extrinsics, calibration/README.md)" % ", ".join(gone))
+
+
 def mocap_bodies(ids, vision):
     """The mocap bodies that must be tracked: the listed drones (pose + velocity), in the accuracy test also the camera.
     Any other body in the packets is ignored: it is neither checked nor shown."""

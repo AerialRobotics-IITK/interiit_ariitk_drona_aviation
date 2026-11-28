@@ -62,6 +62,8 @@ Commands (the reply prints in **T2**, not in T3):
 | `cmd "FORMATION 4 circle"` | form a circle with 4 drones, then back to HOVER | HOVER |
 | `cmd "FORMATION 4 line"` | form a line with 4 drones, along the axis set by `formation.line_axis` (default `y_axis`; or `x_axis`), then back to HOVER | HOVER |
 | `cmd WAVE` | wave of the formation: linear = drones bob up and down in turn (needs the line), circular = the ring turns one lap around its centre while the drones bob up and down (needs the circle formation); the type follows the existing formation (made with `FORMATION`), it is not set in a config file; without one it says `no existing formation` and does not run | HOVER |
+| `cmd "WAVE bob [height] [s/cycle] [cycles]"` | ONE drone alone: smooth up and down (section 12) | HOVER, one drone in the air |
+| `cmd "WAVE circle [radius] [s/lap] [laps]"` | ONE drone alone: horizontal circle (section 12) | HOVER, one drone in the air |
 | `cmd STOP` | stop a running formation (drones hold where they are) or a wave (it ends smoothly), then HOVER | during a formation or wave |
 
 A formation typed while another one runs is queued and runs after HOVER. Shapes: `circle`, `line` only.
@@ -128,6 +130,7 @@ refused the swarm state does not change, and the script stops with an error. A b
 | `FORMATION <n> circle` | the first `n` hovering drones form a circle (centre, spacing, theta from `high_level_controller.yaml`), then back to HOVER | HOVER |
 | `FORMATION <n> line` | same, as a line along `formation.line_axis` (`y_axis` by default, `x_axis` also possible; `theta` rotates it) | HOVER |
 | `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
+| `WAVE bob [height] [s/cycle] [cycles]`, `WAVE circle [radius] [s/lap] [laps]` | one drone alone, no formation (section 12) | HOVER, exactly one drone in the air |
 | `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
 | `LAND` | releases the sticks and lands every drone: HOVER -> LANDING -> LANDED  | HOVER only |
 | `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: the hold point of one hovering drone moves to the point, or to where drone `b` is; every safety limit stays active (use it to test the geofence / cone limits, the collision filter and its retreat) | HOVER |
@@ -220,6 +223,21 @@ issue of the running state.
 - Linear is refused when `2 pi A / period` is above `wave.max_speed`; circular when the combined peak speed
   `sqrt((1.875 r 2 pi laps / lap_time)^2 + (2 pi A / period)^2)` is. The type is not chosen: it follows the existing formation
   (see below).
+
+### One drone alone: `WAVE bob`, `WAVE circle`
+
+No formation; refused unless exactly one drone is airborne and it hovers, controlled, healthy, with fresh odometry. Values not typed come
+from `wave_parameters.yaml`. Both start from the commanded hover point and end on it.
+
+- **bob:** the linear wave with one drone (`amplitude`, `period`, `cycles`, `ramp_time`; typed values replace the first three).
+- **circle** (`wave/solo_circle.*`): centre one radius from the hover point toward `formation.centre` (closer than 5 cm: toward -x),
+  counter-clockwise, z and yaw fixed. Turning speed 0 -> `2 pi / lap_time` over `ramp_time` (min-jerk), constant, back to 0:
+  `laps * lap_time + ramp_time` in total. `STOP` ends at the first lap whose slow-down has not begun yet. Position and velocity are fed
+  forward (no centripetal acceleration, like every reference here). A fault lands the drone at once (as in the circular formation wave).
+- Refused: peak speed `2 pi size / time` above `wave.max_speed`, radius below `wave.solo.min_radius`, time below `wave.solo.min_period`,
+  or any point of the path outside the arena (with `geofence_limit.stop_margin` in xy) or the camera cone (with its `stop_margin`).
+
+If every drone of a wave faults or is killed, the wave ends at once.
 
 ## 13. Odometry, launch arguments and stdin
 

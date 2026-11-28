@@ -1,0 +1,15 @@
+# Profile real-mocap-camera: the REAL CAMERA flies the drones (exactly as real-camera), the MOCAP only watches. Nothing that flies reads
+# the mocap: it is recorded and plotted against the set point and the EKF ( ./analyze.sh real_mocap_camera ).
+#   ./swarm_up.sh real_mocap_camera 1,2   (mocap, camera, drones, ekf_fusion), then ./swarm_controller.sh and ./swarm_commands.sh
+# TWO camera files are needed, both for the camera where it stands now (the test does not start without them):
+#   cameras_file     the calibrated camera pose in the room (calibration/SETUP.md): the EKF flies with it
+#   extrinsics_file  the same camera in the MOCAP frame (make mocap_extrinsics): only for the graphs, to draw the mocap relative to the camera
+env: real
+test: camera                # make drones = magisros only: /droneK/odom comes from ekf_fusion, never from the mocap
+steps: [mocap, camera, drones, ekf_fusion, controller]
+camera_mode: usb            # usb | browser   (make camera MODE=browser for one run)
+tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof
+cameras_file: calibration/output/cameras_calibrated.yaml   # given to the detector AND ekf_fusion (the frame the drones fly in)
+extrinsics_file: calibration/output/cameras_mocap.yaml     # camera pose in the mocap frame: analysis only
+needs_files: [cameras_file, extrinsics_file]               # swarm_up.sh / make start refuse to start when one is missing
+use_sim_time: false

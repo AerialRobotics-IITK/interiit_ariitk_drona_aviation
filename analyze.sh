@@ -9,13 +9,13 @@
 #   ./analyze.sh real_camera drones=2       only drone 2 (default: the drones of that test)
 #   ./analyze.sh list [case]                the recorded tests
 #
-# case: real_mocap | real_camera | gazebo_camera | vision_test  (also: mocap, camera, gazebo, vision)
+# case: real_mocap | real_camera | gazebo_camera | vision_test | real_mocap_camera  (also: mocap, camera, gazebo, vision, mocap_camera)
 # Name a test when you start it:  ./swarm_up.sh real_mocap 1,2 RUN_NAME=test_one
 # The figures go to analysis/<case>/<test>/plots/ (+ summary.txt with the rms and max difference of every graph).
 set -euo pipefail
 
 REPO="$(dirname "$(readlink -f "$0")")"
-CASES="real_mocap real_camera gazebo_camera vision_test"
+CASES="real_mocap real_camera gazebo_camera vision_test real_mocap_camera"
 
 die() { echo "analyze: $*" >&2; exit 1; }
 
@@ -25,6 +25,7 @@ norm_case() { # word -> case folder name
     real_camera | camera) echo real_camera ;;
     gazebo_camera | gazebo) echo gazebo_camera ;;
     vision_test | vision | real_vision_test) echo vision_test ;;
+    real_mocap_camera | mocap_camera) echo real_mocap_camera ;;
   esac
 }
 

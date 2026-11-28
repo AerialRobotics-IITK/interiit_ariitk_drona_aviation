@@ -543,7 +543,7 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
       startFormation(cmd, now, out);
       return;
     case OperatorCommandType::WAVE:
-      startWaveCommand(now, out);
+      startWaveCommand(cmd, now, out);
       return;
     case OperatorCommandType::STOP:
       stopCommand(now, out);
@@ -959,14 +959,18 @@ void MissionDecision::setWaveStage(WaveStage stage, const char* why, double now,
 
 // WAVE command: refused unless HOVER and a formation exists with every drone hovering
 // the wave type follows the formation (circle -> circular, line -> linear), goes to WAVE, stage CHECK
-void MissionDecision::startWaveCommand(double now, MissionOutput& out) {
+void MissionDecision::startWaveCommand(const OperatorCommand& cmd, double now, MissionOutput& out) {
   if (state_ != SwarmState::HOVER) {
     warn(std::string("WAVE refused: swarm is in ") + toString(state_) + ", WAVE needs HOVER", out);
     return;
   }
+  if (!cmd.shape.empty()) {
+    startSoloWaveCommand(cmd, now, out);
+    return;
+  }
   validateExistingFormation(out);
   if (existing_shape_.empty()) {   // no state change: the wave only runs on a formation that was made
-    const std::string why = "WAVE refused: no existing formation (make one first with FORMATION <n> circle|line)";
+    const std::string why = "WAVE refused: no existing formation (make one first with FORMATION <n> circle|line; one drone alone: WAVE bob or WAVE circle)";
     out.log_lines.push_back("ERROR " + why);
     report_.add(why);
     return;
@@ -980,13 +984,41 @@ void MissionDecision::startWaveCommand(double now, MissionOutput& out) {
   }
   wave_kind_ = existing_shape_ == "circle" ? WaveKind::CIRCULAR : WaveKind::LINEAR;
   participants_ = existing_drones_;
+  wave_command_ = cmd;
+  enterWave(now, out);
+  out.log_lines.push_back(std::string("[STAGE] WAVE: CHECK (") + std::to_string(participants_.size()) + " drones, " +
+                          toString(wave_kind_) + " wave on the existing " + existing_shape_ + " formation)");
+}
+
+// WAVE bob / WAVE circle: refused unless exactly one drone is in the air and it hovers, controlled and healthy
+void MissionDecision::startSoloWaveCommand(const OperatorCommand& cmd, double now, MissionOutput& out) {
+  std::vector<DroneId> up;
+  for (const auto& r : records_)
+    if (isAirborne(r.flight)) up.push_back(r.id);
+  if (up.size() != 1) {
+    warn("WAVE " + cmd.shape + " refused: it is for one drone alone, " + std::to_string(up.size()) + " drones are in the air", out);
+    return;
+  }
+  const DroneRecord& r = records_[up[0]];
+  const bool fresh = up[0] < static_cast<int>(snap_.drones.size()) && snap_.drones[up[0]].odom_fresh;
+  if (r.flight != FlightState::HOVER || r.controller != ControllerState::ACTIVE || r.fault != FaultState::NONE || !fresh) {
+    warn("WAVE " + cmd.shape + " refused: " + names_[up[0]] + " is not hovering under this node's control with fresh odometry", out);
+    return;
+  }
+  wave_kind_ = cmd.shape == "circle" ? WaveKind::CIRCULAR : WaveKind::LINEAR;
+  participants_ = up;
+  wave_command_ = cmd;
+  enterWave(now, out);
+  out.log_lines.push_back("[STAGE] WAVE: CHECK (" + names_[up[0]] + " alone, " + cmd.shape + ")");
+}
+
+// swarm and participants go to WAVE, stage CHECK
+void MissionDecision::enterWave(double now, MissionOutput& out) {
   changeState(SwarmState::WAVE, "WAVE command", now, out);
   for (DroneId id : participants_) changeFlight(records_[id], FlightState::WAVE, "WAVE command", now, out);
   wave_stage_ = WaveStage::CHECK;
   wave_stop_requested_ = false;
   stage_since_ = now;
-  out.log_lines.push_back(std::string("[STAGE] WAVE: CHECK (") + std::to_string(participants_.size()) + " drones, " +
-                          toString(wave_kind_) + " wave on the existing " + existing_shape_ + " formation)");
 }
 
 // the wave state is over: drones hold their start points, go back to HOVER, and so does the swarm
@@ -1002,9 +1034,32 @@ void MissionDecision::endWave(const char* caller, double now, MissionOutput& out
 // every tick of WAVE: runs the current stage CHECK -> RUNNING -> HOLD
 void MissionDecision::updateWave(double now, MissionOutput& out) {
   const WaveParams& w = params_.wave;
+  if (participants_.empty()) {   // every drone of the wave faulted or was killed
+    endWave("no drone left in the wave", now, out);
+    return;
+  }
   switch (wave_stage_) {
     // CHECK: drones must be on the line or circle and the wave must not be faster than max_speed, otherwise the wave is refused
     case WaveStage::CHECK: {
+      if (!wave_command_.shape.empty()) {   // one drone alone: values not typed come from wave_parameters.yaml
+        const bool circle = wave_command_.shape == "circle";
+        const std::vector<double>& v = wave_command_.values;
+        const double size = v.size() > 0 ? v[0] : circle ? w.solo_radius : w.amplitude;
+        const double time = v.size() > 1 ? v[1] : circle ? w.solo_lap_time : w.period;
+        const int count = v.size() > 2 ? static_cast<int>(v[2]) : circle ? w.solo_laps : w.cycles;
+        std::string note;
+        const std::string refusal = high_.startSoloWave(wave_command_.shape, participants_[0], size, time, count, snap_, now, note);
+        if (!refusal.empty()) {
+          const std::string why = "WAVE " + wave_command_.shape + " refused: " + refusal;
+          out.log_lines.push_back("ERROR " + why);
+          report_.add(why);
+          endWave("wave refused", now, out);
+          break;
+        }
+        out.log_lines.push_back("[WAVE] " + names_[participants_[0]] + " alone, " + note);
+        setWaveStage(WaveStage::RUNNING, "check passed, wave started", now, out);
+        break;
+      }
       const std::string bad = high_.checkWave(wave_kind_, participants_, snap_);
       if (!bad.empty()) {
         const std::string prefix = "not in the expected formation";

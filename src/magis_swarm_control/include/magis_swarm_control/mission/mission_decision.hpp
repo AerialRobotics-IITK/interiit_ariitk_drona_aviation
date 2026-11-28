@@ -95,7 +95,9 @@ class MissionDecision {
   bool inFormationState() const;
   void queueCommand(const OperatorCommand& cmd, MissionOutput& out);
   // wave state (S9/S10)
-  void startWaveCommand(double now, MissionOutput& out);
+  void startWaveCommand(const OperatorCommand& cmd, double now, MissionOutput& out);
+  void startSoloWaveCommand(const OperatorCommand& cmd, double now, MissionOutput& out);   // WAVE bob | circle: one drone alone
+  void enterWave(double now, MissionOutput& out);   // swarm and participants to WAVE, stage CHECK
   void updateWave(double now, MissionOutput& out);
   void setWaveStage(WaveStage stage, const char* why, double now, MissionOutput& out);
   void endWave(const char* caller, double now, MissionOutput& out);
@@ -169,6 +171,7 @@ class MissionDecision {
   WaveKind wave_kind_ = WaveKind::LINEAR;  // kind of the running / starting wave (from the existing formation)
   WaveStage wave_stage_ = WaveStage::CHECK;
   bool wave_stop_requested_ = false;
+  OperatorCommand wave_command_;           // the WAVE being run (shape empty = formation wave)
   std::deque<OperatorCommand> pending_;    // commands queued until the swarm is back in HOVER
 };
 

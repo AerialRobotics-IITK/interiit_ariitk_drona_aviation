@@ -2,7 +2,7 @@
 # The swarm controller of the running use case (gazebo-camera, real-camera or real-mocap). Run ./swarm_up.sh first.
 #
 #   ./swarm_controller.sh            all the drones that are running
-#   ./swarm_controller.sh 2          gazebo: drones 1..2        real: drone 2 only
+#   ./swarm_controller.sh 2          drone 2 only
 #   ./swarm_controller.sh 1,3        real: drones 1 and 3 (ArUco ids)
 #   ./swarm_controller.sh stop       stop the controller and close its screen
 #
@@ -503,7 +503,7 @@ multi() {
   attach
 }
 
-start() { # drones: empty, a count (gazebo) or ids
+start() { # drones: empty (all that are running) or ids
   command -v docker >/dev/null || die "docker is not installed"
   docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE missing: run  make docker"
   PROFILE="$(cat "$REPO/.magis_profile" 2>/dev/null || true)"
@@ -526,9 +526,6 @@ start() { # drones: empty, a count (gazebo) or ids
 
   if [ -z "$want" ]; then
     IDS=$have
-  elif [ "$env" = gazebo ] && [[ $want =~ ^[0-9]+$ ]]; then
-    [ "$want" -ge 1 ] || die "at least one drone"
-    IDS=$(seq -s, 1 "$want")
   else
     IDS=$want
   fi
@@ -540,10 +537,7 @@ start() { # drones: empty, a count (gazebo) or ids
     [[ ,$have, == *,$k,* ]] || die "drone $k is not running (running: $have)"
   done
   local drones_arg="IDS=$IDS"
-  if [ "$env" = gazebo ]; then
-    [ "$IDS" = "$(seq -s, 1 "$COUNT")" ] || die "gazebo: the controller flies drones 1..N, give a count"
-    drones_arg="COUNT=$COUNT"
-  elif grep -qE '^\s*script_enabled:\s*true' "$REPO/src/magis_swarm_control/config/mission.yaml"; then
+  if [ "$env" != gazebo ] && grep -qE '^\s*script_enabled:\s*true' "$REPO/src/magis_swarm_control/config/mission.yaml"; then
     confirm "mission.script_enabled is true: the controller will ARM and FLY the real drones by itself. Continue?"
   fi
   controller_transport
