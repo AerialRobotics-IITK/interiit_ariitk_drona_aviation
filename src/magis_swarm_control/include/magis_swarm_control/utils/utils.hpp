@@ -167,7 +167,7 @@ struct WaveParams {  // wave_parameters.yaml
   // linear: vertical sine travelling along the line
   double amplitude;   // m, A
   double period;      // s, one up-down cycle
-  double phase_step;  // rad between neighbours
+  double phase_step;  // rad between neighbours; <= 0 = automatic 2 pi / n (n = drones in the wave)
   int cycles;         // full cycles at full amplitude
   double ramp_time;   // s, amplitude 0 -> A and A -> 0
   double line_tol;    // m, max distance from the fitted line
@@ -177,6 +177,8 @@ struct WaveParams {  // wave_parameters.yaml
   double circle_tol;  // m, max radius deviation
   // all waves
   double max_speed;   // m/s, refuse if the wave would exceed it
+  // the phase step used for n drones: phase_step, or 2 pi / n when phase_step <= 0
+  double phaseStepFor(int n) const { return phase_step > 0.0 || n < 1 ? phase_step : 6.283185307179586 / n; }
   // one drone alone (WAVE circle; WAVE bob uses amplitude, period, cycles)
   double solo_radius;      // m
   double solo_lap_time;    // s per lap at the constant speed

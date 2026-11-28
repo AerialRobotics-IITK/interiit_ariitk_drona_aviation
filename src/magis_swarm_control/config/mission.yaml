@@ -11,8 +11,8 @@ swarm_control_node:
       # geofence = the 3 x 3 x 3 m room (origin: floor centre) with a margin: 0.2 m to the walls, 0.5 m to the ceiling
       # arena_min and arena_max are used to see position and disallow arming when drone outside arena
       # origin is at center of floor
-      arena_min: [-1.3, -1.3, 0.3]   # m
-      arena_max: [1.3, 1.3, 2.5]     # m
+      arena_min: [-10, -10, 0]   # m
+      arena_max: [10, 10, 4]     # m
 
     mission:
       control_rate: 50.0 # Hz

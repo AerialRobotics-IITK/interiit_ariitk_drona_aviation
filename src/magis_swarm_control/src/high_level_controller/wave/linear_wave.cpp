@@ -157,7 +157,7 @@ ReferencePoint LinearWave::reference(DroneId d, double now) const {
   amplitude(now, a, da);
   const double t = now - t0_;
   const double w = TWO_PI / p_.period;
-  const double arg = w * t - j * p_.phase_step;
+  const double arg = w * t - j * p_.phaseStepFor(static_cast<int>(order_.size()));
   ref.position.z() += a * std::sin(arg);
   ref.velocity.z() = da * std::sin(arg) + a * w * std::cos(arg);
   return ref;

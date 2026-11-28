@@ -1080,12 +1080,12 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
       }
       if (wave_kind_ == WaveKind::LINEAR) {
         out.log_lines.push_back("[WAVE] linear: A=" + fmt("%.2f", w.amplitude) + " m, period " + fmt("%.1f", w.period) +
-                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phase_step) +
+                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) +
                                 " rad, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
       } else {
         out.log_lines.push_back("[WAVE] circular (the ring turns while the drones bob): A=" + fmt("%.2f", w.amplitude) +
                                 " m, period " + fmt("%.1f", w.period) + " s, " + std::to_string(w.cycles) +
-                                " cycles, phase step " + fmt("%.3f", w.phase_step) + " rad, " + std::to_string(w.laps) +
+                                " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) + " rad, " + std::to_string(w.laps) +
                                 " lap(s) in the wave time " + fmt("%.1f", w.lap_time) + " s, radius " + fmt("%.3f", high_.waveRadius()) +
                                 " m, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
       }
