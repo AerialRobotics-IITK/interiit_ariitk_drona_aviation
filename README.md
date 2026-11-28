@@ -244,6 +244,24 @@ is one separate test (one start of `swarm_up.sh`).
 | `real_camera`, `gazebo_camera` | the same two figures, but the blue curve is the **EKF** (`/ekf2/droneK/odom`) instead of the mocap |
 | `vision_test` | **`droneK_ekf_vs_mocap_room.png`**: 9 graphs, x, y, z, vx, vy, vz, roll, pitch, yaw: EKF (blue) and the drone's own mocap body (black), in the room axes. **`droneK_ekf_vs_mocap_camera.png`**: the same, both moved into the camera's axes with the saved camera pose (`calibration/output/cameras_mocap.yaml`) |
 
+### Paths and the drone's own sensors (made by the same command)
+
+| Figure | Shows | In which experiments |
+|---|---|---|
+| `swarm_paths.png` | **all drones** in the XY, XZ and YZ planes: commanded path (dashed) and actual path (solid), a grey line every 2 s joining "commanded" and "real" of the same moment, circle = start, cross = end | the flying ones |
+| `swarm_paths_by_phase.png` | the same, one row for each phase (take-off, hover, formation, wave, landing; the phase times of the first drone that flew) | the flying ones |
+| `droneK_imu.png` | accelerometer x y z (against what it should read from the reference motion) and gyro x y z (against the turn rate of the reference) | all |
+| `droneK_attitude_altitude.png` | flight controller roll, pitch, yaw; barometer altitude; climb speed, against the reference | all |
+| `droneK_battery.png` | battery voltage over time, with the phases | all |
+| `droneK_sensor_phase_errors.png` | difference drone sensor - reference in every phase | the flying ones |
+
+* **Actual / reference:** `real_mocap` and `vision_test` = mocap; `real_camera`, `gazebo_camera` = EKF; `real_mocap_camera` = EKF and mocap
+  (the difference shown is against the mocap). `vision_test` has no path figures (nothing is commanded).
+* **With the EKF as reference the IMU comparison is not independent**: the EKF is computed from that same IMU. Use the mocap to judge a sensor.
+* Constant offsets that mean nothing are removed and written in the legend: the magnetic yaw of the drone, and the barometer's zero
+  (taken before arming). Roll and pitch are shown as they are. IMU and expected values are 0.1 s averages.
+* Paths are drawn from the set points the controller published; during `LANDING` there is none (the drone lands by itself).
+
 What the controller commands, and how it is drawn:
 * The high level controller gives **position and velocity set points** (published in `/droneK/controller/tracking`).
 * The low level controller does not give velocities. It gives **sticks** (`/droneK/rpty`, in microseconds). The graphs turn them back into what

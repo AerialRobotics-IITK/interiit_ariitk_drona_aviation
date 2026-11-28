@@ -19,6 +19,10 @@ Every graph has two curves on ONE continuous time axis (0 = ARM). The coloured b
 FORMATION, WAVE, LANDING), read from the controller's log; each band shows the rms difference of that phase (red = the worst phase), dotted
 lines are the commands. drone<K>_phase_errors.png: a table of the difference of every quantity in every phase, the worst one framed.
 Also summary.txt in the same folder (plots/): the numbers of every graph.
+Every experiment, per drone, its own sensors against the reference (mocap, or the EKF, or both): droneK_imu.png (accelerometer and gyro; the
+accelerometer expected from the reference motion), droneK_attitude_altitude.png (flight controller roll / pitch / yaw, barometer altitude and
+climb speed), droneK_battery.png, droneK_sensor_phase_errors.png. Flying experiments also: swarm_paths.png and swarm_paths_by_phase.png, all
+drones in the XY, XZ, YZ planes, commanded against actual. With the EKF as reference the IMU comparison is not independent (the EKF uses it).
 Camera flight with the mocap watching (real_mocap_camera): three curves, set point (or command), EKF and mocap, in room and camera axes; the
 error of those graphs is against the MOCAP; EKF vs mocap figures and a second phase table for the estimation error. The mocap is drawn
 relative to the camera (its pose in the mocap frame), then placed with the calibrated camera pose the drones flew with.
@@ -276,6 +280,11 @@ def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time 
         if diff:
             text += "      whole recording: rms %.3g  max %.3g" % diff
         line = "%-34s %s" % (pn["title"], ("rms %.4g  max %.4g %s" % (diff + (pn["unit"],))) if diff else "no data on both curves")
+        if lb is None:                                          # a graph with one curve (nothing to compare with): what it did
+            v = np.asarray(ya, float)
+            v = v[np.isfinite(v)]
+            line = "%-34s %s" % (pn["title"], "start %.3g  end %.3g  min %.3g  max %.3g %s" % (v[0], v[-1], v.min(), v.max(), pn["unit"])
+                                 if len(v) else "no data")
         if third is not None:                                   # three curves: also the error the controller saw, and the estimator's
             for name, (p1, p2) in (("set - EKF", (pn["a"], pn["b"])), ("EKF - mocap", (third, pn["b"]))):
                 d = difference(p1[2], resample(p2[1], p2[2], p1[1]), pn["angle"]) if len(p1[1]) and len(p2[1]) else None
@@ -609,6 +618,267 @@ def run_camera_poses(run):
     return out
 
 
+# ------------------------------------------------------------------------------------------------ the drone's sensors against the reference
+
+SENSOR_TOPICS = ("magisros/imu/data", "magisros/attitude", "magisros/altitude", "magisros/battery")
+G = 9.80665
+
+
+def smooth(t, y, window=0.1):
+    """Centred average over `window` seconds (no delay), NaN-safe; y (N,) or (N,M)."""
+    t, y = np.asarray(t, float), np.asarray(y, float)
+    if y.ndim == 2:
+        return np.stack([smooth(t, y[:, i], window) for i in range(y.shape[1])], axis=1) if len(y) else y
+    if len(t) < 3:
+        return y
+    lo = np.searchsorted(t, t - window / 2.0 - 1e-7, side="left")        # the margin keeps the window symmetric despite rounding
+    hi = np.searchsorted(t, t + window / 2.0 + 1e-7, side="right")
+    ok = np.isfinite(y)
+    total = np.concatenate([[0.0], np.cumsum(np.where(ok, y, 0.0))])
+    count = np.concatenate([[0], np.cumsum(ok)])
+    n = count[hi] - count[lo]
+    return np.where(n > 0, (total[hi] - total[lo]) / np.maximum(n, 1), np.nan)
+
+
+def quat_at(t_q, q, t):
+    """Orientation at the times t (linear, sign continuous, normalised)."""
+    q = np.array(q, float)
+    for i in range(1, len(q)):
+        if np.dot(q[i], q[i - 1]) < 0:
+            q[i] = -q[i]
+    out = np.stack([np.interp(t, t_q, q[:, i]) for i in range(4)], axis=1)
+    return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+
+
+def expected_accel(t_v, v, t_q, q, window=0.1):
+    """What a perfect accelerometer on the body would read from the reference: f = R^T (dv/dt + (0, 0, g)), body axes. -> (t, f (N,3))."""
+    t_v, v = np.asarray(t_v, float), np.asarray(v, float)
+    keep = np.concatenate([[True], np.diff(t_v) > 1e-4])
+    t_v, v = t_v[keep], v[keep]
+    if len(t_v) < 5:
+        return np.zeros(0), np.zeros((0, 3))
+    acc = np.stack([np.gradient(smooth(t_v, v[:, i], window), t_v) for i in range(3)], axis=1)
+    acc = smooth(t_v, acc, window) + np.array([0.0, 0.0, G])
+    R = quat_to_R(quat_at(t_q, q, t_v))
+    return t_v, np.einsum("nji,nj->ni", R, acc)
+
+
+def body_rates(t_q, q, window=0.1):
+    """Turn rates in the body axes from the change of the orientation over `window` [rad/s]. -> (t, w (N,3))."""
+    t_q = np.asarray(t_q, float)
+    if len(t_q) < 5:
+        return np.zeros(0), np.zeros((0, 3))
+    a, b = t_q - window / 2.0, t_q + window / 2.0
+    inside = (a >= t_q[0]) & (b <= t_q[-1])
+    t, a, b = t_q[inside], a[inside], b[inside]
+    qa, qb = quat_at(t_q, q, a), quat_at(t_q, q, b)
+    x1, y1, z1, w1 = -qa[:, 0], -qa[:, 1], -qa[:, 2], qa[:, 3]            # conj(qa) * qb
+    x2, y2, z2, w2 = qb[:, 0], qb[:, 1], qb[:, 2], qb[:, 3]
+    dq = np.stack([w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2, w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+                   w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2], axis=1)
+    sign = np.where(dq[:, 3] < 0, -1.0, 1.0)[:, None]
+    norm = np.linalg.norm(dq[:, :3], axis=1)
+    angle = 2.0 * np.arctan2(norm, np.abs(dq[:, 3]))
+    return t, sign * dq[:, :3] * (angle / np.maximum(norm, 1e-12))[:, None] / window
+
+
+def _offset(t_s, y_s, t_r, y_r, angle=False):
+    """The constant difference sensor - reference before the drone moves (the 3 s before ARM, else the first 2 s both exist)."""
+    if t_r is None or not len(t_r) or not len(t_s):
+        return None
+    d = np.asarray(y_s, float) - resample(t_r, y_r, t_s)
+    if angle:
+        d = wrap_deg(d)
+    ok = np.isfinite(d)
+    if not ok.any():
+        return None
+    before = ok & (t_s >= -3.0) & (t_s < 0.0)
+    use = before if before.sum() >= 3 else ok & (t_s <= t_s[ok][0] + 2.0)
+    return float(np.median(d[use]))
+
+
+def sensor_figures(data, k, refs):
+    """The drone's own sensors (magisros) against one or two references. refs = [(name, data dict, case whose topics hold it)]; with two,
+    the first is the EKF and the LAST the mocap (the error of the graph is against the last). -> figures [(file, title, panels)]."""
+    ref = []
+    for name, d, case in refs:
+        act = get_actual(d, case, k)
+        r = dict(name=name, act=act, acc=(None, None), gyro=(None, None), rpy=None)
+        if act["q"] is not None:
+            r["rpy"] = quat_rpy_deg(act["q"])
+            r["gyro"] = body_rates(act["t_p"], act["q"])
+            if act["v"] is not None:
+                r["acc"] = expected_accel(act["t_v"], act["v"], act["t_p"], act["q"])
+        ref.append(r)
+
+    def make(title, unit, sensor, others, angle=False):
+        """sensor = (label, t, y); others = one curve (label, t, y) or None per reference."""
+        curves = [o if o is not None else ("no data", np.zeros(0), np.zeros(0)) for o in others]
+        return panel(title, unit, sensor, curves[0], angle, c=curves[1] if len(curves) > 1 else None)
+
+    names = " and ".join(r["name"] for r in ref)
+    imu_t, acc = series(data, "/drone%d/magisros/imu/data" % k, ["linear_acceleration.%s" % a for a in "xyz"])
+    _, gyro = series(data, "/drone%d/magisros/imu/data" % k, ["angular_velocity.%s" % a for a in "xyz"])
+    imu = []
+    for what, unit, meas, key, scale in (("accelerometer", "m/s^2", acc, "acc", 1.0), ("gyro", "deg/s", gyro, "gyro", RAD2DEG)):
+        m = smooth(imu_t, meas) * scale if meas is not None else None
+        for i, axis in enumerate("xyz"):
+            sensor = ("drone IMU (0.1 s average)", imu_t, m[:, i]) if m is not None else ("drone IMU", np.zeros(0), np.zeros(0))
+            others = [(("expected from " if key == "acc" else "") + r["name"], r[key][0], r[key][1][:, i] * scale)
+                      if r[key][0] is not None and len(r[key][0]) else None for r in ref]
+            imu.append(make("%s %s" % (what, axis), unit, sensor, others))
+    # attitude, altitude, climb speed
+    att_t, att = series(data, "/drone%d/magisros/attitude" % k, ["vector.x", "vector.y", "vector.z"])
+    ps = []
+    for i, axis in enumerate(("roll", "pitch", "yaw")):
+        y = np.degrees(att[:, i]) if att is not None else None
+        label = "drone flight controller"
+        if axis == "yaw" and y is not None and ref[-1]["rpy"] is not None:       # its heading is magnetic: compare the changes
+            off = _offset(att_t, y, ref[-1]["act"]["t_p"], ref[-1]["rpy"][:, 2], angle=True)
+            if off is not None:
+                y = wrap_deg(y - off)
+                label += " (magnetic offset %.0f deg removed)" % (round(off) + 0.0)     # + 0.0: never "-0"
+        sensor = (label, att_t, y) if y is not None else ("drone flight controller", np.zeros(0), np.zeros(0))
+        others = [(r["name"], r["act"]["t_p"], r["rpy"][:, i]) if r["rpy"] is not None else None for r in ref]
+        ps.append(make(axis, "deg", sensor, others, angle=True))
+    alt_t, alt = series(data, "/drone%d/magisros/altitude" % k, ["altitude", "vario"])
+    for i, (title, unit) in enumerate((("barometer altitude", "m"), ("climb speed (barometer + accelerometer)", "m/s"))):
+        y = alt[:, i] if alt is not None else None
+        label = "drone"
+        if i == 0 and y is not None and ref[-1]["act"]["p"] is not None:         # the barometer is relative: same start as the reference
+            off = _offset(alt_t, y, ref[-1]["act"]["t_p"], ref[-1]["act"]["p"][:, 2])
+            if off is not None:
+                y = y - off
+                label += " (offset %.2f m removed at the start)" % (round(off, 2) + 0.0)
+        sensor = (label, alt_t, y) if y is not None else ("drone", np.zeros(0), np.zeros(0))
+        others = []
+        for r in ref:
+            a = r["act"]
+            val, t = (a["p"], a["t_p"]) if i == 0 else (a["v"], a["t_v"])
+            others.append((r["name"], t, val[:, 2]) if val is not None else None)
+        ps.append(make(title, unit, sensor, others))
+    bat_t, bat = series(data, "/drone%d/magisros/battery" % k, ["voltage"])
+    battery = panel("battery voltage", "V", ("battery", bat_t, bat[:, 0]) if bat is not None else ("battery", np.zeros(0), np.zeros(0)),
+                    (None, np.zeros(0), np.zeros(0)))
+    return [("drone%d_imu.png" % k, "drone%d: accelerometer and gyro against %s" % (k, names), imu),
+            ("drone%d_attitude_altitude.png" % k, "drone%d: the drone's attitude and barometer against %s" % (k, names), ps),
+            ("drone%d_battery.png" % k, "drone%d: battery" % k, [battery])]
+
+
+# ------------------------------------------------------------------------------------------------ the paths of all drones
+
+DRONE_COLOURS = ("#1f6fd1", "#d62728", "#2ca02c", "#9467bd", "#8c564b", "#e377c2")
+PLANES = (("x", "y", 0, 1), ("x", "z", 0, 2), ("y", "z", 1, 2))
+
+
+def _cut(t, xyz, start, end, gap=0.5):
+    """The positions between start and end, with a NaN where nothing came for a while (the line is broken there)."""
+    if t is None or xyz is None:
+        return np.zeros(0), np.zeros((0, 3))
+    m = (t >= start) & (t <= end)
+    t, xyz = t[m], np.asarray(xyz, float)[m]
+    if len(t) > 1:
+        j = np.where(np.diff(t) > gap)[0] + 1
+        t = np.insert(t, j, t[j - 1] + 1e-3)
+        xyz = np.insert(xyz, j, np.nan, axis=0)
+    return t, xyz
+
+
+def path_tracks(data, ids, actuals):
+    """-> {drone: dict(cmd=(t, xyz), actual=[(name, t, xyz), ...])}. actuals(k) = [(name, data dict, case)], the last one is the reference."""
+    out = {}
+    for k in ids:
+        t_c, cmd = series(data, "/drone%d/controller/tracking" % k, ["data[1]", "data[2]", "data[3]"])
+        acts = []
+        for name, d, case in actuals(k):
+            a = get_actual(d, case, k)
+            if a["p"] is not None:
+                acts.append((name, a["t_p"], a["p"]))
+        out[k] = dict(cmd=(t_c, cmd), actual=acts)
+    return out
+
+
+def draw_paths(path, suptitle, tracks, rows, every=2.0):
+    """All drones in the XY, XZ and YZ planes: where each was (solid / dotted) and where it was told to be (dashed), one row of three graphs
+    per time slice in rows = [(label, start, end)]. A thin grey line every `every` s joins the commanded and the real position of the same
+    moment; circle = start, cross = end. -> False when there is nothing to draw."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    if not any(tr["actual"] for tr in tracks.values()):
+        return False
+    fig, axes = plt.subplots(len(rows), 3, figsize=(18, 5.6 * len(rows) + 1.0), squeeze=False)
+    names = []
+    for r, (label, start, end) in enumerate(rows):
+        for i, (k, tr) in enumerate(sorted(tracks.items())):
+            colour = DRONE_COLOURS[(k - 1) % len(DRONE_COLOURS)]
+            t_c, cmd = _cut(tr["cmd"][0], tr["cmd"][1], start, end)
+            for j, (name, t_a, p_a) in enumerate(tr["actual"]):
+                if name not in names:
+                    names.append(name)
+                last = j == len(tr["actual"]) - 1
+                t, p = _cut(t_a, p_a, start, end)
+                if not len(t):
+                    continue
+                for c, (_, _, u, v) in enumerate(PLANES):
+                    ax = axes[r][c]
+                    ax.plot(p[:, u], p[:, v], "-" if last else ":", color=colour, lw=1.4 if last else 1.2, alpha=1.0 if last else 0.85)
+                    if last:
+                        ok = np.where(np.isfinite(p[:, u]))[0]
+                        if len(ok):
+                            ax.plot(p[ok[0], u], p[ok[0], v], "o", color=colour, ms=7, mfc="white")
+                            ax.plot(p[ok[-1], u], p[ok[-1], v], "X", color=colour, ms=8)
+                            ax.annotate("drone%d" % k, (p[ok[0], u], p[ok[0], v]), fontsize=8, color=colour, xytext=(5, 5), textcoords="offset points")
+                if last and len(t_c):                           # join "told" and "was" of the same moment
+                    moments = np.arange(math.ceil(np.nanmin(t_c) / every) * every, np.nanmax(t_c) + 1e-9, every)
+                    for m in moments:
+                        near = np.nanargmin(np.abs(t_c - m))
+                        if abs(t_c[near] - m) > 0.3 or not np.isfinite(cmd[near]).all():
+                            continue
+                        here = np.array([resample(t, p[:, n], [t_c[near]])[0] for n in range(3)])
+                        if not np.isfinite(here).all():
+                            continue
+                        for c, (_, _, u, v) in enumerate(PLANES):
+                            axes[r][c].plot([cmd[near, u], here[u]], [cmd[near, v], here[v]], "-", color="#888888", lw=0.7)
+                            axes[r][c].plot(cmd[near, u], cmd[near, v], ".", color=colour, ms=5)
+                            axes[r][c].plot(here[u], here[v], ".", color="#444444", ms=3.5)
+            if len(t_c):
+                for c, (_, _, u, v) in enumerate(PLANES):
+                    axes[r][c].plot(cmd[:, u], cmd[:, v], "--", color=colour, lw=1.1, alpha=0.9)
+        for c, (a, b, _, _) in enumerate(PLANES):
+            ax = axes[r][c]
+            ax.set_title("%s   %s%s plane" % (label, a.upper(), b.upper()), fontsize=10, loc="left")
+            ax.set_xlabel(a + " [m]", fontsize=8)
+            ax.set_ylabel(b + " [m]", fontsize=8)
+            ax.grid(True, alpha=0.3)
+            ax.tick_params(labelsize=8)
+            ax.margins(0.12)
+            ax.set_aspect("equal", adjustable="datalim")
+    styles = [("--", "commanded (high level set point)")]
+    styles += [("-" if n == names[-1] else ":", "actual: %s" % n) for n in names]
+    handles = [Line2D([], [], ls=ls, color="#333333", label=t) for ls, t in styles]
+    handles.append(Line2D([], [], color="#888888", lw=0.7, marker=".", label="same moment, every %.0f s" % every))
+    height = fig.get_size_inches()[1]
+    fig.legend(handles=handles, loc="upper right", fontsize=9, ncol=len(handles), frameon=False)
+    fig.suptitle(suptitle, fontsize=11, x=0.01, y=1 - 0.12 / height, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.75 / height))
+    fig.savefig(path, dpi=95)
+    plt.close(fig)
+    return True
+
+
+def path_rows(phases, ids):
+    """(whole flight, [one row per flying phase of the first drone that flew]) as (label, start, end)."""
+    windows = [w for w in (flight_window(phases[k]) for k in ids) if w]
+    whole = ("whole flight", min(w[0] for w in windows), max(w[1] for w in windows)) if windows else ("whole recording", -1e9, 1e9)
+    for k in ids:
+        flying = [p for p in phases[k] if p["state"] in FLYING]
+        if flying:
+            return whole, [(p["name"], p["start"], p["end"]) for p in flying]
+    return whole, []
+
+
 # ------------------------------------------------------------------------------------------------ main
 
 def load_low_level(path=LOW_LEVEL_YAML):
@@ -681,6 +951,7 @@ def main(argv=None):
         for c in ("real_mocap", "real_camera"):
             t = actual_topics(c, k)
             wanted |= {t["pose"], t["vel_topic"]}
+        wanted |= {"/drone%d/%s" % (k, n) for n in SENSOR_TOPICS}
     wanted |= {"/swarm/command", "/rosout"}                       # /rosout: the controller's log, where the phases come from
     data, texts, _, _, _ = bag_reader.read_bag(bag, wanted)
     if not ids:
@@ -744,7 +1015,16 @@ def main(argv=None):
             window = flight_window(phases[k])
         if case != "vision_test" and not phases[k]:
             print("drone%d: no phases in this recording (was the controller running?): the graphs have no phase bands" % k)
-        for name, title, panels in figs:
+        # the drone's own sensors against the reference(s) of this experiment
+        if case == "real_mocap_camera":
+            room = mocap_to_room(data, k, mocap_cam, room_cam, offset)
+            refs = [("EKF", data, "real_camera"), ("mocap", room, "real_mocap")]
+        elif case in ("real_mocap", "vision_test"):
+            refs = [("mocap", data, "real_mocap")]
+        else:
+            refs = [("EKF", data, "real_camera")]
+        sensors = sensor_figures(data, k, refs)
+        for name, title, panels in figs + sensors:
             lines = draw(os.path.join(out_dir, name), title, panels, events, phases=phases[k], window=window, xlabel=xlabel)
             summary.append("== %s\n%s\n" % (name, "\n".join(lines)))
             print("wrote %s" % os.path.join(out_dir, name))
@@ -756,6 +1036,34 @@ def main(argv=None):
                 print("wrote %s" % os.path.join(out_dir, table_name))
                 summary.append("== %s: %s   (phases: %s)\n%s\n" % (table_name, table_title, ", ".join(
                     "%s %.1f-%.1f s" % (p["name"], p["start"], p["end"]) for p in phases[k] if p["state"] in FLYING), "\n".join(table)))
+        sensor_panels = sensors[0][2] + sensors[1][2]
+        sensor_name = "drone%d_sensor_phase_errors.png" % k
+        table = draw_phase_table(os.path.join(out_dir, sensor_name), "drone%d: SENSOR difference, drone sensor - %s" % (k, refs[-1][0]),
+                                 sensor_panels, phases[k])
+        if table:
+            print("wrote %s" % os.path.join(out_dir, sensor_name))
+            summary.append("== %s: drone sensor - %s\n%s\n" % (sensor_name, refs[-1][0], "\n".join(table)))
+    if case != "vision_test":                                   # the paths of all drones: where they were against where they were told to be
+        if case == "real_mocap_camera":
+            room = data
+            for k in ids:
+                room = mocap_to_room(room, k, mocap_cam, room_cam, offset)
+            actuals = lambda k: [("EKF", data, "real_camera"), ("mocap", room, "real_mocap")]
+        elif case == "real_mocap":
+            actuals = lambda k: [("mocap", data, "real_mocap")]
+        else:
+            actuals = lambda k: [("EKF", data, "real_camera")]
+        tracks = path_tracks(data, ids, actuals)
+        whole, per_phase = path_rows(phases, ids)
+        if a.window and a.window != "all":
+            lo, hi = (float(x) for x in a.window.split(":"))
+            whole, per_phase = ("seconds %g to %g" % (lo, hi), lo, hi), []
+        if all(tr["cmd"][1] is None for tr in tracks.values()):
+            print("no set points in this recording (nothing was flown): no path plots")
+        else:
+            for name, rows in (("swarm_paths.png", [whole]), ("swarm_paths_by_phase.png", per_phase)):
+                if rows and draw_paths(os.path.join(out_dir, name), "all drones: commanded and actual paths (%s)" % case, tracks, rows):
+                    print("wrote %s" % os.path.join(out_dir, name))
     with open(os.path.join(out_dir, "summary.txt"), "w") as f:
         f.write("run %s, case %s, drones %s\n\n%s" % (run, case, ids, "\n".join(summary)))
     print("\n" + "\n".join(summary))

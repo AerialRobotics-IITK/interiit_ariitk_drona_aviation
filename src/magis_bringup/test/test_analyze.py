@@ -137,6 +137,60 @@ def test_missing_calibration_files_are_reported(tmp_path):
     assert g.missing_files(str(tmp_path), prof) == "" and g.missing_files(str(tmp_path), {}) == ""
 
 
+def test_expected_sensor_values_from_a_known_motion():
+    t = np.arange(0, 4, 0.01)
+    q = np.tile([0.0, 0, 0, 1.0], (len(t), 1))
+    v = np.stack([0.5 * t, 0 * t, 0 * t], 1)                                  # 0.5 m/s^2 forward, level
+    tf, f = an.expected_accel(t, v, t, q)
+    mid = (tf > 0.5) & (tf < 3.5)
+    assert np.allclose(f[mid], [0.5, 0.0, an.G], atol=1e-6)
+    rolled = np.tile([math.sin(math.pi / 4), 0, 0, math.cos(math.pi / 4)], (len(t), 1))    # 90 deg roll: gravity is along body y
+    _, f = an.expected_accel(t, 0 * v, t, rolled)
+    assert np.allclose(f[mid], [0.0, an.G, 0.0], atol=1e-6)
+    yaw = 0.8 * t                                                             # turning at 0.8 rad/s about body z
+    qz = np.stack([0 * t, 0 * t, np.sin(yaw / 2), np.cos(yaw / 2)], 1)
+    tw, w = an.body_rates(t, qz)
+    assert np.allclose(w, [0, 0, 0.8], atol=1e-6) and len(tw) > 300
+    assert np.allclose(an.smooth(t, np.ones(len(t))), 1.0)
+
+
+def _with_sensors(case):
+    d = _synthetic(case)
+    t = np.linspace(0, 10, 400)
+    flat = np.zeros(len(t))
+    d["/drone1/magisros/imu/data"] = {"t": t, "f": {"linear_acceleration.x": flat, "linear_acceleration.y": flat, "linear_acceleration.z": flat + an.G,
+                                                    "angular_velocity.x": flat, "angular_velocity.y": flat, "angular_velocity.z": flat}}
+    d["/drone1/magisros/attitude"] = {"t": t, "f": {"vector.x": flat, "vector.y": flat, "vector.z": flat + math.radians(40.0)}}
+    d["/drone1/magisros/altitude"] = {"t": t, "f": {"altitude": np.interp(t, [0, 5, 10], [0, 1, 1]) - 0.04 + 0.7, "vario": flat}}
+    d["/drone1/magisros/battery"] = {"t": t, "f": {"voltage": 4.1 - 0.02 * t}}
+    return d
+
+
+def test_sensor_figures_and_the_paths(tmp_path):
+    d = _with_sensors("real_mocap")
+    figs = an.sensor_figures(d, 1, [("mocap", d, "real_mocap")])
+    assert [f[0] for f in figs] == ["drone1_imu.png", "drone1_attitude_altitude.png", "drone1_battery.png"]
+    assert [len(f[2]) for f in figs] == [6, 5, 1]
+    yaw, alt = figs[1][2][2], figs[1][2][3]
+    assert "40 deg" in yaw["a"][0] and an.difference(yaw["a"][2], np.zeros(len(yaw["a"][2])))[0] < 1e-6      # magnetic offset removed
+    assert "offset 0.7" in alt["a"][0] and abs(np.median(alt["a"][2] - an.resample(alt["b"][1], alt["b"][2], alt["a"][1]))) < 0.05
+    lines = an.draw(str(tmp_path / "bat.png"), "b", figs[2][2], [])
+    assert "start 4.1" in lines[0] and "min 3.9" in lines[0]
+    for name, title, panels in figs:
+        an.draw(str(tmp_path / name), title, panels, [])
+        assert (tmp_path / name).stat().st_size > 3000
+    two = an.sensor_figures(d, 1, [("EKF", _with_sensors("gazebo_camera"), "real_camera"), ("mocap", d, "real_mocap")])
+    assert two[0][2][0]["c"][0] == "expected from mocap" and an.error_pair(two[0][2][0])[1] is two[0][2][0]["c"]
+    tracks = an.path_tracks(d, [1], lambda k: [("mocap", d, "real_mocap")])
+    assert an.draw_paths(str(tmp_path / "p.png"), "paths", tracks, [("whole flight", 0, 10), ("HOVER", 5, 10)])
+    assert (tmp_path / "p.png").stat().st_size > 10000
+    assert not an.draw_paths(str(tmp_path / "none.png"), "x", an.path_tracks({}, [1], lambda k: [("mocap", {}, "real_mocap")]), [("w", 0, 1)])
+    empty = an.sensor_figures({}, 2, [("mocap", {}, "real_mocap")])
+    an.draw(str(tmp_path / "e.png"), "e", empty[0][2], [])
+    phases = [dict(start=0, end=10, state="HOVER", name="HOVER")]
+    assert an.path_rows({1: phases}, [1])[1] == [("HOVER", 0, 10)]
+
+
 def _log(t, line):
     return (t, "log", "swarm_control_node: " + line)
 

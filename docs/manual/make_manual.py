@@ -242,7 +242,7 @@ make build                     # build the code
         ["<b>make doctor</b>", "one table of everything that is running now; starts nothing",
          "every needed row ok", "the line under the table names the likely cause"],
         ["<b>make view</b>", "only the picture with the detected markers drawn", "boxes on your markers", "is the camera step running?"],
-        ["<b>make topics</b> / <b>hz</b> / <b>echo</b>", "any single topic (section 11)", "the rate you expect", "wrong ROS_DOMAIN_ID"],
+        ["<b>make topics</b> / <b>hz</b> / <b>echo</b>", "any single topic (section 13)", "the rate you expect", "wrong ROS_DOMAIN_ID"],
         ["<b>make test</b>", "the code's unit tests (no hardware)", "all pass", "run make build first"]],
         [0.23, 0.29, 0.22, 0.26]))
     add(p("Options, and checking while an experiment runs", H2))
@@ -451,13 +451,45 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
     add(p("The recordings stay on your laptop: git ignores <font face='Courier'>analysis/*/*/</font>, logs and bags. To share a test, send its folder."))
     add(PageBreak())
     # ------------------------------------------------------------------ 9 reading graphs
-    add(p("10. How to read the graphs", H1))
-    add(table([["File (one per drone K)", "Black line", "Blue line", "Question it answers"],
-               ["droneK_setpoint_vs_actual<br/>(flying tests)", "set point of the high level: x y z, vx vy vz", "actual: mocap (real_mocap) or EKF", "does the drone go where it is told?"],
-               ["droneK_attitude_command_vs_actual", "low level command: roll, pitch, yaw, yaw rate, climb rate", "actual", "does the drone obey the sticks, and how late?"],
-               ["droneK_phase_errors", "table: error of every quantity in every phase", "", "in which phase is it worst?"],
-               ["droneK_ekf_vs_mocap_room / _camera<br/>(vision_test)", "mocap", "EKF", "how accurate, in room axes and camera axes?"],
-               ["summary.txt", "the same numbers as text, and the settings used", "", ""]], [0.27, 0.31, 0.18, 0.24]))
+    # ------------------------------------------------------------------ what analyze.sh gives
+    add(p("10. What ./analyze.sh gives", H1))
+    add(p("Run it after the test: <font face='Courier'>./analyze.sh &lt;experiment&gt; [name]</font>. Everything lands in "
+          "<font face='Courier'>analysis/&lt;experiment&gt;/&lt;test&gt;/plots/</font>. K = drone number. Columns: <b>M</b> real_mocap, "
+          "<b>C</b> real_camera, <b>G</b> gazebo_camera, <b>MC</b> real_mocap_camera, <b>V</b> vision_test."))
+    add(Diagram(40, {
+        "m": (0.000, 0, 0.19, 36, "M: actual", ["mocap"], ORANGE), "c": (0.2025, 0, 0.19, 36, "C: actual", ["EKF"], BLUE),
+        "g": (0.405, 0, 0.19, 36, "G: actual", ["EKF"], BLUE), "mc": (0.6075, 0, 0.19, 36, "MC: actual", ["EKF and mocap"], PURPLE),
+        "v": (0.81, 0, 0.19, 36, "V: compare", ["EKF with mocap"], SLATE),
+    }, []))
+    add(p("Control: did the drone do what it was told?", H2))
+    add(table([["File", "What is in it", "M", "C", "G", "MC", "V"],
+        ["droneK_setpoint_vs_actual", "x y z, vx vy vz: high level set point and actual", "x", "x", "x", "", ""],
+        ["droneK_setpoint_vs_ekf_vs_mocap_room, _camera", "the same with three curves: set point, EKF, mocap", "", "", "", "x", ""],
+        ["droneK_attitude_command_vs_actual", "roll, pitch, yaw, yaw rate, climb rate: low level command and actual", "x", "x", "x", "", ""],
+        ["droneK_attitude_command_vs_ekf_vs_mocap", "the same with command, EKF, mocap", "", "", "", "x", ""],
+        ["droneK_phase_errors", "table: error of each quantity in each phase, worst framed (MC: against the mocap)", "x", "x", "x", "x", ""],
+        ["swarm_paths", "all drones, XY XZ YZ: commanded and actual path", "x", "x", "x", "x", ""],
+        ["swarm_paths_by_phase", "the same, one row per phase", "x", "x", "x", "x", ""]],
+        [0.33, 0.42, 0.05, 0.05, 0.05, 0.05, 0.05]))
+    add(p("Estimation: how good is the camera position?", H2))
+    add(table([["File", "What is in it", "M", "C", "G", "MC", "V"],
+        ["droneK_ekf_vs_mocap_room, _camera", "x y z, vx vy vz, roll pitch yaw: EKF and mocap, in room axes and camera axes", "", "", "", "x", "x"],
+        ["droneK_estimation_phase_errors", "table: EKF - mocap in each phase", "", "", "", "x", ""]],
+        [0.33, 0.42, 0.05, 0.05, 0.05, 0.05, 0.05]))
+    add(p("The drone's own sensors", H2))
+    add(table([["File", "What is in it", "M", "C", "G", "MC", "V"],
+        ["droneK_imu", "accelerometer x y z against what the reference motion implies; gyro x y z against its turn rate", "x", "x", "x", "x", "x"],
+        ["droneK_attitude_altitude", "flight controller roll, pitch, yaw; barometer height; climb speed", "x", "x", "x", "x", "x"],
+        ["droneK_battery", "battery voltage over time", "x", "x", "x", "x", "x"],
+        ["droneK_sensor_phase_errors", "table: sensor - reference in each phase", "x", "x", "x", "x", ""],
+        ["summary.txt", "all rms and max numbers as text, and which settings were saved", "x", "x", "x", "x", "x"]],
+        [0.33, 0.42, 0.05, 0.05, 0.05, 0.05, 0.05]))
+    add(p("Phase bands and phase tables need a controller that flew. If nothing flew you still get the sensor graphs over the whole recording. "
+          "<font face='Courier'>T=10:40</font> picks seconds after ARM, <font face='Courier'>T=all</font> the whole recording, "
+          "<font face='Courier'>drones=2</font> one drone.", SMALL))
+    add(PageBreak())
+    # ------------------------------------------------------------------ 11 reading graphs
+    add(p("11. How to read the graphs", H1))
     add(Diagram(60, {
         "a": (0.00, 0, 0.14, 30, "ARMED", [], SLATE), "b": (0.145, 0, 0.19, 30, "TAKEOFF", [], ORANGE), "c": (0.34, 0, 0.13, 30, "HOVER 1", [], GREEN),
         "d": (0.475, 0, 0.19, 30, "FORMATION", [], PURPLE), "e": (0.67, 0, 0.17, 30, "WAVE", [], BLUE), "f": (0.845, 0, 0.155, 30, "LANDING", [], RED),
@@ -473,9 +505,49 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
                ["'no data on both curves'", "wrong ROS domain, or that program never ran"]], [0.42, 0.58]))
     add(p("Roll, pitch and climb commands are sticks turned back into degrees and m/s with the tables of the controller. There is no thrust number: "
           "we only ask the drone for a climb rate."))
+    add(p("Paths and sensors", H2))
+    add(table([["You see", "It usually means"],
+               ["actual path beside the dashed one, grey lines long", "the drone is late or off course in that part of the flight"],
+               ["constant gap in accelerometer or roll / pitch at rest", "accelerometer calibration, or the mocap body is not defined level"],
+               ["strong shaking in accelerometer in one phase", "vibration: propellers, motors"],
+               ["barometer height jumps while the drone does not", "normal indoors: never trust it for height"],
+               ["battery voltage sags quickly", "old or empty battery: errors late in a test may come from this"]], [0.46, 0.54]))
+    add(p("<b>Reference</b> = mocap in real_mocap and vision_test, EKF in the camera tests, both in real_mocap_camera. With the EKF the IMU "
+          "comparison is not independent (the EKF uses that IMU). The drone's magnetic yaw offset and the barometer's zero are removed and "
+          "written in the legend. IMU curves are 0.1 s averages. In graphs with three curves: black set point or command (sensor graphs: the "
+          "drone's sensor), blue EKF, orange mocap."))
+    add(PageBreak())
+    # ------------------------------------------------------------------ what eval gives
+    add(p("12. What eval gives (vision test, live)", H1))
+    add(p("In the vision test you can look <b>while it runs</b>. Terminal 2 (<font face='Courier'>./vision_compare.sh</font>) shows the latest "
+          "numbers of one drone per pane: position, speed and quaternion from the EKF and from the mocap, and their difference. The "
+          "<font face='Courier'>eval</font> pane of <font face='Courier'>./swarm_commands.sh</font> gives graphs and saves a run."))
+    add(chain([
+        ("eval  (type a name)", ["make eval NAME=static_01"], PURPLE, "Compares three things per drone: raw detection (one picture), EKF, mocap truth."),
+        ("Live windows, two per drone", ["position window + IMU window"], BLUE, "See at once whether a change or a place in the room is bad."),
+        ("A run folder is written", ["~/.magis/vision_tests/<name>_<date>/"], SLATE, "The numbers stay, so you can compare days."),
+        ("report  /  replay", ["analysis of a run; run it again"], GREEN,
+         "replay plays the recorded inputs with a changed EKF setting: tune without going to the lab.")], box=0.44))
+    add(table([["Live window", "What you see"],
+        ["position window", "last 30 s: position, velocity, roll pitch yaw (mocap, raw, EKF; flight controller roll/pitch in green), top view x-y, "
+         "and an error table: mean = constant offset, rmse = size of the error (mm, cm/s, deg)"],
+        ["IMU window", "accelerometer and gyro against what the mocap motion implies, |a| against g, the offsets, the EKF's learned bias"],
+        ["terminal line, once a second", "running rmse of raw and EKF"],
+        ["topics", "/eval/truth, /eval/error/(ekf|raw)/droneK/..., /eval/stats (for rqt_plot or PlotJuggler)"]], [0.25, 0.75]))
+    add(table([["Pane / command", "Gives"],
+        ["record", "a bag of all inputs into the run (needed for replay)"],
+        ["runs", "the list of runs with their accuracy"],
+        ["report latest  (SEGMENT=12:40)", "report/summary.md and .json (rmse, mean, 95%, max of position, velocity, angles, EKF and raw; time shift; "
+         "EKF status), overview_droneK.png, errors_droneK.png. Several runs side by side: RUN=a,b"],
+        ["replay RUN  SET=\"key=value\"", "the recorded inputs through detector and EKF again, a new run folder and its report"]], [0.30, 0.70]))
+    add(p("Run folder: meta.yaml (drones, camera file, notes, git commit), CSV files per drone (ekf, raw, truth, status, imu, fc_attitude, "
+          "ekf_diag), bag/, report/.", SMALL))
+    add(table([["", "eval", "./analyze.sh vision_test"],
+        ["when", "while the test runs", "after the test"], ["shows", "raw, EKF, mocap", "EKF and mocap, room and camera axes, sensors, battery"],
+        ["saved in", "~/.magis/vision_tests/", "analysis/vision_test/&lt;test&gt;/plots/"]], [0.16, 0.36, 0.48]))
     add(PageBreak())
     # ------------------------------------------------------------------ 10 topics
-    add(p("11. How topics are named", H1))
+    add(p("13. How topics are named", H1))
     add(Diagram(52, {
         "a": (0.00, 0, 0.31, 48, "/real/...  or  /gazebo/...", ["where a sensor lives:", "real world or simulation"], BLUE),
         "b": (0.345, 0, 0.31, 48, "/droneK/...", ["belongs to drone K", "(K = ArUco id)"], GREEN),
@@ -504,7 +576,7 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
 """))
     add(PageBreak())
     # ------------------------------------------------------------------ 11 tuning
-    add(p("12. The low level controller and how to tune it", H1))
+    add(p("14. The low level controller and how to tune it", H1))
     add(chain([
         ("1. Position loop", ["wanted velocity = pos_kp x position error", "+ reference velocity (height: - pos_kd_z x climb)"], GREEN,
          "Decides how fast to go back to the set point."),
@@ -534,7 +606,7 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
           "reasons: it can be sure and wrong. A tuner that suggests values automatically is planned for later, once real flights show which rules work."))
     add(PageBreak())
     # ------------------------------------------------------------------ 12 problems
-    add(p("13. When something is wrong", H1))
+    add(p("15. When something is wrong", H1))
     add(table([["You see", "Reason", "Do"],
                ["red bar STOPPED at '&lt;step&gt;'", "that step's topics did not come", "read the bar and the pane; fix; ./swarm_up.sh stop; start again"],
                ["ROS domain ... ALREADY IN USE", "someone else uses your number", "add ROS_DOMAIN_ID=&lt;your number&gt;"],
@@ -549,7 +621,7 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
                ["a command does nothing", "different ROS domains", "check the number in every terminal"]], [0.30, 0.33, 0.37]))
     add(p("To find which part is broken, use the single checks of section 2."))
     add(p("Note: <font face='Courier'>make bag NOIMAGES=1</font> does not work on our ROS version; use the automatic recording."))
-    add(p("14. Where things are, and team rules", H1))
+    add(p("16. Where things are, and team rules", H1))
     add(table([["Path", "What"],
                ["swarm_up.sh, swarm_controller.sh, swarm_commands.sh, vision_compare.sh, analyze.sh", "the scripts you run"],
                ["src/magis_bringup/", "Makefile, profiles/, config (drones.yaml, real.yaml), scripts/start_gates.py (the checks), analysis/"],
