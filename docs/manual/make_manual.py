@@ -356,9 +356,13 @@ make mocap_check                                # is droneK "ok" with a position
     add(table([["Pane", "Type", "Does"],
                ["ARM / TAKEOFF", "Enter / height", "motors on / climb"],
                ["FORMATION / WAVE", "<font face='Courier'>2 line</font>, <font face='Courier'>2 circle</font> / Enter", "make a shape / move up and down in it"],
+               ["WAVE, one drone alone", "<font face='Courier'>bob</font> or <font face='Courier'>bob 0.15 4 3</font>", "up and down: height [m], seconds per cycle, cycles"],
+               ["WAVE, one drone alone", "<font face='Courier'>circle</font> or <font face='Courier'>circle 0.3 8 3</font>", "circle toward the room centre: radius [m], seconds per lap, laps"],
                ["GOTO", "<font face='Courier'>1 0.3 0.0 1.0</font>", "move drone 1 to x y z (a clean step: good for tuning)"],
                ["STOP / LAND / STATUS", "Enter", "stop the move / land / print states"],
                ["<b>KILL</b>", "Enter = ALL, or a drone number", "<b>motors cut at once, flying drones fall</b>"]], [0.24, 0.30, 0.46]))
+    add(p("<b>bob / circle</b> need exactly one drone in the air; they test how well it follows a moving set point (graph droneK_wave). Start "
+          "with bob, then circle slow to fast (10, 8, 6, 5 s per lap). Refused above 0.40 m/s or outside the arena. STOP ends them smoothly.", SMALL))
     add(p("A drone stays NOT_READY if one of these is false", H2))
     add(table([["Condition", "How to look (add your ROS_DOMAIN_ID)"],
                ["flight controller connected and ok_to_arm", "<font face='Courier'>make echo T=/droneK/magisros/state SEC=3</font>"],
@@ -469,7 +473,8 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
         ["droneK_attitude_command_vs_ekf_vs_mocap", "the same with command, EKF, mocap", "", "", "", "x", ""],
         ["droneK_phase_errors", "table: error of each quantity in each phase, worst framed (MC: against the mocap)", "x", "x", "x", "x", ""],
         ["swarm_paths", "all drones, XY XZ YZ: commanded and actual path", "x", "x", "x", "x", ""],
-        ["swarm_paths_by_phase", "the same, one row per phase", "x", "x", "x", "x", ""]],
+        ["swarm_paths_by_phase", "the same, one row per phase", "x", "x", "x", "x", ""],
+        ["droneK_wave", "each WAVE: top view, height; radius flown, centre shift, delay, % of height reached", "x", "x", "x", "x", ""]],
         [0.33, 0.42, 0.05, 0.05, 0.05, 0.05, 0.05]))
     add(p("Estimation: how good is the camera position?", H2))
     add(table([["File", "What is in it", "M", "C", "G", "MC", "V"],

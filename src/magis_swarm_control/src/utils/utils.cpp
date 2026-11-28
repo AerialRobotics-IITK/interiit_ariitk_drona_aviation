@@ -96,6 +96,11 @@ std::vector<std::string> validate(const WaveParams& p) {
   if (p.laps < 1) o.push_back("wave.laps must be >= 1");
   positive(o, "wave.circle_tol", p.circle_tol);
   positive(o, "wave.max_speed", p.max_speed);
+  positive(o, "wave.solo.radius", p.solo_radius);
+  positive(o, "wave.solo.lap_time", p.solo_lap_time);
+  if (p.solo_laps < 1) o.push_back("wave.solo.laps must be >= 1");
+  positive(o, "wave.solo.min_radius", p.solo_min_radius);
+  positive(o, "wave.solo.min_period", p.solo_min_period);
   return o;
 }
 

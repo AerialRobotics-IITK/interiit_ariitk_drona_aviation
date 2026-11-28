@@ -222,6 +222,11 @@ void load(Loader& l, WaveParams& p) {
   l.get("wave.laps", p.laps);
   l.get("wave.circle_tol", p.circle_tol);
   l.get("wave.max_speed", p.max_speed);
+  l.get("wave.solo.radius", p.solo_radius);
+  l.get("wave.solo.lap_time", p.solo_lap_time);
+  l.get("wave.solo.laps", p.solo_laps);
+  l.get("wave.solo.min_radius", p.solo_min_radius);
+  l.get("wave.solo.min_period", p.solo_min_period);
   // one time for both parts of the circular wave: the ring turns during the whole wave (ramp up, cycles, ramp down)
   p.lap_time = 2.0 * p.ramp_time + p.cycles * p.period;
 }

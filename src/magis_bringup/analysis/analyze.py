@@ -22,7 +22,8 @@ Also summary.txt in the same folder (plots/): the numbers of every graph.
 Every experiment, per drone, its own sensors against the reference (mocap, or the EKF, or both): droneK_imu.png (accelerometer and gyro; the
 accelerometer expected from the reference motion), droneK_attitude_altitude.png (flight controller roll / pitch / yaw, barometer altitude and
 climb speed), droneK_battery.png, droneK_sensor_phase_errors.png. Flying experiments also: swarm_paths.png and swarm_paths_by_phase.png, all
-drones in the XY, XZ, YZ planes, commanded against actual. With the EKF as reference the IMU comparison is not independent (the EKF uses it).
+drones in the XY, XZ, YZ planes, commanded against actual; droneK_wave.png when the drone flew a WAVE: radius, delay, centre shift (circle),
+how much of the height was reached (up and down), from the steady part of the wave. With the EKF as reference the IMU comparison is not independent (the EKF uses it).
 Camera flight with the mocap watching (real_mocap_camera): three curves, set point (or command), EKF and mocap, in room and camera axes; the
 error of those graphs is against the MOCAP; EKF vs mocap figures and a second phase table for the estimation error. The mocap is drawn
 relative to the camera (its pose in the mocap frame), then placed with the calibrated camera pose the drones flew with.
@@ -879,6 +880,181 @@ def path_rows(phases, ids):
     return whole, []
 
 
+# ------------------------------------------------------------------------------------------------ tracking in a wave
+
+def fit_circle(x, y):
+    """Least squares circle through the points -> (cx, cy, radius)."""
+    mx, my = np.mean(x), np.mean(y)
+    u, v = x - mx, y - my
+    A = np.column_stack([u, v, np.ones(len(u))])
+    a, b, c = np.linalg.lstsq(A, u ** 2 + v ** 2, rcond=None)[0]
+    return mx + a / 2, my + b / 2, math.sqrt(max(c + (a / 2) ** 2 + (b / 2) ** 2, 0.0))
+
+
+def time_delay(t_c, cols_c, t_a, cols_a, longest=1.2):
+    """-> seconds the actual curves run behind the commanded ones: the shift that fits them best (a constant offset does not count)."""
+    best = (None, np.inf)
+    for tau in np.arange(-0.3, longest + 1e-9, 0.01):
+        err, n = 0.0, 0
+        for c, a in zip(cols_c, cols_a):
+            d = a - resample(t_c, c, t_a - tau)
+            d = d[np.isfinite(d)]
+            if len(d) > 10:
+                err += float(np.sum((d - d.mean()) ** 2))
+                n += len(d)
+        if n and err / n < best[1]:
+            best = (float(tau), err / n)
+    return best[0]
+
+
+def wave_tracking(t_c, cmd, t_a, act):
+    """How well ONE wave of ONE drone was followed. t_c, cmd (N,3): set points of the wave; t_a, act (M,3): where it really was.
+    -> dict(kind 'circle' | 'up-down' | None, window (start, end) of the steady part, numbers {name: value})."""
+    ok = np.isfinite(cmd).all(axis=1)
+    t_c, cmd = t_c[ok], cmd[ok]
+    ok = np.isfinite(act).all(axis=1)
+    t_a, act = t_a[ok], act[ok]
+    if len(t_c) < 10 or len(t_a) < 10:
+        return dict(kind=None)
+    circle = max(np.ptp(cmd[:, 0]), np.ptp(cmd[:, 1])) > 0.1
+    height = np.ptp(cmd[:, 2]) > 0.05
+    if not circle and not height:
+        return dict(kind=None)
+    n = {}
+    if circle:
+        cx, cy, r = fit_circle(cmd[:, 0], cmd[:, 1])
+        angle = np.unwrap(np.arctan2(cmd[:, 1] - cy, cmd[:, 0] - cx))
+        speed = np.abs(smooth(t_c, derivative(t_c, angle), 0.5))
+        fast = np.where(speed >= 0.95 * np.nanpercentile(speed, 98))[0]         # the part flown at full speed
+    def span(idx):
+        """first to last of these set points; too short: the whole wave"""
+        a, b = (t_c[idx[0]], t_c[idx[-1]]) if len(idx) > 1 else (t_c[0], t_c[-1])
+        return (a, b) if b - a >= 2.0 else (t_c[0], t_c[-1])
+
+    if height:                                          # the up-down has its own steady part: first to last full-size swing
+        swing = np.abs(cmd[:, 2] - cmd[0, 2])
+        z_start, z_end = span(np.where(swing >= 0.97 * np.max(swing))[0])
+    start, end = span(fast) if circle else (z_start, z_end)
+    m = (t_a >= start) & (t_a <= end)
+    if m.sum() < 10:
+        return dict(kind=None)
+    t, p = t_a[m], act[m]
+    sp = np.column_stack([resample(t_c, cmd[:, i], t) for i in range(3)])
+    d = p - sp
+    d = d[np.isfinite(d).all(axis=1)]
+    if circle:
+        off = np.hypot(p[:, 0] - cx, p[:, 1] - cy) - r
+        fx, fy, fr = fit_circle(p[:, 0], p[:, 1])
+        half = np.ptp(np.unwrap(np.arctan2(p[:, 1] - fy, p[:, 0] - fx))) >= math.pi
+        n["radius commanded [cm]"] = 100 * r
+        n["radius flown [cm]"] = 100 * (fr if half else r + np.mean(off))
+        if half:
+            n["centre shift x [cm]"] = 100 * (fx - cx)
+            n["centre shift y [cm]"] = 100 * (fy - cy)
+        n["distance from the circle rms [cm]"] = 100 * math.sqrt(np.mean(off ** 2))
+        n["distance from the circle max [cm]"] = 100 * np.max(np.abs(off))
+        n["delay [s]"] = time_delay(t_c, [cmd[:, 0], cmd[:, 1]], t, [p[:, 0], p[:, 1]])
+        n["error to the set point xy rms [cm]"] = 100 * math.sqrt(np.mean(np.sum(d[:, :2] ** 2, axis=1)))
+    else:
+        side = np.hypot(d[:, 0], d[:, 1])
+        n["sideways error rms [cm]"] = 100 * math.sqrt(np.mean(side ** 2))
+        n["sideways error max [cm]"] = 100 * np.max(side)
+    if height:
+        mz = (t_a >= z_start) & (t_a <= z_end)
+        t, p = t_a[mz], act[mz]
+        d = p - np.column_stack([resample(t_c, cmd[:, i], t) for i in range(3)])
+        d = d[np.isfinite(d).all(axis=1)]
+        if len(d) < 10:
+            return dict(kind=None)
+        tau = time_delay(t_c, [cmd[:, 2]], t, [p[:, 2]])
+        want = resample(t_c, cmd[:, 2], t - (tau or 0.0))
+        have = np.isfinite(want)
+        w, a = want[have] - np.mean(want[have]), p[have, 2] - np.mean(p[have, 2])
+        gain = float(np.dot(a, w) / np.dot(w, w)) if np.dot(w, w) > 0 else float("nan")
+        size = (np.nanpercentile(cmd[:, 2], 99.5) - np.nanpercentile(cmd[:, 2], 0.5)) / 2
+        n["up-down commanded +- [cm]"] = 100 * size
+        n["up-down reached +- [cm]"] = 100 * size * gain
+        n["up-down reached [% of commanded]"] = 100 * gain
+        n["height delay [s]"] = tau
+    n["height error mean [cm]"] = 100 * np.mean(d[:, 2])
+    n["height error rms [cm]"] = 100 * math.sqrt(np.mean(d[:, 2] ** 2))
+    return dict(kind="circle" if circle else "up-down", window=(start, end), numbers=n, centre=(cx, cy, r) if circle else None)
+
+
+def wave_figure(path, k, phases, t_c, cmd, actuals):
+    """droneK_wave.png: one row per WAVE phase: top view, distance from the circle (or from the set point), height, and the numbers of the
+    steady part (shaded). actuals = [(name, t, xyz)]. -> text lines for summary.txt, [] when there was no wave with a moving set point."""
+    waves = []
+    for ph in phases:
+        if ph["state"] != "WAVE" or cmd is None:
+            continue
+        tc, c = _cut(t_c, cmd, ph["start"], ph["end"], gap=1e9)
+        got = []
+        for name, t_a, p_a in actuals:
+            ta, a = _cut(t_a, p_a, ph["start"], ph["end"], gap=1e9)
+            if len(ta):
+                r = wave_tracking(tc, c, ta, a)
+                if r["kind"]:
+                    got.append((name, ta, a, r))
+        if got:
+            waves.append((ph, tc, c, got))
+    if not waves:
+        return []
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(len(waves), 4, figsize=(21, 4.8 * len(waves) + 0.8), squeeze=False,
+                             gridspec_kw=dict(width_ratios=[1, 1.25, 1.25, 0.9]))
+    lines = []
+    colours = ("#1f6fd1", "#ff7f0e")
+    for row, (ph, tc, c, got) in enumerate(waves):
+        top, dist, high, text = axes[row]
+        circle = got[-1][3]["kind"] == "circle"
+        top.plot(c[:, 0], c[:, 1], "k--", lw=1.2, label="commanded")
+        high.plot(tc, c[:, 2], "k--", lw=1.2, label="commanded")
+        if circle:
+            cx, cy, r = got[-1][3]["centre"]
+            top.plot(cx, cy, "k+", ms=9)
+            dist.axhline(0.0, color="k", ls="--", lw=1.2)
+        for i, (name, ta, a, res) in enumerate(got):
+            colour = colours[i % len(colours)]
+            top.plot(a[:, 0], a[:, 1], color=colour, lw=1.2, label=name)
+            high.plot(ta, a[:, 2], color=colour, lw=1.2, label=name)
+            if circle:
+                off = np.hypot(a[:, 0] - res["centre"][0], a[:, 1] - res["centre"][1]) - res["centre"][2]
+            else:
+                off = np.hypot(a[:, 0] - resample(tc, c[:, 0], ta), a[:, 1] - resample(tc, c[:, 1], ta))
+            dist.plot(ta, 100 * off, color=colour, lw=1.2, label=name)
+        for ax in (dist, high):
+            ax.axvspan(*got[-1][3]["window"], color="#4caf50", alpha=0.10)
+            ax.set_xlabel("time [s]", fontsize=8)
+        what = got[-1][3]["kind"] if not (circle and "up-down reached +- [cm]" in got[-1][3]["numbers"]) else "circle with up-down"
+        top.set_title("%s: %s, top view [m]" % (ph["name"], what), fontsize=10, loc="left")
+        top.set_aspect("equal", adjustable="datalim")
+        top.margins(0.15)
+        dist.set_title("outside (+) / inside (-) the commanded circle [cm]" if circle else "sideways distance from the set point [cm]",
+                       fontsize=10, loc="left")
+        high.set_title("height z [m]", fontsize=10, loc="left")
+        for ax in (top, dist, high):
+            ax.grid(True, alpha=0.3)
+            ax.tick_params(labelsize=8)
+        top.legend(fontsize=8, loc="upper right")
+        block = []
+        for name, _, _, res in got:
+            block.append("%s  (steady part %.1f-%.1f s)" % (name, res["window"][0], res["window"][1]))
+            block += ["  %-33s %8s" % (key, "-" if v is None else "%.2f" % v) for key, v in res["numbers"].items()]
+        text.axis("off")
+        text.text(0.0, 1.0, "\n".join(block), family="monospace", fontsize=8.5, va="top", transform=text.transAxes)
+        lines += ["drone%d %s: %s" % (k, ph["name"], what)] + block + [""]
+    height = fig.get_size_inches()[1]
+    fig.suptitle("drone%d: how it followed each wave (green = the steady part the numbers are taken from)" % k, fontsize=11, x=0.01,
+                 y=1 - 0.12 / height, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.45 / height))
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+    return lines
+
+
 # ------------------------------------------------------------------------------------------------ main
 
 def load_low_level(path=LOW_LEVEL_YAML):
@@ -1054,6 +1230,12 @@ def main(argv=None):
         else:
             actuals = lambda k: [("EKF", data, "real_camera")]
         tracks = path_tracks(data, ids, actuals)
+        for k in ids:                                           # circle / up-down tracking of every WAVE
+            name = "drone%d_wave.png" % k
+            lines = wave_figure(os.path.join(out_dir, name), k, phases[k], tracks[k]["cmd"][0], tracks[k]["cmd"][1], tracks[k]["actual"])
+            if lines:
+                print("wrote %s" % os.path.join(out_dir, name))
+                summary.append("== %s\n%s" % (name, "\n".join(lines)))
         whole, per_phase = path_rows(phases, ids)
         if a.window and a.window != "all":
             lo, hi = (float(x) for x in a.window.split(":"))

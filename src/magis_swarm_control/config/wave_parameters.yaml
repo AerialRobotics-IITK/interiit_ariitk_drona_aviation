@@ -3,6 +3,8 @@
 #   line   -> linear wave   (uses the 'linear' parameters)
 #   circle -> circular wave (uses the 'circular' parameters; the linear sine is part of it)
 # Without an existing formation WAVE is refused ("no existing formation").
+# ONE drone alone (exactly one in the air, no formation): WAVE bob [height] [s per cycle] [cycles]  (up and down, the linear sine)
+#                                                         WAVE circle [radius] [s per lap] [laps]   (horizontal circle, height fixed)
 swarm_control_node:
   ros__parameters:
     wave:
@@ -17,5 +19,12 @@ swarm_control_node:
       laps: 1 # whole laps, so the drones end at their start points
       # the ring turns during the whole wave: the lap time is the wave time, 2 * ramp_time + cycles * period (there is no separate lap_time)
       circle_tol: 0.10 # m, largest distance drone is from circles radius before the wave is refused due to not being in formation
-      # both
+      # all waves
       max_speed: 0.40 # m/s, refuse to start above this
+      # one drone alone. bob uses amplitude, period, cycles and ramp_time above; circle uses ramp_time and:
+      solo:
+        radius: 0.30 # m
+        lap_time: 8.0 # s per lap at the constant speed (0.30 m, 8 s = 0.24 m/s)
+        laps: 3
+        min_radius: 0.15 # m, a smaller circle is refused
+        min_period: 3.0 # s, a shorter bob cycle or circle lap is refused (it needs large tilt / thrust changes)

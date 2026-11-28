@@ -175,8 +175,14 @@ struct WaveParams {  // wave_parameters.yaml
   int laps;           // whole laps, so the drones end on their start points
   double lap_time;    // s, NOT a yaml key: = 2 ramp_time + cycles period, the duration of the whole wave; the ring turns `laps` laps in it (min-jerk)
   double circle_tol;  // m, max radius deviation
-  // both
+  // all waves
   double max_speed;   // m/s, refuse if the wave would exceed it
+  // one drone alone (WAVE circle; WAVE bob uses amplitude, period, cycles)
+  double solo_radius;      // m
+  double solo_lap_time;    // s per lap at the constant speed
+  int solo_laps;
+  double solo_min_radius;  // m, smaller circles are refused
+  double solo_min_period;  // s, shorter bob cycles / circle laps are refused
 };
 
 enum class FaultResponse { LAND_DRONE, SWARM_HOVER };  // safety.yaml: fault_response

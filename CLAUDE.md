@@ -31,6 +31,8 @@ Camera-based (ArUco) indoor tracking of Pluto/Magis drones. Read the package REA
 - CI (`.github/workflows/ci.yml`, PRs/pushes to `main`): `make docker WITH_ISAAC=0 && make build && make test`.
 - Odometry for the swarm controller always comes from an estimator: ekf_fusion (PX4-style EKF on the marker corners, real or Gazebo camera) or the lab mocap; never from the simulator's ground truth. There is no first-stage EKF: detector -> `/real/camera/markers` or `/gazebo/camera/markers` -> `ekf_fusion` (mode px4 only).
 
+- One drone alone: `WAVE bob [height] [s/cycle] [cycles]` / `WAVE circle [radius] [s/lap] [laps]` (exactly one drone airborne; defaults and limits in `wave_parameters.yaml`; `wave/solo_circle.*`); `analyze.py` draws `droneK_wave.png` (radius, delay, centre shift, height reached).
+
 ## Lab day / hardware notes (details: `LAB_SETUP.md`, the one page for the whole lab setup)
 - **Lab PC (ROS 1)** gets 3 files: `rishabh_inter_iit.launch` -> `mocap_qualisys/launch/`, `src/magis_mocap_udp/lab_pc/ros1_udp_sender_pose_velocity.py` -> `scripts/` (`chmod +x`), `lab_pc/udp_test_send.py` (network test). Start: `roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> udp_port:=-1 target_ip:=<OUR PC IP> drones:=2`. After a file change COPY BOTH FILES AGAIN and restart.
 - **QTM body names** (fixed in the launch file, `drone_prefix: drone`): `cam`, `drone1`..`drone4` (renamed from `pluto_K`), `marker_1`; packet slots 1..6 = `camera, drone1..drone4, aruco_marker1` (`body_names` in `config/real.yaml`). Drones not in `drones:=` are empty slots (NaN) and stay silent on our PC.
