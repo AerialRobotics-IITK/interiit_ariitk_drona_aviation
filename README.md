@@ -312,7 +312,10 @@ K = drone number; each drone is drawn on its own.
 | `droneK_sensor_phase_errors` | table: sensor - reference in every phase | x | x | x | x | |
 
 Sensors with nothing to compare against (magnetometer, ToF, sticks) are not drawn; the battery is the one exception.
-Phase bands, phase tables and paths need a controller that flew: if nothing flew, you get the other graphs over the whole recording.
+**A drone that never flew** has no set points (they exist only from take-off until `LAND`). It gets no control, path or wave graphs, only
+the sensor and estimation ones, and `./analyze.sh` says why, for example:
+`drone2 never flew: ARM refused: drone2 not READY_DISARMED (NOT_READY). Last state: not ready; its position x 3.00, y 0.03 m is OUTSIDE the
+allowed area`. The same line is in `summary.txt`.
 
 ### 7.4 How to read them
 
@@ -428,7 +431,7 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | `drone 3 is not in drones.yaml` | Add its entry (`aruco_id`, `ip`, `port`, `mac`) to `src/magis_bringup/config/drones.yaml`. |
 | Mocap check fails for a drone | Is the lab sender running with that drone in `drones:=...` and the right `target_ip`? Is the drone tracked in QTM? Try `make mocap_probe`. |
 | `cannot start: missing calibration` | `real_mocap_camera` needs both camera files (section 6). |
-| `no set points in this recording ... no path plots` (`./analyze.sh`) | Nothing was flown in that test; the sensor graphs are still made. |
+| `droneK never flew: ...` or `no set points in this recording` (`./analyze.sh`) | That drone was not flown; the line says why. Fix that and fly again. Sensor graphs are still made. |
 | EKF check fails | The drone's ArUco marker must be in view of the camera. The checklist shows which marker ids the camera sees. |
 | `ROS domain 21 is ALREADY IN USE` | Someone else on the same network (or a program left running on this computer) uses the same ROS domain. Two simulations on one domain break each other: the drones do not appear and the camera pictures stop. Start with your own number, for example `./swarm_up.sh gazebo_camera 1,2 ROS_DOMAIN_ID=37`, and use that number in every other command (`make topics ROS_DOMAIN_ID=37`). Agree on one number per person. |
 | `already started` or `container ... is already running` | `./swarm_up.sh stop` (or `make stop`). |

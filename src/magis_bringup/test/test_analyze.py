@@ -219,6 +219,25 @@ def _log(t, line):
     return (t, "log", "swarm_control_node: " + line)
 
 
+def test_why_a_drone_did_not_fly():
+    arena = ([-1.3, -1.3, 0.3], [1.3, 1.3, 2.5])
+    far = np.tile([3.0, 0.03, 0.06], (50, 1))
+    ph = [dict(start=0, end=9, state="NOT_READY", name="not ready")]
+    cmd = lambda *w: [(float(i), "command", c) for i, c in enumerate(w)]
+    refused = [_log(1, "WARN ARM refused: drone2 not READY_DISARMED (NOT_READY)")]
+    why = an.why_not_flown(cmd("ARM") + refused, 2, ph, far, arena)
+    assert why.startswith("ARM refused: drone2 not READY_DISARMED") and "x 3.00" in why and "OUTSIDE" in why and "not ready" in why
+    assert "OUTSIDE" not in an.why_not_flown(cmd("ARM") + refused, 2, ph, far * 0, arena)
+    assert an.why_not_flown(refused, 2, ph, None, arena).startswith("ARM was never sent") and "no position" in an.why_not_flown(refused, 2, [], None, arena)
+    armed = [dict(start=0, end=9, state="READY_ARMED", name="ARMED")]
+    assert an.why_not_flown(cmd("ARM", "KILL") + refused, 4, armed, far, arena) == "it was armed, but TAKEOFF was never sent (KILL was sent)"
+    high = [_log(2, "WARN TAKEOFF refused: h = 3.00 m is outside the arena z range [0.30, 2.50] m")]
+    assert an.why_not_flown(cmd("ARM", "TAKEOFF 3") + high, 1, armed, far, arena).startswith("TAKEOFF refused: h = 3.00")
+    assert "never took over" in an.why_not_flown(cmd("ARM", "TAKEOFF") + refused, 1, armed, far, arena)
+    assert "controller was not running" in an.why_not_flown(cmd("ARM"), 1, [], far, arena)
+    assert an.arena_limits("/nowhere")[1][0] > 0
+
+
 def test_phases_of_one_drone_and_lost_log_lines():
     texts = [_log(1, "[FSM] drone1: NOT_READY -> READY_DISARMED (ok)"),
              _log(10, "[FSM] ARMING -> ARMED (all drones armed)"),          # drone1's READY_ARMED line is lost
