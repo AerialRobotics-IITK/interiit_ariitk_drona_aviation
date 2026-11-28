@@ -52,13 +52,14 @@ enum class OperatorCommandType { ARM, TAKEOFF, FORMATION, WAVE, STOP, LAND, KILL
 struct OperatorCommand {
   OperatorCommandType type = OperatorCommandType::STATUS;
   int         num_drones = 0;   // FORMATION
-  std::string shape;            // FORMATION: circle | line
+  std::string shape;            // FORMATION: circle | line; WAVE: empty (formation wave) | bob | circle (one drone)
+  std::vector<double> values;   // WAVE bob: height m, s per cycle, cycles; WAVE circle: radius m, s per lap, laps (0 to 3 given)
   double      height = 0.0;     // TAKEOFF, 0 = mission.yaml value
   DroneId     target = -1;      // KILL: one drone, -1 = all; GOTO: the drone that moves (number, then index)
   Vec3        point = Vec3::Zero();   // GOTO <drone> <x> <y> <z>
   bool        has_point = false;      // GOTO: a point (true) or the position of drone `num_drones` (false)
   double      stamp = 0.0;      // s
-};                              // WAVE takes no arguments: wave_parameters.yaml
+};                              // values not given come from wave_parameters.yaml
 
 enum class DroneAction {
   ARM, DISARM, TAKE_OFF, LAND, RELEASE, SET_MODE_ANGLE, SET_MODE_ALTHOLD };
