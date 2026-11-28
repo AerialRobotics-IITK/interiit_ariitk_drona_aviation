@@ -55,7 +55,7 @@ Write the drones of **today's experiment** after the experiment name: `1,2,3` or
 * Use 1 to 4 drones, each one once.
 * The address (IP) of each drone is in `src/magis_bringup/config/drones.yaml`. Only the drones you list are used; the others are left alone.
   All four drones have their real address now (drone 4 = Pluto_2026_2544). Check them with `make drones_check`.
-* **Gazebo:** list the drones as a sequence starting from 1 (`1`, `1,2`, `1,2,3` or `1,2,3,4`).
+* **Gazebo** takes the same lists (`4`, `1,3`, ...): drone K is simulated as `/droneK` with ArUco marker K.
 * **The camera** is never in the list. The program finds the USB camera (C920) by its name by itself. You do not have to write `/dev/video4` or anything like it.
 * The mocap may show more bodies than you listed. That is fine, they are simply ignored.
 
@@ -402,7 +402,6 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | Red bar `STOPPED at '<step>' ... Missing: drones drone2 (...)` | The bar says which drone and which topics. Check that drone (power, WiFi) or marker or mocap, then `./swarm_up.sh stop` and start again. More detail is in `~/.magis/logs/.../gate_<step>.log`. |
 | `the drones are numbered 1 to 4`, `at most 4 drones`, `listed twice` | Fix your list: numbers 1 to 4, each one once. |
 | `drone 3 is not in drones.yaml` | Add its entry (`aruco_id`, `ip`, `port`, `mac`) to `src/magis_bringup/config/drones.yaml`. |
-| `gazebo: the drones must be a sequence from 1` | Use `1`, `1,2`, `1,2,3` or `1,2,3,4`. |
 | Mocap check fails for a drone | Is the lab sender running with that drone in `drones:=...` and the right `target_ip`? Is the drone tracked in QTM? Try `make mocap_probe`. |
 | `cannot start: missing calibration` | `real_mocap_camera` needs both camera files (section 6). |
 | `no set points in this recording ... no path plots` (`./analyze.sh`) | Nothing was flown in that test; the sensor graphs are still made. |

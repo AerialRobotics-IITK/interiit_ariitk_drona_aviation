@@ -123,7 +123,7 @@ help:
 	@echo "  make use real-camera         real drone, the camera gives the position:  camera, aruco, drones, ekf_fusion, controller"
 	@echo "  make use real-mocap          real drone, the lab mocap gives it:         mocap, drones, controller"
 	@echo "  make use gazebo-camera       simulation, simulated camera (no ground truth anywhere): camera, aruco, drones, ekf_fusion, controller"
-	@echo "                               (gazebo: make camera starts Gazebo + room + camera, make drones places COUNT=N drones into it)"
+	@echo "                               (gazebo: make camera starts Gazebo + room + camera, make drones places COUNT=N or IDS=1,3 drones into it)"
 	@echo "  make use                     show the current profile"
 	@echo ""
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
@@ -414,7 +414,9 @@ endef
 $(foreach s,camera aruco drones ekf_fusion mocap controller eval record,$(eval $(call STEP,$(s))))
 
 # ---- the controller (all profiles): the number of drones and use_sim_time come from the profile ------------------------------
-CTRL_IDS = $(if $(filter gazebo,$(STEP_ENV)),$(shell seq -s, 1 $(or $(COUNT),$(call PCFG,count,1))),$(IDS))
+# the simulated drones: IDS=1,3 given on the command line, else 1..COUNT (drone K = namespace /droneK, ArUco marker K)
+GZ_IDS   = $(if $(filter command line environment,$(origin IDS)),$(subst $(space),$(comma),$(strip $(IDS))),$(shell seq -s, 1 $(or $(COUNT),$(call PCFG,count,1))))
+CTRL_IDS = $(if $(filter gazebo,$(STEP_ENV)),$(GZ_IDS),$(IDS))
 CTRL_COUNT = $(words $(subst $(comma), ,$(CTRL_IDS)))
 CTRL_SIMTIME = $(call PCFG,use_sim_time,false)
 _real_controller _gazebo_controller: ws-check
@@ -428,7 +430,7 @@ _real_controller _gazebo_controller: ws-check
 # ---- the Gazebo steps (profile gazebo-camera): everything the drone senses comes from simulated sensors ---------------------------
 # camera: Gazebo + the room + the simulated camera (/gazebo/camera/...); drones: the drones, their firmware (SITL) and magisros are
 # placed into that running Gazebo; aruco / ekf_fusion are the same programs as on the real drone with /gazebo/camera/... topics.
-GZ_COUNT = $(or $(COUNT),$(call PCFG,count,1))
+GZ_COUNT = $(words $(subst $(comma), ,$(GZ_IDS)))
 GZ_WORLD = $(call PCFG,world,aruco_room)
 GZ_GUI   = $(if $(filter command line environment,$(origin GUI)),$(GUI),$(call PCFG,gui,true))
 GZ_IMU   = $(call PCFG,imu_rate,100)
@@ -445,20 +447,20 @@ _gazebo_camera: ws-check
 		wait -n; echo "Gazebo or the detector stopped: stopping both"'
 _gazebo_drones: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
-	@echo "gazebo: placing $(GZ_COUNT) drone(s) (+ SITL + magisros) into the running Gazebo (start make camera first)"
+	@echo "gazebo: placing drone(s) $(GZ_IDS) (+ SITL + magisros) into the running Gazebo (start make camera first)"
 	$(DOCKER_RUN) --name magis-drones-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_bringup sim.launch.py part:=drones count:=$(GZ_COUNT) max_count:=$(MAX_DRONES) model:=$(MODEL) \
+		ros2 launch magis_bringup sim.launch.py part:=drones ids:=$(GZ_IDS) max_count:=$(MAX_DRONES) model:=$(MODEL) \
 		drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) \
 		imu_rate:=$(GZ_IMU) attitude_rate:=$(GZ_ATT) truth:=$(TRUTH) spawn_center:=$(SPAWN) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 _gazebo_ekf_fusion: ws-check
 	@test -f $(WS)/install/ekf_fusion/share/ekf_fusion/package.xml || $(MAKE) --no-print-directory build
 	@test "$(TOF)" = true -o "$(TOF)" = false || { echo "TOF must be true or false (got '$(TOF)')"; exit 1; }
-	@echo "ekf fusion (gazebo): drones $(shell seq -s, 1 $(GZ_COUNT)), tof $(TOF), imu_rate $(GZ_IMU)"
-	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(shell seq -s, 1 $(GZ_COUNT)) tof=$(TOF) imu_rate=$(GZ_IMU) marker_cm=$(MARKER_CM) $(ARGS)" gazebo
+	@echo "ekf fusion (gazebo): drones $(GZ_IDS), tof $(TOF), imu_rate $(GZ_IMU)"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(GZ_IDS) tof=$(TOF) imu_rate=$(GZ_IMU) marker_cm=$(MARKER_CM) $(ARGS)" gazebo
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch ekf_fusion ekf_fusion.launch.py env:=gazebo marker_size:=$(MARKER_M) drones:=$(shell seq -s, 1 $(GZ_COUNT)) tof:=$(TOF) imu_rate:=$(GZ_IMU) $(ARGS)'
+		ros2 launch ekf_fusion ekf_fusion.launch.py env:=gazebo marker_size:=$(MARKER_M) drones:=$(GZ_IDS) tof:=$(TOF) imu_rate:=$(GZ_IMU) $(ARGS)'
 
 
 # ---- profile real-vision-test and the evaluation (src/localization_eval) -------------------------------------------------------------
@@ -475,7 +477,7 @@ PLOT        ?= true
 PLOT_DRONE   = $(if $(filter false 0 no off,$(PLOT)),0,$(or $(DRONE_PLOT),$(firstword $(subst $(comma), ,$(EVAL_IDS)))))
 IMAGES      ?= 0
 TRUTH       ?= $(call PCFG,truth,false)
-EVAL_IDS     = $(if $(filter gazebo,$(STEP_ENV)),$(shell seq -s, 1 $(GZ_COUNT)),$(IDS))
+EVAL_IDS     = $(CTRL_IDS)
 EVAL_SOURCE  = $(if $(filter gazebo,$(STEP_ENV)),gazebo,mocap_drone)
 # one live window per drone (each drone is compared with its own mocap body); PLOT=false: no window, DRONE_PLOT=2: only that drone
 PLOT_DRONES  = $(if $(filter false 0 no off,$(PLOT)),,$(or $(DRONE_PLOT),$(EVAL_IDS)))
