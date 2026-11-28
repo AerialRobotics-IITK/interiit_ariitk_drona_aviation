@@ -4,7 +4,7 @@ swarm_control_node:
     formation:
       shape: circle # formation shape
       line_axis: y_axis # y_axis | x_axis: the direction a line formation is made along (theta then rotates it); not plain y/n: the ROS parameter parser reads those as booleans
-      centre: [0.0, 0.0, 1.0] # m, z = formation height
+      centre: [-2.0, 2.0, 1.0] # m, z = formation height
       theta: 0.0 # rad, rotation about z
       spacing: 0.50 # m between neighbours (>= d_safe 0.35 + ds 0.05 with slack; 0.40 sat exactly on the limit)
       yaw: 0.0 # rad, every drone's heading

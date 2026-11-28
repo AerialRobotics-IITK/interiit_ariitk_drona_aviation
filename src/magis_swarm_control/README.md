@@ -218,8 +218,8 @@ issue of the running state.
   counter-clockwise around its centre (`laps` whole laps in the wave time, minimum-jerk, so the drones start from rest
   and stop on their start points; the wave time `lap_time = 2 ramp_time + cycles period` is one number for the bob and the rotation,
   there is no separate lap time key, so both end together), and the drones bob with the same vertical sine as the linear wave (ordered by
-  angle). `STOP` ramps the amplitude down and finishes the current lap smoothly (never reversing). `phase_step =
-  2 pi / n` makes the bob travel exactly once around the ring.
+  angle). `STOP` ramps the amplitude down and finishes the current lap smoothly (never reversing). `phase_step: 0`
+  (default) = automatic `2 pi / n` (n = drones in the wave, both wave types), so the bob travels exactly once around the ring.
 - Linear is refused when `2 pi A / period` is above `wave.max_speed`; circular when the combined peak speed
   `sqrt((1.875 r 2 pi laps / lap_time)^2 + (2 pi A / period)^2)` is. The type is not chosen: it follows the existing formation
   (see below).
