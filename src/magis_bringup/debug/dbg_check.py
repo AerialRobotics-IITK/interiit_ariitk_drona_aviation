@@ -250,7 +250,7 @@ def main(argv):
     ap.add_argument("what", choices=("camera", "mocap", "drones", "doctor"))
     ap.add_argument("--env", default="real", choices=("real", "gazebo"))
     ap.add_argument("--ids", default="1")
-    ap.add_argument("--bodies", default="camera,drone1,drone2,drone3,drone4,aruco_marker1")
+    ap.add_argument("--bodies", default="camera,drone1,drone2,drone3,drone4,charuco")
     ap.add_argument("--once", type=float, default=None)
     ap.add_argument("--seconds", type=float, default=4.0)
     a = ap.parse_args(argv[1:])

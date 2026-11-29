@@ -9,9 +9,9 @@
 | `make use real-mocap` | choose the mocap test: steps `make mocap`, `make drones`, `make controller` |
 | `make record NAME=x [IMAGES=1]` | (profile real-vision-test) a bag of the inputs into the run `x_<date>_<time>` of `~/.magis/vision_tests` |
 | `make eval NAME=x [NOTE=...]`, `make runs`, `make report RUN=...`, `make replay RUN=... SET=...` | the accuracy test (src/localization_eval/README.md) |
-| `make mocap_extrinsics RUN=calib_... [ARGS="--pivot 0,0,0.01"]` (always marker 1; reads /real/mocap/aruco_marker1/pose and /raw_aruco_detection/drone1/odom) | -> `calibration/output/cameras_mocap.yaml` |
+| `make mocap_extrinsics RUN=calib_... [ARGS="--pivot 0,0,0.01"]` (always marker 1; reads /real/mocap/charuco/pose and /raw_aruco_detection/drone1/odom) | -> `calibration/output/cameras_mocap.yaml` |
 | `make mocap_probe` | raw UDP check, no ROS |
-| `make run CMD="..."` | any command in a workspace container (e.g. `ros2 topic echo /real/mocap/aruco_marker1/pose`) |
+| `make run CMD="..."` | any command in a workspace container (e.g. `ros2 topic echo /real/mocap/charuco/pose`) |
 | `make stop` | stop all `magis-*` containers (frees the UDP port) |
 | `make drones FCU=... [MOCAP=false]` | real drones (+ `drone_odom_publisher` in the real-mocap profile) |
 
@@ -22,7 +22,7 @@
 | Variable | Default | Meaning |
 |---|---|---|
 | `MOCAP_PORT` | 5555 | UDP port |
-| `MOCAP_NAMES` | camera,drone1,drone2,drone3,drone4,aruco_marker1 | name per packet slot 1 to 6 -> `/real/mocap/<name>/{pose,velocity}` |
+| `MOCAP_NAMES` | camera,drone1,drone2,drone3,drone4,charuco | name per packet slot 1 to 6 -> `/real/mocap/<name>/{pose,velocity}` |
 | `MOCAP_WORLD` | 0,0,0 | m, mocap frame -> room frame offset |
 | `MOCAP_WORLD_YAW` | 0 | deg, mocap frame -> room frame yaw |
 | `MOCAP_STAMP` | auto | `auto`, `receive`, `sender` |
@@ -37,7 +37,7 @@
 
 | Node | Package | Topics |
 |---|---|---|
-| `mocap_udp_receiver` | `magis_mocap_udp` | out: `/real/mocap/camera/pose`, `/real/mocap/aruco_marker1/pose`, `/real/mocap/drone1/pose` (Odometry, nothing else) |
+| `mocap_udp_receiver` | `magis_mocap_udp` | out: `/real/mocap/camera/pose`, `/real/mocap/charuco/pose`, `/real/mocap/drone1/pose` (Odometry, nothing else) |
 | `mocap_extrinsics` | `magis_mocap_udp` | offline CLI on a bag |
 | `truth_node`, `eval_node`, `localization_report` | `localization_eval` | live comparison, run folders, reports |
 | `drone_odom_publisher` | `magisros` | in: `/real/mocap/{name}/pose` + `/velocity`, `/vrpn_mocap/{name}/pose` or `/ekf2/{name}/odom`; out: `/{name}/odom`, `/{name}/pose`, TF |

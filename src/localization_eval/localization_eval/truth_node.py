@@ -2,7 +2,7 @@
 
 mocap_drone source (profile real-vision-test, the default): the mocap body of the DRONE (/real/mocap/drone<K>/{pose,velocity}, inertial frame)
 is the truth of drone K, each drone with its own body (never mixed); the body origin is base_link unless `body_to_base_m` says otherwise.
-The stamp is put on the camera clock with the time offset of the extrinsics file. The aruco_marker1 body of the stand is not used.
+The stamp is put on the camera clock with the time offset of the extrinsics file. The charuco body of the stand is not used.
 mocap source (the OLD way): the mocap body of the ArUco plate (/real/mocap/aruco_marker<K>/{pose,velocity}, inertial
 frame) is moved to base_link with T_BM from the extrinsics file (make mocap_extrinsics: where the plate is on its mocap body, and the
 camera pose in the mocap frame). The velocity of the base_link point is the body velocity plus w x r. The stamp is put on the camera

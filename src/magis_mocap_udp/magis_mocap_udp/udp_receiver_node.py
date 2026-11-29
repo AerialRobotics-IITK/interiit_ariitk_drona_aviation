@@ -6,9 +6,9 @@
   /real/mocap/camera/pose,        /real/mocap/camera/velocity         packet body 1   (the mocap body on the camera)
   /real/mocap/drone1/pose,        /real/mocap/drone1/velocity         packet body 2   (drone 1 = ArUco id 1; QTM name drone1)
   /real/mocap/drone2/...  drone3  drone4                              packet body 3, 4, 5   (the other drones, same pattern)
-  /real/mocap/aruco_marker1/pose, /real/mocap/aruco_marker1/velocity  packet body 6   (the ArUco plate on its stand, not on a drone)
+  /real/mocap/charuco/pose, /real/mocap/charuco/velocity  packet body 6   (the ChArUco board)
 
-`body_names` (default "camera,drone1,drone2,drone3,drone4,aruco_marker1") names packet slot 1 to 6; "" or "-" skips a slot. A body the packet
+`body_names` (default "camera,drone1,drone2,drone3,drone4,charuco") names packet slot 1 to 6; "" or "-" skips a slot. A body the packet
 doesn't carry (NaN / zero quaternion, or a 1/2-body packet) is not published; a body without a velocity (velocity stamp NaN)
 gets only its pose topic.
 The sender must send the INERTIAL velocity (the mocap driver's /velocity topic, TwistStamped), NOT the twist of the mocap
@@ -28,7 +28,7 @@ Time stamps (`stamp`):
   receive  this PC's clock when the packet arrived (adds network + sender-timer jitter, up to 10 ms with the lab sender)
   sender   the sender's stamp unchanged (only if both PCs are synchronised with chrony / NTP)
 
-Parameters: port 5555, bind_ip 0.0.0.0, body_names "camera,drone1,drone2,drone3,drone4,aruco_marker1", frame_id mocap, topic_prefix /real/mocap,
+Parameters: port 5555, bind_ip 0.0.0.0, body_names "camera,drone1,drone2,drone3,drone4,charuco", frame_id mocap, topic_prefix /real/mocap,
 stamp auto, dedup true, y_up false (true: mocap is Y-up, convert to Z-up: x, y, z -> x, -z, y), world_offset [0, 0, 0],
 world_yaw_deg 0, drift_ppm 100.
 """
@@ -79,7 +79,7 @@ class UdpReceiver(Node):
         super().__init__("mocap_udp_receiver")
         self.port = int(self.declare_parameter("port", 5555).value)
         self.bind_ip = self.declare_parameter("bind_ip", "0.0.0.0").value
-        body_names = self.declare_parameter("body_names", "camera,drone1,drone2,drone3,drone4,aruco_marker1").value
+        body_names = self.declare_parameter("body_names", "camera,drone1,drone2,drone3,drone4,charuco").value
         self.frame_id = self.declare_parameter("frame_id", "mocap").value
         prefix = self.declare_parameter("topic_prefix", "/real/mocap").value.rstrip("/")
         self.stamp_mode = self.declare_parameter("stamp", "auto").value

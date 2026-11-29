@@ -24,6 +24,9 @@ BOARD IS THE WORLD (--board-is-world): nothing to measure but the board thicknes
   2.. more floor placements ANYWHERE, any heading, nothing typed: put them near the 4 corners of the picture (fully visible).
      They are solved together with the camera and pin its tilt.
   +   (recommended) one on a table: type only the table's surface height. It checks the height / scale where the drones fly.
+MOCAP ALIGNMENT (the board carries the mocap body `charuco`): record the mocap during the whole session (make mocap + make bag), give
+every placement a DIFFERENT heading (0, 90, 180, 270 deg, ...) and spread them over the room; then
+    python3 -I mocap_board_align.py --bag <bag> --body-height <m>   ->  output/cameras_mocap.yaml (see that script).
 Re-solve stored frames the same way: --session <name> --solve-only (the placements remember they are free).
 """
 import argparse
@@ -117,7 +120,7 @@ def capture_board_is_world(a):
     n = 1
     while True:
         print("\n--- placement %d: anywhere, any heading, fully in the picture (best: near a corner of the picture). Nothing "
-              "to measure on the floor. ---" % (n + 1))
+              "to measure on the floor. For the mocap alignment: a heading DIFFERENT from the others (+90 deg each time). ---" % (n + 1))
         hint = "floor" if n < 5 else "done"
         kind = ask("floor / table / done", hint).strip().lower()
         if kind.startswith("d"):

@@ -149,7 +149,7 @@ For the accuracy test in the mocap lab (profile `real-vision-test`) the camera p
 detection, the EKF and the mocap are in one frame. The mocap measures it for you, no tape measure and no board on the floor.
 
 **Idea.** Move one ArUco plate that also carries mocap balls under the camera. The calibration **always uses marker 1** and exactly two
-topics: the mocap pose of the plate, **`/real/mocap/aruco_marker1/pose`**, and the raw detection of marker 1, **`/raw_aruco_detection/drone1/odom`**
+topics: the mocap pose of the plate, **`/real/mocap/charuco/pose`**, and the raw detection of marker 1, **`/raw_aruco_detection/drone1/odom`**
 (only its pose part; `make aruco` publishes it). The detection pose is in the world frame of the camera pose file `make aruco` used, so the tool
 converts it back to the camera frame with that same file (the run's `cameras_runtime.yaml`, else the nominal `cameras_real.yaml`). From the
 two it solves where the camera is in the mocap frame, where the marker sits on the plate's mocap body (`T_BM`) and the time offset between the
@@ -158,14 +158,14 @@ ArUco ids of the markers on the drones, as always.)
 
 **Prepare once.** The plate: marker id 1 (`generate_drone_markers.py`), glued flat on a stiff plate, the black square measured with
 calipers (60 mm) and that size given to `make aruco` (`MARKER_CM`, the PnP is done there); 4-5 reflective balls in an asymmetric
-layout, outside the marker area, 2-5 cm from its edge; defined as the mocap rigid body `aruco_marker1`. The lens intrinsics first (section 2;
+layout, outside the marker area, 2-5 cm from its edge; defined as the mocap rigid body `charuco`. The lens intrinsics first (section 2;
 `~/.magis/cameras/cam1_c920.yaml`). `make build`.
 
 **Run** (the full step list: [docs/mocap/06-calibration.md](../docs/mocap/06-calibration.md)):
 
 ```bash
 make use real-vision-test
-make mocap                    # terminal 1: the mocap receiver (/real/mocap/{camera,aruco_marker1}/{pose,velocity})
+make mocap                    # terminal 1: the mocap receiver (/real/mocap/{camera,charuco}/{pose,velocity})
 make camera                   # terminal 2: the camera driver
 make aruco                    # terminal 3: the detector + raw_pose_node (/raw_aruco_detection/drone1/odom); marker size MARKER_CM, default 6 (60 mm)
 make record NAME=calib        # terminal 4: record, then move the plate under the camera for 60-120 s (below), Ctrl-C
