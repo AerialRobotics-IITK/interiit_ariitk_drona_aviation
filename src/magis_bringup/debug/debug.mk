@@ -17,7 +17,7 @@
 DBG_DIR   := $(WS)/src/magis_bringup/debug
 DBG_ENV   ?= $(or $(ENV),real)
 DBG_IDS   ?= $(IDS)
-DBG_BODIES ?= $(or $(MOCAP_NAMES),camera,drone1,drone2,drone3,drone4,aruco_marker1)
+DBG_BODIES ?= $(or $(MOCAP_NAMES),camera,drone1,drone2,drone3,drone4,charuco)
 DBG_CHECK  = python3 $(DBG_DIR)/dbg_check.py $(if $(ONCE),--once $(ONCE))
 # cam_check also opens rqt_image_view on the detector's debug picture (markers drawn in): needs a display, not with ONCE; VIEW=false: no window
 DBG_VIEW_TOPIC = $(if $(filter gazebo,$(DBG_ENV)),/gazebo/camera/debug_image,/real/camera/debug_image)

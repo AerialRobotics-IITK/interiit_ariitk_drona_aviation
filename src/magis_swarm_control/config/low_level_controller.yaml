@@ -33,7 +33,10 @@ swarm_control_node:
       max_yaw_rate: 1.0 # rad/s
       stick_per_rad_s: 375.0     # us per rad/s of turn rate
       # thrust, althold: the throttle stick is a climb-rate request to the firmware altitude hold
-      stick_per_mps_z: 1600.0    # us per m/s of climb. The firmware asks for (stick-1500)/4 cm/s (400 us per m/s), but the drones
+      stick_per_mps_z: 1100.0    # us per m/s of climb. 29 Nov: 1600 -> 1100. drone1 (real_mocap_camera 20261129_012632) climbs 0.38 of
+                                 # the request at 1.5 m (0.14-0.21 at 0.5-1.0 m): with 1600 the pos_kd_z loop gain was ~0.9 and z rang at
+                                 # 0.85 Hz, +-10 cm, stick on the 1150/1980 clamps 38 % of the time. 1100 simulates stable up to plant 0.5
+                                 # with 0.2 s camera delay (rise 1.7 s at 1.5 m, 4.7 s at 1.0 m). Older notes: The firmware asks for (stick-1500)/4 cm/s (400 us per m/s), but the drones
                                  # really climb only 0.10-0.30 of that (open-loop fit of the stick to the mocap z, 28 Nov: drone2 0.30,
                                  # drone3 0.10-0.20, drone4 0.25; 0.4 s delay, 0.4 s lag). 430 left the z loop ~4x too weak: 8 s to
                                  # climb 0.5 m, 10 s plateaus 0.2-0.3 m below the set point. 1600 (with pos_kp_z 1.5) simulates to

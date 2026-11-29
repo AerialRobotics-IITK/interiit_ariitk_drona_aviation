@@ -105,6 +105,7 @@ def capture(args, log=print):
             "board_yaw_deg": float(args.board_yaw), "board_file": os.path.abspath(args.board),
             "date": time.strftime("%Y-%m-%d %H:%M:%S"), "focus_absolute": args.focus, "frames": args.frames}
     rc = 0
+    t_start = time.time()      # this PC's clock: the mocap alignment (mocap_board_align.py) takes the board body's pose in this window
     for k in cams:
         dev = cc.resolve_device(k, devs.get(k))
         cap = cc.open_camera(dev, 1920, 1080, 30, "MJPG", focus=args.focus, exposure=args.exposure, gain=args.gain,
@@ -131,6 +132,7 @@ def capture(args, log=print):
             log("  WARNING: cam%d hardly sees the board. Closer / larger board, or turn the camera toward it. "
                 "Run `plan` to see what to expect." % k)
             rc = 1
+    info["capture_time"] = [float(t_start), float(time.time())]     # unix s, start / end of the frames of this station
     with open(os.path.join(station_dir, "station.yaml"), "w") as f:
         yaml.safe_dump(info, f, sort_keys=False)
     log("station '%s' stored in %s" % (args.station, station_dir))
@@ -639,6 +641,15 @@ def finish(args, results, marker_rows, stations, board, test, log):
                                                  for k, r in results.items()}}}
     if cal_marker:
         out["marker"] = cal_marker
+    # every placement of the board in the world frame as solved (free ones) or typed (reference / measured ones): the grid centre on the
+    # printed surface, heading of its top edge (0 = +y). mocap_board_align.py pairs them with the mocap pose of the board's rigid body.
+    out["placements"] = [{"name": s["name"], "board_xy": [float(v) for v in s["board_xy"]], "board_z": float(s["board_z"]),
+                          "board_yaw_deg": float(s["board_yaw_deg"]), "reference": bool(s.get("reference", False)),
+                          "free": bool(s.get("free", False)),
+                          "sigma_mm_mm_deg": [float(v) for v in s.get("solved_sigma", [0.0, 0.0, 0.0])],
+                          "own_tilt_deg": float(s.get("own_tilt_deg", 0.0)),
+                          "capture_time": [float(v) for v in s["capture_time"]] if s.get("capture_time") else None}
+                         for s in stations]
     os.makedirs(args.out, exist_ok=True)
     path = os.path.join(args.out, "cameras_calibrated.yaml")
     with open(path, "w") as f:

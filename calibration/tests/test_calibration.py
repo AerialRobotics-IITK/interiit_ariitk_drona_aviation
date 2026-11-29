@@ -450,6 +450,13 @@ def test_board_is_world_recovers_the_camera(tmp_path):
     from aruco_detection.geometry import load_cameras
     cam = load_cameras(os.path.join(str(tmp_path), "cameras_calibrated.yaml"))["cameras"]
     assert len(cam) == 1 and np.linalg.norm(cam[0]["c"] - r["c"]) < 1e-9
+    # the solved placements are written out (mocap_board_align.py pairs them with the board's mocap body)
+    with open(os.path.join(str(tmp_path), "cameras_calibrated.yaml")) as f:
+        pls = {p["name"]: p for p in yaml.safe_load(f)["placements"]}
+    assert set(pls) == {s[0] for s in BIW_STATIONS} and pls["p1"]["reference"]
+    for name, xy, z, yaw, ref in BIW_STATIONS[1:]:
+        assert np.hypot(pls[name]["board_xy"][0] - xy[0], pls[name]["board_xy"][1] - xy[1]) < 0.01
+        assert pls[name]["free"] and abs(pls[name]["board_z"] - z) < 1e-9
 
 
 def test_board_is_world_single_placement_warns(tmp_path):
