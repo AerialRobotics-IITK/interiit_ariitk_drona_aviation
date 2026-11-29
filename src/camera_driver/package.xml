@@ -3,7 +3,7 @@
 <package format="3">
   <name>camera_driver</name>
   <version>0.1.0</version>
-  <description>Camera driver of the real camera: reads a USB camera (V4L2) or a browser webcam and publishes the raw image and camera_info topics (/real/camera/...). Mode usb or browser, every setting in config/camera_driver.yaml.</description>
+  <description>Camera driver of the real camera: receives the Jetson network camera (MJPEG over HTTP), reads a USB camera (V4L2) or a browser webcam and publishes the raw image and camera_info topics (/real/camera/...). Mode jetson, usb or browser, every setting in config/camera_driver.yaml.</description>
   <maintainer email="162026054+RishabhChandrakar@users.noreply.github.com">RishabhChandrakar</maintainer>
   <license>GPL-3.0-or-later</license>
 

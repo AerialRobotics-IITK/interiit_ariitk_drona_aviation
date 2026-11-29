@@ -16,7 +16,8 @@
 env: real
 test: camera                # make drones = magisros only (the odometry comes from ekf_fusion)
 steps: [mocap, camera, drones, ekf_fusion, eval, record]
-camera_mode: usb            # usb | browser   (make camera MODE=browser for one run)
+# camera: the mode (jetson | usb | browser) and the Jetson address are in src/camera_driver/config/camera_driver.yaml (`mode:`);
+#         for one run: make camera MODE=usb   (a camera_mode: line here would override that file)
 marker_cm: 6                # the printed black square of the plate [cm]: make aruco (raw detection) and make ekf_fusion both use it
 corner_grow_px: 3.2         # the detector sees the black square too small: each edge is grown by this many px (fitted against the mocap
                             # together with the lens file ~/.magis/cameras/cam1_c920.yaml; change one -> refit, then make mocap_extrinsics)
