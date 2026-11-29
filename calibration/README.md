@@ -18,6 +18,7 @@ Python installs use `python3 -I script.py` to get the system OpenCV).
 | `boards/` | The printable boards (generated, committed) |
 | `output/` | Results: `camN_c920.yaml`, `cameras_calibrated.yaml`, `cameras_mocap.yaml`, reports, stored frames, check images |
 | `cam1_c920.yaml` | The lens calibration of the roof C920 (12 Nov 2026, 1920x1080, fx 1466 px), committed. The nodes read `~/.magis/cameras/cam1_c920.yaml`: on a new PC `mkdir -p ~/.magis/cameras && cp calibration/cam1_c920.yaml ~/.magis/cameras/`. Recalibrate if the focus or resolution changed |
+| `cam1_pole.yaml` | The lens calibration of the Jetson pole camera (Arducam AR2034, 29 Nov 2026, 1920x1080, fx 1137.6 px, about 81 deg horizontal), committed. `camera_driver` mode `jetson` reads `~/.magis/cameras/cam1_pole.yaml`: on a new PC `mkdir -p ~/.magis/cameras && cp calibration/cam1_pole.yaml ~/.magis/cameras/`. Made with `make calibrate SIZE=7x5 SQUARE=0.032` (the square size was typed, not re-measured). Recalibrate if the lens, focus or resolution changes |
 | `tests/` | `python3 -I -m pytest -q tests` renders boards through a distorted camera and checks the tools recover the truth |
 
 The cameras are not needed for the tests. Nothing here replaces the existing nodes: the results are files that
