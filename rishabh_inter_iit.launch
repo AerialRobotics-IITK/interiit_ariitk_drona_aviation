@@ -35,7 +35,7 @@
            roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> udp_port:=-1 target_ip:=<OUR PC IP> drones:=1,2,3
        The packet always has six FIXED slots: 1 camera (cam), 2 to 5 drone1 to drone4 (QTM drone1 to drone4), 6 the plate on its stand (marker_1).
        A drone that is not in `drones` (and the camera / marker when set to false) is sent as an empty slot, so the names on the ROS 2 PC
-       (camera, drone1 .. drone4, aruco_marker1: body_names in magis_bringup/config/real.yaml) never shift. Up to 3 slots the 364 B packet would
+       (camera, drone1 .. drone4, charuco: body_names in magis_bringup/config/real.yaml) never shift. Up to 3 slots the 364 B packet would
        do, but with these fixed six slots the 724 B packet is always sent.
        Topics read: /qualisys/<body>/pose and /qualisys/<body>/velocity. The QTM names: edit camera_body / drone_prefix / marker_body below.
        clear_params: delete this node's old parameters first. roslaunch never removes a parameter whose line was
