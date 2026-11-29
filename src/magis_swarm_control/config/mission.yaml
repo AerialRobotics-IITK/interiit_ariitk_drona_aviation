@@ -30,7 +30,18 @@ swarm_control_node:
       command_hold: 2.5 # s, hold time after each command(formation and wave) for state to settle.
       max_replans: 5 # maximum number of times trajectory is planned again
       precheck_retry: 2.0 # s, time gap for replanning in case of plan being blocked. i.e. time gap between previous plan and replan, i.e. recheck time before replanning.
-      land_timeout: 40.0 # s, time after which drone is reported to be reported disarmed after landing.
+      land_timeout: 40.0 # s, per landing phase: a controlled descent that has not reached land_disarm_height by then falls back to the
+                         # firmware LAND; a firmware LAND not reported disarmed by then is treated as LANDED.
+      # LAND (29 Nov): the firmware LAND command only forces the throttle (1300 us, MagisV2 mw.cpp) and nobody holds x/y: the roll/pitch
+      # sticks go to centre, which does NOT hold the position (the hidden spin-up tilt, TAKEOFF_INVESTIGATION F4/F5), so it drifts.
+      # controlled: this controller keeps flying: x/y held where LAND started, z reference sliding down at land_speed (velocity
+      # feed-forward -land_speed), disarmed at land_disarm_height above the take-off floor z. Odometry lost -> firmware LAND.
+      land_mode: controlled      # controlled | firmware (the old way)
+      land_speed: 0.20           # m/s, descent rate (1.0 m -> floor in ~5 s)
+      land_disarm_height: 0.07   # m above the floor z of the take-off: disarm here (29 Nov: 0.12 -> 0.07, a smaller drop; below ~0.1 m
+                                 # ground effect can make the descent float, land_timeout then falls back to the firmware LAND;
+                                 # the rocking drone's body origin rises < 3 cm, so still no false trigger)
+      land_max_lead: 0.10        # m, the z reference stays at most this far below the measured z (it cannot wind up if the drone stalls)
       script_arm_wait: 10.0 # s, scripted ARM waits this long after the node started, so every drone is READY_DISARMED first (typed ARM is not delayed)
       script_enabled: false # true: run the steps below in order, each one starts when the previous one is finished (ARM needs PREFLIGHT, TAKEOFF needs ARMED, FORMATION / WAVE / LAND need HOVER)
       script: ["ARM", "TAKEOFF", "FORMATION 4 line", "WAVE", "FORMATION 4 circle", "WAVE", "LAND"]   # "<COMMAND>", no times
