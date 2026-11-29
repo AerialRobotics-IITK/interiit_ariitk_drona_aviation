@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <iostream>
 #include <sstream>
 
@@ -47,7 +48,7 @@ bool toDouble(const std::string& s, double& v) {
 
 }  // namespace
 
-// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO) into an OperatorCommand
+// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle [radius]|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO) into an OperatorCommand
 // sets error and returns false if the line is wrong; only reads text, changes no state
 bool parseCommand(const std::string& line, double now, OperatorCommand& out, std::string& error) {
   std::istringstream in(line);
@@ -72,13 +73,30 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
                : word == "STOP"   ? OperatorCommandType::STOP
                : word == "LAND"   ? OperatorCommandType::LAND
                                   : OperatorCommandType::STATUS;
-  } else if (word == "WAVE") {   // WAVE = the formation wave; WAVE bob|circle [values] = one drone alone
+  } else if (word == "WAVE") {   // WAVE [k] = the formation wave; WAVE bob|circle [values] = one drone alone
     cmd.type = OperatorCommandType::WAVE;
-    const char* text = "WAVE   or   WAVE bob [height_m] [s_per_cycle] [cycles]   or   WAVE circle [radius_m] [s_per_lap] [laps]";
+    const char* text = "WAVE [k [v]]   or   WAVE bob [height_m] [s_per_cycle] [cycles]   or   WAVE circle [radius_m] [s_per_lap] [laps]";
     if (nargs > 4) return usage(text);
-    if (nargs >= 1) {
+    double k = 0.0;
+    if (nargs >= 1 && toDouble(w[1], k)) {   // WAVE k [v]: the formation wave, circular: omega_z = k (N/2) omega, ring speed factor v
+      if (nargs > 2) return usage(text);
+      if (!(k > 0.0) || !std::isfinite(k)) {
+        error = "WAVE k must be a number > 0 (omega_z = k (N/2) omega), got '" + w[1] + "'";
+        return false;
+      }
+      cmd.z_k = k;
+      if (nargs == 2) {
+        double v = 0.0;
+        if (!toDouble(w[2], v) || !(v > 0.0) || !std::isfinite(v)) {
+          error = "WAVE k v: the speed factor v must be a number > 0 (1 = the fastest the drones follow), got '" + w[2] + "'";
+          return false;
+        }
+        cmd.speed = v;
+      }
+    } else if (nargs >= 1) {
       cmd.shape = lower(w[1]);
-      if (cmd.shape != "bob" && cmd.shape != "circle") return usage(text);
+      if (cmd.shape != "bob" && cmd.shape != "circle" && cmd.shape != "linear") return usage(text);
+      if (cmd.shape == "linear" && nargs > 1) return usage(text);
       for (std::size_t i = 2; i < w.size(); ++i) {
         double v = 0.0;
         int n = 0;
@@ -104,7 +122,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     }
   } else if (word == "FORMATION") {
     cmd.type = OperatorCommandType::FORMATION;
-    if (nargs != 2) return usage("FORMATION <n> <circle|line>");
+    if (nargs != 2 && nargs != 3) return usage("FORMATION <n> circle [radius_m]  |  FORMATION <n> line");
     int n = 0;
     if (!toInt(w[1], n) || n < 1) {
       error = "FORMATION n must be an integer >= 1, got '" + w[1] + "'";
@@ -114,6 +132,18 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     if (shape != "circle" && shape != "line") {
       error = "unknown shape '" + w[2] + "' (circle | line)";
       return false;
+    }
+    if (nargs == 3) {   // FORMATION <n> circle <radius>: the ring radius instead of the one formation.spacing gives
+      double r = 0.0;
+      if (shape != "circle") {
+        error = "FORMATION " + w[1] + " line takes no radius (the line uses formation.spacing)";
+        return false;
+      }
+      if (!toDouble(w[3], r) || r <= 0.0) {
+        error = "FORMATION circle radius must be a number > 0 (metres), got '" + w[3] + "'";
+        return false;
+      }
+      cmd.radius = r;
     }
     cmd.num_drones = n;
     cmd.shape = shape;
@@ -149,7 +179,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
       cmd.target = id;
     }
   } else {
-    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE [bob|circle], STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
+    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle [radius]|line, WAVE [k [v]|bob|circle], STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
     return false;
   }
   out = cmd;
