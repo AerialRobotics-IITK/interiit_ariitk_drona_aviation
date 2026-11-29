@@ -69,6 +69,8 @@ class HighLevelController {
   WavePhase wavePhase() const;     // IDLE when there is no started wave
   WaveKind waveKind() const { return wave_kind_; }       // kind of the checked / running wave
   double waveRadius() const { return wave_radius_; }   // fitted ring radius of a circular wave, m (log line)
+  double waveDuration() const { return circular_ ? circular_->duration() : 0.0; }   // s, circular wave (log line)
+  int waveDrones() const { return static_cast<int>(wave_order_.size()); }   // N of the checked / running wave
   bool waveActive() const { return wave_started_; }
   void finishWave();               // setHold at every wave drone's start point, drop the wave
   void dropWaveDrone(DroneId drone);   // a faulty / killed drone leaves the running wave: no reference for it any more;
@@ -123,6 +125,7 @@ class HighLevelController {
   std::vector<DroneId> wave_order_;      // along the line / around the ring, from check()
   std::vector<Vec3> wave_start_;         // start point of each wave drone (same order as wave_drones_)
   double wave_radius_ = 0.0;             // fitted radius of the ring (circular), for startRefusal
+  Vec3 wave_centre_ = Vec3::Zero();      // fitted centre of the ring (circular), z = mean height
   bool wave_started_ = false;
   WaveKind wave_kind_ = WaveKind::LINEAR;
 

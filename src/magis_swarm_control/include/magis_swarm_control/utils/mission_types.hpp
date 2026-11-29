@@ -52,6 +52,7 @@ enum class OperatorCommandType { ARM, TAKEOFF, FORMATION, WAVE, STOP, LAND, KILL
 struct OperatorCommand {
   OperatorCommandType type = OperatorCommandType::STATUS;
   int         num_drones = 0;   // FORMATION
+  double      radius = 0.0;     // FORMATION circle: ring radius m, 0 = from formation.spacing
   std::string shape;            // FORMATION: circle | line; WAVE: empty (formation wave) | bob | circle (one drone)
   std::vector<double> values;   // WAVE bob: height m, s per cycle, cycles; WAVE circle: radius m, s per lap, laps (0 to 3 given)
   double      height = 0.0;     // TAKEOFF, 0 = mission.yaml value
