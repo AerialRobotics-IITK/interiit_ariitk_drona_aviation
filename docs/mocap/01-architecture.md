@@ -8,7 +8,7 @@
 | `src/magis_mocap_udp/lab_pc/ros1_udp_sender_pose_velocity.py` | lab PC | ROS 1, Python 2 or 3 | the sender: pose + inertial velocity of up to 3 bodies, 100 Hz, `!I45d` |
 | `rishabh_inter_iit.launch` | lab PC | roslaunch | starts the Qualisys driver and the sender (`target_ip:=` required) |
 | `magis_mocap_udp/probe.py` | our PC | plain Python, no ROS | raw UDP check (`make mocap_probe`) |
-| `mocap_udp_receiver` | our PC | ROS 2 Foxy | UDP -> `/real/mocap/{camera,drone1..drone4,aruco_marker1}/{pose,velocity}` |
+| `mocap_udp_receiver` | our PC | ROS 2 Foxy | UDP -> `/real/mocap/{camera,drone1..drone4,charuco}/{pose,velocity}` |
 | `mocap_extrinsics` | our PC | offline, reads a bag | camera pose in the mocap frame |
 | `localization_eval` (`truth_node`, `eval_node`, report) | our PC | ROS 2 / offline | raw detection vs EKF vs mocap: live plots, CSV runs, reports (`make eval`, `make report`, `make replay`) |
 | `drone_odom_publisher` | our PC | ROS 2 (`magisros`) | pose source -> `/droneK/odom`, `/droneK/pose`, TF |
@@ -20,13 +20,13 @@ Qualisys -> /qualisys/{cam,drone1..drone4,marker_1}/{pose,velocity} (ROS 1, lab 
         -> sender: packs "!I90d" (seq + 6 bodies), 724 B ("!I45d", 364 B, for up to 3 bodies)
         -> UDP port 5555 -> our PC
         -> mocap_udp_receiver: decode, drop repeats, map clock, optional Y-up -> Z-up
-        -> /real/mocap/camera, drone1..drone4, aruco_marker1 /pose  (+ /velocity per body: PoseStamped + TwistStamped, inertial frame, nothing else)
+        -> /real/mocap/camera, drone1..drone4, charuco /pose  (+ /velocity per body: PoseStamped + TwistStamped, inertial frame, nothing else)
         -> ros2 bag record (make record) -> mocap_extrinsics; and live: truth_node -> eval_node (make eval)
 ```
 
 Packet bodies: **body 1 = camera** (`/qualisys/cam`), **bodies 2 to 5 = the drones** (`/qualisys/drone1` to `drone4`: drone K is the
 drone with ArUco id K), **body 6 = the ArUco plate on its stand** (`/qualisys/marker_1`, not on a drone), as `bodies` in
-`rishabh_inter_iit.launch`. The receiver default `body_names:=camera,drone1,drone2,drone3,drone4,aruco_marker1` (slots 1 to 6) follows this.
+`rishabh_inter_iit.launch`. The receiver default `body_names:=camera,drone1,drone2,drone3,drone4,charuco` (slots 1 to 6) follows this.
 
 ## Frames and conventions
 

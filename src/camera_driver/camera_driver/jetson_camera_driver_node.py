@@ -17,12 +17,14 @@ Only ONE program can receive the stream (the port is bound): not together with p
 Normally started by  make camera  (mode: jetson in config/camera_driver.yaml); by hand:
   ros2 run camera_driver jetson_camera_driver_node --ros-args -p host:=192.168.10.2 -p port:=5600
 """
+import threading
 import time
 
 import cv2
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
 from .common import SENSOR_QOS, make_camera_info, sec_to_stamp
@@ -78,7 +80,12 @@ class JetsonCameraDriverNode(Node):
         prefix = str(g("topic_prefix")).rstrip("/")
         self.pub_c = self.create_publisher(CompressedImage, prefix + "/image_raw/compressed", SENSOR_QOS)
         self.pub_i = self.create_publisher(CameraInfo, prefix + "/camera_info", 1)
-        self.pub_r = self.create_publisher(Image, prefix + "/image_raw", SENSOR_QOS) if self.publish_raw else None
+        # RELIABLE: the ROS camera_calibration GUI subscribes reliable, a best-effort publisher would never reach it
+        self.pub_r = (self.create_publisher(Image, prefix + "/image_raw", QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE))
+                      if self.publish_raw else None)
+        self._raw_slot, self._raw_event = None, threading.Event()
+        if self.pub_r is not None:
+            threading.Thread(target=self._raw_worker, daemon=True).start()
         self.get_logger().info("publishing %s/{image_raw/compressed,camera_info}" % prefix)
 
         self.rx = UdpFrameReceiver(g("bind"), self.port, self._on_frame, host=self.host, rcvbuf_mb=float(g("rcvbuf_mb")),
@@ -110,16 +117,28 @@ class JetsonCameraDriverNode(Node):
         self.info.header.stamp = c.header.stamp
         self.pub_i.publish(self.info)
         if self.pub_r is not None:
-            img = cv2.imdecode(np.frombuffer(fr.jpeg, np.uint8), cv2.IMREAD_COLOR)
-            if img is not None:
-                m = Image()
-                m.header = c.header
-                m.height, m.width, m.encoding, m.step = img.shape[0], img.shape[1], "bgr8", img.shape[1] * 3
-                m.data = img.tobytes()
-                self.pub_r.publish(m)
+            self._raw_slot = (fr.jpeg, c.header)          # newest frame only: decoding must never slow the UDP receiver
+            self._raw_event.set()
         self.n += 1
         self.bytes += len(fr.jpeg)
         self.offset_sum += now - fr.stamp
+
+    def _raw_worker(self):
+        while rclpy.ok():
+            self._raw_event.wait(1.0)
+            self._raw_event.clear()
+            time.sleep(0.2)                                # at most 5 raw pictures/s: the calibration needs no more, the receiver needs the CPU
+            slot, self._raw_slot = self._raw_slot, None
+            if slot is None:
+                continue
+            jpeg, header = slot
+            img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)   # the camera is greyscale: 2 MB instead of 6 MB
+            if img is not None:
+                m = Image()
+                m.header = header
+                m.height, m.width, m.encoding, m.step = img.shape[0], img.shape[1], "mono8", img.shape[1]
+                m.data = img.tobytes()
+                self.pub_r.publish(m)
 
     def _first_frame(self, fr):
         if self._fatal:

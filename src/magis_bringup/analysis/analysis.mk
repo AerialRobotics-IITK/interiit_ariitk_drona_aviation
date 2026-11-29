@@ -15,7 +15,7 @@ BAG_QOS_FILE   = $(WS)/src/magis_bringup/analysis/bag_qos.yaml
 BAG_IDS        = $(subst $(comma), ,$(CTRL_IDS))
 BAG_SHARED     = /clock /tf /rosout /parameter_events /swarm/command /ekf2/fault_start \
 	/real/camera/camera_info /real/camera/markers /gazebo/camera/camera_info /gazebo/camera/markers \
-	/real/mocap/camera/pose /real/mocap/camera/velocity /real/mocap/aruco_marker1/pose /real/mocap/aruco_marker1/velocity
+	/real/mocap/camera/pose /real/mocap/camera/velocity /real/mocap/charuco/pose /real/mocap/charuco/velocity
 BAG_PER_DRONE  = $(foreach d,$(BAG_IDS),/drone$(d)/cmd_pos /drone$(d)/odom /drone$(d)/pose /drone$(d)/rpty /drone$(d)/controller/tracking /drone$(d)/gz/odom \
 	$(foreach t,altitude attitude battery imu/data imu/mag rc/in rc/override state tof,/drone$(d)/magisros/$(t)) \
 	/ekf2/drone$(d)/odom /ekf2/drone$(d)/diag /ekf2/drone$(d)/camera_pnp /raw_aruco_detection/drone$(d)/odom \

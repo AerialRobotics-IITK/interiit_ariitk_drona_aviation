@@ -10,7 +10,7 @@ WS = os.path.join(os.path.dirname(__file__), "..", "..", "..")
 def test_real_mocap_chain():
     env, pipe, ctrl = g.pipeline_of(g.load_profile(WS, "real-mocap"))
     assert (env, pipe, ctrl) == ("real", ["mocap", "drones"], True)
-    items = g.all_items(env, pipe, [1, 3], ["camera", "drone1", "drone3", "aruco_marker1"])
+    items = g.all_items(env, pipe, [1, 3], ["camera", "drone1", "drone3", "charuco"])
     topics = [i["topic"] for i in items]
     assert "/real/mocap/drone3/pose" in topics and "/drone3/magisros/state" in topics and "/drone1/odom" in topics
     mocap = sorted(i["topic"] for i in items if i["group"] == "mocap")
@@ -48,10 +48,10 @@ def test_vision_test_panes_and_sets():
     prof = g.load_profile(WS, "real-vision-test")
     env, pipe, ctrl = g.pipeline_of(prof)
     assert g.is_vision(prof) and pipe == ["mocap", "camera", "drones", "ekf_fusion"] and not ctrl
-    bodies = ["camera", "drone1", "drone2", "aruco_marker1"]
+    bodies = ["camera", "drone1", "drone2", "charuco"]
     items = g.all_items(env, pipe, [2], bodies, True)
     mocap = sorted(i["topic"] for i in items if i["group"] == "mocap")
-    # the camera and the listed drone only: not drone1 (not listed), not aruco_marker1
+    # the camera and the listed drone only: not drone1 (not listed), not charuco
     assert mocap == ["/real/mocap/camera/pose", "/real/mocap/camera/velocity", "/real/mocap/drone2/pose", "/real/mocap/drone2/velocity"]
     assert [grp for grp, _ in g.groups(items)] == ["mocap", "camera", "drones", "raw", "ekf", "odom"]
     assert "/raw_aruco_detection/drone2/odom" not in [i["topic"] for i in g.gate_items("camera", env, pipe, [2], bodies, True)]   # the camera step does not wait for a marker

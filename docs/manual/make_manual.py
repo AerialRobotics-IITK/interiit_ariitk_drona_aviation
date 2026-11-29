@@ -560,7 +560,7 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
         "c": (0.69, 0, 0.31, 48, "/ekf2/droneK/...", ["made by a named estimator;", "/swarm/... , /eval/..."], PURPLE),
     }, []))
     add(table([["Topic", "Made by", "Content"],
-               ["/real/mocap/&lt;body&gt;/pose, /velocity", "mocap receiver", "bodies: camera, drone1..4, aruco_marker1"],
+               ["/real/mocap/&lt;body&gt;/pose, /velocity", "mocap receiver", "bodies: camera, drone1..4, charuco"],
                ["/real/camera/image_raw/compressed, /camera_info", "camera driver", "picture and lens values (/gazebo/camera/image_raw in simulation)"],
                ["/real|gazebo/camera/markers", "ArUco detector", "ids and corner pixels"],
                ["/real|gazebo/camera/debug_image", "ArUco detector", "picture with the detected markers drawn"],

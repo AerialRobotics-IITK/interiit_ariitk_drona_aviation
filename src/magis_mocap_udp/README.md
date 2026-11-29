@@ -3,7 +3,7 @@
 The lab's motion capture (Qualisys / OptiTrack) runs on a **ROS 1** PC. This package:
 
 1. **brings the mocap into ROS 2.** A small ROS 1 script on the lab PC sends the mocap pose over UDP, and
-   `mocap_udp_receiver` (our PC, Foxy) publishes it as `/real/mocap/camera/pose`, `/real/mocap/aruco_marker1/pose` (the ArUco plate) and `/real/mocap/drone1/pose` (PoseStamped) with their `/velocity` (TwistStamped). No `ros1_bridge` is needed.
+   `mocap_udp_receiver` (our PC, Foxy) publishes it as `/real/mocap/camera/pose`, `/real/mocap/charuco/pose` (the ArUco plate) and `/real/mocap/drone1/pose` (PoseStamped) with their `/velocity` (TwistStamped). No `ros1_bridge` is needed.
    The packet is the 3-body `!I45d` (pose + inertial velocity per body, see `protocol.py`).
 2. **finds the camera's extrinsics in the mocap frame** (`mocap_extrinsics`). You move one ArUco plate that also carries
    mocap balls under the camera. The tool syncs the two streams in time, then solves for the camera pose in the
@@ -16,7 +16,7 @@ The lab's motion capture (Qualisys / OptiTrack) runs on a **ROS 1** PC. This pac
  LAB PC (ROS 1)                                   OUR PC (ROS 2 Foxy, Docker)
  mocap driver ─ /qualisys/<body>/pose             C920 ─ make aruco ─ /real/camera/markers ─ ekf_fusion ─ /ekf2/drone1/odom
         │                                                                                  │
- ros1_udp_sender_pose_velocity.py ─ UDP :5555 (364 B) ─► mocap_udp_receiver ─ /real/mocap/aruco_marker1/pose ┤
+ ros1_udp_sender_pose_velocity.py ─ UDP :5555 (364 B) ─► mocap_udp_receiver ─ /real/mocap/charuco/pose ┤
                                                                                     make record (bag) / make eval
                                                                                             │
                          mocap_extrinsics (calibration run) ──► calibration/output/cameras_mocap.yaml
@@ -50,7 +50,7 @@ roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> ud
 `<OUR PC IP>` is what `hostname -I` prints on our PC (e.g. `192.168.1.23`); it has no default and must be given. Both PCs must
 be on the **same network**. The sender reads `/qualisys/<body>/pose` and `/qualisys/<body>/velocity` (both inertial) of the bodies
 `[cam, drone1, drone2, drone3, drone4, marker_1]` and sends them as packet slot 1 to 6 (`camera`, `drone1` to `drone4`,
-`aruco_marker1` on our PC, `body_names` in `config/real.yaml`, the same order; marker_1 is the plate on its stand, not on a drone). To use other bodies change the `bodies` list in the launch file. At start it logs `slot 1 = cam: ...` and the
+`charuco` on our PC, `body_names` in `config/real.yaml`, the same order; marker_1 is the plate on its stand, not on a drone). To use other bodies change the `bodies` list in the launch file. At start it logs `slot 1 = cam: ...` and the
 `frame_id` of every velocity; a warning says when a velocity looks like a body frame.
 If it logs **"No pose received yet"**, the driver is not publishing yet.
 
@@ -78,7 +78,7 @@ listening on UDP 5555. This PC's IPs: 192.168.1.219 172.17.0.1  <- the lab sende
 
 ```bash
 make mocap                                             # logs every 5 s, see below
-make run CMD="ros2 topic echo /real/mocap/aruco_marker1/pose"    # second terminal: lift the plate -> pose.pose.position.z must INCREASE
+make run CMD="ros2 topic echo /real/mocap/charuco/pose"    # second terminal: lift the plate -> pose.pose.position.z must INCREASE
 ```
 
 A healthy log shows **two different positions**: the plate where you hold it, and the camera near the ceiling:
@@ -87,7 +87,7 @@ lab 2-body from 192.168.1.73 | camera = body 1: 100 Hz at (0.040, 0.050, 2.930) 
 ```
 
 * The receiver also explains failures: "NOTHING received", "packets stopped", "PROBLEM: body 1 and body 2 are IDENTICAL", or "plate pose not updating". If the plate is the
-  one near the ceiling, the bodies are swapped: use `MOCAP_NAMES=camera,drone1,drone2,drone3,drone4,aruco_marker1`.
+  one near the ceiling, the bodies are swapped: use `MOCAP_NAMES=camera,drone1,drone2,drone3,drone4,charuco`.
 * `clock offset` is how far the lab PC's clock is off from ours (here 24.6 s). It is corrected automatically.
 * **z doesn't increase when you lift the plate**: the mocap world is Y-up. Add `MOCAP_YUP=true` to every `make mocap*` command.
 * Stop it with Ctrl-C. The probe and the receiver can't run at the same time because they share the UDP port (`make stop` if one is left over).
@@ -169,7 +169,7 @@ The mocap topics this package publishes (`/real/mocap/<body>/{pose,velocity}`):
 | Topic | Type | What |
 |---|---|---|
 | `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
-| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 6: the ArUco plate's rigid body on its stand (only for the old plate way of calibration and truth) |
+| `/real/mocap/charuco/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 6: the ArUco plate's rigid body on its stand (only for the old plate way of calibration and truth) |
 | `/real/mocap/drone1/pose` ... `drone4` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2 to 5: the rigid body of drone K (QTM `droneK`) |
 
 ## Reference
@@ -184,7 +184,7 @@ The mocap topics this package publishes (`/real/mocap/<body>/{pose,velocity}`):
 | `make mocap_extrinsics RUN=calib_... [ARGS="--pivot 0,0,0.01"]` (or `BAG=<folder>`; always marker 1) | → `calibration/output/cameras_mocap.yaml` |
 | Common variables | `MOCAP_PORT=5555`, `MOCAP_STAMP=auto\|receive\|sender`, `MOCAP_YUP=false`, `MOCAP_FILE=` (extrinsics file) |
 
-Inputs: exactly `/real/mocap/drone1/pose` (a plate instead: `ARGS="--mocap-topic /real/mocap/aruco_marker1/pose"`) and `/raw_aruco_detection/drone1/odom` (its pose part only), converted back to the camera frame with the camera pose file `make aruco` used (the run's `cameras_runtime.yaml`, else `cameras_real.yaml`). The marker size is the one `make aruco` used.
+Inputs: exactly `/real/mocap/drone1/pose` (a plate instead: `ARGS="--mocap-topic /real/mocap/charuco/pose"`) and `/raw_aruco_detection/drone1/odom` (its pose part only), converted back to the camera frame with the camera pose file `make aruco` used (the run's `cameras_runtime.yaml`, else `cameras_real.yaml`). The marker size is the one `make aruco` used.
 
 ### `mocap_extrinsics` options (via `ARGS=`)
 
@@ -194,7 +194,7 @@ matters if the plate wasn't rotated much), `--max-speed 0.6`, `--time-offset` (s
 
 ### Receiver parameters
 
-`port` 5555, `bind_ip` 0.0.0.0, `body_names` camera,drone1,drone2,drone3,drone4,aruco_marker1 (packet slot 1 to 6; `-` skips one),
+`port` 5555, `bind_ip` 0.0.0.0, `body_names` camera,drone1,drone2,drone3,drone4,charuco (packet slot 1 to 6; `-` skips one),
 `topic_prefix` /real/mocap, `frame_id` mocap, `y_up` false, `dedup` true (drop repeated stamps),
 `world_offset` [0,0,0], `world_yaw_deg` 0 (mocap frame -> room frame),
 `drift_ppm` 100, and `stamp`:
@@ -206,7 +206,7 @@ matters if the plate wasn't rotated much), `--max-speed 0.6`, `--time-offset` (s
 It reads every packet format of the lab bridge: 3-body `!I45d` (364 B), 2-body `!I30d` (244 B), 2-body legacy `30d`,
 1-body `!I15d` / `15d`, and the old pose-only `!I8d` (68 B). Empty bodies (NaN, or a zero
 quaternion) are skipped. Topics: ONLY `/real/mocap/<name>/{pose,velocity}` (PoseStamped + TwistStamped) per named slot, by default
-`/real/mocap/camera/pose`, `/real/mocap/aruco_marker1/pose`, `/real/mocap/drone1/pose`. Make variable: `MOCAP_NAMES`.
+`/real/mocap/camera/pose`, `/real/mocap/charuco/pose`, `/real/mocap/drone1/pose`. Make variable: `MOCAP_NAMES`.
 Nothing else is published by the receiver. Pose and velocity are BOTH in the inertial (world) frame (this repo's convention, which every consumer here assumes): `frame_id` mocap, the pose is the position and orientation of the body, the velocity is the linear and angular velocity in the world frame, as the sender sends it (the sender must send the mocap driver's inertial `/velocity`, not the twist of its `odom`, which is in the body frame). Pose and velocity are published independently, each only when its stamp is new; a body without a velocity gets only `pose`. If the QTM origin/axes are not the room frame (ENU, origin at the floor centre), set `MOCAP_WORLD=x,y,z` and `MOCAP_WORLD_YAW=deg` (p_room = Rz(yaw) p_mocap + offset; attitude and velocities rotated too). Roll / pitch / yaw: from the quaternion (e.g. plotjuggler's quaternion-to-rpy).
 
 ### Files
