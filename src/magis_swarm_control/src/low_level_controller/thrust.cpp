@@ -23,6 +23,7 @@ void Thrust::reset() { s_ = ThrustState(); }
 
 // throttle stick when the firmware holds altitude: centre for small climbs, short up or down pulses for slow ones, a proportional stick for fast ones
 int Thrust::altHold(double vz, double dt) {
+  at_limit_ = false;
   // The firmware altitude hold ignores sticks within +-40 us of centre, so the smallest climb it can be asked
   // for is v_min = throttle_deadband / stick_per_mps_z (~0.1 m/s). Faster climbs map linearly. Slower ones
   // (the small corrections of the position loop while hovering) are pulse modulated: every z_pulse_period s
@@ -36,8 +37,9 @@ int Thrust::altHold(double vz, double dt) {
   }
   if (std::fabs(vz) >= v_min || p_.z_pulse_period <= 0.0 || dt <= 0.0) {
     s_.pulse_slot = -1.0; s_.pulse_error = 0.0; s_.pulse_dir = 0;
-    return stick(clamp(STICK_CENTRE + std::copysign(std::max(step, p_.stick_per_mps_z * std::fabs(vz)), vz),
-                       ALTHOLD_STICK_MIN, ALTHOLD_STICK_MAX));
+    const double wanted = STICK_CENTRE + std::copysign(std::max(step, p_.stick_per_mps_z * std::fabs(vz)), vz);
+    at_limit_ = wanted <= ALTHOLD_STICK_MIN || wanted >= ALTHOLD_STICK_MAX;
+    return stick(clamp(wanted, ALTHOLD_STICK_MIN, ALTHOLD_STICK_MAX));
   }
   const double T = p_.z_pulse_period;
   if (s_.pulse_slot < 0.0 || s_.pulse_slot >= T - 1e-9) {  // start of a slot: decide it
@@ -68,14 +70,17 @@ void Thrust::startDirect(const DroneState& state, double stick_now) {
 
 // direct throttle: PI on the climb rate, hover stick, tilt compensation and a slew limit
 int Thrust::direct(const DroneState& state, double vz_sp, double dt) {
+  at_limit_ = false;
   if (s_.z_stick < 0.0) startDirect(state, STICK_CENTRE);
   const double ez = vz_sp - state.velocity.z();
   double az = p_.vel_kp_z * ez + s_.z_integral;
   if (std::fabs(az) <= p_.max_accel_z || ez * az < 0.0)  // conditional integration
     s_.z_integral = clamp(s_.z_integral + p_.vel_ki_z * ez * dt, -p_.vel_i_max_z, p_.vel_i_max_z);
+  at_limit_ = std::fabs(az) >= p_.max_accel_z;
   az = clamp(az, -p_.max_accel_z, p_.max_accel_z);
   const double u_raw = p_.stick_zero_thrust +
                        (p_.hover_stick - p_.stick_zero_thrust + p_.stick_per_mps2_z * az) / tiltCos(state);
+  at_limit_ = at_limit_ || u_raw <= p_.z_stick_min || u_raw >= p_.z_stick_max;
   const double u = clamp(u_raw, p_.z_stick_min, p_.z_stick_max);
   const double step = p_.z_stick_slew * dt;
   s_.z_stick += clamp(u - s_.z_stick, -step, step);

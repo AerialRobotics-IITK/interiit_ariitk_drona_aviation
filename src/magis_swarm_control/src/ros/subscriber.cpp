@@ -74,11 +74,12 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
                                   : OperatorCommandType::STATUS;
   } else if (word == "WAVE") {   // WAVE = the formation wave; WAVE bob|circle [values] = one drone alone
     cmd.type = OperatorCommandType::WAVE;
-    const char* text = "WAVE   or   WAVE bob [height_m] [s_per_cycle] [cycles]   or   WAVE circle [radius_m] [s_per_lap] [laps]";
+    const char* text = "WAVE | WAVE linear | WAVE bob [h_m] [s] [cycles] | WAVE circle [r_m] [s] [laps]";
     if (nargs > 4) return usage(text);
     if (nargs >= 1) {
       cmd.shape = lower(w[1]);
-      if (cmd.shape != "bob" && cmd.shape != "circle") return usage(text);
+      if (cmd.shape != "bob" && cmd.shape != "circle" && cmd.shape != "linear") return usage(text);
+      if (cmd.shape == "linear" && nargs > 1) return usage(text);
       for (std::size_t i = 2; i < w.size(); ++i) {
         double v = 0.0;
         int n = 0;
