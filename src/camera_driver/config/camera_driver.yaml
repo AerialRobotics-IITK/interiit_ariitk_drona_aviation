@@ -1,7 +1,10 @@
 # camera_driver: every setting of the camera driver in one file. Edit this file, not the commands.
 #
-#   make camera                   the mode below (usb)
-#   make camera MODE=usb          a USB camera, read directly from the device (V4L2); focus / exposure / gain are set
+# WHICH CAMERA RUNS = `mode` below (the one switch; the receiver and its address are in the section of that mode):
+#   make camera                   the mode below (jetson)
+#   make camera MODE=jetson       the Jetson pole camera: this PC RECEIVES its UDP frames over Ethernet (jetson.host / bind / port below)
+#   make camera MODE=jetson_http  the earlier Jetson test server: MJPEG over HTTP on the USB cable (jetson_http.host / port / path below)
+#   make camera MODE=usb          the previous camera: a USB camera, read directly from the device (V4L2); focus / exposure / gain are set
 #   make camera MODE=browser      a webcam captured by a web page: open http://localhost:<browser.port> and press Start
 #
 # It publishes the same topics in both modes (so the detector cannot tell them apart):
@@ -10,9 +13,11 @@
 #   <topic_prefix>/image_raw              sensor_msgs/Image             only with publish_raw: true (calibration)
 # For one run, type the value on the command line instead of editing this file:
 #   make camera MODE=usb CAM_DEVICE=/dev/video0     make camera MODE=browser CAM_PORT=8081     CAM_RAW=true     CAM_STRICT=false
+#   make camera JETSON_HOST=192.168.10.2 JETSON_PORT=5600 JETSON_BIND=0.0.0.0      (mode jetson)
+#   make camera MODE=jetson_http JETSON_HTTP_HOST=192.168.55.1 JETSON_HTTP_PORT=8080 JETSON_HTTP_PATH=/stream
 
 camera_driver:
-  mode: usb                           # usb | browser
+  mode: jetson                        # jetson | jetson_http | usb | browser   <- THE SWITCH: which camera is used (usb = the previous C920)
 
   # ---- both modes ----------------------------------------------------------------------------------------------------
   camera_index: 1                     # frame_id cam<index>_optical
@@ -27,6 +32,43 @@ camera_driver:
   jpeg_quality: 90                    # only when the frames are re-encoded
   publish_raw: false                  # true: also publish image_raw (needed by the calibration)
   strict: true                        # refuse to start on a wrong camera mode / a control that did not stick / a wrong frame size
+
+  # ---- mode jetson: the pole camera (Jetson Orin Nano + Arducam AR2034), greyscale 1080p JPEG frames over UDP on Ethernet ---------
+  # The Jetson (192.168.10.2) sends them by itself from power-on (pole-camera.service) to this PC (192.168.10.1), UDP port 5600.
+  # This PC is the RECEIVER. One time: give the Ethernet port 192.168.10.1/24, raise net.core.rmem_max, `sudo ufw allow 5600/udp`
+  # (see src/camera_driver/README.md). Only ONE program may receive it (not together with pole_viewer.py / another make camera).
+  # UDP has no connection: if the Jetson is off the driver just waits and the topics resume when the packets come back.
+  jetson:
+    host: 192.168.10.2                # the Jetson's address NOW: only packets from it are used ("" = any), and `make camera` pings it
+    bind: 0.0.0.0                     # the local address the UDP port is opened on
+    port: 5600                        # UDP port the Jetson sends to (PORT in the Jetson's pole_camera.conf)
+    rcvbuf_mb: 16                     # socket receive buffer; the kernel caps it at net.core.rmem_max (the driver tells you if so)
+    timeout_s: 3.0                    # (reserved) no complete frame for this long = warn
+    stamp: arrival                    # arrival: arrival time - latency_s + exposure_s / 2 | sender: the Jetson's own capture time (clocks must be synchronised)
+    # this camera has its own lens, calibration and delay: these replace the top-level values when mode is jetson
+    intrinsics_file: ~/.magis/cameras/cam1_pole.yaml      # make it with: experiments/jetson_camera_aruco/detect_stream.py calibrate=true
+    hfov_deg: 70.4                    # nominal, ONLY used while the intrinsics file is missing (a guess for this lens: calibrate)
+    width: 1920
+    height: 1080
+    fps: 30
+    latency_s: 0.060                  # exposure -> frame at this PC: the Jetson team's default; NOT measured yet (the log shows arrival - sender)
+    exposure_s: 0.003
+
+  # ---- mode jetson_http: the earlier test server of the Jetson, MJPEG over HTTP on the USB cable ------------------------------
+  # (the real pole camera is mode jetson above). Only ONE program may read the stream; the driver reconnects by itself.
+  jetson_http:
+    host: 192.168.55.1                # USB-cable network: Jetson 192.168.55.1, this PC 192.168.55.100
+    port: 8080
+    path: /stream
+    timeout_s: 3.0                    # no byte for this long = the stream is lost, reconnect
+    retry_s: 1.0                      # wait this long between reconnect attempts
+    intrinsics_file: ~/.magis/cameras/cam1_jetson.yaml
+    hfov_deg: 70.4
+    width: 1920
+    height: 1080
+    fps: 25
+    latency_s: 0.150
+    exposure_s: 0.003
 
   # ---- mode usb ------------------------------------------------------------------------------------------------------
   usb:

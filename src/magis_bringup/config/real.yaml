@@ -9,7 +9,7 @@
 #   make controller     the controller (use_sim_time false)
 #
 # profile real-camera, the camera gives the position (5 terminals):
-#   make camera         the camera driver, MODE=usb|browser (src/camera_driver/config/camera_driver.yaml) -> /real/camera/image_raw/compressed
+#   make camera         the camera driver, mode jetson|jetson_http|usb|browser = `mode:` of src/camera_driver/config/camera_driver.yaml -> /real/camera/image_raw/compressed
 #   make aruco          the ArUco detector -> /real/camera/markers
 #   make drones         the drones only (reads  camera  below)  -> /droneK/magisros/{imu/data,attitude,state,...}
 #   make ekf_fusion     the filter + drone_odom_publisher (TOF=true|false; src/ekf_fusion/config/real.yaml) -> /droneK/odom
