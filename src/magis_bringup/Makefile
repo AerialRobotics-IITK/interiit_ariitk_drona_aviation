@@ -97,7 +97,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(VISION_DIR):/home/magis/.magis/vision_tests -e MAGIS_VISION_TESTS=/home/magis/.magis/vision_tests \
 	-w $(WS)
 
-.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib
+.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib calibrate aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -331,6 +331,30 @@ aruco_calib: ws-check
 		kill %1 2>/dev/null; \
 		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && cp ost.yaml /home/magis/.magis/cameras/cam$(CAM)_c920.yaml && \
 		echo "wrote $(CAM_DIR)/cam$(CAM)_c920.yaml (record the locked focus in it)"'
+
+# make calibrate [MODE=udp|usb] [SIZE=9x6] [SQUARE=0.025]: the ROS camera_calibration GUI on the live camera (starts the driver itself, stop
+# `make camera` first: one receiver of the Jetson UDP port). SIZE = inner corners of the board, SQUARE = square side in metres.
+# udp (Jetson pole camera) -> $(CAM_DIR)/cam1_pole.yaml, usb -> cam1_c920.yaml; the old file is kept as .bak. In the window: move the board
+# until X/Y/Size/Skew are green, CALIBRATE, SAVE (the file is written when you close the window).
+CALIB_SIZE   ?= $(or $(SIZE),9x6)
+CALIB_SQUARE ?= $(or $(SQUARE),0.025)
+CALIB_MODE   := $(if $(filter usb USB,$(MODE)),usb,udp)
+CALIB_FILE   := $(if $(filter usb,$(CALIB_MODE)),cam1_c920.yaml,cam1_pole.yaml)
+calibrate: ws-check
+	@xhost +local: >/dev/null 2>&1 || true
+	@test -n "$(DISPLAY)" || { echo "no display (DISPLAY is empty): run it from the desktop session"; exit 1; }
+	@mkdir -p $(CAM_DIR)
+	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video $(if $(filter usb,$(CALIB_MODE)),$(foreach d,$(wildcard $(CAMERA_DEVICE)),--device $(d)),) $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(CALIB_MODE) publish_raw:=true strict:=false >/tmp/camera_driver.log 2>&1 & \
+		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
+		ros2 run camera_calibration cameracalibrator --size $(CALIB_SIZE) --square $(CALIB_SQUARE) --no-service-check --ros-args -r image:=/real/camera/image_raw; \
+		kill %1 2>/dev/null; \
+		test -f /tmp/calibrationdata.tar.gz || { echo "no result: press CALIBRATE and then SAVE in the window (camera log: tail /tmp/camera_driver.log)"; exit 1; }; \
+		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && \
+		{ test ! -f /home/magis/.magis/cameras/$(CALIB_FILE) || cp /home/magis/.magis/cameras/$(CALIB_FILE) /home/magis/.magis/cameras/$(CALIB_FILE).bak; } && \
+		cp ost.yaml /home/magis/.magis/cameras/$(CALIB_FILE) && \
+		echo "wrote $(CAM_DIR)/$(CALIB_FILE) (restart make camera)"'
 
 # regenerate the marker textures + Ogre material (committed: only needed to change them)
 aruco_textures:

@@ -90,6 +90,34 @@ frames (`output/captures/`, re-run offline with `--images 'dir/*.png'`) and an u
 YAML to `~/.magis/cameras/`, where `cameras_real.yaml` looks for it (`intrinsics_file`). Warnings tell you what to fix
 (coverage holes, too little tilt, an fx more than 4 % from the nominal 1360 px = another lens / crop / video mode).
 
+### 2a. With the ROS calibration window: `make calibrate` (Jetson pole camera or USB)
+
+The same intrinsics with the ROS 2 `camera_calibration` GUI (live picture, X / Y / Size / Skew bars) on the camera of `camera_driver`, one command:
+
+```bash
+make calibrate                          # Jetson pole camera (UDP)  -> ~/.magis/cameras/cam1_pole.yaml
+make calibrate MODE=usb                 # USB camera                -> ~/.magis/cameras/cam1_c920.yaml
+make calibrate SIZE=9x6 SQUARE=0.025    # inner corners of the board, square side in METRES (these are the defaults)
+```
+
+* It starts the camera driver itself (`publish_raw`, `strict: false`, so it works before any calibration file exists), opens the window, and
+  copies the result to `~/.magis/cameras/` when the window is closed. The old file is kept as `<file>.bak`. Run it from the desktop session
+  (`DISPLAY`), not over plain ssh.
+* **Stop `make camera`, `make cam_check` and `pole_viewer.py` first**: the Jetson UDP port 5600 has one receiver.
+* `SIZE` counts INNER corners (a board of 10 x 7 squares is `9x6`), `SQUARE` is measured with a ruler, in metres (a wrong value only scales
+  the translation, but wrong `SIZE` finds nothing).
+* In the window: move the board until all four bars are green (all corners and the centre, tilted, near and far), press **CALIBRATE**
+  (about a minute), then **SAVE** and close the window. Closing without SAVE writes nothing (the command says so). Do not press COMMIT.
+* Restart `make camera` afterwards: the "no intrinsics_file: nominal fx" warning is gone and `camera_info` carries the new lens.
+* The window is first a small 320x240 `display` window at the top-left until the first picture arrives; no picture at all = look at
+  `/tmp/camera_driver.log` in the container (frames lost, fps).
+* The raw topic `/real/camera/image_raw` is RELIABLE and decoded in its own thread in the Jetson driver (decoding in the UDP receiver thread
+  once dropped the feed to 2 fps / 95 % lost, and a best-effort topic never reaches the calibration GUI). `/real/camera/image_raw/compressed`
+  (what `make aruco` reads) is unchanged.
+* Alternative without ROS: `experiments/jetson_camera_aruco/detect_stream.py calibrate=true` (its own window, 30 views automatic, writes
+  `calibration/jetson_cam_intrinsics.yaml`, to copy to `~/.magis/cameras/cam1_pole.yaml`).
+* The camera POSE (section 3) must be made again for the Jetson camera: another lens and another mounting (the picture is rotated by 90 degrees).
+
 ## 3. The environment: where the cameras are, and what the marker looks like from there
 
 World frame (as everywhere in `aruco_detection`): ENU, origin at the **centre of the floor**, x along the breadth, y from cam1 to
