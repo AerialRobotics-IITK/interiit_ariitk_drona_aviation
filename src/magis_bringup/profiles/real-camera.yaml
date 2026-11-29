@@ -1,16 +1,17 @@
 # Profile real-camera: a REAL drone, the CAMERA gives the position. Chosen once with  make use real-camera ;
 # then the same commands in 5 terminals, each one checked before the next:
-#   make camera       the camera driver (usb or browser)          -> /real/camera/image_raw/compressed, camera_info
+#   make camera       the camera driver (jetson | usb | browser)          -> /real/camera/image_raw/compressed, camera_info
 #   make aruco        the ArUco detector (3x3 markers)            -> /real/camera/markers
 #   make drones       connect the real drones (magisros only)     -> /droneK/magisros/...
 #   make ekf_fusion   the EKF fusion + drone_odom_publisher       -> /droneK/odom
 #   make controller   the controller (use_sim_time false)
 # Other settings of these steps: camera_driver/config/camera_driver.yaml, config/real.yaml (camera:), ekf_fusion/config/real.yaml,
-# config/drones.yaml. A value here can be overridden for one run on the command line (MODE=browser, TOF=true).
+# config/drones.yaml. A value here can be overridden for one run on the command line (MODE=usb, TOF=true).
 env: real
 test: camera
 steps: [camera, drones, ekf_fusion, controller]
-camera_mode: usb            # usb | browser   (make camera MODE=browser for one run)
+# camera: the mode (jetson | usb | browser) and the Jetson address are in src/camera_driver/config/camera_driver.yaml (`mode:`);
+#         for one run: make camera MODE=usb   (a camera_mode: line here would override that file)
 tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof (magisros has no ToF publisher yet)
 cameras_file: calibration/output/cameras_calibrated.yaml   # the camera pose given to aruco (raw detection) AND ekf_fusion; missing = the nominal pose + a warning
 marker_cm: 6                # cm, printed black square of the drone markers (measured 29 Nov: 6.0 cm); detector + ekf_fusion
