@@ -20,7 +20,7 @@ std::string text(const char* format, double a, double b) {
 }  // namespace
 
 // stores the wave settings
-LinearWave::LinearWave(const WaveParams& p) : p_(p) {}
+LinearWave::LinearWave(const WaveParams& p) : p_(p), hold_time_(p.cycles * p.period) {}
 
 // checks the drones lie on a line (within line_tol) and sorts them along it; that order sets each drone's wave phase
 LinearWave::CheckResult LinearWave::check(const std::vector<DroneId>& drones, const SwarmSnapshot& snap) const {
@@ -109,7 +109,7 @@ void LinearWave::stop(double now) {
 void LinearWave::step(double now) {
   const double t = now - t0_;
   if (phase_ == WavePhase::RUNNING) {
-    if (t >= 2.0 * p_.ramp_time + p_.cycles * p_.period) phase_ = WavePhase::DONE;
+    if (t >= 2.0 * p_.ramp_time + hold_time_) phase_ = WavePhase::DONE;
   } else if (phase_ == WavePhase::STOPPING) {
     if (now - stop_time_ >= p_.ramp_time) phase_ = WavePhase::DONE;
   }
@@ -130,7 +130,7 @@ void LinearWave::amplitude(double now, double& a, double& da) const {
     return;
   }
   const double t = now - t0_;
-  const double hold_end = R + p_.cycles * p_.period;
+  const double hold_end = R + hold_time_;
   if (t <= 0.0) return;
   if (t < R) {
     const MinJerkSample m = minJerk(t / R);
@@ -157,7 +157,7 @@ ReferencePoint LinearWave::reference(DroneId d, double now) const {
   amplitude(now, a, da);
   const double t = now - t0_;
   const double w = TWO_PI / p_.period;
-  const double arg = w * t - j * p_.phase_step;
+  const double arg = w * t - j * p_.phaseStepFor(static_cast<int>(order_.size()));
   ref.position.z() += a * std::sin(arg);
   ref.velocity.z() = da * std::sin(arg) + a * w * std::cos(arg);
   return ref;
