@@ -1,0 +1,23 @@
+# Jetson pole camera (Arducam AR2034) lens, 1920x1080: ROS camera_calibration (make calibrate SIZE=7x5 SQUARE=0.032), 2026-11-29.
+# Install on a new PC:  mkdir -p ~/.magis/cameras && cp calibration/cam1_pole.yaml ~/.magis/cameras/cam1_pole.yaml
+# Square size 32 mm was typed, not re-measured with a ruler; recalibrate if the lens, focus or resolution changes.
+image_width: 1920
+image_height: 1080
+camera_name: narrow_stereo
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [1137.572210, 0.000000, 957.856265, 0.000000, 1137.775149, 601.086591, 0.000000, 0.000000, 1.000000]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.018864, -0.036750, 0.000075, 0.000871, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.000000, 0.000000, 0.000000, 0.000000, 1.000000, 0.000000, 0.000000, 0.000000, 1.000000]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [1130.631470, 0.000000, 959.499321, 0.000000, 0.000000, 1139.783691, 600.643258, 0.000000, 0.000000, 0.000000, 1.000000, 0.000000]
