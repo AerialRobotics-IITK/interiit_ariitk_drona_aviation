@@ -97,7 +97,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(VISION_DIR):/home/magis/.magis/vision_tests -e MAGIS_VISION_TESTS=/home/magis/.magis/vision_tests \
 	-w $(WS)
 
-.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib aruco_textures test mocap mocap_extrinsics mocap_probe
+.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib calibrate aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -141,6 +141,7 @@ help:
 	@echo "Mocap ground truth (lab ROS 1 mocap over UDP, docs/mocap/README.md)"
 	@echo "  make mocap                           receiver (terminal A): /real/mocap/<body>/pose + /velocity for the bodies of config/real.yaml"
 	@echo "  make mocap_extrinsics BAG=...        camera pose in the mocap frame -> calibration/output/cameras_mocap.yaml"
+	@echo "  make board_mocap_calib BAG=... H=..  the same from the ChArUco board session (board body charuco, host python)"
 	@echo "  make mocap_probe                     raw UDP check: does anything arrive from the lab PC, which format?"
 	@echo "                                       options live in config/real.yaml; one run: MOCAP_PORT=.. MOCAP_NAMES=.. MOCAP_STAMP=.. MOCAP_YUP=.. MOCAP_WORLD=.. MOCAP_WORLD_YAW=.."
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
@@ -331,6 +332,30 @@ aruco_calib: ws-check
 		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && cp ost.yaml /home/magis/.magis/cameras/cam$(CAM)_c920.yaml && \
 		echo "wrote $(CAM_DIR)/cam$(CAM)_c920.yaml (record the locked focus in it)"'
 
+# make calibrate [MODE=udp|usb] [SIZE=9x6] [SQUARE=0.025]: the ROS camera_calibration GUI on the live camera (starts the driver itself, stop
+# `make camera` first: one receiver of the Jetson UDP port). SIZE = inner corners of the board, SQUARE = square side in metres.
+# udp (Jetson pole camera) -> $(CAM_DIR)/cam1_pole.yaml, usb -> cam1_c920.yaml; the old file is kept as .bak. In the window: move the board
+# until X/Y/Size/Skew are green, CALIBRATE, SAVE (the file is written when you close the window).
+CALIB_SIZE   ?= $(or $(SIZE),9x6)
+CALIB_SQUARE ?= $(or $(SQUARE),0.025)
+CALIB_MODE   := $(if $(filter usb USB,$(MODE)),usb,udp)
+CALIB_FILE   := $(if $(filter usb,$(CALIB_MODE)),cam1_c920.yaml,cam1_pole.yaml)
+calibrate: ws-check
+	@xhost +local: >/dev/null 2>&1 || true
+	@test -n "$(DISPLAY)" || { echo "no display (DISPLAY is empty): run it from the desktop session"; exit 1; }
+	@mkdir -p $(CAM_DIR)
+	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video $(if $(filter usb,$(CALIB_MODE)),$(foreach d,$(wildcard $(CAMERA_DEVICE)),--device $(d)),) $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(CALIB_MODE) publish_raw:=true strict:=false >/tmp/camera_driver.log 2>&1 & \
+		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
+		ros2 run camera_calibration cameracalibrator --size $(CALIB_SIZE) --square $(CALIB_SQUARE) --no-service-check --ros-args -r image:=/real/camera/image_raw; \
+		kill %1 2>/dev/null; \
+		test -f /tmp/calibrationdata.tar.gz || { echo "no result: press CALIBRATE and then SAVE in the window (camera log: tail /tmp/camera_driver.log)"; exit 1; }; \
+		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && \
+		{ test ! -f /home/magis/.magis/cameras/$(CALIB_FILE) || cp /home/magis/.magis/cameras/$(CALIB_FILE) /home/magis/.magis/cameras/$(CALIB_FILE).bak; } && \
+		cp ost.yaml /home/magis/.magis/cameras/$(CALIB_FILE) && \
+		echo "wrote $(CAM_DIR)/$(CALIB_FILE) (restart make camera)"'
+
 # regenerate the marker textures + Ogre material (committed: only needed to change them)
 aruco_textures:
 	python3 $(WS)/src/magis_gazebo/scripts/make_aruco_textures.py
@@ -369,7 +394,7 @@ preview: ws-check
 #   profile real-vision-test: make record NAME=calib (move drone 1 around, Ctrl-C), then make mocap_extrinsics RUN=calib_...
 #   -> calibration/output/cameras_mocap.yaml (the camera pose in the mocap frame), which the profile gives to aruco and ekf_fusion
 # the extrinsics calibration always uses ArUco marker 1: the mocap body drone1 and the raw detection /raw_aruco_detection/drone1/odom;
-# the marker size is the one make aruco used (MARKER_CM). A plate instead: ARGS="--mocap-topic /real/mocap/aruco_marker1/pose"
+# the marker size is the one make aruco used (MARKER_CM). A plate instead: ARGS="--mocap-topic /real/mocap/charuco/pose"
 # the receiver's options come from config/real.yaml (mocap.receiver); MOCAP_PORT=... etc. on the command line override one run
 MOCAP_PORT  ?= $(call RC,mocap.receiver.port,5555)
 MOCAP_STAMP ?= $(call RC,mocap.receiver.stamp,auto)
@@ -399,6 +424,13 @@ mocap_extrinsics: ws-check
 	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
 		ros2 run magis_mocap_udp mocap_extrinsics $(if $(RUN),$$(ros2 run localization_eval localization_runs path $(RUN))/bag,$(abspath $(BAG))) \
 		--out $(MOCAP_FILE) $(ARGS)'
+
+# the camera's world (ChArUco board, locate_roof_camera.py --board-is-world) vs the mocap frame, from the board's mocap body `charuco`
+# recorded during the whole board session (make mocap + make bag NAME=board_calib NOIMAGES=1). Runs on the HOST (python3 + scipy,
+# like the calibration scripts). H = height of the body origin above the printed surface [m]. -> $(MOCAP_FILE) (+ _report.txt)
+board_mocap_calib:
+	@test -n "$(BAG)" -a -n "$(H)" || { echo "usage: make board_mocap_calib BAG=~/.magis/bags/board_calib_<time> H=<body origin height above the print, m>"; exit 1; }
+	python3 -I $(WS)/calibration/mocap_board_align.py --bag $(BAG) --body-height $(H) --out $(MOCAP_FILE) $(ARGS)
 
 
 # ---- profiles: choose the test ONCE, then the same short commands in every terminal -------------------------------------------

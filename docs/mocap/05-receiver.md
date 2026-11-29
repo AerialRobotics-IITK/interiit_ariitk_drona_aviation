@@ -29,7 +29,7 @@ The probe, the receiver and the recorder share the UDP port, so only one runs at
 
 ```bash
 make mocap                                             # logs every 5 s
-make run CMD="ros2 topic echo /real/mocap/aruco_marker1/pose"    # second terminal: lift the plate -> z must INCREASE
+make run CMD="ros2 topic echo /real/mocap/charuco/pose"    # second terminal: lift the plate -> z must INCREASE
 ```
 
 Healthy log:
@@ -39,14 +39,14 @@ lab 2-body from 192.168.1.73 | camera = body 1: 100 Hz at (0.040, 0.050, 2.930) 
 ```
 
 Two **different** positions: the plate where you hold it, the camera near the ceiling. If the plate is the one near the
-ceiling the bodies are swapped: `MOCAP_NAMES=camera,drone1,drone2,drone3,drone4,aruco_marker1`.
+ceiling the bodies are swapped: `MOCAP_NAMES=camera,drone1,drone2,drone3,drone4,charuco`.
 
 ## Topics
 
 | Topic | Type | Content |
 |---|---|---|
 | `/real/mocap/camera/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 1: the camera's mocap rigid body |
-| `/real/mocap/aruco_marker1/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 6: the ArUco plate's rigid body on its stand (what `mocap_extrinsics` uses) |
+| `/real/mocap/charuco/pose` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 6: the ArUco plate's rigid body on its stand (what `mocap_extrinsics` uses) |
 | `/real/mocap/drone1/pose` ... `drone4` | `geometry_msgs/PoseStamped` (+ `/velocity`, `TwistStamped`) | packet body 2 to 5: the rigid body of drone K (QTM `droneK`) |
 
 Nothing else is published by the receiver. Pose and velocity are BOTH in the inertial (world) frame (this repo's convention, which every consumer here assumes): `frame_id` mocap, the pose is the position and orientation of the body, the velocity is the linear and angular velocity in the world frame, as the sender sends it (the sender must send the mocap driver's inertial `/velocity`, not the twist of its `odom`, which is in the body frame). Pose and velocity are published independently, each only when its stamp is new; a body without a velocity gets only `pose`. If the QTM origin/axes are not the room frame (ENU, origin at the floor centre), set `MOCAP_WORLD=x,y,z` and `MOCAP_WORLD_YAW=deg` (p_room = Rz(yaw) p_mocap + offset; attitude and velocities rotated too). Roll / pitch / yaw: from the quaternion (e.g. plotjuggler's quaternion-to-rpy).
@@ -63,7 +63,7 @@ Position, quaternion and linear velocity are used, all world-frame; the angular 
 |---|---|---|
 | `port` | 5555 | UDP port |
 | `bind_ip` | 0.0.0.0 | interface |
-| `body_names` | `camera,drone1,drone2,drone3,drone4,aruco_marker1` | name per packet slot 1 to 6 -> `/real/mocap/<name>/{pose,velocity}`; `-` skips a slot |
+| `body_names` | `camera,drone1,drone2,drone3,drone4,charuco` | name per packet slot 1 to 6 -> `/real/mocap/<name>/{pose,velocity}`; `-` skips a slot |
 | `topic_prefix` | `/mocap` | |
 | `frame_id` | `mocap` | |
 | `stamp` | `auto` | `auto`, `receive` or `sender` (below) |
