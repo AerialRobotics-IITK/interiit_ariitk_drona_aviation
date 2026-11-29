@@ -126,6 +126,7 @@ profile are in `src/magis_bringup/profiles/gazebo-camera.yaml`: `count` (number 
 
 ```bash
 make drones COUNT=4                  # 4 drones (make controller and make ekf_fusion take COUNT=4 too)
+make drones IDS=4                    # or choose the numbers (IDS=1,3): drone K = /droneK with marker K (same IDS for the other steps)
 make camera GUI=false                # headless Gazebo (faster, works over SSH)
 make drones DRIFT=0                  # ideal drones that hover exactly in place (default: they drift, see below)
 make drones HW=src/my_pluto.yaml MODEL=my_quad
@@ -562,7 +563,7 @@ One controller per drone: drone K reads `/droneK/odom` and writes `/droneK/drone
 
 ## 7. The ROS interface (the same for sim and real drones)
 
-Drone *K* (1..N) lives in the namespace `/droneK`.
+Drone *K* lives in the namespace `/droneK`.
 
 | What | Topic / service | Type |
 |---|---|---|

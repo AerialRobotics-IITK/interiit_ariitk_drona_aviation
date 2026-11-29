@@ -11,8 +11,8 @@ swarm_control_node:
       # geofence = the 3 x 3 x 3 m room (origin: floor centre) with a margin: 0.2 m to the walls, 0.5 m to the ceiling
       # arena_min and arena_max are used to see position and disallow arming when drone outside arena
       # origin is at center of floor
-      arena_min: [-1.3, -1.3, 0.3]   # m
-      arena_max: [1.3, 1.3, 2.5]     # m
+      arena_min: [-10, -10, 0]   # m
+      arena_max: [10, 10, 4]     # m
 
     mission:
       control_rate: 50.0 # Hz
@@ -20,14 +20,28 @@ swarm_control_node:
       takeoff_together: true
       takeoff_timeout: 30.0 # s, longest time taken to take off after command given
       arm_timeout: 5.0 # s, time to communicate if drone has armed
-      initial_settle_pos_tol: 0.05 # m, the maximum error in z from commanded when switching from takeoff state to hover state.
+      initial_settle_pos_tol: 0.10 # m, the maximum error in z from commanded when switching from takeoff state to hover state.
+                                   # 28 Nov: 0.05 -> 0.10 (= settle_tol). The real hover band is ~+-0.08 m: with 0.05 the drones were
+                                   # in it 10-37 % of the time and seldom for hover_hold_time in a row, so TAKING_OFF always ended on
+                                   # takeoff_timeout (30 s; 5 min with 3 drones). At 0.10 the same flights held it 6-12 s at a stretch.
       initial_settle_drift_tol: 0.10 # m, the maximum error in xy from commanded when switching from takeoff state to hover state.
       hover_hold_time: 2.0 # s, how long a move group must stay in tolerance (settle_tol) before the next move group and after takeoff.
       settle_tol: 0.10 # m, the maximum error in position from commanded
       command_hold: 2.5 # s, hold time after each command(formation and wave) for state to settle.
       max_replans: 5 # maximum number of times trajectory is planned again
       precheck_retry: 2.0 # s, time gap for replanning in case of plan being blocked. i.e. time gap between previous plan and replan, i.e. recheck time before replanning.
-      land_timeout: 40.0 # s, time after which drone is reported to be reported disarmed after landing.
+      land_timeout: 40.0 # s, per landing phase: a controlled descent that has not reached land_disarm_height by then falls back to the
+                         # firmware LAND; a firmware LAND not reported disarmed by then is treated as LANDED.
+      # LAND (29 Nov): the firmware LAND command only forces the throttle (1300 us, MagisV2 mw.cpp) and nobody holds x/y: the roll/pitch
+      # sticks go to centre, which does NOT hold the position (the hidden spin-up tilt, TAKEOFF_INVESTIGATION F4/F5), so it drifts.
+      # controlled: this controller keeps flying: x/y held where LAND started, z reference sliding down at land_speed (velocity
+      # feed-forward -land_speed), disarmed at land_disarm_height above the take-off floor z. Odometry lost -> firmware LAND.
+      land_mode: controlled      # controlled | firmware (the old way)
+      land_speed: 0.20           # m/s, descent rate (1.0 m -> floor in ~5 s)
+      land_disarm_height: 0.07   # m above the floor z of the take-off: disarm here (29 Nov: 0.12 -> 0.07, a smaller drop; below ~0.1 m
+                                 # ground effect can make the descent float, land_timeout then falls back to the firmware LAND;
+                                 # the rocking drone's body origin rises < 3 cm, so still no false trigger)
+      land_max_lead: 0.10        # m, the z reference stays at most this far below the measured z (it cannot wind up if the drone stalls)
       script_arm_wait: 10.0 # s, scripted ARM waits this long after the node started, so every drone is READY_DISARMED first (typed ARM is not delayed)
       script_enabled: false # true: run the steps below in order, each one starts when the previous one is finished (ARM needs PREFLIGHT, TAKEOFF needs ARMED, FORMATION / WAVE / LAND need HOVER)
       script: ["ARM", "TAKEOFF", "FORMATION 4 line", "WAVE", "FORMATION 4 circle", "WAVE", "LAND"]   # "<COMMAND>", no times

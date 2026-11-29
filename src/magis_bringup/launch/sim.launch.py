@@ -2,6 +2,7 @@
 
   ros2 launch magis_bringup sim.launch.py part:=world  [world:=aruco_room gui:=true]     (make camera)
   ros2 launch magis_bringup sim.launch.py part:=drones count:=4                           (make drones)
+  ros2 launch magis_bringup sim.launch.py part:=drones ids:=1,3                           (make drones IDS=1,3: drone K = marker K)
 
 part:=world   Gazebo (gzserver, gzclient), the room and the simulated camera: /gazebo/camera/image_raw + /gazebo/camera/camera_info.
 part:=drones  N drones placed into the running Gazebo, each with its firmware (magis_sitl) and its magisros, exactly the
@@ -103,15 +104,20 @@ def _drones(context):
     if not os.path.isfile(sitl_bin):
         raise RuntimeError("magis_sitl not found at '%s' (run: make build)" % sitl_bin)
     max_count = int(LaunchConfiguration("max_count").perform(context))
-    if not 1 <= count <= max_count:
-        raise RuntimeError("count must be 1..%d (got %d); tested range is 1-10, raise max_count to go beyond"
-                           % (max_count, count))
+    ids = [int(v) for v in LaunchConfiguration("ids").perform(context).replace(" ", ",").split(",") if v.strip()]
+    ids = ids or list(range(1, count + 1))
+    if not ids or len(set(ids)) != len(ids) or any(not 1 <= k <= max_count for k in ids):
+        raise RuntimeError("drones must be numbers 1..%d, each once (got ids %s, count %d); tested range is 1-10, raise max_count "
+                           "to go beyond" % (max_count, ids, count))
+    count = len(ids)
 
     cx, cy = [float(v) for v in LaunchConfiguration("spawn_center").perform(context).split(",")]
     actions = []
     manifest = {"world_frame": "world", "count": count, "spacing": spacing, "drift": drift, "drones": []}
-    for i, (x, y) in enumerate((round(gx + cx, 3), round(gy + cy, 3)) for gx, gy in grid(count, spacing)):
-        name = "drone%d" % (i + 1)
+    spots = [(round(gx + cx, 3), round(gy + cy, 3)) for gx, gy in grid(count, spacing)]
+    for n, (k, (x, y)) in enumerate(zip(ids, spots)):
+        name = "drone%d" % k             # the namespace gives the ArUco marker K (render_model.py)
+        i = k - 1                        # SITL instance: the ports follow the drone number
         inst_dir = os.path.join(run_dir, "I%d" % i)
         os.makedirs(inst_dir, exist_ok=True)
         sdf, hw = render(model, i, name, hw_file, drift, aruco, truth)
@@ -127,7 +133,7 @@ def _drones(context):
         # Gazebo spawns one model at a time (and pauses physics for each): stagger the
         # spawners and give them a long timeout, or the last ones of a big swarm can give up
         # waiting for /spawn_entity.
-        actions.append(TimerAction(period=0.5 * i, actions=_spawn_with_retry(name, sdf_path, x, y)))
+        actions.append(TimerAction(period=0.5 * n, actions=_spawn_with_retry(name, sdf_path, x, y)))
         actions.append(ExecuteProcess(
             cmd=[sitl_bin, "-I", str(i), "--sim", "json", "--status", "0",
                  "--eeprom", os.path.join(inst_dir, "eeprom.bin")],
@@ -206,7 +212,8 @@ def generate_launch_description():
         D("gui", default_value="true", description="part world: the Gazebo window"),
         D("cam_fps", default_value="30", description="part world: simulated camera rate"),
         D("count", default_value="1", description="part drones: number of drones, 1..max_count"),
-        D("max_count", default_value="10", description="upper limit for count (tested: 10)"),
+        D("max_count", default_value="10", description="upper limit for count and for a drone number (tested: 10)"),
+        D("ids", default_value="", description="part drones: the drone numbers, e.g. 1,3 (empty: 1..count)"),
         D("spacing", default_value="0.4", description="part drones: metres between drones on the grid"),
         D("spawn_center", default_value="0,0", description="part drones: x,y of the centre of the spawn grid [m]"),
         D("imu_rate", default_value="100", description="part drones: magisros IMU poll [Hz]"),

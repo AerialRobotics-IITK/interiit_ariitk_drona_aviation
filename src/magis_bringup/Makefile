@@ -27,7 +27,8 @@ PLUGINS ?=
 # real drones: FCU=... on the command line, else every enabled drone in DRONES (drone K = K-th entry),
 # else the one Pluto on its own WiFi (tcp://192.168.4.1:23)
 DRONES  ?= $(WS)/src/magis_bringup/config/drones.yaml
-FCU     ?= $(shell python3 $(WS)/src/magis_bringup/scripts/drones.py fcu $(DRONES) 2>/dev/null || echo tcp://192.168.4.1:23)
+# IDS=1,3 given on the command line: the addresses of exactly those drones (drones.py fcu FILE IDS), else the enabled ones
+FCU     ?= $(shell python3 $(WS)/src/magis_bringup/scripts/drones.py fcu $(DRONES) $(if $(filter command line,$(origin IDS)),$(IDS)) 2>/dev/null || echo tcp://192.168.4.1:23)
 # the drone number of every real drone = the ArUco id of the marker on it (aruco_id in drones.yaml; same order as FCU).
 # IDS=1,3,4 on the command line, or FCU=... alone (then 1, 2, ... in FCU order)
 IDS     ?= $(if $(filter command line,$(origin FCU)),$(shell seq -s, 1 $(words $(subst $(comma), ,$(FCU)))),$(shell python3 $(WS)/src/magis_bringup/scripts/drones.py ids $(DRONES) 2>/dev/null || echo 1))
@@ -96,7 +97,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(VISION_DIR):/home/magis/.magis/vision_tests -e MAGIS_VISION_TESTS=/home/magis/.magis/vision_tests \
 	-w $(WS)
 
-.PHONY: start view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib aruco_textures test mocap mocap_extrinsics mocap_probe
+.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib aruco_textures test mocap mocap_extrinsics mocap_probe
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -122,7 +123,7 @@ help:
 	@echo "  make use real-camera         real drone, the camera gives the position:  camera, aruco, drones, ekf_fusion, controller"
 	@echo "  make use real-mocap          real drone, the lab mocap gives it:         mocap, drones, controller"
 	@echo "  make use gazebo-camera       simulation, simulated camera (no ground truth anywhere): camera, aruco, drones, ekf_fusion, controller"
-	@echo "                               (gazebo: make camera starts Gazebo + room + camera, make drones places COUNT=N drones into it)"
+	@echo "                               (gazebo: make camera starts Gazebo + room + camera, make drones places COUNT=N or IDS=1,3 drones into it)"
 	@echo "  make use                     show the current profile"
 	@echo ""
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
@@ -130,6 +131,10 @@ help:
 	@echo "  make drones_check            check the drones of drones.yaml (reachable, IP moved)"
 	@echo "  steps (see make use): make camera [MODE=usb|browser], make aruco, make drones [FCU=...], make ekf_fusion [TOF=true|false],"
 	@echo "                               make mocap, make controller; settings: config/real.yaml, camera_driver.yaml, ekf_fusion/config/real.yaml"
+	@echo "  DEBUG, no profile needed (src/magis_bringup/debug/README.md): each one starts what it checks and shows live if it works"
+	@echo "  make cam_check | mocap_check | drones_live     camera+ArUco | mocap bodies | drones (magisros); CHECK_ONLY=1 = look only, start nothing"
+	@echo "  make doctor [ENV=gazebo] [IDS=1,2]             one snapshot of camera, mocap, drones, EKF, odom: what is missing and why"
+	@echo "  make bag [T=\"/topic ...\"] [NAME=x]             record topics without a profile (into ~/.magis/bags)"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
 	@echo "  make aruco_calib             intrinsics of the camera (camera_calibration, checkerboard)"
 	@echo ""
@@ -140,6 +145,7 @@ help:
 	@echo "                                       options live in config/real.yaml; one run: MOCAP_PORT=.. MOCAP_NAMES=.. MOCAP_STAMP=.. MOCAP_YUP=.. MOCAP_WORLD=.. MOCAP_WORLD_YAW=.."
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
 	@echo "  make run CMD=\"...\"           one command in a workspace container"
+	@echo "  make camera_test               only the camera + ArUco detector: topics and the picture with the markers (no use case)"
 	@echo "  make start                     the whole chosen profile in one tmux session (steps one by one, each checked; make stop closes it)"
 	@echo "  make topics | hz T=/topic | echo T=/topic [SEC=3] [FIELD=..] | info T=/topic     look at topics (in the container: knows our message types)"
 	@echo "  make stop                    stop all magis containers"
@@ -198,6 +204,7 @@ build: ws-check
 # The camera is NOT started here: make camera (the camera driver) and make aruco (the detector) are their own commands.
 _real_drones: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
+	$(if $(filter command line,$(origin IDS)),$(if $(filter command line,$(origin FCU)),,@python3 $(WS)/src/magis_bringup/scripts/drones.py validate $(DRONES) $(IDS)))
 	@echo "drones: $(FCU)"
 	$(if $(REAL_MODE),@echo "mode: $(REAL_MODE)  (every topic from $(REAL_CONFIG))")
 	@echo "odometry source: $(if $(filter camera,$(REAL_MODE)),none here: make ekf_fusion makes /droneK/odom,$(or $(MOCAP_SOURCE),$(if $(REAL_MODE),from $(REAL_CONFIG),pose: /vrpn_mocap/droneK/pose)))"
@@ -232,6 +239,8 @@ CAMERA_PORT = $(or $(CAM_PORT),$(call CAMCFG,camera_driver.browser.port,8080))
 #   direct from the camera:  /real/camera/image_raw/compressed, /real/camera/camera_info
 #   after the detection:     /real/camera/markers, /real/camera/debug_image, /raw_aruco_detection/droneK/odom
 # ARGS = extra launch arguments of the camera driver, ARUCO_ARGS = of the detector.
+# CORNER_GROW [px] = the detector's corner_grow_px, from the profile's corner_grow_px (not set: 0).
+CORNER_GROW ?= $(call PCFG,corner_grow_px,)
 _real_camera: ws-check
 	@test -f $(WS)/install/aruco_detection/lib/aruco_detection/raw_pose_node -a -f $(WS)/install/camera_driver/share/camera_driver/package.xml || $(MAKE) --no-print-directory build
 	@test "$(MODE)" = usb -o "$(MODE)" = browser || { echo "MODE must be usb or browser (got '$(MODE)')"; exit 1; }
@@ -245,7 +254,7 @@ _real_camera: ws-check
 		cleanup() { trap - EXIT INT TERM; kill -INT 0 2>/dev/null; }; trap cleanup EXIT INT TERM; \
 		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(MODE) \
 		$(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(CAM_PORT),port:=$(CAM_PORT)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) & \
-		ros2 launch aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(ARUCO_ARGS) & \
+		ros2 launch aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(if $(CORNER_GROW),corner_grow_px:=$(CORNER_GROW)) $(ARUCO_ARGS) & \
 		wait -n; echo "one of the two (camera driver / detector) stopped: stopping both"'
 
 # ---- the EKF fusion for the camera test (src/ekf_fusion): the filter + drone_odom_publisher -> /droneK/odom ----------------------
@@ -261,6 +270,7 @@ _real_ekf_fusion: ws-check
 	@test -f $(WS)/install/ekf_fusion/share/ekf_fusion/package.xml || $(MAKE) --no-print-directory build
 	@test "$(TOF)" = true -o "$(TOF)" = false || { echo "TOF must be true or false (got '$(TOF)')"; exit 1; }
 	@echo "ekf fusion: drones $(EKF_DRONES), tof $(TOF), imu_rate $(call RC,camera.imu_rate,25)  (settings: $(EKF_CONFIG))"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(EKF_DRONES) tof=$(TOF) imu_rate=$(call RC,camera.imu_rate,25) marker_cm=$(MARKER_CM) corner_grow_px=$(CORNER_GROW) $(ARGS)" real "$(CAMFILE_USE)" "$(EKF_CONFIG)" "$(if $(call PCFG,extrinsics_file,),$(EXTR_FILE_ABS))"
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch ekf_fusion ekf_fusion.launch.py config:=$(EKF_CONFIG) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) marker_size:=$(MARKER_M) drones:=$(EKF_DRONES) tof:=$(TOF) imu_rate:=$(call RC,camera.imu_rate,25) $(ARGS)'
@@ -305,8 +315,9 @@ test: ws-check
 		(cd $(WS)/src/camera_driver && python3 -m pytest -q -p no:cacheprovider test); CAMERA=$$?; \
 		(cd $(WS)/src/localization_eval && python3 -m pytest -q -p no:cacheprovider test); EVALP=$$?; \
 		(cd $(WS)/src/magis_mocap_udp && python3 -m pytest -q -p no:cacheprovider test); MOCAP=$$?; \
+		(cd $(WS)/src/magisros/magisros && python3 -m pytest -q -p no:cacheprovider test); MAGISROS=$$?; \
 		build/ekf_fusion/ekf_fusion_tests; FUSION=$$?; \
-		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$FUSION -eq 0'
+		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$MAGISROS -eq 0 && test $$FUSION -eq 0'
 
 dev: ws-check
 	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev --group-add dialout \
@@ -326,15 +337,15 @@ preview: ws-check
 
 # ---- Mocap ground truth: the lab's ROS 1 mocap over UDP (docs/mocap/README.md) -----------------------------
 # lab PC:  src/magis_mocap_udp/lab_pc/ (debug kit + senders, see its README.txt)
-#   profile real-vision-test: make record NAME=calib (move the plate around, Ctrl-C), then make mocap_extrinsics RUN=calib_...
+#   profile real-vision-test: make record NAME=calib (move drone 1 around, Ctrl-C), then make mocap_extrinsics RUN=calib_...
 #   -> calibration/output/cameras_mocap.yaml (the camera pose in the mocap frame), which the profile gives to aruco and ekf_fusion
-# the extrinsics calibration always uses ArUco marker 1: the mocap body aruco_marker1 and the raw detection /raw_aruco_detection/drone1/odom;
-# the marker size is the one make aruco used (MARKER_CM)
+# the extrinsics calibration always uses ArUco marker 1: the mocap body drone1 and the raw detection /raw_aruco_detection/drone1/odom;
+# the marker size is the one make aruco used (MARKER_CM). A plate instead: ARGS="--mocap-topic /real/mocap/aruco_marker1/pose"
 # the receiver's options come from config/real.yaml (mocap.receiver); MOCAP_PORT=... etc. on the command line override one run
 MOCAP_PORT  ?= $(call RC,mocap.receiver.port,5555)
 MOCAP_STAMP ?= $(call RC,mocap.receiver.stamp,auto)
 MOCAP_YUP   ?= $(call RC,mocap.receiver.y_up,false)
-MOCAP_NAMES ?= $(call RC,mocap.receiver.body_names,camera,aruco_marker1,drone1)
+MOCAP_NAMES ?= $(call RC,mocap.receiver.body_names,)
 MOCAP_WORLD ?= $(call RC,mocap.receiver.world_offset,0.0,0.0,0.0)
 MOCAP_WORLD_YAW ?= $(call RC,mocap.receiver.world_yaw_deg,0.0)
 override_arg = $(if $(filter command line environment,$(origin $(1))),$(2):=$($(1)))
@@ -403,12 +414,15 @@ endef
 $(foreach s,camera aruco drones ekf_fusion mocap controller eval record,$(eval $(call STEP,$(s))))
 
 # ---- the controller (all profiles): the number of drones and use_sim_time come from the profile ------------------------------
-CTRL_IDS = $(if $(filter gazebo,$(STEP_ENV)),$(shell seq -s, 1 $(or $(COUNT),$(call PCFG,count,1))),$(IDS))
+# the simulated drones: IDS=1,3 given on the command line, else 1..COUNT (drone K = namespace /droneK, ArUco marker K)
+GZ_IDS   = $(if $(filter command line environment,$(origin IDS)),$(subst $(space),$(comma),$(strip $(IDS))),$(shell seq -s, 1 $(or $(COUNT),$(call PCFG,count,1))))
+CTRL_IDS = $(if $(filter gazebo,$(STEP_ENV)),$(GZ_IDS),$(IDS))
 CTRL_COUNT = $(words $(subst $(comma), ,$(CTRL_IDS)))
 CTRL_SIMTIME = $(call PCFG,use_sim_time,false)
 _real_controller _gazebo_controller: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
 	@echo "controller: drones $(CTRL_IDS) (ArUco ids), use_sim_time $(CTRL_SIMTIME); commands: ARM, TAKEOFF, ... on /swarm/command (see magis_swarm_control/README.md)"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) controller "ids=$(CTRL_IDS) $(ARGS)"
 	$(DOCKER_RUN) --name magis-controller $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) $(ARGS)'
@@ -416,7 +430,7 @@ _real_controller _gazebo_controller: ws-check
 # ---- the Gazebo steps (profile gazebo-camera): everything the drone senses comes from simulated sensors ---------------------------
 # camera: Gazebo + the room + the simulated camera (/gazebo/camera/...); drones: the drones, their firmware (SITL) and magisros are
 # placed into that running Gazebo; aruco / ekf_fusion are the same programs as on the real drone with /gazebo/camera/... topics.
-GZ_COUNT = $(or $(COUNT),$(call PCFG,count,1))
+GZ_COUNT = $(words $(subst $(comma), ,$(GZ_IDS)))
 GZ_WORLD = $(call PCFG,world,aruco_room)
 GZ_GUI   = $(if $(filter command line environment,$(origin GUI)),$(GUI),$(call PCFG,gui,true))
 GZ_IMU   = $(call PCFG,imu_rate,100)
@@ -433,19 +447,20 @@ _gazebo_camera: ws-check
 		wait -n; echo "Gazebo or the detector stopped: stopping both"'
 _gazebo_drones: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
-	@echo "gazebo: placing $(GZ_COUNT) drone(s) (+ SITL + magisros) into the running Gazebo (start make camera first)"
+	@echo "gazebo: placing drone(s) $(GZ_IDS) (+ SITL + magisros) into the running Gazebo (start make camera first)"
 	$(DOCKER_RUN) --name magis-drones-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_bringup sim.launch.py part:=drones count:=$(GZ_COUNT) max_count:=$(MAX_DRONES) model:=$(MODEL) \
+		ros2 launch magis_bringup sim.launch.py part:=drones ids:=$(GZ_IDS) max_count:=$(MAX_DRONES) model:=$(MODEL) \
 		drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) \
 		imu_rate:=$(GZ_IMU) attitude_rate:=$(GZ_ATT) truth:=$(TRUTH) spawn_center:=$(SPAWN) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 _gazebo_ekf_fusion: ws-check
 	@test -f $(WS)/install/ekf_fusion/share/ekf_fusion/package.xml || $(MAKE) --no-print-directory build
 	@test "$(TOF)" = true -o "$(TOF)" = false || { echo "TOF must be true or false (got '$(TOF)')"; exit 1; }
-	@echo "ekf fusion (gazebo): drones $(shell seq -s, 1 $(GZ_COUNT)), tof $(TOF), imu_rate $(GZ_IMU)"
+	@echo "ekf fusion (gazebo): drones $(GZ_IDS), tof $(TOF), imu_rate $(GZ_IMU)"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(GZ_IDS) tof=$(TOF) imu_rate=$(GZ_IMU) marker_cm=$(MARKER_CM) $(ARGS)" gazebo
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch ekf_fusion ekf_fusion.launch.py env:=gazebo marker_size:=$(MARKER_M) drones:=$(shell seq -s, 1 $(GZ_COUNT)) tof:=$(TOF) imu_rate:=$(GZ_IMU) $(ARGS)'
+		ros2 launch ekf_fusion ekf_fusion.launch.py env:=gazebo marker_size:=$(MARKER_M) drones:=$(GZ_IDS) tof:=$(TOF) imu_rate:=$(GZ_IMU) $(ARGS)'
 
 
 # ---- profile real-vision-test and the evaluation (src/localization_eval) -------------------------------------------------------------
@@ -462,8 +477,10 @@ PLOT        ?= true
 PLOT_DRONE   = $(if $(filter false 0 no off,$(PLOT)),0,$(or $(DRONE_PLOT),$(firstword $(subst $(comma), ,$(EVAL_IDS)))))
 IMAGES      ?= 0
 TRUTH       ?= $(call PCFG,truth,false)
-EVAL_IDS     = $(if $(filter gazebo,$(STEP_ENV)),$(shell seq -s, 1 $(GZ_COUNT)),$(IDS))
-EVAL_SOURCE  = $(if $(filter gazebo,$(STEP_ENV)),gazebo,mocap)
+EVAL_IDS     = $(CTRL_IDS)
+EVAL_SOURCE  = $(if $(filter gazebo,$(STEP_ENV)),gazebo,mocap_drone)
+# one live window per drone (each drone is compared with its own mocap body); PLOT=false: no window, DRONE_PLOT=2: only that drone
+PLOT_DRONES  = $(if $(filter false 0 no off,$(PLOT)),,$(or $(DRONE_PLOT),$(EVAL_IDS)))
 EVAL_SIMTIME = $(if $(filter gazebo,$(STEP_ENV)),true,false)
 RUN_NEW      = ros2 run localization_eval localization_runs new "$(NAME)" --note "$(NOTE)" --set profile=$(PROFILE) --set env=$(STEP_ENV) --set drones=$(EVAL_IDS) \
 	--set cameras_file=$(or $(CAMFILE_USE),) --set extrinsics_file=$(EXTR_FILE_ABS) --set tof=$(TOF) --set imu_rate=$(if $(filter gazebo,$(STEP_ENV)),$(GZ_IMU),$(call RC,camera.imu_rate,25)) --set marker_size=$(MARKER_M)
@@ -478,11 +495,11 @@ REC_GAZEBO   = /gazebo/camera/markers /gazebo/camera/camera_info $(REC_RAW) $(RE
 _real_eval _gazebo_eval: ws-check
 	@test -f $(WS)/install/localization_eval/share/localization_eval/package.xml || $(MAKE) --no-print-directory build
 	@$(if $(filter gazebo,$(STEP_ENV)),test "$(TRUTH)" = true || { echo "profile gazebo-camera: the evaluation needs the Gazebo pose as truth: restart make drones with TRUTH=true"; exit 1; },true)
-	@echo "evaluation: drones $(EVAL_IDS), truth from the $(EVAL_SOURCE)$(if $(filter mocap,$(EVAL_SOURCE)), ($(EXTR_FILE))), window: $(if $(filter 0,$(PLOT_DRONE)),no,drone $(PLOT_DRONE)), run name $(NAME)"
+	@echo "evaluation: drones $(EVAL_IDS), truth from the $(EVAL_SOURCE)$(if $(filter mocap_drone mocap,$(EVAL_SOURCE)), (the drone bodies; camera pose + time offset from $(EXTR_FILE))), windows: $(if $(PLOT_DRONES),drone $(PLOT_DRONES),none), run name $(NAME)"
 	$(DOCKER_RUN) --name magis-eval $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		RUN=$$($(RUN_NEW) --reuse 120 --without csv) && echo "run folder: $$RUN" && \
-		ros2 launch localization_eval eval.launch.py drones:=$(EVAL_IDS) run_dir:=$$RUN plot_drone:=$(PLOT_DRONE) source:=$(EVAL_SOURCE) \
+		ros2 launch localization_eval eval.launch.py drones:=$(EVAL_IDS) run_dir:=$$RUN $(if $(PLOT_DRONES),plot_drones:=$(PLOT_DRONES)) source:=$(EVAL_SOURCE) \
 		extrinsics_file:=$(EXTR_FILE_ABS) use_sim_time:=$(EVAL_SIMTIME) $(ARGS)'
 
 _real_record _gazebo_record: ws-check
@@ -545,6 +562,7 @@ info: ws-check
 
 stop:
 	-@tmux kill-session -t magis 2>/dev/null
+	-@tmux kill-session -t magiscam 2>/dev/null
 	-@docker --context $(CONTEXT) ps -q --filter name=magis- | xargs -r docker --context $(CONTEXT) stop
 
 # ---- make start: the whole profile in one tmux session, the steps one by one, each after the previous one proved itself ----------
@@ -552,10 +570,17 @@ stop:
 # The gate of a step = its topics flow (scripts/start_gates.py); a gate that fails stops the chain and turns the status line red.
 BODIES        = $(call RC,mocap.receiver.body_names,)
 GATE_TIMEOUT ?= 0
-START_COMMON  = --profile $(PROFILE) --ws $(WS) --ids $(CTRL_IDS) --bodies "$(BODIES)"
+START_COMMON  = --profile $(PROFILE) --ws $(WS) --ids $(CTRL_IDS) --bodies "$(BODIES)" $(if $(CAMERA_TEST),--env $(CAMERA_ENV))
 start:
 	@test -n "$(PROFILE)" || { echo "no profile chosen yet. Choose one:  make use <$(subst $(space),|,$(PROFILES))>"; exit 1; }
 	@python3 $(WS)/src/magis_bringup/scripts/start.py $(START_COMMON) --timeout $(GATE_TIMEOUT) --overrides "$(MAKEOVERRIDES)"
+
+# make camera_test: ONLY the camera and the ArUco detector, no use case, no drones: a tmux window with the camera + detector, the topics
+# (camera, detection, ids in view) and the picture with the detected markers (rqt_image_view) opens by itself.   make stop closes it.
+#   make camera_test [MODE=usb|browser] [CAM_DEVICE=/dev/videoN] [MARKER_CM=6]      (USB camera found by name)
+CAMERA_ENV ?= real
+camera_test:
+	@python3 $(WS)/src/magis_bringup/scripts/start.py --camera-test --env $(CAMERA_ENV) --profile camera-test --ws $(WS) --ids 1 --timeout $(GATE_TIMEOUT) --overrides "$(MAKEOVERRIDES)"
 
 # make view: the camera picture with the detected markers drawn in (rqt_image_view on the detector's debug image, topic given: nothing to
 # select). make start opens it by itself after the camera step, as its own window. The detector publishes it at debug_image_hz (2 Hz).
@@ -578,3 +603,9 @@ clean-ws:
 clean: clean-ws
 	$(MAKE) -C $(FW) TARGET=SITL clean
 	rm -rf $(FW_FOXY_BUILD)
+
+# profile-free debug targets (cam_check, mocap_check, drones_live, doctor, bag): src/magis_bringup/debug/README.md
+include $(WS)/src/magis_bringup/debug/debug.mk
+
+# automatic recording of every test + graphs (analyze.sh): src/magis_bringup/analysis/README.md
+include $(WS)/src/magis_bringup/analysis/analysis.mk

@@ -37,7 +37,8 @@ bool CsvWriter::open(const std::string& path, const std::vector<std::string>& co
 void CsvWriter::write(const Row& row) {
   char buf[32];
   for (size_t i = 0; i < row.size(); ++i) {
-    std::snprintf(buf, sizeof(buf), "%.9g", row[i]);
+    // %.17g: a double round-trips. %.9g kept 9 digits, so a wall-clock stamp (1.8e9 s, the real drones) lost everything below 1 s.
+    std::snprintf(buf, sizeof(buf), "%.17g", row[i]);
     if (i) out_ << ',';
     out_ << buf;
   }

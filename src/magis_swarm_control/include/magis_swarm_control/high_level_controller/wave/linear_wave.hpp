@@ -30,6 +30,11 @@ class LinearWave {
 
   std::string startRefusal() const;   // "" or a reason when 2 pi A / period > max_speed
 
+  // time at full amplitude between the two ramps; default cycles * period. The continuous circular wave sets it so
+  // the bobbing lasts exactly as long as the ring turns (any length, not whole cycles). Call before start().
+  void setHoldTime(double seconds) { hold_time_ = seconds > 0.0 ? seconds : 0.0; }
+  double duration() const { return 2.0 * p_.ramp_time + hold_time_; }
+
   void start(const std::vector<DroneId>& order, const SwarmSnapshot& snap, double now);  // start points = measured, RUNNING
   void stop(double now);   // amplitude falls to 0 over ramp_time from its current value; phase STOPPING
   void step(double now);   // RUNNING -> DONE after ramp-up + cycles * period + ramp-down; STOPPING -> DONE at amplitude 0
@@ -44,6 +49,7 @@ class LinearWave {
   void amplitude(double now, double& a, double& da) const;   // amplitude and its time derivative
 
   WaveParams p_;
+  double hold_time_;                 // s at full amplitude (cycles * period unless setHoldTime)
   WavePhase phase_ = WavePhase::IDLE;
   std::vector<DroneId> order_;
   std::vector<Vec3> start_points_;   // same order as order_

@@ -19,7 +19,7 @@ IMAGE=magis-sim:foxy
 COMMANDS="ARM TAKEOFF FORMATION WAVE LAND STOP GOTO STATUS KILL"
 VISION_COMMANDS="eval record runs report replay mocap_extrinsics"
 
-die() { echo "swarm_commands: $*" >&2; exit 1; }
+die() { printf '\033[1;91mswarm_commands: %s\033[0m\n' "$*" >&2; exit 1; }
 
 domain_of() { # container -> its ROS_DOMAIN_ID, empty if it is not running
   docker inspect "$1" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^ROS_DOMAIN_ID=//p'
@@ -64,18 +64,18 @@ from std_msgs.msg import String
 SPECS = {
     "ARM": ("", "press Enter", False),
     "TAKEOFF": ("[height m]", "Enter = default height, or e.g. 1.0", False),
-    "FORMATION": ("<n> <circle|line>", "e.g. 2 line", True),
-    "WAVE": ("", "press Enter (after a formation)", False),
+    "FORMATION": ("<n> <circle [radius m]|line>", "e.g. 3 line | 3 circle | 3 circle 0.4 (radius m)", True),
+    "WAVE": ("[linear|bob|circle]", "Enter = formation wave | linear = line wave | one drone: bob [h] [s] [cycles] | circle [r] [s] [laps]", False),
     "LAND": ("", "press Enter", False),
-    "STOP": ("", "press Enter: stop the running move", False),
+    "STOP": ("", "Enter: stop the move", False),
     "GOTO": ("<drone> <x> <y> <z>  or  <drone a> <drone b>", "e.g. 1 0.3 0.0 1.0", True),
     "STATUS": ("", "press Enter", False),
-    "KILL": ("[drone]", "Enter = ALL drones, or e.g. 2. Motors cut, drones fall", False),
+    "KILL": ("[drone]", "Enter = ALL, or e.g. 2. Motors cut, drone falls", False),
 }
 word = sys.argv[1]
 values, hint, required = SPECS[word]
 domain = os.environ.get("ROS_DOMAIN_ID", "0")
-colour = "31" if word == "KILL" else "32"
+colour = "1;91" if word == "KILL" else "32"
 
 
 def paint(code, text):
@@ -106,23 +106,23 @@ def controller_seen(seconds):
 def send(command):
     up = controller_seen(2.0)
     if not up and word != "KILL":
-        print(paint("31", "NOT SENT: no controller on ROS domain %s (is ./swarm_controller.sh running?)" % domain))
+        print(paint("1;91", "not sent: no controller (domain %s)" % domain))
         return
     replies.clear()
     publisher.publish(String(data=command))
     print("sent: " + command)
     if not up:
-        print(paint("31", "WARNING: no controller seen on ROS domain %s, it may not have arrived" % domain))
+        print(paint("93", "no controller seen, may be lost"))
     time.sleep(1.5)
     if word == "STATUS":
         wanted = r"^\[STATUS\]|^\s+drone\d+\s"
     else:
-        wanted = r"^(WARN|ERROR)|refused|usage|^queued|^\[FSM\] [A-Z_]+ ->|^\[STOP\]|^\[GOTO\]"
+        wanted = r"^(WARN|ERROR)|refused|usage|^queued|^\[FSM\] [A-Z_]+ ->|^\[STOP\]|^\[GOTO\]|^\[WAVE\]"
     shown = [line for line in list(replies) if re.search(wanted, line)]
     for line in shown[:8]:
-        print(paint("33" if re.search(r"^(WARN|ERROR)|refused|usage", line) else "36", "  " + line))
+        print(paint("1;91" if re.search(r"^ERROR|refused|usage", line) else "93" if line.startswith("WARN") else "36", "  " + re.sub(r"^(WARN|ERROR) ", "", line)))
     if not shown:
-        print("  (no reply yet: see the controller pane)")
+        print(paint("90", "  no reply"))
 
 
 print(paint("1;" + colour, "%s %s" % (word, values)))
@@ -136,8 +136,15 @@ while True:
         continue
     except EOFError:
         break
+    # tolerate re-typing the pane's own word (a common habit: "TAKEOFF 0.5" instead of just "0.5" in a pane
+    # already labelled TAKEOFF) by dropping one leading copy before building the command, instead of sending
+    # it twice (which TAKEOFF silently misreads as "no height" -> default altitude, and every other command
+    # refuses outright with a usage error)
+    first, _, rest = text.partition(" ")
+    if first.upper() == word:
+        text = rest.strip()
     if required and not text:
-        print("values needed: %s %s   (%s)" % (word, values, hint))
+        print(paint("93", "needs: %s" % values))
         continue
     send((word + " " + text).strip())
 os._exit(0)
@@ -149,10 +156,10 @@ pane() { # command word
       clear
       docker exec -it "$NAME" /entrypoint.sh python3 -u -c "$PANE_PY" "$1" || true
     else
-      echo "could not start the container $NAME (is docker running?)"
+      echo "cannot start container $NAME (docker running?)"
     fi
     echo
-    read -r -p "this command pane closed. Press Enter to reopen it " _ || exit 0
+    read -r -p "pane closed, Enter reopens " _ || exit 0
   done
 }
 
@@ -169,8 +176,8 @@ vision_pane() { # make target
   local -a words=() args=()
   local words_text state
   case $target in
-    eval) key=NAME hint="run name, e.g. static_01  [PLOT=false]; Ctrl-C ends the evaluation" ;;
-    record) key=NAME hint="run name: a bag of the inputs; Ctrl-C ends the recording" ;;
+    eval) key=NAME hint="run name e.g. static_01 [PLOT=false]; Ctrl-C ends" ;;
+    record) key=NAME hint="run name: records the inputs; Ctrl-C ends" ;;
     runs) hint="press Enter: list the runs" ;;
     report) key=RUN hint="latest, a number of 'runs', or a name  [SEGMENT=12:40]" ;;
     replay) key=RUN hint="a recorded run  [SET=\"key=value\"] [RATE=1.0]" ;;
@@ -186,7 +193,7 @@ vision_pane() { # make target
     [ -n "$line" ] && history -s "$line"
     # split like a shell would (SET="a=1 b=2" stays one word); nothing typed is ever executed
     if ! words_text="$(python3 -I -c 'import shlex, sys; print("\n".join(shlex.split(sys.argv[1])))' "$line" 2>/dev/null)"; then
-      echo "could not read that line (an unmatched quote?)"
+      echo "cannot read the line (unmatched quote?)"
       continue
     fi
     words=()
@@ -202,7 +209,7 @@ vision_pane() { # make target
     fi
     ids="$(running_ids)"
     (cd "$REPO" && make --no-print-directory "$target" "${args[@]}" "${words[@]}" ${ids:+IDS="$ids"} \
-      PROFILE="$PROFILE" ROS_DOMAIN_ID="$DOMAIN") || echo "(make $target ended with an error or was stopped)"
+      PROFILE="$PROFILE" ROS_DOMAIN_ID="$DOMAIN") || echo "(make $target failed or stopped)"
   done
 }
 
@@ -210,7 +217,7 @@ vision_pane() { # make target
 
 attach() {
   if [ -n "${NO_ATTACH:-}" ] || [ ! -t 1 ]; then
-    echo "session '$SESSION' is running; look at it with:  tmux attach -t $SESSION"
+    echo "session '$SESSION' running: tmux attach -t $SESSION"
   elif [ -n "${TMUX:-}" ]; then
     exec tmux switch-client -t "=$SESSION"
   else
@@ -220,8 +227,8 @@ attach() {
 
 start() {
   command -v tmux >/dev/null || die "tmux is not installed (sudo apt install tmux)"
-  [ -f "$REPO/install/setup.bash" ] || die "the workspace is not built: run  make build"
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE missing: run  make docker"
+  [ -f "$REPO/install/setup.bash" ] || die "not built: make build"
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || die "no image $IMAGE: make docker"
   PROFILE="$(cat "$REPO/.magis_profile" 2>/dev/null || true)"
   local mode=flight list=$COMMANDS flag=--pane
   [ "$PROFILE" = real-vision-test ] && mode=vision list=$VISION_COMMANDS flag=--vision
@@ -234,7 +241,7 @@ start() {
     fi
     tmux kill-session -t "=$SESSION"
   fi
-  [ $mode = vision ] || ensure_container || die "could not start the container $NAME"
+  [ $mode = vision ] || ensure_container || die "cannot start container $NAME"
 
   local word last="" id command
   for word in $list; do
@@ -255,7 +262,7 @@ start() {
   tmux set-option -t "=$SESSION:" status-style "bg=cyan,fg=black"
   tmux set-option -t "=$SESSION:" status-left-length 200
   tmux set-option -t "=$SESSION:" status-left \
-    " ${PROFILE:-no use case}, ROS domain $DOMAIN | click a command, type its values, Enter | leave: Ctrl-b d | close: ./swarm_commands.sh stop "
+    " ${PROFILE:-no use case} | domain $DOMAIN | click a command, type values, Enter | Ctrl-b d leaves | ./swarm_commands.sh stop closes "
   tmux set-option -t "=$SESSION:" status-right ""
   tmux set-option -w -t "=$SESSION:" window-status-format ""
   tmux set-option -w -t "=$SESSION:" window-status-current-format ""
@@ -280,7 +287,7 @@ case "${1:-}" in
     done
     DOMAIN="${ROS_DOMAIN_ID:-${live:-21}}"
     if [ -n "$live" ] && [ "$live" != "$DOMAIN" ]; then
-      echo "WARNING: the drones run on ROS domain $live but ROS_DOMAIN_ID=$DOMAIN is set: commands will not reach them" >&2
+      printf '\033[93mdomain mismatch: drones on %s, you set %s\033[0m\n' "$live" "$DOMAIN" >&2
       sleep 3
     fi
     start ;;

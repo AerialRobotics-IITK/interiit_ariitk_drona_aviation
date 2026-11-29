@@ -100,6 +100,44 @@ def estimate_lag(est, truth, span=0.3, step=0.005, max_gap=0.1):
     return best[0], best[1], at_zero
 
 
+def window_stats(ep, ev, er):
+    """Errors of one source over a time window -> {"mean": (9,), "rmse": (9,), "n": int}, in the order x y z [m], vx vy vz [m/s],
+    roll pitch yaw [rad]. The mean is the OFFSET (a constant error), the rmse also holds the noise. NaN where a column has no sample."""
+    e = np.concatenate([np.asarray(ep, float).reshape(-1, 3), np.asarray(ev, float).reshape(-1, 3), np.asarray(er, float).reshape(-1, 3)], axis=1)
+    out = {"mean": np.full(9, np.nan), "rmse": np.full(9, np.nan), "n": int(len(e))}
+    for i in range(9):
+        c = e[:, i][np.isfinite(e[:, i])]
+        if len(c):
+            out["mean"][i] = float(np.mean(c))
+            out["rmse"][i] = float(np.sqrt(np.mean(c ** 2)))
+    return out
+
+
+def expected_specific_force(t, v, q, g=9.80665, smooth_s=0.1):
+    """What an ideal accelerometer on the body would read, from the mocap: f_body = R^T (dv/dt + (0, 0, g)) [m/s^2], body axes.
+    At rest that is (0, 0, +g) rotated into the body; compare it with the IMU's linear_acceleration (the difference is the
+    accelerometer's own error: bias, scale, tilt of the board). v is smoothed over smooth_s before the derivative (the mocap velocity
+    is noisy). -> (t, f (N,3)) for the samples with a known velocity, or empty arrays."""
+    t, v, q = np.asarray(t, float), np.asarray(v, float).reshape(-1, 3), np.asarray(q, float).reshape(-1, 4)
+    ok = np.all(np.isfinite(v), axis=1)
+    t, v, q = t[ok], v[ok], q[ok]
+    if len(t) < 5 or t[-1] - t[0] <= 0:
+        return np.zeros(0), np.zeros((0, 3))
+    dt = float(np.median(np.diff(t)))
+    n = max(1, int(round(smooth_s / max(dt, 1e-4))))
+    if n > 1 and len(t) > n:
+        kern = np.ones(n) / n
+        v = np.stack([np.convolve(v[:, k], kern, mode="same") for k in range(3)], axis=1)
+        h = n // 2                                   # the edges of a "same" convolution are biased: drop them
+        t, v, q = t[h:len(t) - h], v[h:len(v) - h], q[h:len(q) - h]
+        if len(t) < 3:
+            return np.zeros(0), np.zeros((0, 3))
+    a = np.stack([np.gradient(v[:, k], t) for k in range(3)], axis=1)
+    a[:, 2] += g
+    R = quat_to_R(q)
+    return t, np.einsum("nji,nj->ni", R, a)          # R^T a, per sample
+
+
 def coverage(t, t_start, t_end, max_gap=0.2):
     """Fraction of [t_start, t_end] covered by samples closer together than max_gap (the output of the EKF stops when it is lost)."""
     if len(t) < 2 or t_end <= t_start:
@@ -110,6 +148,22 @@ def coverage(t, t_start, t_end, max_gap=0.2):
 
 
 # ---------------------------------------------------------------------------------- mocap -> base_link
+
+
+def drone_body_truth(p_WB, q_WB, v_WB, w_WB, offset_b=(0.0, 0.0, 0.0)):
+    """Mocap rigid body of the DRONE itself -> its base_link: (p, q xyzw, v, w_body).
+    base_link sits at offset_b (in the axes of the body) from the body origin and has the body's orientation; with offset 0 the body IS
+    base_link. The velocity of the base_link point is v_body + w x r (lever arm). v_WB / w_WB may be None."""
+    p_WB = np.asarray(p_WB, float)
+    R_WB = quat_to_R(np.asarray(q_WB, float))
+    r = R_WB @ np.asarray(offset_b, float)
+    p = p_WB + r
+    v = w_body = None
+    if v_WB is not None:
+        w_world = np.zeros(3) if w_WB is None else np.asarray(w_WB, float)
+        v = np.asarray(v_WB, float) + np.cross(w_world, r)
+        w_body = R_WB.T @ w_world
+    return p, np.asarray(q_WB, float) / max(np.linalg.norm(q_WB), 1e-12), v, w_body
 
 
 def base_link_truth(p_WB, q_WB, v_WB, w_WB, R_BM, t_BM, dz=0.032):

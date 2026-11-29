@@ -82,3 +82,51 @@ def test_report_on_a_synthetic_run(tmp_path):
     assert 0.004 < d["ekf"]["position"]["norm"]["rmse"] < 0.008
     assert d["ekf_coverage"] > 0.95
     assert (tmp_path / "report" / "summary.md").exists() and (tmp_path / "report" / "overview_drone1.png").exists()
+
+
+def test_drone_body_truth_is_the_body_itself_without_offset():
+    from localization_eval.core import drone_body_truth
+    q = np.array([0.0, 0.0, np.sin(0.2), np.cos(0.2)])
+    p, qb, v, w = drone_body_truth([1.0, 2.0, 3.0], q, [0.1, 0.0, 0.0], [0.0, 0.0, 0.5])
+    assert np.allclose(p, [1.0, 2.0, 3.0]) and np.allclose(qb, q) and np.allclose(v, [0.1, 0.0, 0.0])
+    assert np.allclose(w, [0.0, 0.0, 0.5])
+
+
+def test_drone_body_truth_offset_and_lever_arm():
+    from localization_eval.core import drone_body_truth
+    q = np.array([0.0, 0.0, np.sin(np.pi / 4), np.cos(np.pi / 4)])             # yaw 90 deg: body x points along world y
+    p, _, v, _ = drone_body_truth([0.0, 0.0, 1.0], q, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], offset_b=[0.1, 0.0, 0.0])
+    assert np.allclose(p, [0.0, 0.1, 1.0], atol=1e-9)                           # 0.1 m along the body x = world y
+    assert np.allclose(v, [-0.1, 0.0, 0.0], atol=1e-9)                          # w x r = (0,0,1) x (0,0.1,0)
+
+
+def test_window_stats_separate_the_offset_from_the_noise():
+    n = 400
+    rng = np.random.RandomState(0)
+    ep = np.tile([0.0, 0.0, -0.08], (n, 1)) + 0.002 * rng.randn(n, 3)
+    ev = np.full((n, 3), np.nan)                       # no velocity known: NaN, not 0
+    er = np.zeros((n, 3))
+    s = core.window_stats(ep, ev, er)
+    assert s["n"] == n
+    assert abs(s["mean"][2] + 0.08) < 1e-3 and abs(s["rmse"][2] - 0.08) < 1e-3
+    assert abs(s["mean"][0]) < 1e-3
+    assert np.all(np.isnan(s["mean"][3:6]))
+
+
+def test_expected_specific_force_at_rest_is_gravity_in_the_body():
+    t = np.arange(0, 2, 0.01)
+    v = np.zeros((len(t), 3))
+    roll = np.radians(10.0)                            # rolled 10 deg: gravity shows up on body y
+    R = np.array([[1, 0, 0], [0, np.cos(roll), -np.sin(roll)], [0, np.sin(roll), np.cos(roll)]])
+    q = np.tile(R_to_quat(R), (len(t), 1))
+    tt, f = core.expected_specific_force(t, v, q, g=9.81)
+    assert len(tt) > 100
+    assert np.allclose(f.mean(0), [0, 9.81 * np.sin(roll), 9.81 * np.cos(roll)], atol=1e-6)
+
+
+def test_expected_specific_force_sees_a_vertical_acceleration():
+    t = np.arange(0, 2, 0.01)
+    v = np.stack([0 * t, 0 * t, 0.5 * t], 1)           # accelerating up at 0.5 m/s^2
+    q = np.tile([0, 0, 0, 1.0], (len(t), 1))
+    _, f = core.expected_specific_force(t, v, q, g=9.81)
+    assert np.allclose(f[:, 2], 10.31, atol=1e-6)

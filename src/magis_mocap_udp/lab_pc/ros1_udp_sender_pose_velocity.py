@@ -20,11 +20,14 @@ stamps. The datagram goes out every 10 ms once ANY pose arrived; the receiver dr
 Parameters (private, ~name):
     target_ip      IP of the ROS 2 PC (the one running  make mocap)
     body_port      UDP port (5555)
-    bodies         names of the rigid bodies, packet slot 1, 2, 3, ... 6  (default [cam, marker_1, pluto_1])
+    drones         the drones of this experiment, e.g. 1,2,3 (1 to 4; default 1,2,3,4): drone K is the rigid body droneK, packet slot K+1
+    camera, marker  true / false: send the camera body (slot 1, "cam") / the plate on its stand (slot 6, "marker_1")      (default true)
+    camera_body, drone_prefix, marker_body   the QTM names (default cam, drone, marker_1)
+    bodies         OLD way: an explicit list of rigid body names, slot 1 to 6 ("-" = unused slot); overrides the four lines above
     pose_topic     topic pattern, {body} is replaced by the name   (default /qualisys/{body}/pose)
     velocity_topic topic pattern                                   (default /qualisys/{body}/velocity)
 
-  rosrun mocap_qualisys ros1_udp_sender_pose_velocity.py _target_ip:=192.168.1.23 _bodies:="[cam, marker_1, pluto_1]"
+  roslaunch mocap_qualisys rishabh_inter_iit.launch target_ip:=192.168.1.23 drones:=1,2,3
 """
 import socket
 import struct
@@ -37,10 +40,40 @@ NAN = float("nan")
 MAX_BODIES = 6                          # packet "!I45d" (3 bodies, 364 B) for up to 3 names, "!I90d" (6 bodies, 724 B) for 4 to 6
 
 
+def as_list(value):
+    """A launch value -> list of ints: 1,2,3 (string), 3 (int) or [1, 2] (list)."""
+    if isinstance(value, (list, tuple)):
+        return [int(v) for v in value]
+    if isinstance(value, int):
+        return [value]
+    return [int(v) for v in str(value).replace("[", "").replace("]", "").split(",") if v.strip()]
+
+
+def plan_bodies(drones, camera=True, marker=True, camera_body="cam", drone_prefix="drone", marker_body="marker_1"):
+    """The six FIXED packet slots: camera, drone 1 to 4, the plate on its stand. A slot that is not used is "-" (an empty block: nothing is
+    published for it on the receiver). The drone K always has the same slot, whichever drones you list, so the names on the receiving PC
+    (camera, drone1 .. drone4, aruco_marker1: body_names in config/real.yaml) never shift."""
+    drones = as_list(drones)
+    if any(not 1 <= k <= 4 for k in drones) or len(set(drones)) != len(drones):
+        raise ValueError("drones: 1 to 4, each once (got %s)" % drones)
+    return ([camera_body if camera else "-"] + [("%s%d" % (drone_prefix, k)) if k in drones else "-" for k in (1, 2, 3, 4)] +
+            [marker_body if marker else "-"])
+
+
+def flag(value):
+    return value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes", "on")
+
+
 class UdpSender(object):
     def __init__(self):
         self.target = (rospy.get_param("~target_ip", "192.168.1.85"), int(rospy.get_param("~body_port", 5555)))
-        self.bodies = [str(b) for b in rospy.get_param("~bodies", ["cam", "marker_1", "pluto_1"])]
+        listed = rospy.get_param("~bodies", None)
+        if listed:           # an explicit list of names wins ("-" = a slot that is not used)
+            self.bodies = [str(b) for b in listed]
+        else:                # the normal way: which drones, and camera / marker yes or no (launch arguments of rishabh_inter_iit.launch)
+            self.bodies = plan_bodies(rospy.get_param("~drones", "1,2,3,4"), flag(rospy.get_param("~camera", True)),
+                                      flag(rospy.get_param("~marker", True)), str(rospy.get_param("~camera_body", "cam")),
+                                      str(rospy.get_param("~drone_prefix", "drone")), str(rospy.get_param("~marker_body", "marker_1")))
         if not 1 <= len(self.bodies) <= MAX_BODIES:
             raise ValueError("bodies must list 1 to %d names, got %s" % (MAX_BODIES, self.bodies))
         self.slots = 3 if len(self.bodies) <= 3 else 6
@@ -56,6 +89,9 @@ class UdpSender(object):
         self.vel_frame_warned = set()
 
         for k, name in enumerate(self.bodies):
+            if name == "-":
+                rospy.loginfo("slot %d: not used", k + 1)
+                continue
             rospy.Subscriber(pose_pattern.format(body=name), PoseStamped, self._on_pose, callback_args=k, queue_size=1)
             rospy.Subscriber(vel_pattern.format(body=name), TwistStamped, self._on_velocity, callback_args=k, queue_size=1)
             rospy.loginfo("slot %d = %s: %s + %s", k + 1, name, pose_pattern.format(body=name), vel_pattern.format(body=name))

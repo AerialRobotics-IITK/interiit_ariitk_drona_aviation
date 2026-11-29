@@ -60,7 +60,7 @@ def _actions(context):
     ev = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(get_package_share_directory("localization_eval"), "launch", "eval.launch.py")),
         launch_arguments={"drones": drones, "run_dir": out, "plot_drone": LC("plot_drone").perform(context), "use_sim_time": "true",
-                          "extrinsics_file": ext if os.path.isfile(ext) else "", "source": "gazebo" if gz else "mocap"}.items())
+                          "extrinsics_file": ext if os.path.isfile(ext) else "", "source": "gazebo" if gz else "mocap_drone"}.items())
     play = Node(package="localization_eval", executable="bag_player_node", name="bag_player_node", output="screen",
                 parameters=[{"bag": bag, "rate": float(LC("rate").perform(context))}])
     return [aruco, ekf, ev, TimerAction(period=5.0, actions=[play]),

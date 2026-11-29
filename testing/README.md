@@ -31,7 +31,7 @@ analyse it, and the pass criteria. Do a test only after the one before it passed
 |---|---|
 | Terminal log | the launch terminal. Save it: `... 2>&1 | tee test_<name>.log` |
 | Flight log | `flight_logs/<run time>/drone<K>.csv`, one row per 50 Hz tick while the drone is controlled. Columns: `t, drone_id, swarm_state, drone_state, x, y, z, vx, vy, vz, roll, pitch, yaw, x_d, y_d, z_d, vx_d, vy_d, vz_d, yaw_d, cmd_roll_deg, cmd_pitch_deg, cmd_yaw_deg, cmd_yaw_rate_deg_s` |
-| Plots | `make run CMD="python3 flight_logs/plot_flight.py"` (newest run) or `... plot_flight.py flight_logs/<run>`. Writes `drone<K>_error.png`, `drone<K>_odometry.png`, `drone<K>_attitude.png`, `swarm_xy.png` into the run folder |
+| Graphs | every test started with `./swarm_up.sh` is recorded by itself; `./analyze.sh <experiment> [test]` makes the graphs with the phases marked and the worst phase per quantity (root README, section 7) |
 | Tracking summary | `[TRACK] droneK pos err rms ... max ...` lines every `tracking_log_period` (5 s) |
 | Tracking topic | `/droneK/controller/tracking` |
 

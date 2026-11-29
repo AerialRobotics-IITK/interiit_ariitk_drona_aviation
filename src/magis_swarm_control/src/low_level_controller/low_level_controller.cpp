@@ -150,6 +150,7 @@ LowLevelController::Output LowLevelController::update(const DroneState& state, c
   out.command.throttle_us = throttle;
   out.command.release = false;
 
+  out.debug.limits = vl.limits | att.limits | (z_.mode != ZMode::SWITCHING && thrust_.atLimit() ? LIMIT_THROTTLE : 0u);
   out.debug.vel_sp = vl.vel_sp;
   out.debug.accel_sp = vl.accel_sp;
   out.debug.roll_deg = att.roll_deg;
