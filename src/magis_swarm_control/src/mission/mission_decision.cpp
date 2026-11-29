@@ -1009,6 +1009,15 @@ void MissionDecision::startWaveCommand(const OperatorCommand& cmd, double now, M
     }
   }
   wave_kind_ = existing_shape_ == "circle" ? WaveKind::CIRCULAR : WaveKind::LINEAR;
+  // WAVE k: only the continuous circular wave has an omega_z to scale
+  if ((cmd.z_k != 1.0 || cmd.speed != 1.0) && (wave_kind_ != WaveKind::CIRCULAR || params_.wave.circle_mode != CircleMode::CONTINUOUS)) {
+    const std::string why = std::string("WAVE refused: k and v (WAVE ") + fmt("%.3g", cmd.z_k) + " " + fmt("%.3g", cmd.speed) +
+                            ") only set the shape and speed of the circular wave with circle_mode continuous, "
+                            "this is the " + (wave_kind_ == WaveKind::CIRCULAR ? "rotate_once circular" : "linear") + " wave (send WAVE alone)";
+    out.log_lines.push_back("ERROR " + why);
+    report_.add(why);
+    return;
+  }
   participants_ = existing_drones_;
   wave_command_ = cmd;
   enterWave(now, out);
@@ -1086,6 +1095,8 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
         setWaveStage(WaveStage::RUNNING, "check passed, wave started", now, out);
         break;
       }
+      // WAVE k v: shape omega_z = k (N/2) omega, ring speed v x the fastest the drones follow (both 1 when not given)
+      high_.setRingWave(wave_command_.z_k, wave_command_.speed, static_cast<int>(participants_.size()));
       const std::string bad = high_.checkWave(wave_kind_, participants_, snap_);
       if (!bad.empty()) {
         const std::string prefix = "not in the expected formation";
@@ -1111,13 +1122,18 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
       } else if (w.circle_mode == CircleMode::CONTINUOUS) {
         const int n = high_.waveDrones();
         const double kTwoPi = 6.283185307179586;
-        const double wz = 0.5 * n * w.ring_omega, r = high_.waveRadius(), vz = w.ring_amplitude * wz;
+        const double kz = wave_command_.z_k, om = high_.ringOmega(), follow = high_.ringOmegaFollowable(kz, n);
+        const double wz = kz * 0.5 * n * om, r = high_.waveRadius(), vz = w.ring_amplitude * wz;
+        out.log_lines.push_back("[WAVE] shape k " + fmt("%.3g", kz) + " (" + fmt("%.3g", kz * 0.5 * n) + " bobs per lap), speed v " +
+                                fmt("%.3g", wave_command_.speed) + ": omega = v x min(ring_omega " + fmt("%.3f", w.ring_omega) +
+                                ", followable " + fmt("%.3f", follow) + " at z_track_speed " + fmt("%.2f", w.z_track_speed) + " m/s) = " +
+                                fmt("%.3f", om) + " rad/s");
         out.log_lines.push_back("[WAVE] circular ring (equations): N=" + std::to_string(n) + ", R=" + fmt("%.3f", r) + " m, omega " +
-                                fmt("%.3f", w.ring_omega) + " rad/s (" + fmt("%.1f", kTwoPi / w.ring_omega) + " s per lap, " +
+                                fmt("%.3f", om) + " rad/s (" + fmt("%.1f", kTwoPi / om) + " s per lap, " +
                                 std::to_string(w.ring_laps) + " lap(s)), xy phase 2 pi / N = " + fmt("%.3f", kTwoPi / n) + " rad, A=" +
-                                fmt("%.2f", w.ring_amplitude) + " m at omega_z = (N/2) omega = " + fmt("%.3f", wz) + " rad/s (period " +
+                                fmt("%.2f", w.ring_amplitude) + " m at omega_z = k (N/2) omega = " + fmt("%.3g", kz) + " x " + fmt("%.3f", 0.5 * n * om) + " = " + fmt("%.3f", wz) + " rad/s (period " +
                                 fmt("%.1f", kTwoPi / wz) + " s), z phase step " + fmt("%.3f", w.z_phase_step) + " rad, peak speed xy " +
-                                fmt("%.2f", r * w.ring_omega) + " / z " + fmt("%.2f", vz) + " m/s, ramp " + fmt("%.1f", w.ramp_time) +
+                                fmt("%.2f", r * om) + " / z " + fmt("%.2f", vz) + " m/s, ramp " + fmt("%.1f", w.ramp_time) +
                                 " s, whole wave " + fmt("%.1f", high_.waveDuration()) + " s");
         // the pattern closes round the ring only when N z phase steps are a whole number of turns (pi with odd N does not)
         const double turns = w.z_phase_step * n / kTwoPi;
