@@ -1,7 +1,7 @@
 # camera_driver: the driver of the real camera
 
 Reads the camera and publishes the raw image topics. It does nothing else: marker detection is `aruco_detection` (`make aruco`).
-**Which camera runs is ONE setting: `mode:` in `config/camera_driver.yaml`** (`jetson` | `jetson_http` | `usb` | `browser`; default `jetson`).
+**Which camera runs is ONE setting: `mode:` in `config/camera_driver.yaml`** (`auto` | `udp` (= `jetson`) | `usb` | `jetson_http` | `browser`; default `auto`). On the command line: `MODE=auto|udp|usb`, any case.
 Four modes, the same topics, so everything after it cannot tell them apart:
 
 | Mode | Where the frames come from | Use |
@@ -25,7 +25,7 @@ Four modes, the same topics, so everything after it cannot tell them apart:
 ## Start it (like `make mocap`)
 
 ```bash
-make camera                  # the mode of config/camera_driver.yaml (jetson)
+make camera                  # the mode of config/camera_driver.yaml (auto: udp if its frames arrive, else usb)
 make camera MODE=jetson      # the Jetson pole camera (receives its UDP frames on Ethernet)
 make camera MODE=jetson_http # the earlier Jetson HTTP test server
 make camera MODE=usb         # the previous camera: a USB camera
@@ -38,6 +38,23 @@ Check it from a `make dev` shell:
 ros2 topic hz /real/camera/image_raw/compressed       # about 30 Hz
 ros2 topic echo /real/camera/camera_info --field k    # the intrinsics (Foxy: use  | head  if --field is missing)
 ```
+
+## Automatic choice (mode `auto`, the default)
+
+`make camera`, `make cam_check` and `./swarm_up.sh real_camera ...` decide by themselves, in the priority order of `auto.order` in the config (default `[udp, usb]`):
+
+1. **udp**: the Jetson pole camera is used if its frames really arrive: a `PCAM` datagram from `jetson.host` on `jetson.port` within `auto.udp_wait_s` (3 s).
+2. **usb**: otherwise a USB camera is used if there is one (`usb.match`, default `C920`, or `/dev/cam1`, or `CAM_DEVICE=`).
+3. Neither: it stops with a message that lists both checks.
+
+The first line printed says what was chosen and why, e.g. `camera source: usb (USB camera /dev/video2); skipped before: udp: no PCAM frames from 192.168.10.2 on UDP 5600 within 3 s`.
+The check is `src/magis_bringup/scripts/detect_camera.py` (stdlib, host side, because a USB camera has to be handed to the container with `--device`); it runs once, only for the camera commands.
+
+* **Decided once, at start.** A feed that dies later is not replaced by the other camera (the UDP receiver keeps waiting and recovers when the packets return).
+* **The Jetson needs about 40 s to boot.** Started right after power-on, `auto` falls back to USB: wait for `ping 192.168.10.2`, or force the Jetson with `MODE=udp`.
+* **Only one program can hold UDP 5600.** If a `make camera` already runs, a second command in `auto` sees "UDP port busy" and moves on to USB.
+* **Force a camera:** `MODE=udp` or `MODE=usb` on the command line (wins over the config), or `mode: udp|usb` in the config. Change the priority with `auto.order: [usb, udp]`.
+* Running `ros2 launch camera_driver camera_driver.launch.py` directly needs a concrete `mode:=udp|usb` (`auto` is decided by make).
 
 ## The Jetson pole camera (mode `jetson`)
 
@@ -94,7 +111,8 @@ instead of editing the file: `make camera MODE=usb CAM_DEVICE=/dev/video0`, `mak
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `mode` | jetson | jetson, jetson_http, usb or browser: **which camera is used** |
+| `mode` | auto | auto, udp (= jetson), jetson_http, usb or browser: **which camera is used** |
+| `auto.order`, `auto.udp_wait_s` | `[udp, usb]`, 3.0 | priority of mode auto, and how long to wait for UDP frames |
 | `topic_prefix` | /real/camera | the topics are `<prefix>/image_raw/compressed`, `<prefix>/camera_info`, `<prefix>/image_raw` |
 | `intrinsics_file` | ~/.magis/cameras/cam1_c920.yaml | camera_calibration output (`make aruco_calib`); missing = nominal values from `hfov_deg` with a warning |
 | `width`, `height`, `fps` | 1920, 1080, 30 | the camera mode (the intrinsics file must be for this size) |
@@ -117,6 +135,7 @@ instead of editing the file: `make camera MODE=usb CAM_DEVICE=/dev/video0`, `mak
 
 | File | What |
 |---|---|
+| `../magis_bringup/scripts/detect_camera.py` | mode auto: which camera is there (udp frames arriving, else usb) |
 | `camera_driver/jetson_camera_driver_node.py` | mode jetson: the receiver of the pole camera's UDP frames, publishes the topics |
 | `camera_driver/udp_frames.py` | the UDP packet format, frame reassembly and receiver thread, no ROS |
 | `camera_driver/jetson_http_camera_driver_node.py`, `mjpeg_client.py` | mode jetson_http: the earlier HTTP MJPEG test server (client with reconnect, no ROS) |

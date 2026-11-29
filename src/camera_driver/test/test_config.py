@@ -12,8 +12,9 @@ def cfg():
     return config.load(CONFIG)
 
 
-def test_the_default_mode_is_the_jetson_pole_camera_with_its_udp_receiver_settings():
-    mode, exe, p = config.parameters(cfg())
+def test_the_default_mode_is_auto_and_the_jetson_section_has_the_udp_receiver_settings():
+    assert cfg()["mode"] == "auto"
+    mode, exe, p = config.parameters(cfg(), "jetson")
     assert (mode, exe) == ("jetson", "jetson_camera_driver_node")
     assert (p["host"], p["bind"], p["port"]) == ("192.168.10.2", "0.0.0.0", 5600)
     assert p["stamp"] == "arrival" and p["rcvbuf_mb"] > 0 and p["topic_prefix"] == "/real/camera"
@@ -93,3 +94,33 @@ def test_a_wrong_mode_an_unknown_key_or_a_missing_key_is_refused():
     del c["fps"]
     with pytest.raises(ValueError, match="missing key"):
         config.parameters(c, "usb")
+
+
+def test_udp_is_the_name_of_the_jetson_mode_and_the_case_does_not_matter():
+    for word in ("udp", "UDP", " Udp ", "jetson", "JETSON"):
+        mode, exe, p = config.parameters(cfg(), word)
+        assert (mode, exe) == ("jetson", "jetson_camera_driver_node") and p["port"] == 5600
+    for word in ("usb", "USB"):
+        assert config.parameters(cfg(), word)[:2] == ("usb", "camera_driver_node")
+    c = cfg()
+    c["mode"] = "UDP"                                              # the config file may say it too
+    assert config.parameters(c)[0] == "jetson"
+
+
+def test_auto_is_decided_by_make_not_by_the_launch_file_and_its_settings_are_checked():
+    with pytest.raises(ValueError, match="decided by make"):
+        config.parameters(cfg())                                    # the default mode is auto
+    with pytest.raises(ValueError, match="decided by make"):
+        config.parameters(cfg(), "AUTO")
+    assert config.auto_settings(cfg()) == (["udp", "usb"], 3.0)     # udp first, then usb
+    c = cfg()
+    c["auto"] = {"order": ["USB", "jetson"], "udp_wait_s": 5}
+    assert config.auto_settings(c) == (["usb", "udp"], 5.0)
+    for bad in ({"order": ["udp", "firewire"]}, {"order": []}, {"orders": ["udp"]}):
+        c["auto"] = bad
+        with pytest.raises(ValueError):
+            config.auto_settings(c)
+    c = cfg()
+    del c["auto"]
+    assert config.auto_settings(c) == (["udp", "usb"], 3.0)          # defaults without the section
+    assert config.parameters(c, "usb")[0] == "usb"                  # and the other modes are not affected
