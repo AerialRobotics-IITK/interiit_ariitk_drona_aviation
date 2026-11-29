@@ -87,7 +87,19 @@ struct AttitudeThrustCommand {  // low level -> /droneK/rpty
   bool release = false;    // true -> all 0 once, magisros takes the sticks
 };
 
+// what the low level held at its maximum this tick (bits of ControllerDebug::limits)
+enum LimitBit : unsigned {
+  LIMIT_VEL_XY = 1u << 0,    // horizontal speed at max_vel_xy
+  LIMIT_VEL_Z = 1u << 1,     // climb speed at max_vel_z
+  LIMIT_ACCEL = 1u << 2,     // horizontal acceleration at max_accel_xy / the tilt it needs
+  LIMIT_JERK = 1u << 3,      // acceleration change cut by max_accel_slew
+  LIMIT_TILT = 1u << 4,      // roll or pitch at max_tilt_deg
+  LIMIT_YAW_RATE = 1u << 5,  // turn rate at max_yaw_rate
+  LIMIT_THROTTLE = 1u << 6   // throttle stick at its end
+};
+
 struct ControllerDebug {  // per drone per tick, for the publisher only
+  unsigned limits = 0;           // LimitBit flags
   Vec3 vel_sp = Vec3::Zero();    // m/s
   Vec3 accel_sp = Vec3::Zero();  // m/s^2
   double roll_deg = 0.0, pitch_deg = 0.0, tilt_deg = 0.0;

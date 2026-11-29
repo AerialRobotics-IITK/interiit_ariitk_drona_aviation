@@ -21,7 +21,7 @@ NAME=magis-mon
 IMAGE=magis-sim:foxy
 PROFILES_DIR="$REPO/src/magis_bringup/profiles"
 
-die() { echo "swarm_controller: $*" >&2; exit 1; }
+die() { printf '\033[1;91mswarm_controller: %s\033[0m\n' "$*" >&2; exit 1; }
 running() { docker ps --format '{{.Names}}' | grep -qx "$1"; }
 
 domain_of() { # container -> its ROS_DOMAIN_ID, empty if it is not running
@@ -38,7 +38,7 @@ drones_of() { # container, launch argument -> the drone ids it was started with,
 confirm() { # question
   local answer
   [ -n "${FORCE:-}" ] && return 0
-  [ -t 0 ] || die "not done: $1 (FORCE=1 to do it anyway)"
+  [ -t 0 ] || die "not done (FORCE=1 forces)"
   read -r -p "$1 [y/N] " answer
   [[ $answer == [yY]* ]] || die "not done"
 }
@@ -95,15 +95,17 @@ from std_msgs.msg import Float64MultiArray, String
 view, ids = sys.argv[1], [int(k) for k in sys.argv[2].split(",")]
 mine = None if view == "swarm" else int(view)
 count = len(ids)
-GREEN, YELLOW, RED, GREY, BOLD, PLAIN = "32", "33", "31", "90", "1", "0"
-events = collections.deque(maxlen=300)         # (clock, colour, text)
+GREEN, YELLOW, RED, GREY, BOLD, PLAIN = "32", "93", "1;91", "90", "1", "0"
+ALERT = "1;91;47"                              # bright red on white: a landing caused by an error
+events = collections.deque(maxlen=300)         # [clock, colour, text, count, first clock, key]
+latest = {}                                    # drone (None = swarm) -> its newest event
 recent, shown = {}, {}
 swarm = {"state": None, "stage": None, "queued": [], "up": None}
 
 
 def new_drone():
     return {"state": None, "fault": None, "odom": None, "fcu": None, "volt": None, "track": None, "error": None,
-            "terr": None, "yawprev": None, "yawrate": None}
+            "terr": None, "yawprev": None, "yawrate": None, "barrier": None, "limits": {}}
 
 
 def wrap(angle):
@@ -122,15 +124,17 @@ def event(text, colour=PLAIN, who=None, quiet=0.0):
     "who: the drone it is about (None = the whole swarm). The swarm pane takes swarm events and what other panes mark."
     if mine is not None and who != mine:
         return
-    key = re.sub(r"[-\d.]+", "N", text) if quiet else None
-    if key:
-        last = recent.get(key)
-        recent[key] = time.time()                # a message repeated without a pause is shown once
-        if last and time.time() - last < quiet:
-            return
+    key = re.sub(r"[-\d.]+", "N", text)
+    now = time.strftime("%H:%M:%S")
+    last = latest.get(who)
+    if last and last[5] == key and events and last in events:     # the same message again: one line, "since ..." and a count
+        last[2], last[3] = text, last[3] + 1
+        return
     if mine is None and who is not None:
         text = "drone%d: %s" % (who, text)
-    events.append((time.strftime("%H:%M:%S"), colour, text))
+    entry = [now, colour, text, 1, now, key]                      # clock, colour, text, count, first clock, key
+    events.append(entry)
+    latest[who] = entry
 
 
 def on_log(msg):
@@ -141,7 +145,7 @@ def on_log(msg):
     if m:
         if m.group(1) == "INIT":
             for k in ids:
-                drones[k].update(state=None, fault=None, track=None, terr=None, yawprev=None, yawrate=None)
+                drones[k].update(state=None, fault=None, track=None, terr=None, yawprev=None, yawrate=None, barrier=None, limits={})
             swarm.update(stage=None, queued=[])
         swarm["state"] = m.group(1)
         return
@@ -150,7 +154,7 @@ def on_log(msg):
         k = int(m.group(1))
         if k in drones:
             drones[k]["state"] = m.group(3)
-            if mine is not None:
+            if mine is not None or m.group(3) in ("LANDING", "LANDED"):      # the swarm pane shows every drone's landing
                 event("%s -> %s (%s)" % (short(m.group(2)), short(m.group(3)), m.group(4)), GREEN, k)
         return
     m = re.match(r"\[FSM\] (\w+) -> (\w+) \((.*)\)", line)
@@ -177,7 +181,7 @@ def on_log(msg):
         k = int(m.group(1))
         if k in drones and drones[k]["fault"] != "KILLED":
             drones[k]["fault"] = m.group(2)
-        event("FAULT " + m.group(2) + (m.group(3) if mine is not None else ""), RED, k, quiet=2)
+        event("FAULT " + m.group(2).lower() + (m.group(3) if mine is not None else ""), RED, k, quiet=2)
         return
     m = re.match(r"\[SAFETY\] drone(\d+): cause cleared", line) or re.match(r"\[FAULT\] drone(\d+): .*cleared", line)
     if m:
@@ -191,18 +195,58 @@ def on_log(msg):
         k = int(m.group(1))
         if k in drones:
             drones[k]["fault"] = "KILLED"
-        event("KILLED (disarmed)", RED, k)
+        event("KILLED", RED, k)
         return
     m = re.match(r"\[SAFETY\] boundary limit on drone(\d+):", line)
     if m:
         what = " and ".join(w for w, key in (("wall", "arena wall"), ("camera cone", "camera cone")) if key in line)
-        event("held back by the %s limit" % (what or "boundary"), YELLOW, int(m.group(1)), quiet=3)
+        event("%s limit" % (what or "boundary"), YELLOW, int(m.group(1)), quiet=3)
         return
-    m = re.match(r"\[SAFETY\] collision filter braking drone(\d+):.*?toward drone(\d+).*?gap ([-\d.]+) cm", line)
+    m = re.match(r"\[SAFETY\] barrier ON drone(\d+): too close to drone(\d+) \(gap ([-\d.]+) cm\)", line)
+    if m:                                       # the collision filter takes over: the drone brakes
+        k = int(m.group(1))
+        if k in drones:
+            drones[k]["barrier"] = (int(m.group(2)), float(m.group(3)))
+        event("barrier: drone%s at %.0f cm" % (m.group(2), float(m.group(3))), YELLOW, k)
+        return
+    m = re.match(r"\[SAFETY\] barrier OFF drone(\d+)", line)
     if m:
-        event("braking, closing on drone%s (gap %s cm)" % (m.group(2), m.group(3)), YELLOW, int(m.group(1)), quiet=3)
+        k = int(m.group(1))
+        if k in drones:
+            drones[k]["barrier"] = None
+        event("barrier clear", GREEN, k)
         return
-    m = re.match(r"\[SAFETY\] collision retreat:.*?held drone(\d+).*?against drone(\d+)", line)
+    m = re.match(r"\[LIMIT\] drone(\d+): (.+?) below max again \(([\d.]+) s\)", line)
+    if m:                                       # the low level came off a maximum
+        k = int(m.group(1))
+        if k in drones:
+            drones[k]["limits"].pop(m.group(2), None)
+        event("%s ok (%s s)" % (m.group(2), m.group(3)), GREEN, k)
+        return
+    m = re.match(r"\[LIMIT\] drone(\d+): (.+)", line)
+    if m:                                       # the low level reached a maximum
+        k = int(m.group(1))
+        if k in drones:
+            drones[k]["limits"][re.split(r" at ", m.group(2))[0]] = m.group(2)
+        event(m.group(2), YELLOW, k)
+        return
+    m = re.match(r"ERROR drone(\d+): LANDING due to (.*)", line)
+    if m:                                       # landing because of an error: the one thing that must not be missed
+        event("LANDING due to " + m.group(2), ALERT, int(m.group(1)))
+        return
+    m = re.match(r"drone(\d+): controlled landing: holding x/y .*?descending at ([\d.]+) m/s from z ([-\d.]+) m", line)
+    if m:
+        event("landing from %s m, %s m/s" % (m.group(3), m.group(2)), GREEN, int(m.group(1)))
+        return
+    m = re.match(r"drone(\d+): controlled landing: ([\d.]+) m above the floor .*?x/y error ([\d.]+) cm", line)
+    if m:
+        event("touchdown %s cm off, disarm" % m.group(3), GREEN, int(m.group(1)))
+        return
+    m = re.match(r"WARN drone(\d+): firmware LAND \((.*)\): throttle only", line)
+    if m:
+        event("firmware landing: %s" % m.group(2), YELLOW, int(m.group(1)))
+        return
+    m = re.match(r"\[SAFETY\] collision retreat: drone(\d+) held .*?against drone(\d+)", line)
     if m:
         event("retreating from drone%s" % m.group(2), YELLOW, int(m.group(1)), quiet=3)
         return
@@ -224,7 +268,8 @@ def on_log(msg):
             drones[k]["fault"] = None if fault == "NONE" else ("KILLED" if fault.startswith("F2") else drones[k]["fault"] or fault)
         return
     if re.match(r"(WARN|ERROR) |\[(STOP|GOTO|WAVE|FORMATION|SAFETY)\]", line):
-        colour = RED if line.startswith("ERROR") else YELLOW if re.match(r"WARN|\[(STOP|SAFETY)\]", line) else PLAIN
+        colour = RED if line.startswith("ERROR") or "refused" in line else YELLOW if re.match(r"WARN|\[(STOP|SAFETY)\]", line) else PLAIN
+        line = re.sub(r"^(WARN|ERROR) ", "", line)
         named = sorted(set(int(n) for n in re.findall(r"drone(\d+)", line)))
         if mine is None:
             event(line, colour, quiet=3)
@@ -311,7 +356,7 @@ def facts(k):
 
 def header():
     up = swarm["up"]
-    controller = ("controller running", GREEN) if up else ("controller NOT running", RED)
+    controller = ("controller running", GREEN) if up else ("controller OFF", RED)
     if mine is None:
         all_facts = {k: facts(k) for k in ids}
         linked = sum(1 for f in all_facts.values() if f["link"] and f["pos"])
@@ -320,12 +365,16 @@ def header():
                 ("%d/%d drones linked   queued: %s" % (linked, count, ", ".join(swarm["queued"]) or "-"),
                  PLAIN if linked == count else YELLOW),
                 (" id state           fault        armed     x     y     z   err", GREY)]
+        barrier = ["drone%d vs drone%d (%.0f cm)" % (k, drones[k]["barrier"][0], drones[k]["barrier"][1]) for k in ids if drones[k]["barrier"]]
+        atmax = ["drone%d: %s" % (k, ", ".join(drones[k]["limits"])) for k in ids if drones[k]["limits"]]
         for k, f in all_facts.items():
             pos = "%5.2f %5.2f %5.2f" % f["pos"] if f["pos"] else " no odometry   "
             armed = "LINK" if not f["link"] else "yes" if f["armed"] else "no"
             err = "%.0fcm" % f["error"] if f["error"] is not None else "-"
             colour = RED if f["fault"] or not f["link"] or not f["pos"] else YELLOW if f["flags"] else PLAIN
             rows.append((" %2d %-15s %-12s %-5s %s %5s" % (k, f["state"][:15], (f["fault"] or "-")[:12], armed, pos, err), colour))
+        rows.append(("barrier  " + ("; ".join(barrier) or "-"), RED if barrier else GREY))
+        rows.append(("at max   " + ("; ".join(atmax) or "-"), YELLOW if atmax else GREY))
         return rows
     f = facts(mine)
     rows = [("DRONE %d" % mine, BOLD)]
@@ -335,7 +384,10 @@ def header():
              ("fault    " + (f["fault"] or "none"), RED if f["fault"] else GREEN),
              ("link     " + ("ok" if f["link"] else "LOST"), PLAIN if f["link"] else RED),
              ("armed    " + ("-" if f["armed"] is None else "yes" if f["armed"] else "no"), PLAIN),
-             ("battery  " + ("-" if f["volt"] is None else "%.1f V" % f["volt"]), PLAIN)]
+             ("battery  " + ("-" if f["volt"] is None else "%.1f V" % f["volt"]), PLAIN),
+             ("barrier  " + ("ON vs drone%d (%.0f cm)" % drones[mine]["barrier"] if drones[mine]["barrier"] else "off"),
+              RED if drones[mine]["barrier"] else GREEN),
+             ("at max   " + (", ".join(drones[mine]["limits"]) or "-"), YELLOW if drones[mine]["limits"] else GREEN)]
     if f["flags"]:
         rows.append(("         " + ", ".join(f["flags"]), RED))
     if f["pos"]:
@@ -370,8 +422,11 @@ def draw(previous):
     if room > 0:
         lines.append("\x1b[90m%s\x1b[0m" % ("-- events " + "-" * width)[:width])
         tail = []
-        for clock, colour, text in list(events)[-room:]:
-            for part in textwrap.wrap("%s %s" % (clock[3:] if width < 50 else clock, text), width, subsequent_indent="  "):
+        for clock, colour, text, count, first, _ in list(events)[-room:]:
+            stamp = clock[3:] if width < 50 else clock
+            if count > 1:                       # repeated: no new line, just how long it has been going on
+                stamp, text = "", "%s (running since %s)" % (text, first[3:] if width < 50 else first)
+            for part in textwrap.wrap(("%s %s" % (stamp, text)).strip(), width, subsequent_indent="  "):
                 tail.append("\x1b[%sm%s\x1b[0m" % (colour, part))
         lines += tail[-room:]
     screen = "\x1b[H" + "\r\n".join(line + "\x1b[K" for line in lines) + "\x1b[J"
@@ -395,7 +450,7 @@ try:
                 event("controller stopped", RED, mine)
                 swarm.update(state=None, stage=None, queued=[])
                 for k in ids:
-                    drones[k].update(state=None, fault=None, track=None, terr=None, yawprev=None, yawrate=None)
+                    drones[k].update(state=None, fault=None, track=None, terr=None, yawprev=None, yawrate=None, barrier=None, limits={})
             swarm["up"] = up
         # opened late: ask once for the current state (the controller prints it as a table)
         if mine is None and up and swarm["state"] is None and time.time() - up_since > 6 and time.time() - asked > 10:
@@ -415,10 +470,10 @@ pane() { # view
       clear
       docker exec -it "$NAME" /entrypoint.sh python3 -u -c "$MONITOR_PY" "$1" "$IDS" || true
     else
-      echo "could not start the container $NAME (is docker running?)"
+      echo "cannot start container $NAME (docker running?)"
     fi
     echo
-    read -r -p "this monitor closed. Press Enter to reopen it " _ || exit 0
+    read -r -p "monitor closed, Enter reopens " _ || exit 0
   done
 }
 
@@ -426,7 +481,7 @@ pane() { # view
 
 attach() {
   if [ -n "${NO_ATTACH:-}" ] || [ ! -t 1 ]; then
-    echo "session '$SESSION' is running; look at it with:  tmux attach -t $SESSION"
+    echo "session '$SESSION' running: tmux attach -t $SESSION"
   elif [ -n "${TMUX:-}" ]; then
     exec tmux switch-client -t "=$SESSION"
   else
@@ -456,8 +511,8 @@ multi() {
     attach
     return
   fi
-  running magis-controller && die "a controller is already running: ./swarm_controller.sh stop  first"
-  ensure_container || die "could not start the container $NAME"
+  running magis-controller && die "controller already running"
+  ensure_container || die "cannot start container $NAME"
 
   local cols lines p_swarm p_ctl p_row p_row2 half logdir
   cols=$(tput cols 2>/dev/null || echo 220)
@@ -487,7 +542,7 @@ multi() {
   tmux set-option -t "=$SESSION:" status-style "bg=green,fg=black"
   tmux set-option -t "=$SESSION:" status-left-length 200
   tmux set-option -t "=$SESSION:" status-left \
-    " $PROFILE: drones $IDS, ROS domain $DOMAIN | commands: ./swarm_commands.sh | leave: Ctrl-b d | stop: ./swarm_controller.sh stop "
+    " $PROFILE d$IDS d$DOMAIN | Ctrl-b d leaves "
   tmux set-option -t "=$SESSION:" status-right ""
   tmux set-option -w -t "=$SESSION:" window-status-format ""
   tmux set-option -w -t "=$SESSION:" window-status-current-format ""
@@ -495,7 +550,7 @@ multi() {
   tmux set-option -w -t "=$SESSION:" pane-border-format ' #{@name} '
   tmux pipe-pane -t "$p_ctl" -o "cat >> '$logdir/controller_$(date +%Y%m%d_%H%M%S).log'"
 
-  echo "starting the monitors, then the controller ..."
+  echo "starting ..."
   sleep 4                                 # the monitors must be listening before the controller speaks
   tmux send-keys -t "$p_ctl" -l "$MAKE_CONTROLLER"
   tmux send-keys -t "$p_ctl" Enter
@@ -505,31 +560,31 @@ multi() {
 
 start() { # drones: empty (all that are running) or ids
   command -v docker >/dev/null || die "docker is not installed"
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE missing: run  make docker"
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || die "no image $IMAGE: make docker"
   PROFILE="$(cat "$REPO/.magis_profile" 2>/dev/null || true)"
-  [ -n "$PROFILE" ] && [ -f "$PROFILES_DIR/$PROFILE.yaml" ] || die "no use case chosen: start ./swarm_up.sh first"
+  [ -n "$PROFILE" ] && [ -f "$PROFILES_DIR/$PROFILE.yaml" ] || die "run swarm_up.sh first (wait for READY)"
   local env steps source argument sim have k want="$1"
   env="$(profile_value "$PROFILE" env)"
   steps=" $(profile_value "$PROFILE" steps | tr -d '[]' | tr ',' ' ') "
-  [[ $steps == *" controller "* ]] || die "the use case $PROFILE has no controller (it does not fly)"
+  [[ $steps == *" controller "* ]] || die "$PROFILE has no controller (no flying)"
   if [[ $steps == *" ekf_fusion "* ]]; then source=magis-ekf-fusion argument=drones     # the last step before the controller
   else source=magis-real argument=drone_ids; fi
   sim="$(domain_of "$source" || true)"
-  [ -n "$sim" ] || die "$PROFILE is not running (no $source container): start ./swarm_up.sh first and wait for READY"
+  [ -n "$sim" ] || die "run swarm_up.sh first (wait for READY)"
   DOMAIN="${ROS_DOMAIN_ID:-$sim}"
   if [ "$DOMAIN" != "$sim" ]; then
-    echo "WARNING: the drones run on ROS domain $sim but ROS_DOMAIN_ID=$DOMAIN is set: the controller will not see them" >&2
+    printf '\033[93mdomain mismatch: drones on %s, you set %s\033[0m\n' "$sim" "$DOMAIN" >&2
     sleep 3
   fi
   have="$(drones_of "$source" "$argument")"
-  [ -n "$have" ] || die "cannot tell which drones $source was started with"
+  [ -n "$have" ] || die "cannot tell the drones of $source"
 
   if [ -z "$want" ]; then
     IDS=$have
   else
     IDS=$want
   fi
-  [[ $IDS =~ ^[0-9]+(,[0-9]+)*$ ]] || die "drones: a list of ids such as 1,3, got '$IDS'"
+  [[ $IDS =~ ^[0-9]+(,[0-9]+)*$ ]] || die "drones: ids like 1,3, got '$IDS'"
   IFS=, read -r -a ID <<<"$IDS"
   COUNT=${#ID[@]}
   [ "$COUNT" -le 10 ] || die "at most 10 drones"
@@ -538,14 +593,14 @@ start() { # drones: empty (all that are running) or ids
   done
   local drones_arg="IDS=$IDS"
   if [ "$env" != gazebo ] && grep -qE '^\s*script_enabled:\s*true' "$REPO/src/magis_swarm_control/config/mission.yaml"; then
-    confirm "mission.script_enabled is true: the controller will ARM and FLY the real drones by itself. Continue?"
+    confirm "script_enabled: will ARM and FLY real drones. Continue?"
   fi
   controller_transport
   MAKE_CONTROLLER="make --no-print-directory controller PROFILE=$PROFILE $drones_arg ROS_DOMAIN_ID=$DOMAIN TTY=\"$CONTROLLER_TTY\""
 
   if [ "$COUNT" -eq 1 ]; then
-    running magis-controller && die "a controller is already running: ./swarm_controller.sh stop  first"
-    echo "1 drone (drone $IDS): the controller runs here (Ctrl-C stops it). ROS domain $DOMAIN"
+    running magis-controller && die "controller already running"
+    echo "drone $IDS: controller runs here (Ctrl-C stops), domain $DOMAIN"
     cd "$REPO"
     exec make --no-print-directory controller PROFILE="$PROFILE" "$drones_arg" ROS_DOMAIN_ID="$DOMAIN" TTY="$CONTROLLER_TTY"
   fi
@@ -557,7 +612,7 @@ stop() {
   profile="$(cat "$REPO/.magis_profile" 2>/dev/null || true)"
   if running magis-controller; then
     if [ -f "$PROFILES_DIR/$profile.yaml" ] && [ "$(profile_value "$profile" env)" = real ]; then
-      confirm "REAL DRONES: stopping the controller in flight leaves them without control. Are all landed and disarmed? Stop?"
+      confirm "REAL drones: stopping leaves them uncontrolled. All landed? Stop?"
     fi
     docker exec magis-controller pkill -INT -f 'ros2 launch' >/dev/null 2>&1 || true
     timeout 15 docker wait magis-controller >/dev/null 2>&1 || docker stop -t 5 magis-controller >/dev/null 2>&1 || true

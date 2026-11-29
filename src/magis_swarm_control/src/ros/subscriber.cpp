@@ -95,7 +95,8 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
       }
     } else if (nargs >= 1) {
       cmd.shape = lower(w[1]);
-      if (cmd.shape != "bob" && cmd.shape != "circle") return usage(text);
+      if (cmd.shape != "bob" && cmd.shape != "circle" && cmd.shape != "linear") return usage(text);
+      if (cmd.shape == "linear" && nargs > 1) return usage(text);
       for (std::size_t i = 2; i < w.size(); ++i) {
         double v = 0.0;
         int n = 0;
