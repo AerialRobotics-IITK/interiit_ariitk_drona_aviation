@@ -16,6 +16,7 @@ HighLevelController::HighLevelController(const SwarmControlParams& params, const
     : params_(params),
       separation_(separation),
       holds_(static_cast<size_t>(params.swarm.num_drones)),
+      landings_(static_cast<size_t>(params.swarm.num_drones)),
       mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)) {}
 
 // ------------------------------------------------------------------------------ hold points
@@ -35,6 +36,16 @@ void HighLevelController::holdAll(const SwarmSnapshot& snap) {
 // the drone has no hold point any more
 void HighLevelController::clearHold(DroneId drone) {
   if (drone < 0 || drone >= static_cast<int>(holds_.size())) return;
+  holds_[drone].valid = false;
+  landings_[drone].valid = false;
+}
+
+// the drone descends from `start` at land_speed with x/y held (see step())
+void HighLevelController::setLanding(DroneId drone, const Vec3& start, double now) {
+  if (drone < 0 || drone >= static_cast<int>(landings_.size())) return;
+  landings_[drone].start = start;
+  landings_[drone].t0 = now;
+  landings_[drone].valid = true;
   holds_[drone].valid = false;
 }
 
@@ -399,11 +410,18 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
   std::vector<DesiredState> out(holds_.size());
   for (size_t i = 0; i < holds_.size(); ++i) {
     DesiredState& d = out[i];
-    // Reference choice, in this order: wave running -> wave reference;
+    // Reference choice, in this order: controlled landing -> sliding-down z at the landing x/y; wave running -> wave reference;
     // mover of the active move group -> transition sample; otherwise the hold point, zero velocity.
     const auto loc = i < mover_loc_.size() ? mover_loc_[i] : std::make_pair(-1, -1);
     const int gi = loc.first, k = loc.second;
-    if (in_wave[i]) {   // reference() keeps answering while the wave is STOPPING and after it is DONE (final point)
+    if (landings_[i].valid) {   // controlled landing: first, whatever else still names this drone
+      const LandingReference& L = landings_[i];
+      const double v = params_.mission.land_speed;
+      double z = L.start.z() - v * std::max(0.0, now - L.t0);
+      if (i < snap.drones.size()) z = std::max(z, snap.drones[i].position.z() - params_.mission.land_max_lead);
+      d.ref.position = Vec3(L.start.x(), L.start.y(), z);
+      d.ref.velocity = Vec3(0.0, 0.0, -v);
+    } else if (in_wave[i]) {   // reference() keeps answering while the wave is STOPPING and after it is DONE (final point)
       const DroneId id = static_cast<DroneId>(i);
       const ReferencePoint r = linear_ ? linear_->reference(id, now) : circular_ ? circular_->reference(id, now) : solo_->reference(id, now);
       d.ref.position = r.position;
