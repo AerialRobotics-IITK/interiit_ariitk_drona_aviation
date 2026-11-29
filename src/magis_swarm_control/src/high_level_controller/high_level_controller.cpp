@@ -16,6 +16,7 @@ HighLevelController::HighLevelController(const SwarmControlParams& params, const
     : params_(params),
       separation_(separation),
       holds_(static_cast<size_t>(params.swarm.num_drones)),
+      landings_(static_cast<size_t>(params.swarm.num_drones)),
       mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)) {}
 
 // ------------------------------------------------------------------------------ hold points
@@ -35,6 +36,16 @@ void HighLevelController::holdAll(const SwarmSnapshot& snap) {
 // the drone has no hold point any more
 void HighLevelController::clearHold(DroneId drone) {
   if (drone < 0 || drone >= static_cast<int>(holds_.size())) return;
+  holds_[drone].valid = false;
+  landings_[drone].valid = false;
+}
+
+// the drone descends from `start` at land_speed with x/y held (see step())
+void HighLevelController::setLanding(DroneId drone, const Vec3& start, double now) {
+  if (drone < 0 || drone >= static_cast<int>(landings_.size())) return;
+  landings_[drone].start = start;
+  landings_[drone].t0 = now;
+  landings_[drone].valid = true;
   holds_[drone].valid = false;
 }
 
@@ -209,6 +220,7 @@ void HighLevelController::dropWave() {
   wave_order_.clear();
   wave_start_.clear();
   wave_radius_ = 0.0;
+  wave_centre_ = Vec3::Zero();
   wave_started_ = false;
 }
 
@@ -235,6 +247,7 @@ std::string HighLevelController::checkWave(WaveKind kind, const std::vector<Dron
     }
     wave_order_ = r.order;
     wave_radius_ = r.radius;
+    wave_centre_ = r.centre;
   }
   wave_drones_ = drones;
   return "";
@@ -244,7 +257,43 @@ std::string HighLevelController::checkWave(WaveKind kind, const std::vector<Dron
 std::string HighLevelController::startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& snap, double now) {
   if (!linear_ && !circular_) return "no wave was checked";
   // refuse to start when the wave would be faster than wave.max_speed
-  const std::string refusal = linear_ ? linear_->startRefusal() : CircularWave::startRefusal(params_.wave, wave_radius_);
+  std::string refusal = linear_ ? linear_->startRefusal() : CircularWave::startRefusal(params_.wave, wave_radius_, static_cast<int>(wave_order_.size()));
+  // continuous circular wave: the climb rate must be one the low level can ask for, and the bobbing must stay in the
+  // planner's height layer
+  const WaveParams& w = params_.wave;
+  if (refusal.empty() && circular_ && w.circle_mode == CircleMode::CONTINUOUS) {
+    char text[200];
+    // the z velocity A (N/2) omega must be one the low level passes on (it clips at max_vel_z)
+    const double climb = w.ring_amplitude * 0.5 * static_cast<double>(wave_order_.size()) * w.ring_omega;
+    if (climb > params_.low_level.max_vel_z) {
+      std::snprintf(text, sizeof(text), "wave refused: z speed %.3f m/s (A (N/2) omega) is above low_level.max_vel_z %.3f m/s",
+                    climb, params_.low_level.max_vel_z);
+      refusal = text;
+    }
+    // the bobbing stays in the planner's height layer
+    const PlannerParams& pl = params_.high_level.planner;
+    for (DroneId id : drones) {
+      if (!refusal.empty() || id < 0 || id >= static_cast<int>(snap.drones.size())) continue;
+      const double z = snap.drones[id].position.z();
+      if (z - w.ring_amplitude < pl.z_min || z + w.ring_amplitude > pl.z_max) {
+        std::snprintf(text, sizeof(text), "wave refused: drone at z %.2f m would bob from %.2f to %.2f m, outside planner z_min..z_max %.2f..%.2f m",
+                      z, z - w.ring_amplitude, z + w.ring_amplitude, pl.z_min, pl.z_max);
+        refusal = text;
+      }
+    }
+    // the whole ring (radius R round the fitted centre, at the top and bottom of the bobbing) inside the arena and camera cone
+    const Vec3& c = wave_centre_;
+    for (int i = 0; i < 72 && refusal.empty(); ++i) {
+      const double th = 6.283185307179586 * i / 72.0;
+      for (double dz : {-w.ring_amplitude, w.ring_amplitude}) {
+        const std::string bad = insideLimits(Vec3(c.x() + wave_radius_ * std::cos(th), c.y() + wave_radius_ * std::sin(th), c.z() + dz));
+        if (!bad.empty()) {
+          refusal = "wave refused: " + bad;
+          break;
+        }
+      }
+    }
+  }
   if (!refusal.empty()) {
     dropWave();
     return refusal;
@@ -399,11 +448,18 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
   std::vector<DesiredState> out(holds_.size());
   for (size_t i = 0; i < holds_.size(); ++i) {
     DesiredState& d = out[i];
-    // Reference choice, in this order: wave running -> wave reference;
+    // Reference choice, in this order: controlled landing -> sliding-down z at the landing x/y; wave running -> wave reference;
     // mover of the active move group -> transition sample; otherwise the hold point, zero velocity.
     const auto loc = i < mover_loc_.size() ? mover_loc_[i] : std::make_pair(-1, -1);
     const int gi = loc.first, k = loc.second;
-    if (in_wave[i]) {   // reference() keeps answering while the wave is STOPPING and after it is DONE (final point)
+    if (landings_[i].valid) {   // controlled landing: first, whatever else still names this drone
+      const LandingReference& L = landings_[i];
+      const double v = params_.mission.land_speed;
+      double z = L.start.z() - v * std::max(0.0, now - L.t0);
+      if (i < snap.drones.size()) z = std::max(z, snap.drones[i].position.z() - params_.mission.land_max_lead);
+      d.ref.position = Vec3(L.start.x(), L.start.y(), z);
+      d.ref.velocity = Vec3(0.0, 0.0, -v);
+    } else if (in_wave[i]) {   // reference() keeps answering while the wave is STOPPING and after it is DONE (final point)
       const DroneId id = static_cast<DroneId>(i);
       const ReferencePoint r = linear_ ? linear_->reference(id, now) : circular_ ? circular_->reference(id, now) : solo_->reference(id, now);
       d.ref.position = r.position;

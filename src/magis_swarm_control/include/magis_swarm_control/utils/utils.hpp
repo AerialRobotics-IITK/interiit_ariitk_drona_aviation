@@ -105,6 +105,11 @@ struct SwarmParams {  // mission.yaml
   ArenaBounds arena;
 };
 
+// mission.yaml land_mode: who flies the LAND descent
+//   CONTROLLED: this controller holds x/y where LAND started and descends at land_speed, disarms at land_disarm_height
+//   FIRMWARE  : the old way: the firmware LAND command (throttle only, no x/y hold: it drifts)
+enum class LandMode { CONTROLLED, FIRMWARE };
+
 struct MissionParams {  // mission.yaml
   double control_rate;      // Hz
   double takeoff_height;    // m, h
@@ -118,7 +123,11 @@ struct MissionParams {  // mission.yaml
   double command_hold;      // s, hold after a command, then HOVER
   int max_replans;          // more -> plan rejected -> HOVER
   double precheck_retry;    // s
-  double land_timeout;      // s, wait for disarm per drone
+  double land_timeout;      // s, per landing phase: controlled descent -> firmware LAND fallback; firmware LAND -> treated as LANDED
+  LandMode land_mode;       // controlled | firmware
+  double land_speed;        // m/s, controlled descent rate (velocity feed-forward and the slope of the z reference)
+  double land_disarm_height;  // m above the take-off floor z (start_position.z): at or below it the drone is disarmed
+  double land_max_lead;     // m, the z reference is never further than this below the measured z (no wind-up when it stalls)
   bool script_enabled;                // run `script` after start
   double script_arm_wait;             // s, a scripted ARM is not sent before this long after the node started (drones need time to become ready)
   std::vector<std::string> script;    // "<seconds> <COMMAND...>", e.g. "40 FORMATION 4 circle"
@@ -163,11 +172,17 @@ struct HighLevelParams {  // high_level_controller.yaml
 // Not a parameter: the wave type follows the existing formation (line -> LINEAR, circle -> CIRCULAR).
 enum class WaveKind { LINEAR, CIRCULAR };
 
+// wave_parameters.yaml circle_mode: how the ring of a circular wave turns
+//   ROTATE_ONCE: `laps` laps in the whole wave time, one min-jerk speed-up / slow-down (the original circular wave)
+//   CONTINUOUS:  the ring trajectory equations (circular_wave.hpp): constant speed ring_omega for ring_laps laps
+//                (min-jerk ramps of ramp_time), drones 2 pi / N apart, bobbing at (N/2) ring_omega, z_phase_step apart
+enum class CircleMode { ROTATE_ONCE, CONTINUOUS };
+
 struct WaveParams {  // wave_parameters.yaml
   // linear: vertical sine travelling along the line
   double amplitude;   // m, A
   double period;      // s, one up-down cycle
-  double phase_step;  // rad between neighbours
+  double phase_step;  // rad between neighbours; <= 0 = automatic 2 pi / n (n = drones in the wave)
   int cycles;         // full cycles at full amplitude
   double ramp_time;   // s, amplitude 0 -> A and A -> 0
   double line_tol;    // m, max distance from the fitted line
@@ -175,8 +190,19 @@ struct WaveParams {  // wave_parameters.yaml
   int laps;           // whole laps, so the drones end on their start points
   double lap_time;    // s, NOT a yaml key: = 2 ramp_time + cycles period, the duration of the whole wave; the ring turns `laps` laps in it (min-jerk)
   double circle_tol;  // m, max radius deviation
+  CircleMode circle_mode;   // ROTATE_ONCE (laps, lap_time) or CONTINUOUS (ring_omega, ring_laps, z_omega_ratio)
+  double ring_omega;        // rad/s, CONTINUOUS: omega, constant turning speed of the ring (pi/6 = 30 deg/s)
+  int ring_laps;            // CONTINUOUS: whole laps (the drones end on their start points)
+  double ring_amplitude;    // m, CONTINUOUS: A, vertical amplitude (the linear wave has its own `amplitude`)
+  double z_phase_step;      // rad, CONTINUOUS: phz, z phase between neighbours round the ring (pi = alternate up / down)
+  double ring_max_radius;   // m, CONTINUOUS: a ring with a larger R is refused (1.5)
+  double ring_max_amplitude;// m, CONTINUOUS: a larger A is refused (1.0)
+  double max_speed_xy;      // m/s, CONTINUOUS: refused when R omega is above
+  double max_speed_z;       // m/s, CONTINUOUS: refused when A (N/2) omega is above
   // all waves
   double max_speed;   // m/s, refuse if the wave would exceed it
+  // the phase step used for n drones: phase_step, or 2 pi / n when phase_step <= 0
+  double phaseStepFor(int n) const { return phase_step > 0.0 || n < 1 ? phase_step : 6.283185307179586 / n; }
   // one drone alone (WAVE circle; WAVE bob uses amplitude, period, cycles)
   double solo_radius;      // m
   double solo_lap_time;    // s per lap at the constant speed
@@ -418,6 +444,7 @@ std::vector<std::string> validate(const SwarmControlParams& p);  // all of the a
 
 const char* toString(WaveKind v);
 const char* toString(FaultResponse v);
+const char* toString(LandMode v);
 const char* toString(ZModeSetting v);
 const char* toString(FaultCode v);
 const char* toString(PlanLevel v);

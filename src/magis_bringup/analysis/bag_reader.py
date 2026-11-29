@@ -56,7 +56,8 @@ def read_bag(bag, only):
     from rclpy.serialization import deserialize_message
     from rosidl_runtime_py import message_to_ordereddict
     from rosidl_runtime_py.utilities import get_message
-    dbs = sorted(glob.glob(os.path.join(bag, "*.db3")))
+    # bag/late_<n>/: topics the main recorder missed, recorded by record_run.py's extra recorders (same clock, merged below)
+    dbs = sorted(glob.glob(os.path.join(bag, "*.db3"))) + sorted(glob.glob(os.path.join(bag, "late_*", "*.db3")))
     if not dbs:
         raise SystemExit("no .db3 in %s" % bag)
     data, texts, types, skipped = {}, [], {}, {}

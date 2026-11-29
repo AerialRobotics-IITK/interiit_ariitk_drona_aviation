@@ -12,6 +12,7 @@ namespace {
 // bounded tilt compensation: cos(tilt) is floored at cos(max_tilt + 5 deg), never beyond 45 deg (from core.py)
 constexpr double TILT_COMP_MARGIN_DEG = 5.0;
 constexpr double TILT_COMP_LIMIT_DEG = 45.0;
+// althold stick range: ALTHOLD_STICK_MIN / MAX in thrust.hpp
 }  // namespace
 
 // stores the settings
@@ -35,7 +36,8 @@ int Thrust::altHold(double vz, double dt) {
   }
   if (std::fabs(vz) >= v_min || p_.z_pulse_period <= 0.0 || dt <= 0.0) {
     s_.pulse_slot = -1.0; s_.pulse_error = 0.0; s_.pulse_dir = 0;
-    return stick(STICK_CENTRE + std::copysign(std::max(step, p_.stick_per_mps_z * std::fabs(vz)), vz));
+    return stick(clamp(STICK_CENTRE + std::copysign(std::max(step, p_.stick_per_mps_z * std::fabs(vz)), vz),
+                       ALTHOLD_STICK_MIN, ALTHOLD_STICK_MAX));
   }
   const double T = p_.z_pulse_period;
   if (s_.pulse_slot < 0.0 || s_.pulse_slot >= T - 1e-9) {  // start of a slot: decide it

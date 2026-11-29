@@ -1,6 +1,6 @@
 #include "magis_swarm_control/high_level_controller/wave/solo_circle.hpp"
 
-#include "magis_swarm_control/high_level_controller/formation_transition/trajectory.hpp"
+#include "magis_swarm_control/high_level_controller/wave/ring_profile.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,12 +9,6 @@ namespace magis_swarm_control {
 
 namespace {
 constexpr double kTwoPi = 6.283185307179586;
-
-// integral of the min-jerk curve s from 0 to tau (0..1): the angle covered while speeding up, in units of w * ramp
-double minJerkArea(double tau) {
-  const double t4 = tau * tau * tau * tau;
-  return t4 * (2.5 - 3.0 * tau + tau * tau);
-}
 }  // namespace
 
 // one radius from the drone toward the room centre (xy); the drone itself sits on the circle
@@ -59,27 +53,11 @@ void SoloCircle::step(double now) {
   if (now - t0_ >= duration()) phase_ = WavePhase::DONE;
 }
 
-// ring angle and turning speed: speed up, constant, slow down
+// ring angle and turning speed: speed up, constant, slow down (ring_profile.hpp)
 void SoloCircle::angle(double t, double& phi, double& omega) const {
-  const double w = kTwoPi / lap_time_;
-  const double constant_end = laps_ * lap_time_;   // = ramp + (laps * lap_time - ramp) of constant speed
-  if (t <= 0.0) {
-    phi = 0.0;
-    omega = 0.0;
-  } else if (t >= duration()) {
-    phi = kTwoPi * laps_;
-    omega = 0.0;
-  } else if (t < ramp_ && t < constant_end) {
-    phi = w * ramp_ * minJerkArea(t / ramp_);
-    omega = w * minJerk(t / ramp_).s;
-  } else if (t < constant_end) {
-    phi = w * (t - 0.5 * ramp_);
-    omega = w;
-  } else {
-    const double u = t - constant_end;
-    phi = w * (constant_end - 0.5 * ramp_) + w * (u - ramp_ * minJerkArea(u / ramp_));
-    omega = w * (1.0 - minJerk(u / ramp_).s);
-  }
+  const RingAngle r = constantSpeedRing(t, kTwoPi / lap_time_, ramp_, kTwoPi * laps_);
+  phi = r.phi;
+  omega = r.omega;
 }
 
 // wanted point on the circle with its velocity; the start point before and after

@@ -52,6 +52,7 @@ enum class OperatorCommandType { ARM, TAKEOFF, FORMATION, WAVE, STOP, LAND, KILL
 struct OperatorCommand {
   OperatorCommandType type = OperatorCommandType::STATUS;
   int         num_drones = 0;   // FORMATION
+  double      radius = 0.0;     // FORMATION circle: ring radius m, 0 = from formation.spacing
   std::string shape;            // FORMATION: circle | line; WAVE: empty (formation wave) | bob | circle (one drone)
   std::vector<double> values;   // WAVE bob: height m, s per cycle, cycles; WAVE circle: radius m, s per lap, laps (0 to 3 given)
   double      height = 0.0;     // TAKEOFF, 0 = mission.yaml value
@@ -91,6 +92,8 @@ struct DroneRecord {
   double          state_since = 0.0;    // s, last FlightState change
   double          condition_since = -1.0;          // s, hover / settle / hold timer
   double          arm_requested_at = -1.0;         // s, ARM timeout -> logged
+  bool            land_controlled = false;         // LANDING flown by this controller (false = firmware LAND)
+  double          disarm_sent_at = -1.0;           // s, controlled landing: DISARM sent at land_disarm_height (-1 = not yet)
 };
 
 struct MissionOutput {                  // what one MissionDecision::step() returns

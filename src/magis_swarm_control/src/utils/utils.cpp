@@ -55,6 +55,11 @@ std::vector<std::string> validate(const MissionParams& p) {
   if (p.max_replans < 0) o.push_back("max_replans must be >= 0");
   nonNegative(o, "precheck_retry", p.precheck_retry);
   positive(o, "land_timeout", p.land_timeout);
+  positive(o, "land_speed", p.land_speed);
+  if (p.land_speed > 0.5) o.push_back("land_speed must be <= 0.5 m/s (a slow descent)");
+  positive(o, "land_disarm_height", p.land_disarm_height);
+  if (p.land_disarm_height > 0.3) o.push_back("land_disarm_height must be <= 0.3 m (higher = a hard drop)");
+  positive(o, "land_max_lead", p.land_max_lead);
   return o;
 }
 
@@ -94,6 +99,17 @@ std::vector<std::string> validate(const WaveParams& p) {
   positive(o, "wave.ramp_time", p.ramp_time);
   positive(o, "wave.line_tol", p.line_tol);
   if (p.laps < 1) o.push_back("wave.laps must be >= 1");
+  positive(o, "wave.ring_omega", p.ring_omega);
+  if (p.ring_laps < 1) o.push_back("wave.ring_laps must be >= 1");
+  nonNegative(o, "wave.ring_amplitude", p.ring_amplitude);
+  positive(o, "wave.ring_max_radius", p.ring_max_radius);
+  nonNegative(o, "wave.ring_max_amplitude", p.ring_max_amplitude);
+  if (p.ring_amplitude > p.ring_max_amplitude) o.push_back("wave.ring_amplitude is above wave.ring_max_amplitude");
+  positive(o, "wave.max_speed_xy", p.max_speed_xy);
+  positive(o, "wave.max_speed_z", p.max_speed_z);
+  if (p.circle_mode == CircleMode::CONTINUOUS && p.ring_omega > 0.0 && p.ring_laps >= 1 &&
+      6.283185307179586 * p.ring_laps / p.ring_omega < p.ramp_time)
+    o.push_back("wave.ring_laps / ring_omega: the ring turns for less than ramp_time (more laps or a smaller ring_omega)");
   positive(o, "wave.circle_tol", p.circle_tol);
   positive(o, "wave.max_speed", p.max_speed);
   positive(o, "wave.solo.radius", p.solo_radius);
@@ -217,6 +233,7 @@ const char* toString(WaveKind v) { return v == WaveKind::LINEAR ? "linear" : "ci
 
 // name for the log
 const char* toString(FaultResponse v) { return v == FaultResponse::LAND_DRONE ? "land_drone" : "swarm_hover"; }
+const char* toString(LandMode v) { return v == LandMode::CONTROLLED ? "controlled" : "firmware"; }
 
 // name for the log
 const char* toString(ZModeSetting v) { return v == ZModeSetting::ALTHOLD ? "althold" : "direct"; }
