@@ -167,6 +167,12 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.max_replans", p.max_replans);
   l.get("mission.precheck_retry", p.precheck_retry);
   l.get("mission.land_timeout", p.land_timeout);
+  l.getEnum<LandMode>("mission.land_mode", p.land_mode,
+                      {{"controlled", LandMode::CONTROLLED},
+                       {"firmware", LandMode::FIRMWARE}});
+  l.get("mission.land_speed", p.land_speed);
+  l.get("mission.land_disarm_height", p.land_disarm_height);
+  l.get("mission.land_max_lead", p.land_max_lead);
   l.get("mission.script_enabled", p.script_enabled);
   l.get("mission.script_arm_wait", p.script_arm_wait);
   l.get("mission.script", p.script);

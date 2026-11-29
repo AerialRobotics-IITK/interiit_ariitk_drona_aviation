@@ -91,6 +91,8 @@ struct DroneRecord {
   double          state_since = 0.0;    // s, last FlightState change
   double          condition_since = -1.0;          // s, hover / settle / hold timer
   double          arm_requested_at = -1.0;         // s, ARM timeout -> logged
+  bool            land_controlled = false;         // LANDING flown by this controller (false = firmware LAND)
+  double          disarm_sent_at = -1.0;           // s, controlled landing: DISARM sent at land_disarm_height (-1 = not yet)
 };
 
 struct MissionOutput {                  // what one MissionDecision::step() returns
