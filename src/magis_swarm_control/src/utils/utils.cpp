@@ -102,6 +102,7 @@ std::vector<std::string> validate(const WaveParams& p) {
   positive(o, "wave.ring_omega", p.ring_omega);
   if (p.ring_laps < 1) o.push_back("wave.ring_laps must be >= 1");
   nonNegative(o, "wave.ring_amplitude", p.ring_amplitude);
+  positive(o, "wave.z_track_speed", p.z_track_speed);
   positive(o, "wave.ring_max_radius", p.ring_max_radius);
   nonNegative(o, "wave.ring_max_amplitude", p.ring_max_amplitude);
   if (p.ring_amplitude > p.ring_max_amplitude) o.push_back("wave.ring_amplitude is above wave.ring_max_amplitude");
