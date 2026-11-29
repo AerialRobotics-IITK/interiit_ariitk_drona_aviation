@@ -1,4 +1,5 @@
 #include "magis_swarm_control/mission/mission_decision.hpp"
+#include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -663,16 +664,41 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
          out);
     return;
   }
+  const auto& f = params_.high_level.formation;
+  // FORMATION <n> circle <radius>: the ring of that radius = neighbour spacing 2 r sin(pi / n) (the planner keeps working with
+  // the spacing); refused when neighbours would be closer than the planner allows or a slot leaves the arena
+  double spacing = f.spacing;
+  if (cmd.shape == "circle" && cmd.radius > 0.0) {
+    const auto& pl = params_.high_level.planner;
+    spacing = 2.0 * cmd.radius * std::sin(M_PI / cmd.num_drones);
+    const double need = pl.drone_diameter + pl.min_gap + pl.ds;
+    if (spacing < need) {
+      warn("FORMATION refused: radius " + fmt("%.3f", cmd.radius) + " m puts " + std::to_string(cmd.num_drones) + " drones " +
+               fmt("%.3f", spacing) + " m apart, the planner needs " + fmt("%.3f", need) + " m (drone_diameter + min_gap + ds): radius >= " +
+               fmt("%.3f", need / (2.0 * std::sin(M_PI / cmd.num_drones))) + " m",
+           out);
+      return;
+    }
+    const ArenaBounds& a = params_.swarm.arena;
+    if (f.centre.x() - cmd.radius < a.min.x() || f.centre.x() + cmd.radius > a.max.x() || f.centre.y() - cmd.radius < a.min.y() ||
+        f.centre.y() + cmd.radius > a.max.y()) {
+      warn("FORMATION refused: a ring of radius " + fmt("%.3f", cmd.radius) + " m around (" + fmt("%.2f", f.centre.x()) + ", " +
+               fmt("%.2f", f.centre.y()) + ") leaves the arena (swarm.arena_min / arena_max)",
+           out);
+      return;
+    }
+    out.log_lines.push_back("[FORMATION] circle of radius " + fmt("%.3f", cmd.radius) + " m (neighbour spacing " + fmt("%.3f", spacing) +
+                            " m instead of formation.spacing " + fmt("%.3f", f.spacing) + " m)");
+  }
   participants_.assign(healthy.begin(), healthy.begin() + cmd.num_drones);
 
-  const auto& f = params_.high_level.formation;
   request_ = FormationRequest();
   request_.shape = cmd.shape;
   request_.num_drones = cmd.num_drones;
   request_.participants = participants_;
   request_.centre = f.centre;
   request_.theta = f.theta;
-  request_.spacing = f.spacing;
+  request_.spacing = spacing;
   request_.line_axis = f.line_axis;
 
   const bool circle = cmd.shape == "circle";
@@ -1080,12 +1106,39 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
       }
       if (wave_kind_ == WaveKind::LINEAR) {
         out.log_lines.push_back("[WAVE] linear: A=" + fmt("%.2f", w.amplitude) + " m, period " + fmt("%.1f", w.period) +
-                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phase_step) +
+                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) +
                                 " rad, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
+      } else if (w.circle_mode == CircleMode::CONTINUOUS) {
+        const int n = high_.waveDrones();
+        const double kTwoPi = 6.283185307179586;
+        const double wz = 0.5 * n * w.ring_omega, r = high_.waveRadius(), vz = w.ring_amplitude * wz;
+        out.log_lines.push_back("[WAVE] circular ring (equations): N=" + std::to_string(n) + ", R=" + fmt("%.3f", r) + " m, omega " +
+                                fmt("%.3f", w.ring_omega) + " rad/s (" + fmt("%.1f", kTwoPi / w.ring_omega) + " s per lap, " +
+                                std::to_string(w.ring_laps) + " lap(s)), xy phase 2 pi / N = " + fmt("%.3f", kTwoPi / n) + " rad, A=" +
+                                fmt("%.2f", w.ring_amplitude) + " m at omega_z = (N/2) omega = " + fmt("%.3f", wz) + " rad/s (period " +
+                                fmt("%.1f", kTwoPi / wz) + " s), z phase step " + fmt("%.3f", w.z_phase_step) + " rad, peak speed xy " +
+                                fmt("%.2f", r * w.ring_omega) + " / z " + fmt("%.2f", vz) + " m/s, ramp " + fmt("%.1f", w.ramp_time) +
+                                " s, whole wave " + fmt("%.1f", high_.waveDuration()) + " s");
+        // the pattern closes round the ring only when N z phase steps are a whole number of turns (pi with odd N does not)
+        const double turns = w.z_phase_step * n / kTwoPi;
+        if (std::fabs(turns - std::round(turns)) > 1e-3)
+          out.log_lines.push_back("WARN [WAVE] z_phase_step " + fmt("%.3f", w.z_phase_step) + " rad with " + std::to_string(n) +
+                                  " drones does not close round the ring (" + fmt("%.2f", turns) + " turns): the last and the first drone are out of pattern");
+        // in althold the stick clamp, not max_vel_z, sets the fastest z the drone can be asked for
+        const LowLevelParams& ll = params_.low_level;
+        if (ll.z_mode == ZModeSetting::ALTHOLD && ll.stick_per_mps_z > 0.0) {
+          const double up = (ALTHOLD_STICK_MAX - ALTHOLD_STICK_CENTRE) / ll.stick_per_mps_z;
+          const double down = (ALTHOLD_STICK_CENTRE - ALTHOLD_STICK_MIN) / ll.stick_per_mps_z;
+          if (vz > down)
+            out.log_lines.push_back("WARN [WAVE] z speed " + fmt("%.2f", vz) + " m/s is above what althold can ask for (up " + fmt("%.2f", up) +
+                                    ", down " + fmt("%.2f", down) + " m/s: stick clamp " + fmt("%.0f", ALTHOLD_STICK_MIN) + ".." +
+                                    fmt("%.0f", ALTHOLD_STICK_MAX) + " us / stick_per_mps_z): the drones will not reach the full amplitude, "
+                                    "A <= " + fmt("%.2f", down / wz) + " m tracks");
+        }
       } else {
         out.log_lines.push_back("[WAVE] circular (the ring turns while the drones bob): A=" + fmt("%.2f", w.amplitude) +
                                 " m, period " + fmt("%.1f", w.period) + " s, " + std::to_string(w.cycles) +
-                                " cycles, phase step " + fmt("%.3f", w.phase_step) + " rad, " + std::to_string(w.laps) +
+                                " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) + " rad, " + std::to_string(w.laps) +
                                 " lap(s) in the wave time " + fmt("%.1f", w.lap_time) + " s, radius " + fmt("%.3f", high_.waveRadius()) +
                                 " m, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
       }

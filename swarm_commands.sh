@@ -64,7 +64,7 @@ from std_msgs.msg import String
 SPECS = {
     "ARM": ("", "press Enter", False),
     "TAKEOFF": ("[height m]", "Enter = default height, or e.g. 1.0", False),
-    "FORMATION": ("<n> <circle|line>", "e.g. 2 line", True),
+    "FORMATION": ("<n> <circle [radius m]|line>", "e.g. 3 line, 3 circle, or 3 circle 0.4 (ring radius in metres)", True),
     "WAVE": ("[bob|circle]", "Enter = formation wave. One drone alone: bob [height m] [s/cycle] [cycles]  or  circle [radius m] [s/lap] [laps]", False),
     "LAND": ("", "press Enter", False),
     "STOP": ("", "press Enter: stop the running move", False),

@@ -47,7 +47,7 @@ bool toDouble(const std::string& s, double& v) {
 
 }  // namespace
 
-// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO) into an OperatorCommand
+// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle [radius]|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO) into an OperatorCommand
 // sets error and returns false if the line is wrong; only reads text, changes no state
 bool parseCommand(const std::string& line, double now, OperatorCommand& out, std::string& error) {
   std::istringstream in(line);
@@ -104,7 +104,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     }
   } else if (word == "FORMATION") {
     cmd.type = OperatorCommandType::FORMATION;
-    if (nargs != 2) return usage("FORMATION <n> <circle|line>");
+    if (nargs != 2 && nargs != 3) return usage("FORMATION <n> circle [radius_m]  |  FORMATION <n> line");
     int n = 0;
     if (!toInt(w[1], n) || n < 1) {
       error = "FORMATION n must be an integer >= 1, got '" + w[1] + "'";
@@ -114,6 +114,18 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     if (shape != "circle" && shape != "line") {
       error = "unknown shape '" + w[2] + "' (circle | line)";
       return false;
+    }
+    if (nargs == 3) {   // FORMATION <n> circle <radius>: the ring radius instead of the one formation.spacing gives
+      double r = 0.0;
+      if (shape != "circle") {
+        error = "FORMATION " + w[1] + " line takes no radius (the line uses formation.spacing)";
+        return false;
+      }
+      if (!toDouble(w[3], r) || r <= 0.0) {
+        error = "FORMATION circle radius must be a number > 0 (metres), got '" + w[3] + "'";
+        return false;
+      }
+      cmd.radius = r;
     }
     cmd.num_drones = n;
     cmd.shape = shape;
@@ -149,7 +161,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
       cmd.target = id;
     }
   } else {
-    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle|line, WAVE [bob|circle], STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
+    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle [radius]|line, WAVE [bob|circle], STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
     return false;
   }
   out = cmd;

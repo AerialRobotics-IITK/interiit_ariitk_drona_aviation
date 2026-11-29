@@ -92,7 +92,7 @@ Then fly with the command panes. After each command, wait for the state in the s
 |---|---|---|---|
 | 1 | `ARM` | Enter | `ARMED` |
 | 2 | `TAKEOFF` | Enter (or a height like `1.0`) | `HOVER` |
-| 3 | `FORMATION` | `2 line` (or `2 circle`) | `HOVER` |
+| 3 | `FORMATION` | `2 line` (or `2 circle`, or `3 circle 0.4` for a ring of radius 0.4 m) | `HOVER` |
 | 4 | `WAVE` | Enter (one drone alone: `bob` or `circle`, see below) | `HOVER` |
 | 5 | `LAND` | Enter | `LANDED` |
 

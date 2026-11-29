@@ -12,11 +12,7 @@ namespace {
 // bounded tilt compensation: cos(tilt) is floored at cos(max_tilt + 5 deg), never beyond 45 deg (from core.py)
 constexpr double TILT_COMP_MARGIN_DEG = 5.0;
 constexpr double TILT_COMP_LIMIT_DEG = 45.0;
-// althold stick range. The firmware turns the stick into a climb request (stick - 1500) / 4 cm/s, capped at -100 / +120 cm/s
-// (MagisV2 altitudehold.cpp), so a stick below 1100 or above 1980 asks for nothing more. Below mincheck (1050 to 1100) the
-// firmware sees THROTTLE_LOW: motors stop (MOTOR_STOP) and yaw is ignored, in the air. 1150 keeps a margin above that.
-constexpr double ALTHOLD_STICK_MIN = 1150.0;
-constexpr double ALTHOLD_STICK_MAX = 1980.0;
+// althold stick range: ALTHOLD_STICK_MIN / MAX in thrust.hpp
 }  // namespace
 
 // stores the settings
