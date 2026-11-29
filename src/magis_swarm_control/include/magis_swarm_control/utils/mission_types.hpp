@@ -55,6 +55,8 @@ struct OperatorCommand {
   double      radius = 0.0;     // FORMATION circle: ring radius m, 0 = from formation.spacing
   std::string shape;            // FORMATION: circle | line; WAVE: empty (formation wave) | bob | circle (one drone)
   std::vector<double> values;   // WAVE bob: height m, s per cycle, cycles; WAVE circle: radius m, s per lap, laps (0 to 3 given)
+  double      z_k = 1.0;        // WAVE [k] (formation wave, circular): omega_z = k (N/2) omega; 1 = the equations as written
+  double      speed = 1.0;      // WAVE k [v]: ring speed factor on the fastest the drones can follow (wave.z_track_speed)
   double      height = 0.0;     // TAKEOFF, 0 = mission.yaml value
   DroneId     target = -1;      // KILL: one drone, -1 = all; GOTO: the drone that moves (number, then index)
   Vec3        point = Vec3::Zero();   // GOTO <drone> <x> <y> <z>

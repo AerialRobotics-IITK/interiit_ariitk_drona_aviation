@@ -24,6 +24,8 @@ accelerometer expected from the reference motion), droneK_attitude_altitude.png 
 climb speed), droneK_battery.png, droneK_sensor_phase_errors.png. A drone that never flew (no set points) gets no control graphs: the reason is printed and written in
 summary.txt. Flying experiments also: swarm_paths.png and swarm_paths_by_phase.png, all
 drones in the XY, XZ, YZ planes, commanded against actual; droneK_wave.png when the drone flew a WAVE: radius, delay, centre shift (circle),
+swarm_wave_mean_lap.png for a circular WAVE: the average lap (all whole laps averaged) actual vs commanded in XY, YZ, ZX and unrolled
+(height against the position round the ring),
 how much of the height was reached (up and down), from the steady part of the wave. With the EKF as reference the IMU comparison is not independent (the EKF uses it).
 Camera flight with the mocap watching (real_mocap_camera): three curves, set point (or command), EKF and mocap, in room and camera axes; the
 error of those graphs is against the MOCAP; EKF vs mocap figures and a second phase table for the estimation error. The mocap is drawn
@@ -1235,6 +1237,181 @@ def ring_wave_figure(path, ids, phases, tracks):
     return lines
 
 
+# ------------------------------------------------------------------------------------------------ average lap of a circular wave
+
+MEAN_LAP_BINS = 72          # 5 deg of ring angle per bin
+MEAN_LAP_PLANES = (("XY", 0, 1), ("YZ", 1, 2), ("ZX", 0, 2))   # (name, horizontal axis, vertical axis); ZX: x across, z up
+
+
+def mean_lap(tc, c, ta, a, bins=MEAN_LAP_BINS):
+    """The AVERAGE lap of one drone in a circular wave, commanded and actual. tc, c (N,3): set points; ta, a (M,3): where it was.
+    Only the steady part (full ring speed, so full bobbing amplitude) and only WHOLE laps of it are used. Every sample goes into the bin of
+    its OWN angle round the commanded ring centre (lap position 0 = the commanded position at the start of the steady part, in the turning
+    direction), and each bin is the mean of all laps. -> None when this is no circle, else dict(cmd, act (bins+1, 3) closed loops with NaN
+    in empty bins, laps, whole (bool), window, centre, radius, numbers {name: value}, notes [text])."""
+    okc, oka = np.isfinite(c).all(axis=1), np.isfinite(a).all(axis=1)
+    tc, c, ta, a = tc[okc], c[okc], ta[oka], a[oka]
+    if len(tc) < 20 or len(ta) < 20 or max(np.ptp(c[:, 0]), np.ptp(c[:, 1])) <= 0.1:
+        return None
+    cx, cy, r = fit_circle(c[:, 0], c[:, 1])
+    th = np.unwrap(np.arctan2(c[:, 1] - cy, c[:, 0] - cx))
+    if abs(th[-1] - th[0]) < math.pi:                       # not even half a turn: no lap to average
+        return None
+    speed = np.abs(smooth(tc, derivative(tc, th), 0.5))
+    fast = np.where(speed >= 0.95 * np.nanpercentile(speed, 98))[0]
+    i0, i1 = (fast[0], fast[-1]) if len(fast) > 1 else (0, len(tc) - 1)
+    direction = 1.0 if th[i1] >= th[i0] else -1.0
+    turned = direction * (th[i0:i1 + 1] - th[i0])
+    laps = int(math.floor(turned[-1] / (2 * math.pi) + 1e-6))
+    notes = []
+    if laps >= 1:                                           # whole laps only: every part of the ring counted equally often
+        i1 = i0 + int(np.searchsorted(turned, laps * 2 * math.pi))
+        i1 = min(i1, len(tc) - 1)
+    else:
+        notes.append("the steady part is less than one lap (%.0f deg): this is not a full average" % (turned[-1] * RAD2DEG))
+    t0, t1 = tc[i0], tc[i1]
+    ref = th[i0]
+
+    def lap_bins(t, p):
+        m = (t >= t0) & (t <= t1)
+        p = p[m]
+        u = np.mod(direction * (np.arctan2(p[:, 1] - cy, p[:, 0] - cx) - ref), 2 * math.pi)
+        b = np.minimum((u / (2 * math.pi) * bins).astype(int), bins - 1)
+        mean = np.full((bins, 3), np.nan)
+        spread = np.full(bins, np.nan)
+        count = np.bincount(b, minlength=bins)
+        for j in np.where(count > 0)[0]:
+            q = p[b == j]
+            mean[j] = q.mean(axis=0)
+            spread[j] = math.sqrt(np.mean(np.sum((q - mean[j]) ** 2, axis=1)))
+        return mean, spread, count
+
+    mc, sc, nc = lap_bins(tc, c)
+    ma, sa, na = lap_bins(ta, a)
+    both = np.isfinite(mc).all(axis=1) & np.isfinite(ma).all(axis=1)
+    if both.sum() < bins // 3:
+        return None
+    d = ma[both] - mc[both]
+    radial = np.hypot(ma[both, 0] - cx, ma[both, 1] - cy) - np.hypot(mc[both, 0] - cx, mc[both, 1] - cy)
+    n = {"laps averaged": laps if laps >= 1 else round(turned[-1] / (2 * math.pi), 2),
+         "steady part [s]": "%.1f to %.1f" % (t0, t1),
+         "average paths apart, 3D rms [cm]": 100 * math.sqrt(np.mean(np.sum(d ** 2, axis=1))),
+         "average paths apart, 3D max [cm]": 100 * np.max(np.linalg.norm(d, axis=1)),
+         "average radius error rms [cm]": 100 * math.sqrt(np.mean(radial ** 2)),
+         "average height error rms [cm]": 100 * math.sqrt(np.mean(d[:, 2] ** 2)),
+         }
+    if laps >= 2 and (na > 1).any():                        # how much the laps differ from each other (needs 2 or more laps)
+        n["lap-to-lap spread of the actual path, rms [cm]"] = 100 * math.sqrt(np.nanmean(sa[na > 1] ** 2))
+    # the commanded height must repeat every lap, else (k N/2 not a whole number) the average of the set points is smeared out
+    z_size = np.ptp(c[(tc >= t0) & (tc <= t1), 2])
+    if laps >= 2 and z_size > 0.02 and np.nanmax(sc) > 0.25 * z_size:
+        notes.append("the commanded height does not repeat every lap (k N/2 is not a whole number?): the up-down of the average lap is "
+                     "smeared out; the average is still the mean over the laps")
+    close = lambda m: np.vstack([m, m[:1]])
+    return dict(cmd=close(mc), act=close(ma), laps=laps, whole=laps >= 1, window=(t0, t1), centre=(cx, cy), radius=r, numbers=n, notes=notes)
+
+
+def mean_lap_figure(path, ids, phases, tracks):
+    """swarm_wave_mean_lap[_N].png: for every circular WAVE (the swarm ring or one drone alone), the AVERAGE lap of every drone in it,
+    actual (solid, the drone's colour) against commanded (dashed black), in the XY, YZ and ZX planes: one row per drone. Instead of every
+    lap drawn on top of each other, the laps of the steady part are averaged at each ring angle (mean_lap). -> [(file, text lines)]."""
+    found = []                                              # (start, end, drone, name, result)
+    for k in ids:
+        tc, c = tracks[k]["cmd"]
+        if c is None or not tracks[k]["actual"]:
+            continue
+        name, ta, pa = tracks[k]["actual"][-1]
+        for ph in phases.get(k, []):
+            if ph["state"] != "WAVE":
+                continue
+            t1, c1 = _cut(tc, c, ph["start"], ph["end"], gap=1e9)
+            t2, a2 = _cut(ta, pa, ph["start"], ph["end"], gap=1e9)
+            res = mean_lap(t1, c1, t2, a2)
+            if res:
+                found.append((ph["start"], ph["end"], k, name, res))
+    if not found:
+        return []
+    waves = []                                              # the drones of one wave started it together
+    for item in sorted(found, key=lambda x: x[0]):
+        if waves and abs(item[0] - waves[-1][0][0]) < 2.0:
+            waves[-1].append(item)
+        else:
+            waves.append([item])
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    out = []
+    base, ext = os.path.splitext(path)
+    for w, wave in enumerate(waves, 1):
+        file = path if len(waves) == 1 else "%s_%d%s" % (base, w, ext)
+        fig, axes = plt.subplots(len(wave), 4, figsize=(23, 5.0 * len(wave) + 1.1), squeeze=False,
+                                 gridspec_kw=dict(width_ratios=[1.0, 1.25, 1.25, 1.35]))
+        lines = []
+        for row, (start, end, k, name, res) in enumerate(wave):
+            colour = DRONE_COLOURS[(k - 1) % len(DRONE_COLOURS)]
+            n = res["numbers"]
+            for col, (plane, u, v) in enumerate(MEAN_LAP_PLANES):
+                ax = axes[row][col]
+                ax.plot(res["cmd"][:, u], res["cmd"][:, v], "--", color="#111111", lw=1.4)
+                ax.plot(res["act"][:, u], res["act"][:, v], "-", color=colour, lw=2.0)
+                for p, mfc in ((res["cmd"], "white"), (res["act"], colour)):   # lap position 0, and which way it goes
+                    ok = np.where(np.isfinite(p).all(axis=1))[0]
+                    if len(ok) > 3:
+                        ax.plot(p[ok[0], u], p[ok[0], v], "o", color=colour if mfc != "white" else "#111111", mfc=mfc, ms=7)
+                        j = ok[min(3, len(ok) - 1)]
+                        ax.annotate("", xy=(p[j, u], p[j, v]), xytext=(p[ok[0], u], p[ok[0], v]),
+                                    arrowprops=dict(arrowstyle="->", color=colour if mfc != "white" else "#111111", lw=1.2))
+                if plane == "XY":
+                    ax.plot(*res["centre"], "+", color="#888888", ms=10)
+                    ax.set_aspect("equal", adjustable="datalim")
+                a_name, b_name = "xyz"[u], "xyz"[v]
+                ax.set_xlabel("%s [m]" % a_name, fontsize=8)
+                ax.set_ylabel("%s [m]%s" % (b_name, "" if plane == "XY" else "   (z stretched)"), fontsize=8)
+                ax.grid(True, alpha=0.3)
+                ax.tick_params(labelsize=8)
+                ax.margins(0.08)
+                title = "drone%d   %s plane" % (k, plane)
+                if col == 0:
+                    title += "   (%s lap%s averaged)" % (n["laps averaged"], "" if n["laps averaged"] == 1 else "s")
+                elif col == 1:
+                    title += "   apart: %.1f cm rms, %.1f max" % (n["average paths apart, 3D rms [cm]"], n["average paths apart, 3D max [cm]"])
+                else:
+                    title += "   radius %.1f / height %.1f cm rms" % (n["average radius error rms [cm]"], n["average height error rms [cm]"])
+                ax.set_title(title, fontsize=9.5, loc="left")
+            # the lap unrolled: height against the position round the ring, ONE curve each (in YZ / ZX the near and the far half of the
+            # ring lie on top of each other, so one lap looks like two crossing sines there)
+            ax = axes[row][3]
+            deg = np.arange(MEAN_LAP_BINS + 1) * 360.0 / MEAN_LAP_BINS
+            ax.plot(deg, res["cmd"][:, 2], "--", color="#111111", lw=1.4)
+            ax.plot(deg, res["act"][:, 2], "-", color=colour, lw=2.0)
+            ax.set_xlim(0, 360)
+            ax.set_xticks(range(0, 361, 45))
+            ax.set_xlabel("position round the ring [deg]  (0 = lap start, in the turning direction)", fontsize=8)
+            ax.set_ylabel("z [m]", fontsize=8)
+            ax.grid(True, alpha=0.3)
+            ax.tick_params(labelsize=8)
+            ax.set_title("drone%d   height over ONE lap, unrolled" % k, fontsize=9.5, loc="left")
+            if res["notes"]:
+                axes[row][0].text(0.01, 0.01, "\n".join(res["notes"]), transform=axes[row][0].transAxes, fontsize=7, color="#b00000",
+                                  va="bottom", wrap=True)
+            lines.append("   drone%d (%s): %s" % (k, name, ", ".join(
+                "%s %s" % (key, ("%.1f" % val) if isinstance(val, float) else val) for key, val in n.items())))
+            lines += ["      NOTE %s" % t for t in res["notes"]]
+        handles = [Line2D([], [], ls="--", color="#111111", label="commanded, average lap"),
+                   Line2D([], [], ls="-", color="#555555", lw=2.0, label="actual (%s), average lap" % wave[0][3]),
+                   Line2D([], [], ls="", marker="o", color="#555555", label="lap position 0 (start of the steady part), arrow = direction")]
+        height = fig.get_size_inches()[1]
+        fig.legend(handles=handles, loc="upper right", fontsize=9, ncol=3, frameon=False, bbox_to_anchor=(1.0, 1 - 0.32 / height))
+        fig.suptitle("circular wave %s at %.1f s: the AVERAGE lap of the steady part (all whole laps averaged at each ring angle)"
+                     % (w if len(waves) > 1 else "", wave[0][0]), fontsize=11, x=0.01, y=1 - 0.12 / height, ha="left")
+        fig.tight_layout(rect=(0, 0, 1, 1 - 0.75 / height))
+        fig.savefig(file, dpi=95)
+        plt.close(fig)
+        out.append((file, lines))
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ main
 
 def load_low_level(path=LOW_LEVEL_YAML):
@@ -1476,6 +1653,9 @@ def main(argv=None):
         if lines:
             print("wrote %s" % os.path.join(out_dir, "swarm_ring_wave.png"))
             summary.append("== swarm_ring_wave.png\n%s" % "\n".join(lines))
+        for file, lines in mean_lap_figure(os.path.join(out_dir, "swarm_wave_mean_lap.png"), ids, phases, tracks):
+            print("wrote %s" % file)
+            summary.append("== %s: the average lap of a circular wave, actual against commanded\n%s" % (os.path.basename(file), "\n".join(lines)))
         whole, per_phase = path_rows(phases, ids)
         if a.window and a.window != "all":
             lo, hi = (float(x) for x in a.window.split(":"))

@@ -56,7 +56,7 @@ Write the drones of **today's experiment** after the experiment name: `1,2,3` or
 * The address (IP) of each drone is in `src/magis_bringup/config/drones.yaml`. Only the drones you list are used; the others are left alone.
   All four drones have their real address now (drone 4 = Pluto_2026_2544). Check them with `make drones_check`.
 * **Gazebo** takes the same lists (`4`, `1,3`, ...): drone K is simulated as `/droneK` with ArUco marker K.
-* **The camera** is never in the list. The program finds the USB camera (C920) by its name by itself. You do not have to write `/dev/video4` or anything like it.
+* **The camera** is never in the list. Which camera is used is `mode:` in `src/camera_driver/config/camera_driver.yaml` (`auto` (default): the first of `auto.order` that is there, UDP then USB; `udp`/`jetson`: the UDP frames of the Jetson `jetson.host`, default `192.168.10.2`, to this PC `192.168.10.1`, port 5600; `usb`: the program finds the C920 by its name by itself).
 * The mocap may show more bodies than you listed. That is fine, they are simply ignored.
 
 ## 5. What does the checklist check?
@@ -129,7 +129,7 @@ and check them with `make drones_check`. Then the same three terminals as above,
 The calibrated camera pose is read from `calibration/output/cameras_calibrated.yaml`. If that file is missing, the **nominal** pose (roof
 centre, looking down) is used and a warning says so: the positions are then not accurate.
 
-Options: `MODE=browser` (use a webcam in the browser), `TOF=true`.
+Options: `MODE=auto|udp|usb|jetson_http|browser` (for one run; the default is `mode:` of `camera_driver.yaml`), `JETSON_HOST=...`, `TOF=true`.
 
 ### Real mocap
 

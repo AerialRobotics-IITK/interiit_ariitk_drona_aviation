@@ -87,7 +87,19 @@ struct AttitudeThrustCommand {  // low level -> /droneK/rpty
   bool release = false;    // true -> all 0 once, magisros takes the sticks
 };
 
+// what the low level held at its maximum this tick (bits of ControllerDebug::limits)
+enum LimitBit : unsigned {
+  LIMIT_VEL_XY = 1u << 0,    // horizontal speed at max_vel_xy
+  LIMIT_VEL_Z = 1u << 1,     // climb speed at max_vel_z
+  LIMIT_ACCEL = 1u << 2,     // horizontal acceleration at max_accel_xy / the tilt it needs
+  LIMIT_JERK = 1u << 3,      // acceleration change cut by max_accel_slew
+  LIMIT_TILT = 1u << 4,      // roll or pitch at max_tilt_deg
+  LIMIT_YAW_RATE = 1u << 5,  // turn rate at max_yaw_rate
+  LIMIT_THROTTLE = 1u << 6   // throttle stick at its end
+};
+
 struct ControllerDebug {  // per drone per tick, for the publisher only
+  unsigned limits = 0;           // LimitBit flags
   Vec3 vel_sp = Vec3::Zero();    // m/s
   Vec3 accel_sp = Vec3::Zero();  // m/s^2
   double roll_deg = 0.0, pitch_deg = 0.0, tilt_deg = 0.0;
@@ -198,7 +210,13 @@ struct WaveParams {  // wave_parameters.yaml
   double ring_max_radius;   // m, CONTINUOUS: a ring with a larger R is refused (1.5)
   double ring_max_amplitude;// m, CONTINUOUS: a larger A is refused (1.0)
   double max_speed_xy;      // m/s, CONTINUOUS: refused when R omega is above
-  double max_speed_z;       // m/s, CONTINUOUS: refused when A (N/2) omega is above
+  double max_speed_z;       // m/s, CONTINUOUS: refused when A k (N/2) omega is above
+  double z_omega_k = 1.0;   // NOT a yaml key: k of the command WAVE [k], CONTINUOUS: omega_z = k (N/2) omega (default 1)
+  double z_track_speed = 0.2;  // m/s, CONTINUOUS: the fastest climb the drones FOLLOW (althold: ~0.3 up / 0.22 down); the ring speed
+                               // is chosen so A k (N/2) omega stays at this: omega = v min(ring_omega, z_track_speed / (A k N/2))
+  double ring_speed_factor = 1.0;  // NOT a yaml key: v of the command WAVE k v (default 1); > 1 faster than the drones can follow
+  // CONTINUOUS: the bobbing frequency of N drones, omega_z = k (N/2) ring_omega
+  double ringOmegaZ(int n) const { return z_omega_k * 0.5 * static_cast<double>(n) * ring_omega; }
   // all waves
   double max_speed;   // m/s, refuse if the wave would exceed it
   // the phase step used for n drones: phase_step, or 2 pi / n when phase_step <= 0
