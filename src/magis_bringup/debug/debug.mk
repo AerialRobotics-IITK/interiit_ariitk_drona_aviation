@@ -2,7 +2,7 @@
 # Included at the end of src/magis_bringup/Makefile. Nothing here changes the profiles, make start or the swarm_*.sh scripts.
 # Docs: src/magis_bringup/debug/README.md and the root README.md (section "Debugging one part").
 #
-#   make cam_check        camera driver + ArUco detector + live check (picture, camera_info, markers in view, raw detection)
+#   make cam_check        camera driver + ArUco detector + live check (MODE=auto | usb | udp; default = mode: of camera_driver.yaml = auto: the Jetson UDP camera if its frames arrive, else the USB camera) (picture, camera_info, markers in view, raw detection)
 #                         + rqt_image_view on the debug picture (markers drawn in); VIEW=false = no window
 #   make mocap_check      raw UDP check, then the receiver + live table of every mocap body (rate, position, empty slot, stale)
 #   make drones_live      drones_check (reachable?) + magisros of the drones + live check (connected, ok_to_arm, imu, attitude, altitude)
@@ -39,7 +39,9 @@ cam_check mocap_check drones_live doctor bag: PROFILE :=
 cam_check: ws-check
 	@test -f $(WS)/install/aruco_detection/lib/aruco_detection/raw_pose_node -a -f $(WS)/install/camera_driver/share/camera_driver/package.xml || $(MAKE) --no-print-directory build
 ifeq ($(or $(CHECK_ONLY),$(filter gazebo,$(DBG_ENV))),)
-	@test "$(MODE)" = usb -o "$(MODE)" = browser -o "$(MODE)" = jetson -o "$(MODE)" = jetson_http || { echo "MODE must be jetson, jetson_http, usb or browser (got '$(MODE)')"; exit 1; }
+	$(if $(filter auto,$(MODE_REQ)),@echo "$(_AUTO_WHY)")
+	@test "$(MODE)" != none || exit 1
+	@test "$(MODE)" = usb -o "$(MODE)" = browser -o "$(MODE)" = jetson -o "$(MODE)" = jetson_http || { echo "MODE must be auto, udp (= jetson), jetson_http, usb or browser (got '$(MODE)')"; exit 1; }
 	@test "$(MODE)" != usb -o -n "$(CAMERA_DEVICE)" || { echo "no USB camera found (looking for a name containing '$(CAM_MATCH)'): plug it in, or CAM_DEVICE=/dev/videoN, or CAM_MATCH=<part of its name>"; python3 $(WS)/src/magis_bringup/scripts/find_camera.py $(CAM_MATCH) 2>&1 | tail -n +2; exit 1; }
 	@echo "cam_check: camera $(MODE)$(if $(filter usb,$(MODE)), on $(CAMERA_DEVICE))$(if $(filter jetson,$(MODE)), from the Jetson $(JETSON_HOST) on UDP $(JETSON_PORT))$(if $(filter jetson_http,$(MODE)), from http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)$(JETSON_HTTP_PATH)) + ArUco detector (marker $(MARKER_CM) cm, dict $(MARKER_DICT)) + live check. Stop other 'make camera' first (one program per camera)."
 	$(if $(filter browser,$(MODE)),@echo "browser: open http://localhost:$(CAMERA_PORT) and press Start")

@@ -1,7 +1,11 @@
 # camera_driver: every setting of the camera driver in one file. Edit this file, not the commands.
 #
-# WHICH CAMERA RUNS = `mode` below (the one switch; the receiver and its address are in the section of that mode):
-#   make camera                   the mode below (jetson)
+# WHICH CAMERA RUNS = `mode` below (the one switch; the receiver and its address are in the section of that mode).
+# The two sources are  usb  (a USB camera) and  udp  (the Jetson pole camera over Ethernet; `udp` = `jetson`, either word works, any case):
+#   make cam_check MODE=usb       the same flag for every camera command: make camera, make cam_check, ./swarm_up.sh real_camera 1 MODE=usb
+#   make cam_check MODE=udp
+#   make camera                   the mode below (auto)
+#   make camera MODE=auto         decides by itself, in the order auto.order below: the Jetson UDP camera if its frames arrive, else the USB camera
 #   make camera MODE=jetson       the Jetson pole camera: this PC RECEIVES its UDP frames over Ethernet (jetson.host / bind / port below)
 #   make camera MODE=jetson_http  the earlier Jetson test server: MJPEG over HTTP on the USB cable (jetson_http.host / port / path below)
 #   make camera MODE=usb          the previous camera: a USB camera, read directly from the device (V4L2); focus / exposure / gain are set
@@ -17,7 +21,16 @@
 #   make camera MODE=jetson_http JETSON_HTTP_HOST=192.168.55.1 JETSON_HTTP_PORT=8080 JETSON_HTTP_PATH=/stream
 
 camera_driver:
-  mode: jetson                        # jetson | jetson_http | usb | browser   <- THE SWITCH: which camera is used (usb = the previous C920)
+  mode: auto                          # auto | udp (= jetson) | usb | jetson_http | browser   <- THE SWITCH: which camera is used (see `auto:` below)
+
+  # ---- mode auto: the repo decides by itself ---------------------------------------------------------------------------
+  # The first source of `order` that is really there is used (src/magis_bringup/scripts/detect_camera.py, run once by make camera / cam_check):
+  #   udp  = PCAM frames from jetson.host arrive on jetson.port within udp_wait_s (a busy UDP port counts as "cannot see the frames" and is skipped)
+  #   usb  = a USB camera exists (usb.match by name, /dev/cam1, or CAM_DEVICE=)
+  # Decided ONCE at start: a feed that dies later is not replaced by the other one. Pin a camera with  mode: udp  /  mode: usb  or MODE=udp|usb.
+  auto:
+    order: [udp, usb]                 # priority, first = preferred
+    udp_wait_s: 3.0                   # how long to wait for UDP frames before trying the next source (the Jetson needs ~40 s to boot after power-on)
 
   # ---- both modes ----------------------------------------------------------------------------------------------------
   camera_index: 1                     # frame_id cam<index>_optical

@@ -14,7 +14,7 @@
 # entries in src/magis_bringup/config/drones.yaml; the others are left alone. Other bodies in the mocap packets are ignored. (Short words work too:
 # mocap, camera, gazebo, vision.) Without a list: the enabled drones of drones.yaml (Gazebo: 2 drones).
 #
-#   Make settings follow the use case and go to every step:  ./swarm_up.sh real_camera 1,3 TOF=true MODE=usb   (the camera is chosen in camera_driver.yaml: jetson | jetson_http | usb | browser)
+#   Make settings follow the use case and go to every step:  ./swarm_up.sh real_camera 1,3 TOF=true MODE=usb   (the camera is chosen in camera_driver.yaml: auto | udp | usb | jetson_http | browser)
 #   Settings of this script: ROS_DOMAIN_ID=21 GATE_TIMEOUT=120 NO_ATTACH=1, gazebo also SPACING=0.6 GUI=true
 #
 # Next: ./swarm_controller.sh (not in vision_test; there ./vision_compare.sh), then ./swarm_commands.sh.
