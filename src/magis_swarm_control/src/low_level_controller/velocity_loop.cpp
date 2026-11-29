@@ -9,6 +9,7 @@ namespace magis_swarm_control {
 
 namespace {
 constexpr double GRAVITY = 9.80665;  // m/s^2
+constexpr double AT_LIMIT = 0.999;   // a value this close to its cap counts as at the cap
 }
 
 // stores the settings
@@ -44,6 +45,8 @@ VelocityLoop::Output VelocityLoop::update(const DroneState& state, const Referen
     vel_sp.z() = clamp(vel_override->z(), -p_.max_vel_z, p_.max_vel_z);
   }
   out.vel_sp = vel_sp;
+  if (std::hypot(vel_sp.x(), vel_sp.y()) >= p_.max_vel_xy * AT_LIMIT) out.limits |= LIMIT_VEL_XY;
+  if (std::fabs(vel_sp.z()) >= p_.max_vel_z * AT_LIMIT) out.limits |= LIMIT_VEL_Z;
 
   const double a_max = std::min(p_.max_accel_xy, GRAVITY * std::tan(p_.max_tilt_deg * M_PI / 180.0));
   const double ex = vel_sp.x() - state.velocity.x();
@@ -72,10 +75,13 @@ VelocityLoop::Output VelocityLoop::update(const DroneState& state, const Referen
       s_.integral[k] = clamp(s_.integral[k] + p_.vel_ki_xy * e[k] * dt, -p_.vel_i_max, p_.vel_i_max);
   }
   const Vec3 accel = limitNormXY(Vec3(ax, ay, 0.0), a_max);
+  if (saturated) out.limits |= LIMIT_ACCEL;
 
   // jerk limit
   const double step = p_.max_accel_slew * dt;
-  const Vec3 delta = limitNormXY(Vec3(accel.x() - s_.prev_accel_sp.x(), accel.y() - s_.prev_accel_sp.y(), 0.0), step);
+  const Vec3 wanted(accel.x() - s_.prev_accel_sp.x(), accel.y() - s_.prev_accel_sp.y(), 0.0);
+  if (wanted.norm() > step) out.limits |= LIMIT_JERK;
+  const Vec3 delta = limitNormXY(wanted, step);
   s_.prev_accel_sp = Vec3(s_.prev_accel_sp.x() + delta.x(), s_.prev_accel_sp.y() + delta.y(), 0.0);
   out.accel_sp = s_.prev_accel_sp;
   return out;

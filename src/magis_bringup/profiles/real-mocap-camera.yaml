@@ -7,7 +7,8 @@
 env: real
 test: camera                # make drones = magisros only: /droneK/odom comes from ekf_fusion, never from the mocap
 steps: [mocap, camera, drones, ekf_fusion, controller]
-camera_mode: usb            # usb | browser   (make camera MODE=browser for one run)
+# camera: the mode (jetson | usb | browser) and the Jetson address are in src/camera_driver/config/camera_driver.yaml (`mode:`);
+#         for one run: make camera MODE=usb   (a camera_mode: line here would override that file)
 tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof
 cameras_file: calibration/output/cameras_calibrated.yaml   # given to the detector AND ekf_fusion (the frame the drones fly in)
 extrinsics_file: calibration/output/cameras_mocap.yaml     # camera pose in the mocap frame: analysis only
