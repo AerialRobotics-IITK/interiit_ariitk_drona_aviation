@@ -25,6 +25,7 @@ class Attitude {
     double roll_deg = 0.0, pitch_deg = 0.0;  // commanded tilt, deg
     double yaw_rate = 0.0;                   // rad/s, commanded turn rate (after max_yaw_rate)
     int roll_us = STICK_CENTRE, pitch_us = STICK_CENTRE, yaw_us = STICK_CENTRE;
+    unsigned limits = 0;                     // LimitBit flags: LIMIT_TILT, LIMIT_YAW_RATE
   };
 
   // accel: world horizontal acceleration (x, y used); yaw: measured; yaw_sp: desired (rad)
