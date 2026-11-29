@@ -92,7 +92,7 @@ Then fly with the command panes. After each command, wait for the state in the s
 |---|---|---|---|
 | 1 | `ARM` | Enter | `ARMED` |
 | 2 | `TAKEOFF` | Enter (or a height like `1.0`) | `HOVER` |
-| 3 | `FORMATION` | `2 line` (or `2 circle`) | `HOVER` |
+| 3 | `FORMATION` | `2 line` (or `2 circle`, or `3 circle 0.4` for a ring of radius 0.4 m) | `HOVER` |
 | 4 | `WAVE` | Enter (one drone alone: `bob` or `circle`, see below) | `HOVER` |
 | 5 | `LAND` | Enter | `LANDED` |
 
@@ -232,12 +232,16 @@ into the folder `analysis/`. It starts together with the other steps, so the sta
 ```
 analysis/<experiment>/           real_mocap, real_camera, gazebo_camera, vision_test or real_mocap_camera
   20261127_153000_test_one/      one folder per test: date and time, and the name if you gave one
-    bag/       the recording (a rosbag)
+    bag/       the recording (a rosbag); bag/late_<n>/ = topics the recorder missed at first, caught by its watchdog (see below)
     run.txt    which drones, which ROS domain
     params/    the settings used in that test, saved by itself
     plots/     the graphs (made by ./analyze.sh)
 ```
 
+* **No topic is lost to the recorder.** Foxy's `ros2 bag record` can stop finding new topics without a word (then the bag has only the
+  mocap and `/rosout`, and `./analyze.sh` draws nothing). `record_run.py` watches it: a topic that exists but is not recorded for 8 s
+  is recorded by an extra recorder into `bag/late_<n>/`, with a `WARN the recorder missed ...` line in `~/.magis/logs/<run>/bag.log`.
+  `./analyze.sh` reads those together with the main bag. The controller's flight log `flight_logs/<UTC time>/droneK.csv` is a second copy.
 * **Settings are copied into every test**, so you can change a value for the next run and the old test still knows its own values.
   This only copies **into** the test folder; your files are never changed.
 

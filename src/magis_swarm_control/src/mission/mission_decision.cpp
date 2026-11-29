@@ -1,4 +1,5 @@
 #include "magis_swarm_control/mission/mission_decision.hpp"
+#include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -663,16 +664,41 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
          out);
     return;
   }
+  const auto& f = params_.high_level.formation;
+  // FORMATION <n> circle <radius>: the ring of that radius = neighbour spacing 2 r sin(pi / n) (the planner keeps working with
+  // the spacing); refused when neighbours would be closer than the planner allows or a slot leaves the arena
+  double spacing = f.spacing;
+  if (cmd.shape == "circle" && cmd.radius > 0.0) {
+    const auto& pl = params_.high_level.planner;
+    spacing = 2.0 * cmd.radius * std::sin(M_PI / cmd.num_drones);
+    const double need = pl.drone_diameter + pl.min_gap + pl.ds;
+    if (spacing < need) {
+      warn("FORMATION refused: radius " + fmt("%.3f", cmd.radius) + " m puts " + std::to_string(cmd.num_drones) + " drones " +
+               fmt("%.3f", spacing) + " m apart, the planner needs " + fmt("%.3f", need) + " m (drone_diameter + min_gap + ds): radius >= " +
+               fmt("%.3f", need / (2.0 * std::sin(M_PI / cmd.num_drones))) + " m",
+           out);
+      return;
+    }
+    const ArenaBounds& a = params_.swarm.arena;
+    if (f.centre.x() - cmd.radius < a.min.x() || f.centre.x() + cmd.radius > a.max.x() || f.centre.y() - cmd.radius < a.min.y() ||
+        f.centre.y() + cmd.radius > a.max.y()) {
+      warn("FORMATION refused: a ring of radius " + fmt("%.3f", cmd.radius) + " m around (" + fmt("%.2f", f.centre.x()) + ", " +
+               fmt("%.2f", f.centre.y()) + ") leaves the arena (swarm.arena_min / arena_max)",
+           out);
+      return;
+    }
+    out.log_lines.push_back("[FORMATION] circle of radius " + fmt("%.3f", cmd.radius) + " m (neighbour spacing " + fmt("%.3f", spacing) +
+                            " m instead of formation.spacing " + fmt("%.3f", f.spacing) + " m)");
+  }
   participants_.assign(healthy.begin(), healthy.begin() + cmd.num_drones);
 
-  const auto& f = params_.high_level.formation;
   request_ = FormationRequest();
   request_.shape = cmd.shape;
   request_.num_drones = cmd.num_drones;
   request_.participants = participants_;
   request_.centre = f.centre;
   request_.theta = f.theta;
-  request_.spacing = f.spacing;
+  request_.spacing = spacing;
   request_.line_axis = f.line_axis;
 
   const bool circle = cmd.shape == "circle";
@@ -1080,12 +1106,39 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
       }
       if (wave_kind_ == WaveKind::LINEAR) {
         out.log_lines.push_back("[WAVE] linear: A=" + fmt("%.2f", w.amplitude) + " m, period " + fmt("%.1f", w.period) +
-                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phase_step) +
+                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) +
                                 " rad, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
+      } else if (w.circle_mode == CircleMode::CONTINUOUS) {
+        const int n = high_.waveDrones();
+        const double kTwoPi = 6.283185307179586;
+        const double wz = 0.5 * n * w.ring_omega, r = high_.waveRadius(), vz = w.ring_amplitude * wz;
+        out.log_lines.push_back("[WAVE] circular ring (equations): N=" + std::to_string(n) + ", R=" + fmt("%.3f", r) + " m, omega " +
+                                fmt("%.3f", w.ring_omega) + " rad/s (" + fmt("%.1f", kTwoPi / w.ring_omega) + " s per lap, " +
+                                std::to_string(w.ring_laps) + " lap(s)), xy phase 2 pi / N = " + fmt("%.3f", kTwoPi / n) + " rad, A=" +
+                                fmt("%.2f", w.ring_amplitude) + " m at omega_z = (N/2) omega = " + fmt("%.3f", wz) + " rad/s (period " +
+                                fmt("%.1f", kTwoPi / wz) + " s), z phase step " + fmt("%.3f", w.z_phase_step) + " rad, peak speed xy " +
+                                fmt("%.2f", r * w.ring_omega) + " / z " + fmt("%.2f", vz) + " m/s, ramp " + fmt("%.1f", w.ramp_time) +
+                                " s, whole wave " + fmt("%.1f", high_.waveDuration()) + " s");
+        // the pattern closes round the ring only when N z phase steps are a whole number of turns (pi with odd N does not)
+        const double turns = w.z_phase_step * n / kTwoPi;
+        if (std::fabs(turns - std::round(turns)) > 1e-3)
+          out.log_lines.push_back("WARN [WAVE] z_phase_step " + fmt("%.3f", w.z_phase_step) + " rad with " + std::to_string(n) +
+                                  " drones does not close round the ring (" + fmt("%.2f", turns) + " turns): the last and the first drone are out of pattern");
+        // in althold the stick clamp, not max_vel_z, sets the fastest z the drone can be asked for
+        const LowLevelParams& ll = params_.low_level;
+        if (ll.z_mode == ZModeSetting::ALTHOLD && ll.stick_per_mps_z > 0.0) {
+          const double up = (ALTHOLD_STICK_MAX - ALTHOLD_STICK_CENTRE) / ll.stick_per_mps_z;
+          const double down = (ALTHOLD_STICK_CENTRE - ALTHOLD_STICK_MIN) / ll.stick_per_mps_z;
+          if (vz > down)
+            out.log_lines.push_back("WARN [WAVE] z speed " + fmt("%.2f", vz) + " m/s is above what althold can ask for (up " + fmt("%.2f", up) +
+                                    ", down " + fmt("%.2f", down) + " m/s: stick clamp " + fmt("%.0f", ALTHOLD_STICK_MIN) + ".." +
+                                    fmt("%.0f", ALTHOLD_STICK_MAX) + " us / stick_per_mps_z): the drones will not reach the full amplitude, "
+                                    "A <= " + fmt("%.2f", down / wz) + " m tracks");
+        }
       } else {
         out.log_lines.push_back("[WAVE] circular (the ring turns while the drones bob): A=" + fmt("%.2f", w.amplitude) +
                                 " m, period " + fmt("%.1f", w.period) + " s, " + std::to_string(w.cycles) +
-                                " cycles, phase step " + fmt("%.3f", w.phase_step) + " rad, " + std::to_string(w.laps) +
+                                " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) + " rad, " + std::to_string(w.laps) +
                                 " lap(s) in the wave time " + fmt("%.1f", w.lap_time) + " s, radius " + fmt("%.3f", high_.waveRadius()) +
                                 " m, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
       }
@@ -1121,16 +1174,44 @@ bool MissionDecision::isParticipant(DroneId id) const {
   return false;
 }
 
-// lands one drone: controller IDLE (one release is sent), hold cleared, land request sent, state LANDING
+// lands one drone, state LANDING. land_mode controlled (and fresh odometry): this controller keeps flying it, x/y held where it
+// is now, z sliding down at land_speed, disarmed at land_disarm_height (updateLanding). Otherwise, or with the odometry / link
+// as the fault cause: the firmware LAND (firmwareLand), which only forces the throttle and lets x/y drift.
 void MissionDecision::landDrone(DroneRecord& d, const char* caller, double now, MissionOutput& out) {
+  const auto& m = params_.mission;
+  const bool have = d.id >= 0 && d.id < static_cast<int>(snap_.drones.size());
+  const DroneState s = have ? snap_.drones[d.id] : DroneState();
+  const bool blind_cause = d.fault == FaultState::F1_FALLBACK &&
+                           (d.fault_cause == FaultCode::ODOM_LOST || d.fault_cause == FaultCode::LINK_LOST);
+  const bool controlled = m.land_mode == LandMode::CONTROLLED && have && s.odom_fresh && s.fcu.connected && !blind_cause;
+  changeFlight(d, FlightState::LANDING, caller, now, out);
+  d.disarm_sent_at = -1.0;
+  if (!controlled) {
+    firmwareLand(d, m.land_mode == LandMode::FIRMWARE ? std::string("land_mode firmware")
+                                                      : std::string("no fresh odometry / FCU link, cannot hold x/y"), now, out);
+    return;
+  }
+  d.controller = ControllerState::ACTIVE;   // already ACTIVE from HOVER (no reset); IDLE after an F1: activated fresh
+  d.land_controlled = true;
+  high_.setLanding(d.id, s.position, now);
+  d.condition_since = now;                  // land_timeout counts from here
+  out.log_lines.push_back(names_[d.id] + ": controlled landing: holding x/y (" + fmt("%.2f", s.position.x()) + ", " +
+                          fmt("%.2f", s.position.y()) + "), descending at " + fmt("%.2f", m.land_speed) + " m/s from z " +
+                          fmt("%.2f", s.position.z()) + " m, disarm at " + fmt("%.2f", m.land_disarm_height) +
+                          " m above the floor z " + fmt("%.2f", d.start_position.z()) + " m");
+}
+
+// the firmware LAND: controller IDLE (one release is sent), hold cleared, land request sent; land_timeout restarts
+void MissionDecision::firmwareLand(DroneRecord& d, const std::string& why, double now, MissionOutput& out) {
   d.controller = ControllerState::IDLE;   // the node sends the one all-zero release
+  d.land_controlled = false;
   high_.clearHold(d.id);
   ActionRequest req;
   req.drone = d.id;
   req.action = DroneAction::LAND;
   out.actions.push_back(req);
-  changeFlight(d, FlightState::LANDING, caller, now, out);
   d.condition_since = now;                // land_timeout counts from the request
+  out.log_lines.push_back("WARN " + names_[d.id] + ": firmware LAND (" + why + "): throttle only, x/y are not held");
 }
 
 // a drone LAND can act on right now: hovering, or already in the air during its own take-off (handed off or
@@ -1154,21 +1235,55 @@ void MissionDecision::landCommand(double now, MissionOutput& out) {
     if (landable(r.flight)) landDrone(r, "LAND command", now, out);   // a drone in F1 lands too
 }
 
-// a landing drone is LANDED when the firmware reports disarmed after the request, or after land_timeout
+// a landing drone is LANDED when the firmware reports disarmed after the request, or after land_timeout.
+// controlled landing: DISARM at land_disarm_height above the take-off floor z; odometry or link lost, or land_timeout before
+// that height -> firmware LAND; a DISARM not confirmed is sent again every second.
 void MissionDecision::updateLanding(double now, MissionOutput& out) {
+  const auto& m = params_.mission;
   for (auto& r : records_) {
     if (r.flight != FlightState::LANDING) continue;
     const DroneState& d = snap_.drones[r.id];
     // landed = the firmware reports disarmed in a status received after the land request
     const bool landed = d.fcu.stamp > r.condition_since && !d.fcu.armed;
-    const bool timeout = now - r.condition_since > params_.mission.land_timeout;
+    const bool timeout = now - r.condition_since > m.land_timeout;
     if (landed) {
+      r.controller = ControllerState::IDLE;
+      r.land_controlled = false;
+      high_.clearHold(r.id);
       changeFlight(r, FlightState::LANDED, "landed and disarmed", now, out);
-    } else if (timeout) {
+      continue;
+    }
+    if (r.land_controlled && r.disarm_sent_at < 0.0) {
+      const double height = d.position.z() - r.start_position.z();
+      if (!d.odom_fresh || !d.fcu.connected) {
+        firmwareLand(r, !d.fcu.connected ? "FCU link lost during the controlled landing" : "odometry lost during the controlled landing",
+                     now, out);
+      } else if (height <= m.land_disarm_height) {
+        r.controller = ControllerState::IDLE;   // release the sticks; magisros holds the throttle low once disarmed
+        high_.clearHold(r.id);
+        r.disarm_sent_at = now;
+        out.actions.push_back({r.id, DroneAction::DISARM, 0.0});
+        out.log_lines.push_back(names_[r.id] + ": controlled landing: " + fmt("%.2f", height) + " m above the floor (<= " +
+                                fmt("%.2f", m.land_disarm_height) + " m), x/y error " +
+                                fmt("%.1f", 100.0 * (d.position.head<2>() - r.start_position.head<2>()).norm()) +
+                                " cm from the take-off point, DISARM");
+      } else if (timeout) {
+        firmwareLand(r, "land_timeout " + fmt("%.0f", m.land_timeout) + " s, still " + fmt("%.2f", height) + " m above the floor", now, out);
+      }
+      continue;
+    }
+    if (r.land_controlled && now - r.disarm_sent_at >= 1.0) {   // not yet confirmed disarmed: ask again
+      r.disarm_sent_at = now;
+      out.actions.push_back({r.id, DroneAction::DISARM, 0.0});
+    }
+    if (timeout) {
       const std::string why = names_[r.id] + " did not report disarmed within land_timeout (" +
                               fmt("%.0f", params_.mission.land_timeout) + " s), treated as LANDED";
       out.log_lines.push_back("ERROR " + why);
       report_.add(why);
+      r.controller = ControllerState::IDLE;
+      r.land_controlled = false;
+      high_.clearHold(r.id);
       changeFlight(r, FlightState::LANDED, "land_timeout", now, out);
     }
   }

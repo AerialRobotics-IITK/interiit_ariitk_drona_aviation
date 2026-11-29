@@ -13,10 +13,11 @@ Python installs use `python3 -I script.py` to get the system OpenCV).
 | `generate_charuco.py` | The ChArUco board for the **environment**: **A4** by default (4 × 3 squares of 50 mm, with a 50 mm test marker on the sheet); `--preset a1` for a plotter-size 8 × 6 × 85 mm board |
 | `calibrate_intrinsics.py` | Intrinsics of **one** camera (focal length, principal point, distortion), live or from images |
 | `calibrate_environment.py` | Camera **poses in the room** (height, tilt, spacing), the marker size seen from there, and the detector's **corner bias** |
-| `locate_roof_camera.py` | Pose of the **one** roof camera in the room's ENU frame from a ChArUco board lying on the floor (see SETUP.md) → `cameras_calibrated.yaml` |
+| `locate_roof_camera.py` | Pose of the **one** roof camera in the room's ENU frame from a ChArUco board lying on the floor (sections 3a, 3b; SETUP.md) → `cameras_calibrated.yaml` with `corner_grow_px` |
 | `make mocap_extrinsics` | Not a script of this folder (it lives in `src/magis_mocap_udp`): camera pose in the **mocap frame** → `cameras_mocap.yaml` (section 4 below) |
 | `boards/` | The printable boards (generated, committed) |
 | `output/` | Results: `camN_c920.yaml`, `cameras_calibrated.yaml`, `cameras_mocap.yaml`, reports, stored frames, check images |
+| `cam1_c920.yaml` | The lens calibration of the roof C920 (12 Nov 2026, 1920x1080, fx 1466 px), committed. The nodes read `~/.magis/cameras/cam1_c920.yaml`: on a new PC `mkdir -p ~/.magis/cameras && cp calibration/cam1_c920.yaml ~/.magis/cameras/`. Recalibrate if the focus or resolution changed |
 | `tests/` | `python3 -I -m pytest -q tests` renders boards through a distorted camera and checks the tools recover the truth |
 
 The cameras are not needed for the tests. Nothing here replaces the existing nodes: the results are files that
@@ -141,6 +142,158 @@ Results, written to `output/`:
   (the same file works for `aruco_extrinsics`' refinement; `corner_grow_px` default is 0 on real cameras).
 * `environment_report.txt`, `check_camN_<station>.jpg` (green = detected, red = reprojected: they must sit on each other).
 * Write the measured marker size into `MARKER_CM` (`make aruco MARKER_CM=6.0`).
+
+## 3a. The one roof camera: `locate_roof_camera.py` (board lying on the floor)
+
+This gives the **extrinsics** (position, height, tilt, heading) of the single roof camera in the room's ENU frame, for the
+camera test (profile `real-camera`). It captures and solves in one run. There is no separate "locate floor" script.
+
+### Which point of the board is its centre
+
+The centre is the **centre of the square grid**, not of the paper. For the A1 board (8 × 6 squares of 85 mm, 59.5 mm
+markers) the grid is 680 × 510 mm, so the centre is **340 mm from the grid's left edge and 255 mm from its top edge**: the
+inner corner after 4 squares from the left and 3 from the top. On the sheet that is 348 / 263 mm from the paper's top-left
+corner (8 mm margins); the paper's centre is about 72 mm right of it and 34 mm below it.
+
+The **bottom edge** is the one with the printed text and the small test marker. The heading you enter is the direction the
+**top edge** points: 0 = +y, positive anticlockwise seen from above (90 = −x).
+
+### Before you start
+
+* **Lens calibrated and installed** (section 2): `~/.magis/cameras/cam1_c920.yaml`. Without it the solver only warns and
+  assumes a nominal lens with no distortion. Same focus for the lens calibration, this step and flying.
+* **Camera free and picture good:** look at it (`make cam_check`), then stop it and `make camera`. `/dev/cam1` or the first
+  Logitech is used; `--device /dev/videoN` chooses one (`python3 -I check_cameras.py` lists them).
+* Floor centre taped with a cross, and an arrow toward +y.
+
+### Run
+
+A1 board, printed exactly at its design size:
+
+```bash
+cd calibration
+python3 -I locate_roof_camera.py --session roof1 \
+  --board boards/charuco_8x6_85mm_A1.yaml --square-mm 85 --marker-mm 49.5
+```
+
+Replace `85` and `49.5` with what you **measure** on your print. Add `--device /dev/videoN` if `/dev/cam1` does not exist
+and another Logitech would be picked.
+
+For every placement it asks three things, and **captures 15 frames as soon as you answer the third**: place the board first
+and stay out of the view.
+
+| Placement | board centre x y [m] | height [m] | heading [deg] |
+|---|---|---|---|
+| 1 | `0 0` (on the cross) | board thickness | `0` |
+| 2 | about `0.6 0.4` | board thickness | about `30` |
+| 3 | about `-0.6 -0.4` | board thickness | about `-35` |
+| 4 | `0 0`, on a table / box | about `1.0` | about `15` |
+
+* Type what you **measured** (the values in brackets are only suggestions). The height is that of the **printed surface**,
+  including the backing board (5 mm = `0.005`).
+* Keep the board flat, level, still and fully in view. Each placement should find it in most of the 15 frames.
+* **Do placement 4.** With every board at one height the tilt and position can be several cm off, and the corner bias
+  cannot be separated from the print scale (section 3b).
+
+### The sizes: which number goes where
+
+The sheet has **two kinds of markers**:
+
+| On the sheet | Designed size | How the tool gets it | What it affects |
+|---|---|---|---|
+| ChArUco **square** | 85 mm | `--square-mm` (measured grid width / 8) | the camera pose: this is the important one |
+| ChArUco **marker** inside the white squares | 59.5 mm | read from the board file (`marker_mm: 59.5` in `boards/charuco_8x6_85mm_A1.yaml`, selected by `--board`); **no option needed** | only finding the board; the pose comes from the square corners |
+| **Test marker** below the grid | 49.5 mm | `--marker-mm` | only `corner_grow_px` (section 3b) |
+
+**Never run `locate_roof_camera.py --marker-mm 59.5`.** Here the option replaces the size of the **test marker**: the tool
+would expect it 20 % larger than it is and report a `corner_grow_px` that is about 4.5 px too high (at 3 m). The pose
+itself would not change.
+
+The same option name means something else in `calibrate_intrinsics.py`: there `--marker-mm` is the **ChArUco** marker (only
+used when the lens is calibrated with a ChArUco board, and only together with `--square-mm`).
+
+| Option | Meaning in `locate_roof_camera.py` |
+|---|---|
+| `--board` | board file; **always pass it**, the default is the A2 board (7 × 5 squares of 70 mm: divide its grid width by 7) |
+| `--square-mm` | measured ChArUco square |
+| `--marker-mm` | measured test marker (black square) |
+| `--session` | name of this calibration, used to solve it again |
+| `--device` | camera, e.g. `/dev/video2` |
+| `--marker-size` | **drone** marker in metres (default `0.06`) |
+
+### Check the result (`output/`)
+
+| File | Content |
+|---|---|
+| `cameras_calibrated.yaml` | pose, intrinsics, distortion, and `marker.corner_grow_px` |
+| `environment_report.txt` | the numbers below |
+| `check_cam1_p*.jpg` | the red dots (reprojected) must sit inside the green circles (detected) |
+
+* Reprojection RMS below 0.5 px.
+* Position near x 0, y 0 and your tape-measured camera height (3.0 m).
+* Close to straight down. More than 20° from the nominal orientation usually means a wrong heading.
+
+Solve the stored frames again, without capturing (keep `--board`):
+
+```bash
+python3 -I locate_roof_camera.py --session roof1 --solve-only \
+  --board boards/charuco_8x6_85mm_A1.yaml --square-mm 85 --marker-mm 49.5
+```
+
+A mistyped position, height or heading can be corrected in `output/sessions/roof1/pK/station.yaml` before solving again.
+Reusing a session name overwrites `p1`, `p2`, ... but keeps older placements beyond the ones you redo, and they are solved
+too: use a new name for a new calibration.
+
+## 3b. Finding `corner_grow_px` (the detector's corner bias)
+
+The ArUco detector finds a marker's edges slightly too small. The camera judges distance from the marker's apparent size, so
+this shifts the drone's height. `corner_grow_px` is how many pixels per edge to add back.
+
+**It is computed by the same run as 3a**, from the small **test marker** printed below the grid (`DICT_4X4_50` id 1): the
+ChArUco corners say how large it should appear, the detector says how large it does appear, and the difference is
+`corner_grow_px`.
+
+1. **Measure the black square of the test marker** with calipers (designed: 49.5 mm) and give it as `--marker-mm`.
+   `--marker-mm` is **this test marker, not the 59.5 mm ChArUco markers** (table in 3a).
+2. Keep the test marker flat and in view in every placement, including the raised one (it needs at least 16 px).
+3. Read the end of the report (also in `environment_report.txt`):
+
+   ```
+   === detector corner bias, measured on the test marker (id 1, 49.5 mm) ===
+   cam1 / p1   range 3.00 m: edge ... px detected vs ... px expected -> the detector loses 0.30 px
+   => corner_grow_px = 0.30
+   ```
+
+   The same value is saved in `cameras_calibrated.yaml` under `marker: corner_grow_px`.
+
+How to judge it:
+
+| Report says | Meaning |
+|---|---|
+| value between 0 and 1 px | plausible, use it |
+| `[WARN] a corner bias outside 0..1 px is unusual` | check the 100 % print and `--marker-mm`; do not use it |
+| `(one range only: ...)` | all views at about one distance: the value relies on `--marker-mm` being exact; add the raised placement |
+| `test marker not detected in any station` | no value: move it closer, check light, focus and exposure |
+
+**Do not copy the report's `use MARKER_CM=...` line to the drones.** With two ranges the tool also prints the size of the
+*test* marker (about 4.95 cm). `MARKER_CM` is the size of the **drone** markers (6 cm): measure those with calipers.
+
+The value is measured with a 4×4 marker and the default detector settings; the drone markers are 3×3, so treat it as a close
+estimate and check the height on a real drone (below).
+
+**Use it.** The detector does **not** read it from the camera file; give it explicitly (default on real cameras: 0):
+
+```bash
+make camera CORNER_GROW=0.30                      # one step by hand (profile real-camera)
+./swarm_up.sh real_camera 3 CORNER_GROW=0.30      # the whole use case
+```
+
+To keep it, add `corner_grow_px: 0.30` to `src/magis_bringup/profiles/real-camera.yaml`. The calibrated camera file is
+already picked up there (`cameras_file`).
+
+**Check:** put a drone on a taped point on the floor, then at a known height (on a box), and compare
+`make echo T=/drone3/odom ROS_DOMAIN_ID=21` (the domain of `swarm_up.sh`) with the tape measure. Redo 3a and 3b whenever the
+camera is moved or refocused.
 
 ## 4. The camera pose in the MOCAP frame (`make mocap_extrinsics`)
 

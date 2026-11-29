@@ -31,7 +31,10 @@ class HighLevelController {
   // distance is the centre-to-centre distance of the closest pair, only for the log line
   void setCollisionBlocked(const std::vector<bool>& blocked, double distance);
   void holdAll(const SwarmSnapshot& snap);   // every drone holds its current measured position
-  void clearHold(DroneId drone);             // no reference for this drone (DesiredState.valid = false)
+  void clearHold(DroneId drone);             // no reference for this drone (DesiredState.valid = false); also ends a landing
+  // controlled landing (mission.land_mode controlled): x/y held at start, z reference start.z - land_speed * (t - now), never more than
+  // land_max_lead below the measured z, velocity feed-forward (0, 0, -land_speed). Wins over every other reference until clearHold.
+  void setLanding(DroneId drone, const Vec3& start, double now);
 
   // ---- formation planning: runs on a worker thread, the mission polls planReady() ----
   void requestPlan(const FormationRequest& request, const SwarmSnapshot& snap);
@@ -66,6 +69,8 @@ class HighLevelController {
   WavePhase wavePhase() const;     // IDLE when there is no started wave
   WaveKind waveKind() const { return wave_kind_; }       // kind of the checked / running wave
   double waveRadius() const { return wave_radius_; }   // fitted ring radius of a circular wave, m (log line)
+  double waveDuration() const { return circular_ ? circular_->duration() : 0.0; }   // s, circular wave (log line)
+  int waveDrones() const { return static_cast<int>(wave_order_.size()); }   // N of the checked / running wave
   bool waveActive() const { return wave_started_; }
   void finishWave();               // setHold at every wave drone's start point, drop the wave
   void dropWaveDrone(DroneId drone);   // a faulty / killed drone leaves the running wave: no reference for it any more;
@@ -80,6 +85,11 @@ class HighLevelController {
     bool valid = false;
   };
 
+  struct LandingReference {
+    Vec3 start = Vec3::Zero();   // m, where the descent began (x/y are held)
+    double t0 = 0.0;             // s
+    bool valid = false;
+  };
   struct ActiveGroup {
     int key = 0;
     MoveGroup group;
@@ -95,6 +105,7 @@ class HighLevelController {
   SwarmControlParams params_;
   const SeparationChecker& separation_;
   std::vector<HoldReference> holds_;
+  std::vector<LandingReference> landings_;   // controlled landing, one per drone
 
   std::future<FormationPlan> plan_;
 
@@ -114,6 +125,7 @@ class HighLevelController {
   std::vector<DroneId> wave_order_;      // along the line / around the ring, from check()
   std::vector<Vec3> wave_start_;         // start point of each wave drone (same order as wave_drones_)
   double wave_radius_ = 0.0;             // fitted radius of the ring (circular), for startRefusal
+  Vec3 wave_centre_ = Vec3::Zero();      // fitted centre of the ring (circular), z = mean height
   bool wave_started_ = false;
   WaveKind wave_kind_ = WaveKind::LINEAR;
 
