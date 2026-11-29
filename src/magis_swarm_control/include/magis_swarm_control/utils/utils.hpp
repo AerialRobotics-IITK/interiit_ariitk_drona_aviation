@@ -172,6 +172,12 @@ struct HighLevelParams {  // high_level_controller.yaml
 // Not a parameter: the wave type follows the existing formation (line -> LINEAR, circle -> CIRCULAR).
 enum class WaveKind { LINEAR, CIRCULAR };
 
+// wave_parameters.yaml circle_mode: how the ring of a circular wave turns
+//   ROTATE_ONCE: `laps` laps in the whole wave time, one min-jerk speed-up / slow-down (the original circular wave)
+//   CONTINUOUS:  the ring trajectory equations (circular_wave.hpp): constant speed ring_omega for ring_laps laps
+//                (min-jerk ramps of ramp_time), drones 2 pi / N apart, bobbing at (N/2) ring_omega, z_phase_step apart
+enum class CircleMode { ROTATE_ONCE, CONTINUOUS };
+
 struct WaveParams {  // wave_parameters.yaml
   // linear: vertical sine travelling along the line
   double amplitude;   // m, A
@@ -184,6 +190,15 @@ struct WaveParams {  // wave_parameters.yaml
   int laps;           // whole laps, so the drones end on their start points
   double lap_time;    // s, NOT a yaml key: = 2 ramp_time + cycles period, the duration of the whole wave; the ring turns `laps` laps in it (min-jerk)
   double circle_tol;  // m, max radius deviation
+  CircleMode circle_mode;   // ROTATE_ONCE (laps, lap_time) or CONTINUOUS (ring_omega, ring_laps, z_omega_ratio)
+  double ring_omega;        // rad/s, CONTINUOUS: omega, constant turning speed of the ring (pi/6 = 30 deg/s)
+  int ring_laps;            // CONTINUOUS: whole laps (the drones end on their start points)
+  double ring_amplitude;    // m, CONTINUOUS: A, vertical amplitude (the linear wave has its own `amplitude`)
+  double z_phase_step;      // rad, CONTINUOUS: phz, z phase between neighbours round the ring (pi = alternate up / down)
+  double ring_max_radius;   // m, CONTINUOUS: a ring with a larger R is refused (1.5)
+  double ring_max_amplitude;// m, CONTINUOUS: a larger A is refused (1.0)
+  double max_speed_xy;      // m/s, CONTINUOUS: refused when R omega is above
+  double max_speed_z;       // m/s, CONTINUOUS: refused when A (N/2) omega is above
   // all waves
   double max_speed;   // m/s, refuse if the wave would exceed it
   // the phase step used for n drones: phase_step, or 2 pi / n when phase_step <= 0

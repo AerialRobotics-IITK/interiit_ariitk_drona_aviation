@@ -220,6 +220,7 @@ void HighLevelController::dropWave() {
   wave_order_.clear();
   wave_start_.clear();
   wave_radius_ = 0.0;
+  wave_centre_ = Vec3::Zero();
   wave_started_ = false;
 }
 
@@ -246,6 +247,7 @@ std::string HighLevelController::checkWave(WaveKind kind, const std::vector<Dron
     }
     wave_order_ = r.order;
     wave_radius_ = r.radius;
+    wave_centre_ = r.centre;
   }
   wave_drones_ = drones;
   return "";
@@ -255,7 +257,43 @@ std::string HighLevelController::checkWave(WaveKind kind, const std::vector<Dron
 std::string HighLevelController::startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& snap, double now) {
   if (!linear_ && !circular_) return "no wave was checked";
   // refuse to start when the wave would be faster than wave.max_speed
-  const std::string refusal = linear_ ? linear_->startRefusal() : CircularWave::startRefusal(params_.wave, wave_radius_);
+  std::string refusal = linear_ ? linear_->startRefusal() : CircularWave::startRefusal(params_.wave, wave_radius_, static_cast<int>(wave_order_.size()));
+  // continuous circular wave: the climb rate must be one the low level can ask for, and the bobbing must stay in the
+  // planner's height layer
+  const WaveParams& w = params_.wave;
+  if (refusal.empty() && circular_ && w.circle_mode == CircleMode::CONTINUOUS) {
+    char text[200];
+    // the z velocity A (N/2) omega must be one the low level passes on (it clips at max_vel_z)
+    const double climb = w.ring_amplitude * 0.5 * static_cast<double>(wave_order_.size()) * w.ring_omega;
+    if (climb > params_.low_level.max_vel_z) {
+      std::snprintf(text, sizeof(text), "wave refused: z speed %.3f m/s (A (N/2) omega) is above low_level.max_vel_z %.3f m/s",
+                    climb, params_.low_level.max_vel_z);
+      refusal = text;
+    }
+    // the bobbing stays in the planner's height layer
+    const PlannerParams& pl = params_.high_level.planner;
+    for (DroneId id : drones) {
+      if (!refusal.empty() || id < 0 || id >= static_cast<int>(snap.drones.size())) continue;
+      const double z = snap.drones[id].position.z();
+      if (z - w.ring_amplitude < pl.z_min || z + w.ring_amplitude > pl.z_max) {
+        std::snprintf(text, sizeof(text), "wave refused: drone at z %.2f m would bob from %.2f to %.2f m, outside planner z_min..z_max %.2f..%.2f m",
+                      z, z - w.ring_amplitude, z + w.ring_amplitude, pl.z_min, pl.z_max);
+        refusal = text;
+      }
+    }
+    // the whole ring (radius R round the fitted centre, at the top and bottom of the bobbing) inside the arena and camera cone
+    const Vec3& c = wave_centre_;
+    for (int i = 0; i < 72 && refusal.empty(); ++i) {
+      const double th = 6.283185307179586 * i / 72.0;
+      for (double dz : {-w.ring_amplitude, w.ring_amplitude}) {
+        const std::string bad = insideLimits(Vec3(c.x() + wave_radius_ * std::cos(th), c.y() + wave_radius_ * std::sin(th), c.z() + dz));
+        if (!bad.empty()) {
+          refusal = "wave refused: " + bad;
+          break;
+        }
+      }
+    }
+  }
   if (!refusal.empty()) {
     dropWave();
     return refusal;

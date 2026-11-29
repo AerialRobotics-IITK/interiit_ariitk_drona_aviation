@@ -60,8 +60,9 @@ Commands (the reply prints in **T2**, not in T3):
 | `cmd TAKEOFF` | take off to `takeoff_height` (1.0 m) | ARMED |
 | `cmd "TAKEOFF 1.2"` | take off to 1.2 m | ARMED |
 | `cmd "FORMATION 4 circle"` | form a circle with 4 drones, then back to HOVER | HOVER |
+| `cmd "FORMATION 4 circle 0.4"` | the same with a ring of radius 0.4 m (neighbour spacing 2 r sin(pi/n) instead of `formation.spacing`); refused when the drones would be closer than the planner allows or the ring leaves the arena | HOVER |
 | `cmd "FORMATION 4 line"` | form a line with 4 drones, along the axis set by `formation.line_axis` (default `y_axis`; or `x_axis`), then back to HOVER | HOVER |
-| `cmd WAVE` | wave of the formation: linear = drones bob up and down in turn (needs the line), circular = the ring turns one lap around its centre while the drones bob up and down (needs the circle formation); the type follows the existing formation (made with `FORMATION`), it is not set in a config file; without one it says `no existing formation` and does not run | HOVER |
+| `cmd WAVE` | wave of the formation: linear = drones bob up and down in turn (needs the line), circular = the ring turns around its centre while the drones bob up and down (needs the circle formation; `wave.circle_mode`: `rotate_once` = one lap over the wave time, `continuous` = the ring equations X_i = Cx + R cos(omega t + 2 pi/N (i-1)), Y_i likewise, Z_i = z0 + A sin((N/2) omega t - phz (i-1)) with omega = `ring_omega` (pi/6), A = `ring_amplitude`, phz = `z_phase_step` (pi), R and C from the formation (R <= `ring_max_radius` 1.5 m, A <= `ring_max_amplitude` 1.0 m, drones evenly spaced), `ring_laps` laps with min-jerk speed ramps; details in `config/wave_parameters.yaml`); the type follows the existing formation (made with `FORMATION`), it is not set in a config file; without one it says `no existing formation` and does not run | HOVER |
 | `cmd "WAVE bob [height] [s/cycle] [cycles]"` | ONE drone alone: smooth up and down (section 12) | HOVER, one drone in the air |
 | `cmd "WAVE circle [radius] [s/lap] [laps]"` | ONE drone alone: horizontal circle (section 12) | HOVER, one drone in the air |
 | `cmd STOP` | stop a running formation (drones hold where they are) or a wave (it ends smoothly), then HOVER | during a formation or wave |
@@ -127,7 +128,7 @@ refused the swarm state does not change, and the script stops with an error. A b
 |---|---|---|
 | `ARM` | arms every drone (all must be `READY_DISARMED`); any failure or `arm_timeout` disarms all and returns to PREFLIGHT | PREFLIGHT |
 | `TAKEOFF [h]` | every drone takes off to `h` metres (default `mission.takeoff_height`), then holds: ARMED -> TAKING_OFF -> HOVER | ARMED |
-| `FORMATION <n> circle` | the first `n` hovering drones form a circle (centre, spacing, theta from `high_level_controller.yaml`), then back to HOVER | HOVER |
+| `FORMATION <n> circle [radius]` | the first `n` hovering drones form a circle (centre, spacing, theta from `high_level_controller.yaml`; a radius in m replaces the spacing), then back to HOVER | HOVER |
 | `FORMATION <n> line` | same, as a line along `formation.line_axis` (`y_axis` by default, `x_axis` also possible; `theta` rotates it) | HOVER |
 | `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
 | `WAVE bob [height] [s/cycle] [cycles]`, `WAVE circle [radius] [s/lap] [laps]` | one drone alone, no formation (section 12) | HOVER, exactly one drone in the air |
