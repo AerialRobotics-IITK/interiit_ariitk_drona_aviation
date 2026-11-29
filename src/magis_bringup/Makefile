@@ -129,7 +129,7 @@ help:
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
 	@echo "  drone numbers = ArUco ids of the markers: aruco_id in drones.yaml, or IDS=1,3,4 (make drones, ekf_fusion, controller follow it)"
 	@echo "  make drones_check            check the drones of drones.yaml (reachable, IP moved)"
-	@echo "  steps (see make use): make camera [MODE=usb|browser], make aruco, make drones [FCU=...], make ekf_fusion [TOF=true|false],"
+	@echo "  steps (see make use): make camera [MODE=auto|udp|usb|jetson_http|browser], make aruco, make drones [FCU=...], make ekf_fusion [TOF=true|false],"
 	@echo "                               make mocap, make controller; settings: config/real.yaml, camera_driver.yaml, ekf_fusion/config/real.yaml"
 	@echo "  DEBUG, no profile needed (src/magis_bringup/debug/README.md): each one starts what it checks and shows live if it works"
 	@echo "  make cam_check | mocap_check | drones_live     camera+ArUco | mocap bodies | drones (magisros); CHECK_ONLY=1 = look only, start nothing"
@@ -219,14 +219,25 @@ _real_drones: ws-check
 drones_check:
 	@python3 $(WS)/src/magis_bringup/scripts/drones.py check $(DRONES)
 
-# ---- the camera driver (src/camera_driver): a USB camera or a browser webcam ------------------------------------------
-#   make camera                 the mode in config/camera_driver.yaml (usb)
-#   make camera MODE=usb        the USB camera (found by name, see CAM_MATCH), read directly; focus / exposure / gain are set
+# ---- the camera driver (src/camera_driver): the Jetson network camera, a USB camera or a browser webcam -------------------
+#   make camera                 the mode in config/camera_driver.yaml (`mode:` is THE switch: jetson | jetson_http | usb | browser)
+#   make camera MODE=auto       decides by itself, in the order of auto.order (default: the Jetson UDP camera if its frames arrive, else the USB camera)
+#   make camera MODE=udp        = MODE=jetson;  MODE=usb = the USB camera;  case does not matter (also: make cam_check MODE=usb)
+#   make camera MODE=jetson     the Jetson pole camera: this PC receives its UDP frames over Ethernet (host / bind / port in the config, JETSON_* for one run)
+#   make camera MODE=jetson_http  the earlier Jetson test server (MJPEG over HTTP on the USB cable; JETSON_HTTP_* for one run)
+#   make camera MODE=usb        the previous USB camera (found by name, see CAM_MATCH), read directly; focus / exposure / gain are set
 #   make camera MODE=browser    a webcam captured by a web page: open http://localhost:<port> and press Start
-# Both publish /real/camera/image_raw/compressed + /real/camera/camera_info; every setting is in the config file.
+# All publish /real/camera/image_raw/compressed + /real/camera/camera_info; every setting is in the config file.
 CAMERA_CONFIG ?= $(WS)/src/camera_driver/config/camera_driver.yaml
 CAMCFG = $(or $(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py $(1) $(CAMERA_CONFIG) 2>/dev/null),$(2))
-MODE ?= $(or $(mode),$(call PCFG,camera_mode,),$(call CAMCFG,camera_driver.mode,usb))
+MODE ?= $(or $(mode),$(call PCFG,camera_mode,),$(call CAMCFG,camera_driver.mode,auto))
+# the camera source is `usb` or `udp` (udp = the Jetson pole camera = mode jetson) or `auto`; typed in any case on the command line (MODE=USB, MODE=udp, mode=usb) or as `mode:` in camera_driver.yaml
+override MODE_REQ := $(subst udp,jetson,$(shell echo '$(MODE)' | tr 'A-Z' 'a-z'))
+# MODE=auto: scripts/detect_camera.py takes the first source of auto.order (udp, then usb) that is really there: PCAM frames arriving from the Jetson,
+# else a USB camera. It runs ONCE, only when a camera recipe first needs MODE (never for make help / stop / ...), and answers "<jetson|usb|none> <why>".
+_AUTO_RES = $(or $(_AUTO_CACHE),$(eval _AUTO_CACHE := $(or $(strip $(shell python3 $(WS)/src/magis_bringup/scripts/detect_camera.py --config $(CAMERA_CONFIG) --host $(JETSON_HOST) --port $(JETSON_PORT) --bind $(JETSON_BIND) --match $(CAM_MATCH) $(if $(CAM_DEVICE),--device $(CAM_DEVICE)) 2>/dev/null; true)),none the detection script gave no answer))$(_AUTO_CACHE))
+override MODE = $(if $(filter auto,$(MODE_REQ)),$(firstword $(_AUTO_RES)),$(MODE_REQ))
+_AUTO_WHY = $(if $(filter auto,$(MODE_REQ)),$(wordlist 2,400,$(_AUTO_RES)))
 # typed on the command line for one run (they replace the value of the config file):
 #   make camera CAM_DEVICE=/dev/video4    make camera MODE=browser CAM_PORT=8081      CAM_RAW=true (calibration)  CAM_STRICT=false
 # The device number /dev/videoN changes whenever the camera is re-plugged or another camera is present, so make camera looks the camera up by
@@ -235,6 +246,20 @@ MODE ?= $(or $(mode),$(call PCFG,camera_mode,),$(call CAMCFG,camera_driver.mode,
 CAM_MATCH ?= $(call CAMCFG,camera_driver.usb.match,C920)
 CAMERA_DEVICE = $(or $(CAM_DEVICE),$(shell python3 $(WS)/src/magis_bringup/scripts/find_camera.py $(CAM_MATCH) 2>/dev/null))
 CAMERA_PORT = $(or $(CAM_PORT),$(call CAMCFG,camera_driver.browser.port,8080))
+# the Jetson pole camera (mode jetson, UDP frames over Ethernet): the values of camera_driver.jetson in the config; JETSON_HOST= / JETSON_PORT= /
+# JETSON_BIND= replace them for one run. The earlier HTTP test server (mode jetson_http) has JETSON_HTTP_HOST= / _PORT= / _PATH=.
+JETSON_HOST ?= $(call CAMCFG,camera_driver.jetson.host,192.168.10.2)
+JETSON_PORT ?= $(call CAMCFG,camera_driver.jetson.port,5600)
+JETSON_BIND ?= $(call CAMCFG,camera_driver.jetson.bind,0.0.0.0)
+JETSON_HTTP_HOST ?= $(call CAMCFG,camera_driver.jetson_http.host,192.168.55.1)
+JETSON_HTTP_PORT ?= $(call CAMCFG,camera_driver.jetson_http.port,8080)
+JETSON_HTTP_PATH ?= $(call CAMCFG,camera_driver.jetson_http.path,/stream)
+_CLI = $(filter command line environment,$(origin $(1)))
+JETSON_ARGS      = $(if $(call _CLI,JETSON_HOST),host:=$(JETSON_HOST)) $(if $(call _CLI,JETSON_PORT),port:=$(JETSON_PORT)) $(if $(call _CLI,JETSON_BIND),bind:=$(JETSON_BIND))
+JETSON_HTTP_ARGS = $(if $(call _CLI,JETSON_HTTP_HOST),host:=$(JETSON_HTTP_HOST)) $(if $(call _CLI,JETSON_HTTP_PORT),port:=$(JETSON_HTTP_PORT)) $(if $(call _CLI,JETSON_HTTP_PATH),path:=$(JETSON_HTTP_PATH))
+# warnings (not stops: UDP needs no connection, the driver waits for the Jetson) when the Jetson is not reachable now
+JETSON_CHECK = @if ping -c1 -W1 $(JETSON_HOST) >/dev/null 2>&1; then echo "jetson: $(JETSON_HOST) answers ping (UDP $(JETSON_PORT) must be free: only one receiver)"; else echo "WARNING: the Jetson $(JETSON_HOST) does not answer ping: powered (it needs ~40 s to boot) and the Ethernet cable connected? This PC needs 192.168.10.1/24 on its Ethernet port (ip -br addr; one time: sudo nmcli con add type ethernet ifname <port> con-name pole ipv4.method manual ipv4.addresses 192.168.10.1/24 ipv4.never-default yes ipv6.method ignore). The driver keeps waiting and shows the frames when they arrive."; fi; (ss -uln 2>/dev/null | grep -q ':$(JETSON_PORT) ' && echo "WARNING: something on this PC already listens on UDP $(JETSON_PORT) (pole_viewer.py? another make camera?): the driver will say 'already in use'") || true
+JETSON_HTTP_CHECK = @curl -s -m 3 -o /dev/null http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)/ && echo "jetson_http: http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)/ answers" || echo "WARNING: the Jetson HTTP server does not answer at http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)/ : is it powered and the USB cable connected? The driver keeps waiting and connects by itself when it comes up."
 # make camera (real profiles) = the camera driver AND the ArUco detector in one container: both start together and stop together.
 #   direct from the camera:  /real/camera/image_raw/compressed, /real/camera/camera_info
 #   after the detection:     /real/camera/markers, /real/camera/debug_image, /raw_aruco_detection/droneK/odom
@@ -243,9 +268,13 @@ CAMERA_PORT = $(or $(CAM_PORT),$(call CAMCFG,camera_driver.browser.port,8080))
 CORNER_GROW ?= $(call PCFG,corner_grow_px,)
 _real_camera: ws-check
 	@test -f $(WS)/install/aruco_detection/lib/aruco_detection/raw_pose_node -a -f $(WS)/install/camera_driver/share/camera_driver/package.xml || $(MAKE) --no-print-directory build
-	@test "$(MODE)" = usb -o "$(MODE)" = browser || { echo "MODE must be usb or browser (got '$(MODE)')"; exit 1; }
-	@test "$(MODE)" = browser -o -n "$(CAMERA_DEVICE)" || { echo "no USB camera found (looking for a name containing '$(CAM_MATCH)'): plug it in, or give CAM_DEVICE=/dev/videoN, or CAM_MATCH=<part of its name>"; python3 $(WS)/src/magis_bringup/scripts/find_camera.py $(CAM_MATCH) 2>&1 | tail -n +2; exit 1; }
-	@echo "camera: mode $(MODE)$(if $(filter usb,$(MODE)), on $(CAMERA_DEVICE)) + the ArUco detector (marker $(MARKER_CM) cm)  (camera settings from $(CAMERA_CONFIG))"
+	$(if $(filter auto,$(MODE_REQ)),@echo "$(_AUTO_WHY)")
+	@test "$(MODE)" != none || exit 1
+	@test "$(MODE)" = usb -o "$(MODE)" = browser -o "$(MODE)" = jetson -o "$(MODE)" = jetson_http || { echo "MODE must be auto, udp (= jetson), jetson_http, usb or browser (got '$(MODE)')"; exit 1; }
+	@test "$(MODE)" != usb -o -n "$(CAMERA_DEVICE)" || { echo "no USB camera found (looking for a name containing '$(CAM_MATCH)'): plug it in, or give CAM_DEVICE=/dev/videoN, or CAM_MATCH=<part of its name>"; python3 $(WS)/src/magis_bringup/scripts/find_camera.py $(CAM_MATCH) 2>&1 | tail -n +2; exit 1; }
+	@echo "camera: mode $(MODE)$(if $(filter usb,$(MODE)), on $(CAMERA_DEVICE))$(if $(filter jetson,$(MODE)), from the Jetson $(JETSON_HOST) on UDP $(JETSON_PORT))$(if $(filter jetson_http,$(MODE)), from http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)$(JETSON_HTTP_PATH)) + the ArUco detector (marker $(MARKER_CM) cm)  (camera settings from $(CAMERA_CONFIG))"
+	$(if $(filter jetson,$(MODE)),$(JETSON_CHECK))
+	$(if $(filter jetson_http,$(MODE)),$(JETSON_HTTP_CHECK))
 	$(CAMFILE_CHECK)
 	$(if $(filter browser,$(MODE)),@echo "browser: open http://localhost:$(CAMERA_PORT) and press Start")
 	$(DOCKER_RUN) --name magis-camera --group-add video \
@@ -253,7 +282,7 @@ _real_camera: ws-check
 		source install/setup.bash && \
 		cleanup() { trap - EXIT INT TERM; kill -INT 0 2>/dev/null; }; trap cleanup EXIT INT TERM; \
 		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(MODE) \
-		$(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(CAM_PORT),port:=$(CAM_PORT)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) & \
+		$(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(filter browser,$(MODE)),$(if $(CAM_PORT),port:=$(CAM_PORT))) $(if $(filter jetson,$(MODE)),$(JETSON_ARGS)) $(if $(filter jetson_http,$(MODE)),$(JETSON_HTTP_ARGS)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) & \
 		ros2 launch aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(if $(CORNER_GROW),corner_grow_px:=$(CORNER_GROW)) $(ARUCO_ARGS) & \
 		wait -n; echo "one of the two (camera driver / detector) stopped: stopping both"'
 
@@ -577,7 +606,7 @@ start:
 
 # make camera_test: ONLY the camera and the ArUco detector, no use case, no drones: a tmux window with the camera + detector, the topics
 # (camera, detection, ids in view) and the picture with the detected markers (rqt_image_view) opens by itself.   make stop closes it.
-#   make camera_test [MODE=usb|browser] [CAM_DEVICE=/dev/videoN] [MARKER_CM=6]      (USB camera found by name)
+#   make camera_test [MODE=auto|udp|usb|jetson_http|browser] [CAM_DEVICE=/dev/videoN] [MARKER_CM=6]      (a USB camera is found by name)
 CAMERA_ENV ?= real
 camera_test:
 	@python3 $(WS)/src/magis_bringup/scripts/start.py --camera-test --env $(CAMERA_ENV) --profile camera-test --ws $(WS) --ids 1 --timeout $(GATE_TIMEOUT) --overrides "$(MAKEOVERRIDES)"
