@@ -1057,6 +1057,184 @@ def wave_figure(path, k, phases, t_c, cmd, actuals):
     return lines
 
 
+def _sine_fit(t, z, w):
+    """z ~ amp sin(w t + phase) + offset + slope t -> (amp, phase rad)"""
+    A = np.column_stack([np.sin(w * t), np.cos(w * t), np.ones(len(t)), t - np.mean(t)])
+    a, b, _, _ = np.linalg.lstsq(A, z, rcond=None)[0]
+    return math.hypot(a, b), math.atan2(b, a)
+
+
+def _height_lag(tc, zc, ta, za, max_lag):
+    """delay [s] and gain of the measured height against its set point over the whole wave: the shift of the set point
+    that fits the measured height best (rms), each with its mean removed. Robust where a sine fit over a part of one
+    slow period is not."""
+    tg = np.arange(max(tc[0], ta[0]), min(tc[-1], ta[-1]), 0.02)
+    if len(tg) < 50:
+        return float("nan"), float("nan")
+    c = np.interp(tg, tc, zc)
+    c = c - np.mean(c)
+    a = np.interp(tg, ta, za)
+    a = a - np.mean(a)
+    best = (float("nan"), np.inf, float("nan"))
+    for lag in np.arange(-max_lag, max_lag + 1e-9, 0.02):
+        m = (tg - lag >= tg[0]) & (tg - lag <= tg[-1])
+        if m.sum() < 0.5 * len(tg):
+            continue
+        s = np.interp(tg[m] - lag, tg, c)
+        gain = float(np.dot(a[m], s) / max(np.dot(s, s), 1e-12))
+        e = float(np.mean((a[m] - s) ** 2))
+        if e < best[1]:
+            best = (float(lag), e, gain)
+    return best[0], best[2]
+
+
+def _bob_frequency(t, z):
+    """rad/s of the bobbing in these set points: the frequency whose sine leaves the smallest residual (coarse, then fine)"""
+    def resid(w):
+        A = np.column_stack([np.sin(w * t), np.cos(w * t), np.ones(len(t)), t - np.mean(t)])
+        x = np.linalg.lstsq(A, z, rcond=None)[0]
+        return float(np.sum((z - A @ x) ** 2))
+    grid = np.arange(0.05, 3.0, 0.01)
+    w0 = grid[int(np.argmin([resid(w) for w in grid]))]
+    fine = np.arange(max(0.02, w0 - 0.01), w0 + 0.01, 0.0002)
+    return float(fine[int(np.argmin([resid(w) for w in fine]))])
+
+
+def ring_wave_figure(path, ids, phases, tracks):
+    """swarm_ring_wave.png: every circular WAVE of the swarm (all drones together): the ring's turning speed (set point vs measured),
+    each drone's distance from the ring centre, and the bobbing phase of each drone around the ring (set point vs measured, and the
+    neighbour differences). -> text lines for summary.txt, [] when no circular wave was flown."""
+    waves = []
+    for ph in phases.get(ids[0], []) if ids else []:
+        if ph["state"] != "WAVE":
+            continue
+        per = []
+        for k in ids:
+            tc, c = tracks[k]["cmd"] if tracks[k]["cmd"][1] is not None else (None, None)
+            if c is None or not tracks[k]["actual"]:
+                continue
+            tc, c = _cut(tc, c, ph["start"], ph["end"], gap=1e9)
+            name, ta, pa = tracks[k]["actual"][-1]
+            ta, a = _cut(ta, pa, ph["start"], ph["end"], gap=1e9)
+            okc, oka = np.isfinite(c).all(axis=1), np.isfinite(a).all(axis=1)
+            tc, c, ta, a = tc[okc], c[okc], ta[oka], a[oka]
+            if len(tc) > 20 and len(ta) > 20 and max(np.ptp(c[:, 0]), np.ptp(c[:, 1])) > 0.1:
+                per.append((k, name, tc, c, ta, a))
+        if len(per) >= 2:
+            waves.append((ph, per))
+    if not waves:
+        return []
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(len(waves), 4, figsize=(22, 4.8 * len(waves) + 0.8), squeeze=False,
+                             gridspec_kw=dict(width_ratios=[1.25, 1.25, 1.0, 0.9]))
+    colours = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    lines = []
+    for row, (ph, per) in enumerate(waves):
+        sp_ax, rad_ax, ph_ax, text = axes[row]
+        # the ring: centre and radius of all set points together
+        allc = np.vstack([c for _, _, _, c, _, _ in per])
+        cx, cy, _ = fit_circle(allc[:, 0], allc[:, 1])
+        block, w_cmd_all, rows_ph = [], [], []
+        t_ref = per[0][2][0]
+        # the full-amplitude part of the bobbing, common to all drones: where every set point swings to >= 97 % of its largest swing
+        z_lo, z_hi = -np.inf, np.inf
+        for _, _, tc, c, _, _ in per:
+            zc = c[:, 2] - np.median(c[:, 2])
+            if np.ptp(zc) > 0.05:
+                full = np.where(np.abs(zc) >= 0.97 * np.max(np.abs(zc)))[0]
+                z_lo, z_hi = max(z_lo, tc[full[0]]), min(z_hi, tc[full[-1]])
+        bob = np.isfinite(z_lo) and z_hi - z_lo > 1.0
+        wz = None
+        if bob:
+            tc0, c0 = per[0][2], per[0][3]
+            mz = (tc0 >= z_lo) & (tc0 <= z_hi)
+            wz = _bob_frequency(tc0[mz] - t_ref, c0[mz, 2])
+        for i, (k, name, tc, c, ta, a) in enumerate(per):
+            col = colours[i % len(colours)]
+            ang_c = np.unwrap(np.arctan2(c[:, 1] - cy, c[:, 0] - cx))
+            ang_a = np.unwrap(np.arctan2(a[:, 1] - cy, a[:, 0] - cx))
+            w_c = smooth(tc, derivative(tc, ang_c), 0.3)
+            w_a = smooth(ta, derivative(ta, ang_a), 0.5)
+            sp_ax.plot(tc, w_c, "--", color=col, lw=1.0)
+            sp_ax.plot(ta, w_a, color=col, lw=1.2, label="drone%d (%s)" % (k, name))
+            r_c = np.hypot(c[:, 0] - cx, c[:, 1] - cy)
+            r_a = np.hypot(a[:, 0] - cx, a[:, 1] - cy)
+            rad_ax.plot(tc, 100 * r_c, "--", color=col, lw=1.0)
+            rad_ax.plot(ta, 100 * r_a, color=col, lw=1.2, label="drone%d" % k)
+            # steady part: the set point turns at >= 95 % of its top speed
+            top = np.nanpercentile(np.abs(w_c), 98)
+            fast = np.where(np.abs(w_c) >= 0.95 * top)[0]
+            lo, hi = (tc[fast[0]], tc[fast[-1]]) if len(fast) > 1 and tc[fast[-1]] - tc[fast[0]] > 1.0 else (tc[0], tc[-1])
+            mc, ma = (tc >= lo) & (tc <= hi), (ta >= lo) & (ta <= hi)
+            # mean turning speed over the steady part: angle turned / time (robust to the wobble around the ring)
+            w_cmd = float((ang_c[mc][-1] - ang_c[mc][0]) / (tc[mc][-1] - tc[mc][0])) if mc.sum() > 10 else float("nan")
+            w_act = float((ang_a[ma][-1] - ang_a[ma][0]) / (ta[ma][-1] - ta[ma][0])) if ma.sum() > 10 else float("nan")
+            w_cmd_all.append(w_cmd)
+            rc, ra = float(np.median(r_c[mc])), float(np.mean(r_a[ma])) if ma.sum() > 10 else float("nan")
+            # bobbing: frequency from the set points, then amplitude and phase of set point and measured over the whole wave
+            if wz:   # set point: amplitude and phase in the full-amplitude part (a pure sine there, exact);
+                # measured: the set point's phase minus the measured delay x frequency, and its amplitude x the measured gain, both
+                # over the WHOLE wave (a sine fit of the measured height over the few seconds every drone is at full amplitude
+                # -- a third of one 16 s period -- is badly conditioned and gave random phases and 80-320 % amplitudes)
+                bc = (tc >= z_lo) & (tc <= z_hi)
+                amp_c, phase_c = _sine_fit(tc[bc] - t_ref, c[bc, 2], wz)
+                lag, gain = _height_lag(tc, c[:, 2], ta, a[:, 2], min(0.5 * math.pi / wz, 4.0))
+                amp_a, phase_a = amp_c * gain, phase_c - wz * lag
+                rows_ph.append((k, i, phase_c, phase_a, amp_c, amp_a, wz, float(np.mean(ang_c[:5]))))
+            block.append("drone%d (%s, steady %.1f-%.1f s)" % (k, name, lo, hi))
+            block.append("  ring speed commanded [rad/s]   %8.3f" % w_cmd)
+            block.append("  ring speed flown [rad/s]       %8.3f" % w_act)
+            block.append("  radius commanded [cm]          %8.2f" % (100 * rc))
+            block.append("  radius flown [cm]              %8.2f" % (100 * ra))
+            if wz:
+                block.append("  bob amplitude cmd / flown [cm] %5.1f / %4.1f (%.0f %%)" % (100 * amp_c, 100 * amp_a, 100 * amp_a / amp_c if amp_c else float("nan")))
+        # phases around the ring, in ring order (start angle), relative to the first drone
+        if rows_ph:
+            rows_ph.sort(key=lambda r_: r_[7])
+            wz = rows_ph[0][6]
+            ref_c, ref_a = rows_ph[0][2], rows_ph[0][3]
+            xs = np.arange(len(rows_ph))
+            rel_c = [float(wrap_deg(math.degrees(r_[2] - ref_c))) for r_ in rows_ph]
+            rel_a = [float(wrap_deg(math.degrees(r_[3] - ref_a))) for r_ in rows_ph]
+            ph_ax.plot(xs, rel_c, "k--o", label="set point")
+            ph_ax.plot(xs, rel_a, "o-", color="#d62728", label="flown")
+            ph_ax.set_xticks(xs)
+            ph_ax.set_xticklabels(["drone%d" % r_[0] for r_ in rows_ph])
+            ph_ax.set_ylabel("bob phase vs the first drone [deg]")
+            ph_ax.set_title("bobbing phase around the ring (%.3f rad/s, period %.1f s)" % (wz, 2 * math.pi / wz), fontsize=10, loc="left")
+            ph_ax.legend(fontsize=8)
+            block.append("bobbing %.3f rad/s (period %.1f s), full amplitude %.1f-%.1f s; phase step to the next drone round the ring,"
+                         " set point / flown [deg]:" % (wz, 2 * math.pi / wz, z_lo, z_hi))
+            n = len(rows_ph)
+            for j in range(n):
+                a_, b_ = rows_ph[j], rows_ph[(j + 1) % n]
+                dc = float(wrap_deg(math.degrees(a_[2] - b_[2])))
+                da = float(wrap_deg(math.degrees(a_[3] - b_[3])))
+                block.append("  drone%d -> drone%d  %7.1f / %7.1f   (error %+.1f)" % (a_[0], b_[0], dc, da, float(wrap_deg(da - dc))))
+        if w_cmd_all:
+            ratio = (rows_ph[0][6] / np.median(w_cmd_all)) if rows_ph else float("nan")
+            block.insert(0, "ring speed %.3f rad/s (%.1f s per lap), bobbing / ring speed = %.2f" % (np.median(w_cmd_all), 2 * math.pi / abs(np.median(w_cmd_all)), ratio))
+        sp_ax.set_title("%s: ring turning speed [rad/s] (dashed = set point)" % ph["name"], fontsize=10, loc="left")
+        rad_ax.set_title("distance from the ring centre [cm] (dashed = set point)", fontsize=10, loc="left")
+        for ax in (sp_ax, rad_ax, ph_ax):
+            ax.grid(True, alpha=0.3)
+            ax.tick_params(labelsize=8)
+        sp_ax.legend(fontsize=8, loc="lower center")
+        for ax in (sp_ax, rad_ax):
+            ax.set_xlabel("time [s]", fontsize=8)
+        text.axis("off")
+        text.text(0.0, 1.0, "\n".join(block), family="monospace", fontsize=8, va="top", transform=text.transAxes)
+        lines += ["%s (whole swarm)" % ph["name"]] + block + [""]
+    height = fig.get_size_inches()[1]
+    fig.suptitle("circular waves of the swarm: ring speed, radius and bobbing phase", fontsize=11, x=0.01, y=1 - 0.12 / height, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.45 / height))
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+    return lines
+
+
 # ------------------------------------------------------------------------------------------------ main
 
 def load_low_level(path=LOW_LEVEL_YAML):
@@ -1294,6 +1472,10 @@ def main(argv=None):
             if lines:
                 print("wrote %s" % os.path.join(out_dir, name))
                 summary.append("== %s\n%s" % (name, "\n".join(lines)))
+        lines = ring_wave_figure(os.path.join(out_dir, "swarm_ring_wave.png"), ids, phases, tracks)
+        if lines:
+            print("wrote %s" % os.path.join(out_dir, "swarm_ring_wave.png"))
+            summary.append("== swarm_ring_wave.png\n%s" % "\n".join(lines))
         whole, per_phase = path_rows(phases, ids)
         if a.window and a.window != "all":
             lo, hi = (float(x) for x in a.window.split(":"))

@@ -7,6 +7,15 @@
 
 namespace magis_swarm_control {
 
+// althold stick range. The firmware turns the stick into a climb request (stick - 1500) / 4 cm/s, capped at -100 / +120 cm/s
+// (MagisV2 altitudehold.cpp), so a stick below 1100 or above 1980 asks for nothing more. Below mincheck (1050 to 1100) the
+// firmware sees THROTTLE_LOW: motors stop (MOTOR_STOP) and yaw is ignored, in the air. 1150 keeps a margin above that.
+// With stick_per_mps_z the largest z velocity althold can ask for is (1980 - 1500) / stick_per_mps_z up and
+// (1500 - 1150) / stick_per_mps_z down, whatever max_vel_z says.
+constexpr double ALTHOLD_STICK_MIN = 1150.0;
+constexpr double ALTHOLD_STICK_MAX = 1980.0;
+constexpr double ALTHOLD_STICK_CENTRE = 1500.0;
+
 struct ThrustState {
   double pulse_slot = -1.0;   // s into the sigma-delta slot, -1 = new slot
   double pulse_error = 0.0;   // m, climb owed
