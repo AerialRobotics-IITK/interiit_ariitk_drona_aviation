@@ -38,8 +38,11 @@ Attitude::Output Attitude::update(const Vec3& accel, double yaw, double yaw_sp) 
   const double a_fwd = c * accel.x() + s * accel.y();
   const double a_left = -s * accel.x() + c * accel.y();
   const double m = p_.max_tilt_deg;
-  out.pitch_deg = clamp(std::atan2(a_fwd, GRAVITY) * RAD2DEG, -m, m);    // + = nose down = forward
-  out.roll_deg = clamp(-std::atan2(a_left, GRAVITY) * RAD2DEG, -m, m);   // + = right down = right
+  const double pitch_wanted = std::atan2(a_fwd, GRAVITY) * RAD2DEG;
+  const double roll_wanted = -std::atan2(a_left, GRAVITY) * RAD2DEG;
+  if (std::fabs(pitch_wanted) >= m || std::fabs(roll_wanted) >= m) out.limits |= LIMIT_TILT;
+  out.pitch_deg = clamp(pitch_wanted, -m, m);   // + = nose down = forward
+  out.roll_deg = clamp(roll_wanted, -m, m);     // + = right down = right
   out.setpoint.roll = out.roll_deg / RAD2DEG;
   out.setpoint.pitch = out.pitch_deg / RAD2DEG;
   out.setpoint.tilt = std::hypot(out.setpoint.roll, out.setpoint.pitch);
@@ -47,7 +50,9 @@ Attitude::Output Attitude::update(const Vec3& accel, double yaw, double yaw_sp) 
   out.pitch_us = stick(STICK_CENTRE + tiltToStickUs(out.pitch_deg));
 
   // yaw error -> turn rate -> stick (+ stick = clockwise, so a counter-clockwise turn lowers it)
-  out.yaw_rate = clamp(p_.yaw_kp * wrapPi(yaw_sp - yaw), -p_.max_yaw_rate, p_.max_yaw_rate);
+  const double yaw_rate_wanted = p_.yaw_kp * wrapPi(yaw_sp - yaw);
+  if (std::fabs(yaw_rate_wanted) >= p_.max_yaw_rate) out.limits |= LIMIT_YAW_RATE;
+  out.yaw_rate = clamp(yaw_rate_wanted, -p_.max_yaw_rate, p_.max_yaw_rate);
   out.yaw_us = stick(STICK_CENTRE - p_.stick_per_rad_s * out.yaw_rate);
   return out;
 }

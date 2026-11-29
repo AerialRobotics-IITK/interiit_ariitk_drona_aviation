@@ -34,6 +34,8 @@ class Thrust {
   // DIRECT: begin from the stick the firmware sees now (bumpless)
   void startDirect(const DroneState& state, double stick_now);
   bool directStarted() const { return s_.z_stick >= 0.0; }
+  // the last altHold() / direct() call ended with the stick (or the acceleration) at its end
+  bool atLimit() const { return at_limit_; }
   // DIRECT: vertical velocity setpoint -> stick us (starts itself from the centre stick if needed)
   int direct(const DroneState& state, double vz_sp, double dt);
 
@@ -42,6 +44,7 @@ class Thrust {
 
   LowLevelParams p_;
   ThrustState s_;
+  bool at_limit_ = false;
 };
 
 }  // namespace magis_swarm_control
