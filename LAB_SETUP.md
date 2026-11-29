@@ -140,6 +140,13 @@ More: `docs/mocap/04-lab-pc-setup.md`, `docs/mocap/08-troubleshooting.md`.
 
 ## 4. The camera: mounting, name, driver
 
+**Which camera:** `mode:` in `src/camera_driver/config/camera_driver.yaml` = `auto` (default: the Jetson pole camera if its UDP frames arrive, else the USB camera; `auto.order`), `udp` (the pole camera) or `usb` (the previous C920). On the command line `MODE=auto|udp|usb`.
+The Jetson pole camera needs no `/dev/cam1` and no udev rule: from power-on it sends greyscale 1080p JPEG frames over **UDP on Ethernet**
+(Jetson `192.168.10.2` -> this PC `192.168.10.1`, port 5600, 30 fps; address in `jetson.host`). One time on this PC: give the Ethernet port `192.168.10.1/24`
+(nmcli), `net.core.rmem_max=26214400`, `sudo ufw allow 5600/udp` (commands in `src/camera_driver/README.md`). Then power the Jetson, wait about 40 s,
+`ping 192.168.10.2`, `make cam_check`. Only one program may receive the stream (not with `pole_viewer.py`). Calibrate it with `experiments/jetson_camera_aruco`
+(`calibrate=true`, copy the result to `~/.magis/cameras/cam1_pole.yaml`). The rest of this section (4.1 to 4.3) is for the USB camera.
+
 ### 4.1 Mount
 Logitech C920x flat against the roof, **centre of the room, lens facing straight down**, long image side along x. Use an **active** USB cable.
 (The cable may point to +x or -x: the pose calibration finds the heading.)

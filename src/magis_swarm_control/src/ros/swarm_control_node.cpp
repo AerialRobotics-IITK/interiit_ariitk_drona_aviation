@@ -28,6 +28,9 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
   prev_controller_.assign(params_.swarm.num_drones, ControllerState::IDLE);
   prev_blocked_.assign(params_.swarm.num_drones, false);
   blocked_since_.assign(params_.swarm.num_drones, -1.0);
+  limit_since_.assign(params_.swarm.num_drones, std::array<double, kLimits>{-1, -1, -1, -1, -1, -1, -1});
+  limit_reported_ = limit_since_;
+  limit_last_report_.assign(params_.swarm.num_drones, -1e9);
 
   const auto period = std::chrono::duration<double>(1.0 / params_.mission.control_rate);
   timer_ = create_wall_timer(std::chrono::duration_cast<std::chrono::nanoseconds>(period),
@@ -55,6 +58,44 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                 "a_brake %.1f m/s^2, jerk %.1f m/s^3; from 0.25 m/s it starts at a %.1f cm gap, from 1.0 m/s at %.1f cm",
                 100.0 * collision_->stopGap(), 100.0 * c.target_gap, 100.0 * c.stop_margin, c.a_brake, c.max_jerk,
                 100.0 * (collision_->stopGap() + collision_->stopDistance(0.25)), 100.0 * (collision_->stopGap() + collision_->stopDistance(1.0)));
+  }
+}
+
+// prints "[LIMIT] droneK: ..." when a drone's low level reaches one of its maximums, and when it comes off it.
+// A start is printed at most once every tracking_log_period per drone; an end only for a start that was printed.
+void SwarmControlNode::reportLimits(size_t i, unsigned limits, double now, MissionOutput& out) {
+  const LowLevelParams& p = params_.low_level;
+  char text[8][64];
+  std::snprintf(text[0], 64, "speed at max %.1f m/s", p.max_vel_xy);
+  std::snprintf(text[1], 64, "climb speed at max %.1f m/s", p.max_vel_z);
+  std::snprintf(text[2], 64, "acceleration at max %.1f m/s2", p.max_accel_xy);
+  std::snprintf(text[3], 64, "acceleration change at max %.0f m/s3", p.max_accel_slew);
+  std::snprintf(text[4], 64, "tilt at max %.0f deg", p.max_tilt_deg);
+  std::snprintf(text[5], 64, "turn rate at max %.1f rad/s", p.max_yaw_rate);
+  std::snprintf(text[6], 64, "throttle stick at its end");
+  static const char* const ends[kLimits] = {"speed", "climb speed", "acceleration", "acceleration change", "tilt", "turn rate", "throttle stick"};
+  const int id = params_.swarm.swarm_ids[i] + params_.swarm.id_offset;
+  for (int b = 0; b < kLimits; ++b) {
+    const bool at = (limits >> b) & 1u;
+    double& since = limit_since_[i][b];
+    double& reported = limit_reported_[i][b];
+    char buf[160];
+    if (at && since < 0.0) {
+      since = now;
+      if (now - limit_last_report_[i] >= params_.debug.tracking_log_period) {
+        std::snprintf(buf, sizeof(buf), "[LIMIT] drone%d: %s", id, text[b]);
+        out.log_lines.push_back(buf);
+        reported = since;
+        limit_last_report_[i] = now;
+      }
+    } else if (!at && since >= 0.0) {
+      if (reported == since) {
+        std::snprintf(buf, sizeof(buf), "[LIMIT] drone%d: %s below max again (%.1f s)", id, ends[b], now - since);
+        out.log_lines.push_back(buf);
+      }
+      since = -1.0;
+      reported = -1.0;
+    }
   }
 }
 
@@ -154,11 +195,15 @@ void SwarmControlNode::controlTick() {
     if (blocked[i] && !prev_blocked_[i]) {   // log only when the braking starts
       char buf[512];
       std::snprintf(buf, sizeof(buf),
-                    "[SAFETY] collision filter braking drone%d: its closing speed toward drone%d (surface gap %.1f cm) is brought to zero along the "
-                    "line joining them (horizontal and/or vertical), planned stop at %.1f cm; only drone%d is braked; a move group holding it is frozen",
+                    "[SAFETY] barrier ON drone%d: too close to drone%d (gap %.1f cm), braking to stop at %.1f cm",
                     params_.swarm.swarm_ids[i] + params_.swarm.id_offset,
                     params_.swarm.swarm_ids[std::max(0, filtered[i].nearest)] + params_.swarm.id_offset, 100.0 * filtered[i].nearest_gap,
-                    100.0 * collision_->stopGap(), params_.swarm.swarm_ids[i] + params_.swarm.id_offset);
+                    100.0 * collision_->stopGap());
+      out.log_lines.push_back(buf);
+    }
+    if (!blocked[i] && prev_blocked_[i]) {   // and when it lets go
+      char buf[128];
+      std::snprintf(buf, sizeof(buf), "[SAFETY] barrier OFF drone%d: clear of its neighbours", params_.swarm.swarm_ids[i] + params_.swarm.id_offset);
       out.log_lines.push_back(buf);
     }
     if (blocked[i]) blocked_distance = filtered[i].nearest_gap + 2.0 * (0.5 * params_.high_level.planner.drone_diameter);
@@ -194,11 +239,9 @@ void SwarmControlNode::controlTick() {
     high_level_->setHold(static_cast<DroneId>(i), target);
     char buf[400];
     std::snprintf(buf, sizeof(buf),
-                  "[SAFETY] collision retreat: the filter has held drone%d for %.1f s against drone%d (centre distance %.2f m); its hold point moves "
-                  "back along the line joining them to (%.2f, %.2f, %.2f), %.2f m from drone%d, so a formation can be planned again",
+                  "[SAFETY] collision retreat: drone%d held %.1f s against drone%d (%.2f m apart), hold point moves to (%.2f, %.2f, %.2f)",
                   params_.swarm.swarm_ids[i] + params_.swarm.id_offset, now - blocked_since_[i],
-                  params_.swarm.swarm_ids[j] + params_.swarm.id_offset, r.norm(), target.x(), target.y(), target.z(), (target - pj).norm(),
-                  params_.swarm.swarm_ids[j] + params_.swarm.id_offset);
+                  params_.swarm.swarm_ids[j] + params_.swarm.id_offset, r.norm(), target.x(), target.y(), target.z());
     out.log_lines.push_back(buf);
     blocked_since_[i] = -1.0;
   }
@@ -214,11 +257,13 @@ void SwarmControlNode::controlTick() {
       LowLevelController::Output o = low_level_[i].update(snap.drones[i], desired[i], now, dt, override_velocity);
       sticks[i] = o.command;
       debug[i] = o.debug;
+      reportLimits(i, o.debug.limits, now, out);
       for (const auto& m : o.messages) out.log_lines.push_back(m);
       active[i] = true;
       if (o.request_set_mode_angle) out.actions.push_back({static_cast<DroneId>(i), DroneAction::SET_MODE_ANGLE, 0.0});
       if (o.request_set_mode_althold) out.actions.push_back({static_cast<DroneId>(i), DroneAction::SET_MODE_ALTHOLD, 0.0});
     } else if (prev_controller_[i] == ControllerState::ACTIVE) {
+      reportLimits(i, 0u, now, out);
       low_level_[i].deactivate();
       sticks[i].release = true;   // one all-zero rpty: magisros takes the sticks back
     }

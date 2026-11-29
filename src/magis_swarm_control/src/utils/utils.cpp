@@ -99,6 +99,18 @@ std::vector<std::string> validate(const WaveParams& p) {
   positive(o, "wave.ramp_time", p.ramp_time);
   positive(o, "wave.line_tol", p.line_tol);
   if (p.laps < 1) o.push_back("wave.laps must be >= 1");
+  positive(o, "wave.ring_omega", p.ring_omega);
+  if (p.ring_laps < 1) o.push_back("wave.ring_laps must be >= 1");
+  nonNegative(o, "wave.ring_amplitude", p.ring_amplitude);
+  positive(o, "wave.z_track_speed", p.z_track_speed);
+  positive(o, "wave.ring_max_radius", p.ring_max_radius);
+  nonNegative(o, "wave.ring_max_amplitude", p.ring_max_amplitude);
+  if (p.ring_amplitude > p.ring_max_amplitude) o.push_back("wave.ring_amplitude is above wave.ring_max_amplitude");
+  positive(o, "wave.max_speed_xy", p.max_speed_xy);
+  positive(o, "wave.max_speed_z", p.max_speed_z);
+  if (p.circle_mode == CircleMode::CONTINUOUS && p.ring_omega > 0.0 && p.ring_laps >= 1 &&
+      6.283185307179586 * p.ring_laps / p.ring_omega < p.ramp_time)
+    o.push_back("wave.ring_laps / ring_omega: the ring turns for less than ramp_time (more laps or a smaller ring_omega)");
   positive(o, "wave.circle_tol", p.circle_tol);
   positive(o, "wave.max_speed", p.max_speed);
   positive(o, "wave.solo.radius", p.solo_radius);

@@ -23,6 +23,7 @@ class VelocityLoop {
   struct Output {
     Vec3 vel_sp = Vec3::Zero();    // m/s, world frame
     Vec3 accel_sp = Vec3::Zero();  // m/s^2, world frame, horizontal (z = 0)
+    unsigned limits = 0;           // LimitBit flags: the caps this tick reached
   };
 
   void reset();

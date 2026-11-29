@@ -227,6 +227,17 @@ void load(Loader& l, WaveParams& p) {
   l.get("wave.line_tol", p.line_tol);
   l.get("wave.laps", p.laps);
   l.get("wave.circle_tol", p.circle_tol);
+  l.getEnum<CircleMode>("wave.circle_mode", p.circle_mode,
+                        {{"rotate_once", CircleMode::ROTATE_ONCE}, {"continuous", CircleMode::CONTINUOUS}});
+  l.get("wave.ring_omega", p.ring_omega);
+  l.get("wave.ring_laps", p.ring_laps);
+  l.get("wave.ring_amplitude", p.ring_amplitude);
+  l.get("wave.z_track_speed", p.z_track_speed);
+  l.get("wave.z_phase_step", p.z_phase_step);
+  l.get("wave.ring_max_radius", p.ring_max_radius);
+  l.get("wave.ring_max_amplitude", p.ring_max_amplitude);
+  l.get("wave.max_speed_xy", p.max_speed_xy);
+  l.get("wave.max_speed_z", p.max_speed_z);
   l.get("wave.max_speed", p.max_speed);
   l.get("wave.solo.radius", p.solo_radius);
   l.get("wave.solo.lap_time", p.solo_lap_time);

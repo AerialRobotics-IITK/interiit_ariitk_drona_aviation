@@ -27,17 +27,17 @@ drones:
     port: 23
     mac: "2c:f4:32:51:af:3b"
     enabled: true
-  - aruco_id: 3                      # Pluto_2026_2543, on Qualisys in MODE 3 (AP + station: hotspot Pluto_2026_2543 as a way back in)
+  - aruco_id: 3                      # Pluto_2026_2421 (new drone 3, 29 Nov; replaces Pluto_2026_2543 at .55 / 2c:f4:32:11:f7:49)
     ip: 192.168.1.9
     port: 23
-    mac: "2c:f4:32:51:a7:93"
+    mac: "2c:f4:32:51:af:93"
     enabled: true
   - aruco_id: 2                      # Pluto_2026_2530, on Qualisys in MODE 1 (station only)
     ip: 192.168.1.77
     port: 23
     mac: "2c:f4:32:51:a9:bf"
     enabled: true
-  - aruco_id: 4                      # Pluto_2026_2544, on Qualisys in MODE 1 (station only)
+  - aruco_id: 4                      # Pluto_2026_2544, on Qualisys in MODE 3 (AP + station: hotspot Pluto_2026_2544 as a way back in)
     ip: 192.168.1.142
     port: 23
     mac: "2c:f4:32:11:d8:78"
