@@ -1,7 +1,7 @@
 """Mocap UDP receiver: one nav_msgs/Odometry topic per mocap body, <topic_prefix>/<body>/odom (default /real/mocap).
 
   ros2 launch magis_mocap_udp mocap.launch.py config:=src/magis_bringup/config/real.yaml     (make mocap)
-  ros2 launch magis_mocap_udp mocap.launch.py [port:=5555] [body_names:=camera,aruco_marker1,drone1] [topic_prefix:=/real/mocap]
+  ros2 launch magis_mocap_udp mocap.launch.py [port:=5555] [body_names:=camera,drone1,drone2,drone3,drone4,aruco_marker1] [topic_prefix:=/real/mocap]
       [stamp:=auto] [y_up:=false] [world_offset:=x,y,z] [world_yaw_deg:=0] [frame_id:=mocap]
 
 Every option comes from, in this order: the built-in default, `mocap.receiver` of the `config` YAML, a launch argument
@@ -13,7 +13,7 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration as LC
 from launch_ros.actions import Node
 
-DEFAULTS = {"port": 5555, "body_names": "camera,aruco_marker1,drone1", "topic_prefix": "/real/mocap", "stamp": "auto",
+DEFAULTS = {"port": 5555, "body_names": "camera,drone1,drone2,drone3,drone4,aruco_marker1", "topic_prefix": "/real/mocap", "stamp": "auto",
             "y_up": False, "world_offset": [0.0, 0.0, 0.0], "world_yaw_deg": 0.0, "frame_id": "mocap"}
 
 

@@ -452,6 +452,7 @@ def apply_uvc_controls(device, controls, log=print):
                 continue
             got = subprocess.run(["v4l2-ctl", "-d", device, "-C", name], stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, universal_newlines=True).stdout.strip().split(":")[-1].strip()
+            got = got.split(" ")[0]          # a menu control reads back as "1 (Manual Mode)"
             if got == str(want):
                 done = True
                 break
@@ -499,6 +500,12 @@ def open_camera(device, width=1920, height=1080, fps=30, fourcc="MJPG", focus=0,
             "taken in; the detector runs at 1920x1080." % (width, height, aw, ah))
     for _ in range(8):                      # let auto-white-balance / exposure settle, flush stale buffers
         cap.read()
+    if isinstance(src, str) and shutil.which("v4l2-ctl"):
+        # a C920 sets its own exposure_time_absolute (e.g. 312 = one frame time) when the stream starts, overwriting the
+        # value set above: apply the controls again now that it is streaming, then flush the frames taken before
+        apply_uvc_controls(device, controls, lambda m: None)
+        for _ in range(8):
+            cap.read()
     return cap
 
 

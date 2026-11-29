@@ -1,0 +1,1496 @@
+#!/usr/bin/env python3
+"""Graphs of one recorded test (analysis/<case>/<run>/bag), the same way for the four experiments.
+
+  analyze.py <run folder> [--case real_mocap|real_camera|gazebo_camera|vision_test] [--drones 1,2] [--window 10:40]
+             [--cameras-file calibration/output/cameras_mocap.yaml]
+  (use the wrapper:  ./analyze.sh <case> [run])      it needs rclpy to read the bag: it runs in the container.
+
+Flying experiments (real_mocap = controller tuning, real_camera, gazebo_camera), per drone, two figures:
+  drone<K>_setpoint_vs_actual.png   x y z and vx vy vz: the SET POINT of the high level controller against what the drone really did
+                                    (real_mocap: the mocap /real/mocap/droneK/{pose,velocity}; real_camera, gazebo_camera: the EKF /ekf2/droneK/odom)
+  drone<K>_attitude_command_vs_actual.png
+                                    what the LOW level controller COMMANDED (/droneK/rpty, the sticks, turned back into degrees) against what the
+                                    drone did (roll pitch yaw from the quaternion): roll, pitch, yaw angle (reference yaw), yaw rate, climb rate
+                                    (the throttle stick is a climb-rate request to the firmware altitude hold)
+Vision test (no flight), per drone: EKF against the drone's own mocap body, 3 x 3 graphs (position, velocity, roll pitch yaw):
+  drone<K>_ekf_vs_mocap_room.png     in the room (mocap) axes
+  drone<K>_ekf_vs_mocap_camera.png   in the camera axes (both moved into the camera frame with the saved camera pose)
+Every graph has two curves on ONE continuous time axis (0 = ARM). The coloured bands are the phases of THAT drone (ARMED, TAKEOFF, HOVER,
+FORMATION, WAVE, LANDING), read from the controller's log; each band shows the rms difference of that phase (red = the worst phase), dotted
+lines are the commands. drone<K>_phase_errors.png: a table of the difference of every quantity in every phase, the worst one framed.
+Also summary.txt in the same folder (plots/): the numbers of every graph.
+Every experiment, per drone, its own sensors against the reference (mocap, or the EKF, or both): droneK_imu.png (accelerometer and gyro; the
+accelerometer expected from the reference motion), droneK_attitude_altitude.png (flight controller roll / pitch / yaw, barometer altitude and
+climb speed), droneK_battery.png, droneK_sensor_phase_errors.png. A drone that never flew (no set points) gets no control graphs: the reason is printed and written in
+summary.txt. Flying experiments also: swarm_paths.png and swarm_paths_by_phase.png, all
+drones in the XY, XZ, YZ planes, commanded against actual; droneK_wave.png when the drone flew a WAVE: radius, delay, centre shift (circle),
+how much of the height was reached (up and down), from the steady part of the wave. With the EKF as reference the IMU comparison is not independent (the EKF uses it).
+Camera flight with the mocap watching (real_mocap_camera): three curves, set point (or command), EKF and mocap, in room and camera axes; the
+error of those graphs is against the MOCAP; EKF vs mocap figures and a second phase table for the estimation error. The mocap is drawn
+relative to the camera (its pose in the mocap frame), then placed with the calibrated camera pose the drones flew with.
+"""
+import argparse
+import glob
+import math
+import os
+import re
+import sys
+
+import numpy as np
+import yaml
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WS = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+CASES = ("real_mocap", "real_camera", "gazebo_camera", "vision_test", "real_mocap_camera")
+EVAL_YAML = os.path.join(WS, "src", "localization_eval", "config", "eval.yaml")
+LOW_LEVEL_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "low_level_controller.yaml")
+MISSION_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "mission.yaml")
+RAD2DEG = 180.0 / math.pi
+COL_A, COL_B, COL_C = "#111111", "#1f6fd1", "#e8710a"   # first curve (set point / mocap), second (what the drone did / EKF), third (mocap, real_mocap_camera)
+
+
+# ------------------------------------------------------------------------------------------------ maths (no ROS, tested)
+
+def wrap_deg(a):
+    return (np.asarray(a, float) + 180.0) % 360.0 - 180.0
+
+
+def quat_to_R(q):
+    """(N,4) xyzw -> (N,3,3)."""
+    q = np.asarray(q, float)
+    q = q / np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-12)
+    x, y, z, w = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+    R = np.empty((len(q), 3, 3))
+    R[:, 0, 0], R[:, 0, 1], R[:, 0, 2] = 1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)
+    R[:, 1, 0], R[:, 1, 1], R[:, 1, 2] = 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)
+    R[:, 2, 0], R[:, 2, 1], R[:, 2, 2] = 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)
+    return R
+
+
+def rpy_deg(R):
+    """(N,3,3) -> (N,3) roll, pitch, yaw in degrees (the ZYX angles; FLU body: roll + = right side down, pitch + = nose down, yaw + = left)."""
+    roll = np.arctan2(R[:, 2, 1], R[:, 2, 2])
+    pitch = -np.arcsin(np.clip(R[:, 2, 0], -1.0, 1.0))
+    yaw = np.arctan2(R[:, 1, 0], R[:, 0, 0])
+    return np.degrees(np.stack([roll, pitch, yaw], axis=1))
+
+
+def quat_rpy_deg(q):
+    return rpy_deg(quat_to_R(q)) if len(q) else np.zeros((0, 3))
+
+
+def stick_to_tilt_deg(us, tilt_map_deg, tilt_map_us, stick_per_deg=14.0):
+    """The inverse of Attitude::tiltToStickUs: a roll / pitch stick in us -> the tilt it asks for in degrees (signed)."""
+    d = np.asarray(us, float) - 1500.0
+    if len(tilt_map_deg) >= 2 and len(tilt_map_deg) == len(tilt_map_us):
+        return np.sign(d) * np.interp(np.abs(d), tilt_map_us, tilt_map_deg)
+    return d / stick_per_deg
+
+
+def yaw_rate_deg_s(us, stick_per_rad_s):
+    """Yaw stick -> the turn rate it asks for (counter-clockwise positive, like the yaw angle): + stick = clockwise."""
+    return -(np.asarray(us, float) - 1500.0) / stick_per_rad_s * RAD2DEG
+
+
+def climb_m_s(us, stick_per_mps_z):
+    """Throttle stick -> the climb rate it asks the firmware altitude hold for."""
+    return (np.asarray(us, float) - 1500.0) / stick_per_mps_z
+
+
+def moving_average(t, y, window):
+    """Average of y over the last `window` seconds (t increasing), NaN-safe."""
+    t, y = np.asarray(t, float), np.asarray(y, float)
+    out = np.full(len(y), np.nan)
+    lo = 0
+    for i in range(len(y)):
+        while t[i] - t[lo] > window:
+            lo += 1
+        seg = y[lo:i + 1]
+        seg = seg[np.isfinite(seg)]
+        if len(seg):
+            out[i] = seg.mean()
+    return out
+
+
+def derivative(t, y):
+    t, y = np.asarray(t, float), np.asarray(y, float)
+    if len(t) < 2:
+        return np.zeros(len(t))
+    d = np.gradient(y, t)
+    return d
+
+
+def resample(t_src, y_src, t_new):
+    """y_src at the times t_new (linear), NaN outside the span of t_src."""
+    t_src, y_src = np.asarray(t_src, float), np.asarray(y_src, float)
+    ok = np.isfinite(y_src)
+    if ok.sum() < 2:
+        return np.full(len(t_new), np.nan)
+    return np.interp(t_new, t_src[ok], y_src[ok], left=np.nan, right=np.nan)
+
+
+def camera_frame(R_wc, c, p, v, R_wb):
+    """World -> camera optical frame: position p (N,3), velocity v (N,3), orientation R_wb (N,3,3). R_wc: optical -> world, c: camera centre."""
+    R_cw = np.asarray(R_wc, float).T
+    p_c = (np.asarray(p, float) - np.asarray(c, float)) @ R_cw.T
+    v_c = np.asarray(v, float) @ R_cw.T
+    R_cb = np.einsum("ij,njk->nik", R_cw, R_wb)
+    return p_c, v_c, R_cb
+
+
+def difference(a, b, angle=False):
+    """(rms, max abs) of a - b where both exist."""
+    d = np.asarray(a, float) - np.asarray(b, float)
+    if angle:
+        d = wrap_deg(d)
+    d = d[np.isfinite(d)]
+    if len(d) == 0:
+        return None
+    return float(np.sqrt(np.mean(d ** 2))), float(np.max(np.abs(d)))
+
+
+# ------------------------------------------------------------------------------------------------ the graphs
+
+def panel(title, unit, a, b, angle=False, c=None):
+    """One graph = two curves (a, b), or three (c). Each = (label, t, y). The error of the graph (bands, table) is between a and the LAST
+    curve: with three curves that is the set point / command against the mocap, the real error."""
+    return dict(title=title, unit=unit, a=a, b=b, c=c, angle=angle)
+
+
+def error_pair(p):
+    return p["a"], (p["c"] if p.get("c") is not None else p["b"])
+
+
+PHASE_NAMES = {"DISCONNECTED": "disconnected", "NOT_READY": "not ready", "READY_DISARMED": "ready", "READY_ARMED": "ARMED",
+               "TAKING_OFF": "TAKEOFF", "HOVER": "HOVER", "FORMATION_MAKING_CIRCLE": "FORMATION circle",
+               "FORMATION_MAKING_LINEAR": "FORMATION line", "WAVE": "WAVE", "LANDING": "LANDING", "LANDED": "landed"}
+PHASE_COLOURS = {"READY_ARMED": "#bdbdbd", "TAKING_OFF": "#ff9800", "HOVER": "#4caf50", "FORMATION_MAKING_CIRCLE": "#9c27b0",
+                 "FORMATION_MAKING_LINEAR": "#9c27b0", "WAVE": "#00bcd4", "LANDING": "#f44336"}
+FLYING = ("TAKING_OFF", "HOVER", "FORMATION_MAKING_CIRCLE", "FORMATION_MAKING_LINEAR", "WAVE", "LANDING")
+
+
+def drone_phases(texts, k, t_end):
+    """The phases of ONE drone from the controller's log ("[FSM] droneK: OLD -> NEW (why)" on /rosout) -> [dict start, end, state, name].
+    A log line can be lost in a recording: when a line's OLD state is not the state we are in, the missing change is placed at the last
+    change of the whole swarm in between (else at that line). Repeated phases are numbered: HOVER 1, HOVER 2."""
+    mine, swarm = [], []
+    for t, kind, text in texts:
+        if kind != "log" or not text.startswith("swarm_control_node: [FSM] "):
+            continue
+        body = text.split("[FSM] ", 1)[1]
+        m = re.match(r"drone(\d+): (\w+) -> (\w+)", body)
+        if m:
+            if int(m.group(1)) == k:
+                mine.append((t, m.group(2), m.group(3)))
+            continue
+        m = re.match(r"(\w+) -> (\w+)", body)
+        if m:
+            swarm.append((t, m.group(1), m.group(2)))
+    changes = []                                            # [(time, new state)]
+    for t, old, new in sorted(mine):
+        if changes and changes[-1][1] != old:
+            between = [x[0] for x in swarm if changes[-1][0] < x[0] < t - 0.05]
+            changes.append((between[-1] if between else t, old))
+        changes.append((t, new))
+    if changes and changes[-1][1] == "LANDING":             # the last line lost: the swarm says when everybody was down
+        down = [x[0] for x in swarm if x[2] == "LANDED" and x[0] > changes[-1][0]]
+        if down:
+            changes.append((down[0], "LANDED"))
+    out = []
+    for i, (t, state) in enumerate(changes):
+        end = changes[i + 1][0] if i + 1 < len(changes) else max(t_end, t)
+        if out and out[-1]["state"] == state:
+            out[-1]["end"] = end
+        elif end - t > 0.2:                      # a state passed through instantly (a queued command starts at once) is not a phase
+            out.append(dict(start=t, end=end, state=state, name=PHASE_NAMES.get(state, state)))
+    for state in set(p["state"] for p in out if p["state"] in FLYING):
+        same = [p for p in out if p["state"] == state]
+        if len(same) > 1:
+            for n, p in enumerate(same, 1):
+                p["name"] = "%s %d" % (p["name"], n)
+    return out
+
+
+def flight_window(phases, before=3.0, after=5.0):
+    """From just before the drone was armed / flew to just after it was down (None: it never did)."""
+    used = [p for p in phases if p["state"] == "READY_ARMED" or p["state"] in FLYING]
+    return (used[0]["start"] - before, used[-1]["end"] + after) if used else None
+
+
+def phase_difference(panel_, start, end):
+    """(rms, max) of the two curves of a graph within one phase, or None (a curve is missing there)."""
+    (_, ta, ya), (_, tb, yb) = error_pair(panel_)
+    if not len(ta) or not len(tb):
+        return None
+    ta = np.asarray(ta, float)
+    m = (ta >= start) & (ta < end)
+    if m.sum() < 3:
+        return None
+    return difference(np.asarray(ya, float)[m], resample(tb, yb, ta[m]), panel_["angle"])
+
+
+def phase_table(panels, phases):
+    """-> (flying phases, [(panel, [(rms, max) or None per phase], index of the worst phase or None)])."""
+    flying = [p for p in phases if p["state"] in FLYING]
+    rows = []
+    for pn in panels:
+        vals = [phase_difference(pn, p["start"], p["end"]) for p in flying]
+        have = [(v[0], i) for i, v in enumerate(vals) if v]
+        rows.append((pn, vals, max(have)[1] if len(have) > 1 else None))
+    return flying, rows
+
+
+def _gaps(t, y, gap=0.5):
+    """Break the line where a curve has no data for a while (so it is not drawn straight across)."""
+    t, y = np.asarray(t, float), np.asarray(y, float)
+    if len(t) < 2:
+        return t, y
+    j = np.where(np.diff(t) > gap)[0] + 1
+    return np.insert(t, j, t[j - 1] + 1e-3), np.insert(y, j, np.nan)
+
+
+def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time [s]"):
+    """One continuous time axis for the whole flight: every graph is a full-width row, the drone's phases are coloured bands with their
+    names on top, and in each band the rms difference of that phase (the worst phase of a graph in red)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    phases = phases or []
+    n = len(panels)
+    fig, axes = plt.subplots(n, 1, figsize=(18, 2.15 * n + 1.6), squeeze=False, sharex=True)
+    axes = axes[:, 0]
+    if window is None:
+        ends = [x for pn in panels for c in (pn["a"], pn["b"], pn.get("c")) if c is not None and len(c[1]) for x in (c[1][0], c[1][-1])]
+        window = (min(ends), max(ends)) if ends else (0.0, 1.0)
+    span = max(window[1] - window[0], 1e-3)
+    flying, rows = phase_table(panels, phases)
+    lines = []
+    for r, (ax, pn) in enumerate(zip(axes, panels)):
+        (la, ta, ya), (lb, tb, yb) = pn["a"], pn["b"]
+        third = pn.get("c")
+        for ph in phases:
+            if ph["end"] < window[0] or ph["start"] > window[1]:
+                continue
+            ax.axvspan(ph["start"], ph["end"], color=PHASE_COLOURS.get(ph["state"], "#ffffff"), alpha=0.13, lw=0)
+            ax.axvline(ph["start"], color="#777777", lw=0.7)
+        ax.plot(*_gaps(ta, ya), "-", color=COL_A, lw=1.3, label=la)
+        ax.plot(*_gaps(tb, yb), "-", color=COL_B, lw=1.0, label=lb)
+        if third is not None:
+            ax.plot(*_gaps(third[1], third[2]), "-", color=COL_C, lw=1.0, label=third[0])
+        (_, te, ye), (_, tf, yf) = error_pair(pn)
+        diff = difference(ye, resample(tf, yf, te), pn["angle"]) if len(te) and len(tf) else None
+        text = pn["title"] + (" [%s]" % pn["unit"] if pn["unit"] else "")
+        if diff:
+            text += "      whole recording: rms %.3g  max %.3g" % diff
+        line = "%-34s %s" % (pn["title"], ("rms %.4g  max %.4g %s" % (diff + (pn["unit"],))) if diff else "no data on both curves")
+        if lb is None:                                          # a graph with one curve (nothing to compare with): what it did
+            v = np.asarray(ya, float)
+            v = v[np.isfinite(v)]
+            line = "%-34s %s" % (pn["title"], "start %.3g  end %.3g  min %.3g  max %.3g %s" % (v[0], v[-1], v.min(), v.max(), pn["unit"])
+                                 if len(v) else "no data")
+        if third is not None:                                   # three curves: also the error the controller saw, and the estimator's
+            for name, (p1, p2) in (("set - EKF", (pn["a"], pn["b"])), ("EKF - mocap", (third, pn["b"]))):
+                d = difference(p1[2], resample(p2[1], p2[2], p1[1]), pn["angle"]) if len(p1[1]) and len(p2[1]) else None
+                line += "   | %s rms %s" % (name, "%.4g" % d[0] if d else "-")
+            if diff:
+                text = pn["title"] + (" [%s]" % pn["unit"] if pn["unit"] else "") + "      %s - mocap: rms %.3g  max %.3g" % ((la.split(" (")[0],) + diff)
+        lines.append(line)
+        ax.set_title(text, fontsize=9, loc="left")
+        ax.grid(True, alpha=0.3)
+        ax.tick_params(labelsize=8)
+        vals, worst = rows[r][1], rows[r][2]
+        for i, ph in enumerate(flying):
+            if vals[i] and (min(ph["end"], window[1]) - max(ph["start"], window[0])) / span > 0.045:
+                ax.text(0.5 * (max(ph["start"], window[0]) + min(ph["end"], window[1])), 0.97, "rms %.3g" % vals[i][0],
+                        transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=7.5,
+                        color="#c62828" if i == worst else "#333333", fontweight="bold" if i == worst else "normal")
+        ax.margins(y=0.18)
+        ax.set_xlim(*window)
+        ax.legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=7.5, frameon=False)
+        for t, label in events:
+            ax.axvline(t, color="#222222", lw=0.6, ls=":")
+    for t, label in events:                      # the commands that were sent (dotted lines), their names in the first graph
+        if window[0] <= t <= window[1]:
+            axes[0].text(t, 0.03, " " + label, transform=axes[0].get_xaxis_transform(), fontsize=6.5, rotation=90, va="bottom", color="#222222")
+    level = 0
+    for ph in phases:                            # phase names above the first graph, alternating height so short phases stay readable
+        lo, hi = max(ph["start"], window[0]), min(ph["end"], window[1])
+        if hi - lo <= 0:
+            continue
+        axes[0].text(0.5 * (lo + hi), 1.17 + 0.13 * (level % 2), ph["name"], transform=axes[0].get_xaxis_transform(), ha="center",
+                     va="bottom", fontsize=8.5, fontweight="bold",
+                     bbox=dict(boxstyle="round,pad=0.25", fc=PHASE_COLOURS.get(ph["state"], "#eeeeee"), alpha=0.35, lw=0))
+        level += 1
+    axes[-1].set_xlabel(xlabel, fontsize=9)
+    height = fig.get_size_inches()[1]
+    fig.suptitle(suptitle, fontsize=11, x=0.01, y=1 - 0.12 / height, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.35 / height))
+    fig.savefig(path, dpi=100)
+    plt.close(fig)
+    return lines
+
+
+def draw_phase_table(path, suptitle, panels, phases):
+    """Which phase is worst: one row per quantity, one column per flying phase, the rms (and max) difference in each cell; the darker the cell
+    the worse that phase is for that quantity, the worst one framed. -> the same as text lines (empty list: the drone never flew)."""
+    flying, rows = phase_table(panels, phases)
+    if not flying:
+        return []
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    heat = np.full((len(rows), len(flying)), np.nan)
+    for r, (_, vals, _) in enumerate(rows):
+        top = max([v[0] for v in vals if v] or [0.0])
+        for i, v in enumerate(vals):
+            if v:
+                heat[r, i] = v[0] / top if top > 0 else 0.0
+    fig, ax = plt.subplots(figsize=(3.2 + 1.55 * len(flying), 1.6 + 0.5 * len(rows)))
+    ax.imshow(np.ma.masked_invalid(heat), cmap="OrRd", vmin=0.0, vmax=1.25, aspect="auto")
+    ax.set_xticks(range(len(flying)))
+    ax.set_xticklabels(["%s\n%.1f s" % (p["name"], p["end"] - p["start"]) for p in flying], fontsize=8)
+    ax.xaxis.tick_top()
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels(["%s [%s]" % (pn["title"], pn["unit"]) for pn, _, _ in rows], fontsize=8)
+    for r, (_, vals, worst) in enumerate(rows):
+        for i, v in enumerate(vals):
+            ax.text(i, r, "%.3g\nmax %.3g" % v if v else "-", ha="center", va="center", fontsize=7.5)
+        if worst is not None:
+            ax.add_patch(plt.Rectangle((worst - 0.48, r - 0.46), 0.96, 0.92, fill=False, ec="#000000", lw=2))
+    fig.suptitle(suptitle + "\nrms difference in each phase (framed = worst phase of that row)", fontsize=10, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+    out = ["%-34s" % "rms difference per phase" + "".join("%18s" % p["name"] for p in flying) + "   worst"]
+    for pn, vals, worst in rows:
+        out.append("%-34s" % ("%s [%s]" % (pn["title"], pn["unit"])) + "".join("%18s" % ("%.4g" % v[0] if v else "-") for v in vals) +
+                   "   " + (flying[worst]["name"] if worst is not None else "-"))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ reading what the bag holds
+
+def field(data, topic, name):
+    d = data.get(topic)
+    if not d or name not in d["f"]:
+        return None, None
+    return d["t"], d["f"][name]
+
+
+def series(data, topic, names):
+    """(t, (N, len(names)) array) or (None, None)."""
+    d = data.get(topic)
+    if not d or any(n not in d["f"] for n in names):
+        return None, None
+    return d["t"], np.stack([d["f"][n] for n in names], axis=1)
+
+
+def actual_topics(case, k):
+    """Where 'what the drone really did' comes from: pose topic, its position / orientation field names, velocity topic and field names."""
+    if case in ("real_mocap", "vision_test"):
+        return dict(label="mocap", pose="/real/mocap/drone%d/pose" % k, pos=["pose.position.x", "pose.position.y", "pose.position.z"],
+                    quat=["pose.orientation.x", "pose.orientation.y", "pose.orientation.z", "pose.orientation.w"],
+                    vel_topic="/real/mocap/drone%d/velocity" % k, vel=["twist.linear.x", "twist.linear.y", "twist.linear.z"])
+    return dict(label="EKF", pose="/ekf2/drone%d/odom" % k, pos=["pose.pose.position.x", "pose.pose.position.y", "pose.pose.position.z"],
+                quat=["pose.pose.orientation.x", "pose.pose.orientation.y", "pose.pose.orientation.z", "pose.pose.orientation.w"],
+                vel_topic="/ekf2/drone%d/odom" % k, vel=["twist.twist.linear.x", "twist.twist.linear.y", "twist.twist.linear.z"])
+
+
+def get_actual(data, case, k):
+    """-> dict t_p, p (N,3), q (N,4), t_v, v (N,3), label  (any may be None)."""
+    a = actual_topics(case, k)
+    t_p, p = series(data, a["pose"], a["pos"])
+    _, q = series(data, a["pose"], a["quat"])
+    t_v, v = series(data, a["vel_topic"], a["vel"])
+    return dict(t_p=t_p, p=p, q=q, t_v=t_v, v=v, label=a["label"])
+
+
+def _empty():
+    return ("no data", np.zeros(0), np.zeros(0))
+
+
+def flight_figures(data, case, k, low, events):
+    """-> [(file name, title, panels)] for a flying experiment."""
+    act = get_actual(data, case, k)
+    who = act["label"]
+    t_sp, sp = series(data, "/drone%d/controller/tracking" % k, ["data[%d]" % i for i in range(15)])
+    out = []
+    # ---- figure 1: set point of the high level controller against what the drone did
+    ps = []
+    for i, ax in enumerate("xyz"):
+        a = ("set point (high level)", t_sp, sp[:, 1 + i]) if sp is not None else _empty()
+        b = (who, act["t_p"], act["p"][:, i]) if act["p"] is not None else _empty()
+        ps.append(panel("position " + ax, "m", a, b))
+    for i, ax in enumerate("xyz"):
+        a = ("set point (high level)", t_sp, sp[:, 7 + i]) if sp is not None else _empty()
+        b = (who, act["t_v"], act["v"][:, i]) if act["v"] is not None else _empty()
+        ps.append(panel("velocity " + ax, "m/s", a, b))
+    out.append(("drone%d_setpoint_vs_actual.png" % k, "drone%d: set point of the high level controller vs %s (%s)" % (k, who, case), ps))
+    # ---- figure 2: what the low level controller commanded against what the drone did
+    t_r, r = series(data, "/drone%d/rpty" % k, ["roll", "pitch", "throttle", "yaw"])
+    ps = []
+    if r is not None:
+        live = np.any(r > 0, axis=1)                                  # all four 0 = override released
+        t_r, r = t_r[live], r[live].astype(float)
+    if act["q"] is not None:
+        rpy = quat_rpy_deg(act["q"])
+    for name, col, idx in (("roll", 0, 0), ("pitch", 1, 1)):
+        a = ("commanded (low level)", t_r, stick_to_tilt_deg(r[:, col], low["tilt_map_deg"], low["tilt_map_us"], low["stick_per_deg"])) \
+            if r is not None and len(r) else _empty()
+        b = (who, act["t_p"], rpy[:, idx]) if act["q"] is not None else _empty()
+        ps.append(panel(name, "deg", a, b))
+    a = ("reference yaw (high level)", t_sp, np.degrees(sp[:, 13])) if sp is not None else _empty()
+    b = (who, act["t_p"], rpy[:, 2]) if act["q"] is not None else _empty()
+    ps.append(panel("yaw angle", "deg", a, b, angle=True))
+    yaw_rate = None
+    if act["q"] is not None and len(act["t_p"]) > 3:
+        yaw_rate = moving_average(act["t_p"], derivative(act["t_p"], np.unwrap(np.radians(rpy[:, 2]))) * RAD2DEG, 0.2)
+    a = ("commanded (low level)", t_r, yaw_rate_deg_s(r[:, 3], low["stick_per_rad_s"])) if r is not None and len(r) else _empty()
+    b = (who + " (from the yaw angle)", act["t_p"], yaw_rate) if yaw_rate is not None else _empty()
+    ps.append(panel("yaw rate", "deg/s", a, b))
+    if low["z_mode"] == "althold":
+        a = ("commanded (throttle, 0.5 s average)", t_r, moving_average(t_r, climb_m_s(r[:, 2], low["stick_per_mps_z"]), 0.5)) \
+            if r is not None and len(r) else _empty()
+        b = (who, act["t_v"], act["v"][:, 2]) if act["v"] is not None else _empty()
+        ps.append(panel("climb rate (thrust request)", "m/s", a, b))
+    else:
+        a = ("throttle stick", t_r, r[:, 2]) if r is not None and len(r) else _empty()
+        ps.append(panel("throttle stick (z_mode direct)", "us", a, _empty()))
+    out.append(("drone%d_attitude_command_vs_actual.png" % k,
+                "drone%d: commanded by the low level controller vs %s (%s)" % (k, who, case), ps))
+    return out
+
+
+def vision_figures(data, k, cam, events):
+    """EKF against the drone's own mocap body: room axes, and camera axes if the camera pose is known."""
+    mo = get_actual(data, "vision_test", k)
+    ek = get_actual(data, "real_camera", k)
+    figs = []
+    for frame in ("room", "camera"):
+        if frame == "camera" and cam is None:
+            continue
+        sets = {}
+        for key, s in (("mocap", mo), ("EKF", ek)):
+            p, v, q = s["p"], s["v"], s["q"]
+            rpy = quat_rpy_deg(q) if q is not None else None
+            if frame == "camera" and p is not None and q is not None:
+                pc, _, Rc = camera_frame(cam[0], cam[1], p, np.zeros_like(p), quat_to_R(q))
+                p, rpy = pc, rpy_deg(Rc)
+            if frame == "camera" and v is not None:
+                v = v @ np.asarray(cam[0], float)                        # R_cw v = (v^T R_wc)^T
+            sets[key] = (s, p, v, rpy)
+        ps = []
+        for group, unit, names in (("position", "m", "xyz"), ("velocity", "m/s", "xyz"), ("", "deg", ("roll", "pitch", "yaw"))):
+            for i, nm in enumerate(names):
+                a_s, a_p, a_v, a_r = sets["mocap"]
+                b_s, b_p, b_v, b_r = sets["EKF"]
+                if group == "position":
+                    a = ("mocap", a_s["t_p"], a_p[:, i]) if a_p is not None else _empty()
+                    b = ("EKF", b_s["t_p"], b_p[:, i]) if b_p is not None else _empty()
+                elif group == "velocity":
+                    a = ("mocap", a_s["t_v"], a_v[:, i]) if a_v is not None else _empty()
+                    b = ("EKF", b_s["t_v"], b_v[:, i]) if b_v is not None else _empty()
+                else:
+                    a = ("mocap", a_s["t_p"], a_r[:, i]) if a_r is not None else _empty()
+                    b = ("EKF", b_s["t_p"], b_r[:, i]) if b_r is not None else _empty()
+                ps.append(panel((group + " " + nm).strip() if group else nm, unit, a, b, angle=not group))
+        figs.append(("drone%d_ekf_vs_mocap_%s.png" % (k, frame),
+                     "drone%d: EKF vs mocap, %s axes (vision test)" % (k, "room (mocap)" if frame == "room" else "camera"), ps))
+    return figs
+
+
+# ------------------------------------------------------------------------------------------------ real_mocap_camera: camera flies, mocap watches
+
+def R_to_quat(R):
+    """(N,3,3) -> (N,4) xyzw."""
+    R = np.asarray(R, float)
+    q = np.empty((len(R), 4))
+    for i, m in enumerate(R):
+        t = np.trace(m)
+        if t > 0:
+            s = math.sqrt(t + 1.0) * 2.0
+            q[i] = [(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, 0.25 * s]
+        else:
+            j = int(np.argmax(np.diag(m)))
+            k, n = (j + 1) % 3, (j + 2) % 3
+            s = math.sqrt(max(1.0 + m[j, j] - m[k, k] - m[n, n], 1e-12)) * 2.0
+            v = [0.0, 0.0, 0.0, 0.0]
+            v[j] = 0.25 * s
+            v[k] = (m[k, j] + m[j, k]) / s
+            v[n] = (m[n, j] + m[j, n]) / s
+            v[3] = (m[n, k] - m[k, n]) / s
+            q[i] = v
+    return q
+
+
+def _put(data, topic, names, values):
+    f = dict(data[topic]["f"])
+    for i, n in enumerate(names):
+        f[n] = values[:, i]
+    data[topic] = {"t": data[topic]["t"], "f": f}
+
+
+def mocap_to_room(data, k, mocap_cam, room_cam, offset=(0.0, 0.0, 0.0)):
+    """The mocap of drone K expressed in the room frame THROUGH THE CAMERA: relative to the camera as the mocap sees it (mocap_cam = (R_wc, c)
+    in the mocap frame), then placed with the calibrated camera pose (room_cam = (R_wc, c) in the room). offset: base_link in the axes of the
+    mocap body. -> a new data dict (the given one is not changed)."""
+    out = dict(data)
+    a = actual_topics("real_mocap", k)
+    R_conv = np.asarray(room_cam[0], float) @ np.asarray(mocap_cam[0], float).T      # mocap axes -> room axes
+    c_m, c_r = np.asarray(mocap_cam[1], float), np.asarray(room_cam[1], float)
+    _, p = series(data, a["pose"], a["pos"])
+    _, q = series(data, a["pose"], a["quat"])
+    if p is not None and q is not None:
+        R_mb = quat_to_R(q)
+        p = p + np.einsum("nij,j->ni", R_mb, np.asarray(offset, float))
+        _put(out, a["pose"], a["pos"], (p - c_m) @ R_conv.T + c_r)
+        _put(out, a["pose"], a["quat"], R_to_quat(np.einsum("ij,njk->nik", R_conv, R_mb)))
+    _, v = series(data, a["vel_topic"], a["vel"])
+    if v is not None:
+        _put(out, a["vel_topic"], a["vel"], v @ R_conv.T)
+    return out
+
+
+def to_camera_axes(data, k, room_cam):
+    """Set point, EKF and mocap (already in the room) of drone K in the calibrated camera's axes. -> a new data dict."""
+    out = dict(data)
+    R_cw = np.asarray(room_cam[0], float).T
+    c = np.asarray(room_cam[1], float)
+    for case in ("real_mocap", "real_camera"):
+        a = actual_topics(case, k)
+        _, p = series(data, a["pose"], a["pos"])
+        _, q = series(data, a["pose"], a["quat"])
+        if p is not None and q is not None:
+            _put(out, a["pose"], a["pos"], (p - c) @ R_cw.T)
+            _put(out, a["pose"], a["quat"], R_to_quat(np.einsum("ij,njk->nik", R_cw, quat_to_R(q))))
+        _, v = series(out if a["vel_topic"] == a["pose"] else data, a["vel_topic"], a["vel"])
+        if v is not None:
+            _put(out, a["vel_topic"], a["vel"], v @ R_cw.T)
+    topic = "/drone%d/controller/tracking" % k
+    pos, vel = ["data[%d]" % i for i in (1, 2, 3)], ["data[%d]" % i for i in (7, 8, 9)]
+    _, p = series(data, topic, pos)
+    _, v = series(data, topic, vel)
+    if p is not None:
+        _put(out, topic, pos, (p - c) @ R_cw.T)
+        _put(out, topic, vel, v @ R_cw.T)
+    return out
+
+
+def _three(ekf_panels, mocap_panels):
+    return [panel(e["title"], e["unit"], e["a"], e["b"], e["angle"], c=m["b"]) for e, m in zip(ekf_panels, mocap_panels)]
+
+
+def mocap_camera_figures(data, k, low, mocap_cam, room_cam, events, offset=(0.0, 0.0, 0.0)):
+    """-> (figures [(file, title, panels)], tables [(file, title, panels)]) for real_mocap_camera: set point / command, EKF and mocap."""
+    room = mocap_to_room(data, k, mocap_cam, room_cam, offset)
+    cam = to_camera_axes(room, k, room_cam)
+    figs, control = [], []
+    for frame, d in (("room", room), ("camera", cam)):
+        ekf = flight_figures(d, "real_camera", k, low, events)
+        moc = flight_figures(d, "real_mocap", k, low, events)
+        ps = _three(ekf[0][2], moc[0][2])
+        figs.append(("drone%d_setpoint_vs_ekf_vs_mocap_%s.png" % (k, frame),
+                     "drone%d: set point, EKF and mocap, %s axes (real_mocap_camera; flown on the EKF)" % (k, frame), ps))
+        if frame == "room":
+            att = _three(ekf[1][2], moc[1][2])
+            figs.append(("drone%d_attitude_command_vs_ekf_vs_mocap.png" % k,
+                         "drone%d: commanded by the low level controller, EKF and mocap (real_mocap_camera)" % k, att))
+            control = ps + att
+    est = vision_figures(room, k, room_cam, events)          # EKF against mocap: room and camera axes
+    figs += est
+    tables = [("drone%d_phase_errors.png" % k, "drone%d: CONTROL error, set point / command - mocap" % k, control),
+              ("drone%d_estimation_phase_errors.png" % k, "drone%d: ESTIMATION error, EKF - mocap (room axes)" % k, est[0][2])]
+    return figs, tables
+
+
+def run_camera_poses(run):
+    """(camera in the mocap frame, calibrated camera in the room) of a test, each (R_wc, c): the copies saved with the test, else today's."""
+    sys.path.insert(0, os.path.join(WS, "src", "aruco_detection"))
+    from aruco_detection.geometry import load_cameras
+    out = []
+    for saved, today, what in (("camera_pose_mocap.yaml", "cameras_mocap.yaml", "camera in the mocap frame (make mocap_extrinsics)"),
+                               ("camera_pose_used.yaml", "cameras_calibrated.yaml", "calibrated camera pose in the room (calibration/SETUP.md)")):
+        found = sorted(glob.glob(os.path.join(run, "params", "ekf_*", saved)))
+        path = found[-1] if found else os.path.join(WS, "calibration", "output", today)
+        if not os.path.isfile(path):
+            sys.exit("cannot compare with the mocap: no %s: %s is not there" % (what, path))
+        if not found:
+            print("WARNING: this test has no saved copy of the %s: today's %s is used" % (what, today))
+        c = load_cameras(path)["cameras"][0]
+        out.append((np.asarray(c["R_wc"], float), np.asarray(c["c"], float)))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the drone's sensors against the reference
+
+SENSOR_TOPICS = ("magisros/imu/data", "magisros/attitude", "magisros/altitude", "magisros/battery")
+G = 9.80665
+
+
+def smooth(t, y, window=0.1):
+    """Centred average over `window` seconds (no delay), NaN-safe; y (N,) or (N,M)."""
+    t, y = np.asarray(t, float), np.asarray(y, float)
+    if y.ndim == 2:
+        return np.stack([smooth(t, y[:, i], window) for i in range(y.shape[1])], axis=1) if len(y) else y
+    if len(t) < 3:
+        return y
+    lo = np.searchsorted(t, t - window / 2.0 - 1e-7, side="left")        # the margin keeps the window symmetric despite rounding
+    hi = np.searchsorted(t, t + window / 2.0 + 1e-7, side="right")
+    ok = np.isfinite(y)
+    total = np.concatenate([[0.0], np.cumsum(np.where(ok, y, 0.0))])
+    count = np.concatenate([[0], np.cumsum(ok)])
+    n = count[hi] - count[lo]
+    return np.where(n > 0, (total[hi] - total[lo]) / np.maximum(n, 1), np.nan)
+
+
+def quat_at(t_q, q, t):
+    """Orientation at the times t (linear, sign continuous, normalised)."""
+    q = np.array(q, float)
+    for i in range(1, len(q)):
+        if np.dot(q[i], q[i - 1]) < 0:
+            q[i] = -q[i]
+    out = np.stack([np.interp(t, t_q, q[:, i]) for i in range(4)], axis=1)
+    return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+
+
+def expected_accel(t_v, v, t_q, q, window=0.1):
+    """What a perfect accelerometer on the body would read from the reference: f = R^T (dv/dt + (0, 0, g)), body axes. -> (t, f (N,3))."""
+    t_v, v = np.asarray(t_v, float), np.asarray(v, float)
+    keep = np.concatenate([[True], np.diff(t_v) > 1e-4])
+    t_v, v = t_v[keep], v[keep]
+    if len(t_v) < 5:
+        return np.zeros(0), np.zeros((0, 3))
+    acc = np.stack([np.gradient(smooth(t_v, v[:, i], window), t_v) for i in range(3)], axis=1)
+    acc = smooth(t_v, acc, window) + np.array([0.0, 0.0, G])
+    R = quat_to_R(quat_at(t_q, q, t_v))
+    return t_v, np.einsum("nji,nj->ni", R, acc)
+
+
+def body_rates(t_q, q, window=0.1):
+    """Turn rates in the body axes from the change of the orientation over `window` [rad/s]. -> (t, w (N,3))."""
+    t_q = np.asarray(t_q, float)
+    if len(t_q) < 5:
+        return np.zeros(0), np.zeros((0, 3))
+    a, b = t_q - window / 2.0, t_q + window / 2.0
+    inside = (a >= t_q[0]) & (b <= t_q[-1])
+    t, a, b = t_q[inside], a[inside], b[inside]
+    qa, qb = quat_at(t_q, q, a), quat_at(t_q, q, b)
+    x1, y1, z1, w1 = -qa[:, 0], -qa[:, 1], -qa[:, 2], qa[:, 3]            # conj(qa) * qb
+    x2, y2, z2, w2 = qb[:, 0], qb[:, 1], qb[:, 2], qb[:, 3]
+    dq = np.stack([w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2, w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+                   w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2], axis=1)
+    sign = np.where(dq[:, 3] < 0, -1.0, 1.0)[:, None]
+    norm = np.linalg.norm(dq[:, :3], axis=1)
+    angle = 2.0 * np.arctan2(norm, np.abs(dq[:, 3]))
+    return t, sign * dq[:, :3] * (angle / np.maximum(norm, 1e-12))[:, None] / window
+
+
+def _offset(t_s, y_s, t_r, y_r, angle=False):
+    """The constant difference sensor - reference before the drone moves (the 3 s before ARM, else the first 2 s both exist)."""
+    if t_r is None or not len(t_r) or not len(t_s):
+        return None
+    d = np.asarray(y_s, float) - resample(t_r, y_r, t_s)
+    if angle:
+        d = wrap_deg(d)
+    ok = np.isfinite(d)
+    if not ok.any():
+        return None
+    before = ok & (t_s >= -3.0) & (t_s < 0.0)
+    use = before if before.sum() >= 3 else ok & (t_s <= t_s[ok][0] + 2.0)
+    return float(np.median(d[use]))
+
+
+def sensor_figures(data, k, refs):
+    """The drone's own sensors (magisros) against one or two references. refs = [(name, data dict, case whose topics hold it)]; with two,
+    the first is the EKF and the LAST the mocap (the error of the graph is against the last). -> figures [(file, title, panels)]."""
+    ref = []
+    for name, d, case in refs:
+        act = get_actual(d, case, k)
+        r = dict(name=name, act=act, acc=(None, None), gyro=(None, None), rpy=None)
+        if act["q"] is not None:
+            r["rpy"] = quat_rpy_deg(act["q"])
+            r["gyro"] = body_rates(act["t_p"], act["q"])
+            if act["v"] is not None:
+                r["acc"] = expected_accel(act["t_v"], act["v"], act["t_p"], act["q"])
+        ref.append(r)
+
+    def make(title, unit, sensor, others, angle=False):
+        """sensor = (label, t, y); others = one curve (label, t, y) or None per reference."""
+        curves = [o if o is not None else ("no data", np.zeros(0), np.zeros(0)) for o in others]
+        return panel(title, unit, sensor, curves[0], angle, c=curves[1] if len(curves) > 1 else None)
+
+    names = " and ".join(r["name"] for r in ref)
+    imu_t, acc = series(data, "/drone%d/magisros/imu/data" % k, ["linear_acceleration.%s" % a for a in "xyz"])
+    _, gyro = series(data, "/drone%d/magisros/imu/data" % k, ["angular_velocity.%s" % a for a in "xyz"])
+    imu = []
+    for what, unit, meas, key, scale in (("accelerometer", "m/s^2", acc, "acc", 1.0), ("gyro", "deg/s", gyro, "gyro", RAD2DEG)):
+        m = smooth(imu_t, meas) * scale if meas is not None else None
+        for i, axis in enumerate("xyz"):
+            sensor = ("drone IMU (0.1 s average)", imu_t, m[:, i]) if m is not None else ("drone IMU", np.zeros(0), np.zeros(0))
+            others = [(("expected from " if key == "acc" else "") + r["name"], r[key][0], r[key][1][:, i] * scale)
+                      if r[key][0] is not None and len(r[key][0]) else None for r in ref]
+            imu.append(make("%s %s" % (what, axis), unit, sensor, others))
+    # attitude, altitude, climb speed
+    att_t, att = series(data, "/drone%d/magisros/attitude" % k, ["vector.x", "vector.y", "vector.z"])
+    ps = []
+    for i, axis in enumerate(("roll", "pitch", "yaw")):
+        y = np.degrees(att[:, i]) if att is not None else None
+        label = "drone flight controller"
+        if axis == "yaw" and y is not None and ref[-1]["rpy"] is not None:       # its heading is magnetic: compare the changes
+            off = _offset(att_t, y, ref[-1]["act"]["t_p"], ref[-1]["rpy"][:, 2], angle=True)
+            if off is not None:
+                y = wrap_deg(y - off)
+                label += " (magnetic offset %.0f deg removed)" % (round(off) + 0.0)     # + 0.0: never "-0"
+        sensor = (label, att_t, y) if y is not None else ("drone flight controller", np.zeros(0), np.zeros(0))
+        others = [(r["name"], r["act"]["t_p"], r["rpy"][:, i]) if r["rpy"] is not None else None for r in ref]
+        ps.append(make(axis, "deg", sensor, others, angle=True))
+    alt_t, alt = series(data, "/drone%d/magisros/altitude" % k, ["altitude", "vario"])
+    for i, (title, unit) in enumerate((("barometer altitude", "m"), ("climb speed (barometer + accelerometer)", "m/s"))):
+        y = alt[:, i] if alt is not None else None
+        label = "drone"
+        if i == 0 and y is not None and ref[-1]["act"]["p"] is not None:         # the barometer is relative: same start as the reference
+            off = _offset(alt_t, y, ref[-1]["act"]["t_p"], ref[-1]["act"]["p"][:, 2])
+            if off is not None:
+                y = y - off
+                label += " (offset %.2f m removed at the start)" % (round(off, 2) + 0.0)
+        sensor = (label, alt_t, y) if y is not None else ("drone", np.zeros(0), np.zeros(0))
+        others = []
+        for r in ref:
+            a = r["act"]
+            val, t = (a["p"], a["t_p"]) if i == 0 else (a["v"], a["t_v"])
+            others.append((r["name"], t, val[:, 2]) if val is not None else None)
+        ps.append(make(title, unit, sensor, others))
+    bat_t, bat = series(data, "/drone%d/magisros/battery" % k, ["voltage"])
+    battery = panel("battery voltage", "V", ("battery", bat_t, bat[:, 0]) if bat is not None else ("battery", np.zeros(0), np.zeros(0)),
+                    (None, np.zeros(0), np.zeros(0)))
+    return [("drone%d_imu.png" % k, "drone%d: accelerometer and gyro against %s" % (k, names), imu),
+            ("drone%d_attitude_altitude.png" % k, "drone%d: the drone's attitude and barometer against %s" % (k, names), ps),
+            ("drone%d_battery.png" % k, "drone%d: battery" % k, [battery])]
+
+
+# ------------------------------------------------------------------------------------------------ the paths of all drones
+
+DRONE_COLOURS = ("#1f6fd1", "#d62728", "#2ca02c", "#9467bd", "#8c564b", "#e377c2")
+PLANES = (("x", "y", 0, 1), ("x", "z", 0, 2), ("y", "z", 1, 2))
+
+
+def _cut(t, xyz, start, end, gap=0.5):
+    """The positions between start and end, with a NaN where nothing came for a while (the line is broken there)."""
+    if t is None or xyz is None:
+        return np.zeros(0), np.zeros((0, 3))
+    m = (t >= start) & (t <= end)
+    t, xyz = t[m], np.asarray(xyz, float)[m]
+    if len(t) > 1:
+        j = np.where(np.diff(t) > gap)[0] + 1
+        t = np.insert(t, j, t[j - 1] + 1e-3)
+        xyz = np.insert(xyz, j, np.nan, axis=0)
+    return t, xyz
+
+
+def path_tracks(data, ids, actuals):
+    """-> {drone: dict(cmd=(t, xyz), actual=[(name, t, xyz), ...])}. actuals(k) = [(name, data dict, case)], the last one is the reference."""
+    out = {}
+    for k in ids:
+        t_c, cmd = series(data, "/drone%d/controller/tracking" % k, ["data[1]", "data[2]", "data[3]"])
+        acts = []
+        for name, d, case in actuals(k):
+            a = get_actual(d, case, k)
+            if a["p"] is not None:
+                acts.append((name, a["t_p"], a["p"]))
+        out[k] = dict(cmd=(t_c, cmd), actual=acts)
+    return out
+
+
+def draw_paths(path, suptitle, tracks, rows, every=2.0):
+    """All drones in the XY, XZ and YZ planes: where each was (solid / dotted) and where it was told to be (dashed), one row of three graphs
+    per time slice in rows = [(label, start, end)]. A thin grey line every `every` s joins the commanded and the real position of the same
+    moment; circle = start, cross = end. -> False when there is nothing to draw."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    if not any(tr["actual"] for tr in tracks.values()):
+        return False
+    fig, axes = plt.subplots(len(rows), 3, figsize=(18, 5.6 * len(rows) + 1.0), squeeze=False)
+    names = []
+    for r, (label, start, end) in enumerate(rows):
+        for i, (k, tr) in enumerate(sorted(tracks.items())):
+            colour = DRONE_COLOURS[(k - 1) % len(DRONE_COLOURS)]
+            t_c, cmd = _cut(tr["cmd"][0], tr["cmd"][1], start, end)
+            for j, (name, t_a, p_a) in enumerate(tr["actual"]):
+                if name not in names:
+                    names.append(name)
+                last = j == len(tr["actual"]) - 1
+                t, p = _cut(t_a, p_a, start, end)
+                if not len(t):
+                    continue
+                for c, (_, _, u, v) in enumerate(PLANES):
+                    ax = axes[r][c]
+                    ax.plot(p[:, u], p[:, v], "-" if last else ":", color=colour, lw=1.4 if last else 1.2, alpha=1.0 if last else 0.85)
+                    if last:
+                        ok = np.where(np.isfinite(p[:, u]))[0]
+                        if len(ok):
+                            ax.plot(p[ok[0], u], p[ok[0], v], "o", color=colour, ms=7, mfc="white")
+                            ax.plot(p[ok[-1], u], p[ok[-1], v], "X", color=colour, ms=8)
+                            ax.annotate("drone%d" % k, (p[ok[0], u], p[ok[0], v]), fontsize=8, color=colour, xytext=(5, 5), textcoords="offset points")
+                if last and len(t_c):                           # join "told" and "was" of the same moment
+                    moments = np.arange(math.ceil(np.nanmin(t_c) / every) * every, np.nanmax(t_c) + 1e-9, every)
+                    for m in moments:
+                        near = np.nanargmin(np.abs(t_c - m))
+                        if abs(t_c[near] - m) > 0.3 or not np.isfinite(cmd[near]).all():
+                            continue
+                        here = np.array([resample(t, p[:, n], [t_c[near]])[0] for n in range(3)])
+                        if not np.isfinite(here).all():
+                            continue
+                        for c, (_, _, u, v) in enumerate(PLANES):
+                            axes[r][c].plot([cmd[near, u], here[u]], [cmd[near, v], here[v]], "-", color="#888888", lw=0.7)
+                            axes[r][c].plot(cmd[near, u], cmd[near, v], ".", color=colour, ms=5)
+                            axes[r][c].plot(here[u], here[v], ".", color="#444444", ms=3.5)
+            if len(t_c):
+                for c, (_, _, u, v) in enumerate(PLANES):
+                    axes[r][c].plot(cmd[:, u], cmd[:, v], "--", color=colour, lw=1.1, alpha=0.9)
+        for c, (a, b, _, _) in enumerate(PLANES):
+            ax = axes[r][c]
+            ax.set_title("%s   %s%s plane" % (label, a.upper(), b.upper()), fontsize=10, loc="left")
+            ax.set_xlabel(a + " [m]", fontsize=8)
+            ax.set_ylabel(b + " [m]", fontsize=8)
+            ax.grid(True, alpha=0.3)
+            ax.tick_params(labelsize=8)
+            ax.margins(0.12)
+            ax.set_aspect("equal", adjustable="datalim")
+    styles = [("--", "commanded (high level set point)")]
+    styles += [("-" if n == names[-1] else ":", "actual: %s" % n) for n in names]
+    handles = [Line2D([], [], ls=ls, color="#333333", label=t) for ls, t in styles]
+    handles.append(Line2D([], [], color="#888888", lw=0.7, marker=".", label="same moment, every %.0f s" % every))
+    height = fig.get_size_inches()[1]
+    fig.legend(handles=handles, loc="upper right", fontsize=9, ncol=len(handles), frameon=False)
+    fig.suptitle(suptitle, fontsize=11, x=0.01, y=1 - 0.12 / height, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.75 / height))
+    fig.savefig(path, dpi=95)
+    plt.close(fig)
+    return True
+
+
+def path_rows(phases, ids):
+    """(whole flight, [one row per flying phase of the first drone that flew]) as (label, start, end)."""
+    windows = [w for w in (flight_window(phases[k]) for k in ids) if w]
+    whole = ("whole flight", min(w[0] for w in windows), max(w[1] for w in windows)) if windows else ("whole recording", -1e9, 1e9)
+    for k in ids:
+        flying = [p for p in phases[k] if p["state"] in FLYING]
+        if flying:
+            return whole, [(p["name"], p["start"], p["end"]) for p in flying]
+    return whole, []
+
+
+# ------------------------------------------------------------------------------------------------ tracking in a wave
+
+def fit_circle(x, y):
+    """Least squares circle through the points -> (cx, cy, radius)."""
+    mx, my = np.mean(x), np.mean(y)
+    u, v = x - mx, y - my
+    A = np.column_stack([u, v, np.ones(len(u))])
+    a, b, c = np.linalg.lstsq(A, u ** 2 + v ** 2, rcond=None)[0]
+    return mx + a / 2, my + b / 2, math.sqrt(max(c + (a / 2) ** 2 + (b / 2) ** 2, 0.0))
+
+
+def time_delay(t_c, cols_c, t_a, cols_a, longest=1.2):
+    """-> seconds the actual curves run behind the commanded ones: the shift that fits them best (a constant offset does not count)."""
+    best = (None, np.inf)
+    for tau in np.arange(-0.3, longest + 1e-9, 0.01):
+        err, n = 0.0, 0
+        for c, a in zip(cols_c, cols_a):
+            d = a - resample(t_c, c, t_a - tau)
+            d = d[np.isfinite(d)]
+            if len(d) > 10:
+                err += float(np.sum((d - d.mean()) ** 2))
+                n += len(d)
+        if n and err / n < best[1]:
+            best = (float(tau), err / n)
+    return best[0]
+
+
+def wave_tracking(t_c, cmd, t_a, act):
+    """How well ONE wave of ONE drone was followed. t_c, cmd (N,3): set points of the wave; t_a, act (M,3): where it really was.
+    -> dict(kind 'circle' | 'up-down' | None, window (start, end) of the steady part, numbers {name: value})."""
+    ok = np.isfinite(cmd).all(axis=1)
+    t_c, cmd = t_c[ok], cmd[ok]
+    ok = np.isfinite(act).all(axis=1)
+    t_a, act = t_a[ok], act[ok]
+    if len(t_c) < 10 or len(t_a) < 10:
+        return dict(kind=None)
+    circle = max(np.ptp(cmd[:, 0]), np.ptp(cmd[:, 1])) > 0.1
+    height = np.ptp(cmd[:, 2]) > 0.05
+    if not circle and not height:
+        return dict(kind=None)
+    n = {}
+    if circle:
+        cx, cy, r = fit_circle(cmd[:, 0], cmd[:, 1])
+        angle = np.unwrap(np.arctan2(cmd[:, 1] - cy, cmd[:, 0] - cx))
+        speed = np.abs(smooth(t_c, derivative(t_c, angle), 0.5))
+        fast = np.where(speed >= 0.95 * np.nanpercentile(speed, 98))[0]         # the part flown at full speed
+    def span(idx):
+        """first to last of these set points; too short: the whole wave"""
+        a, b = (t_c[idx[0]], t_c[idx[-1]]) if len(idx) > 1 else (t_c[0], t_c[-1])
+        return (a, b) if b - a >= 2.0 else (t_c[0], t_c[-1])
+
+    if height:                                          # the up-down has its own steady part: first to last full-size swing
+        swing = np.abs(cmd[:, 2] - cmd[0, 2])
+        z_start, z_end = span(np.where(swing >= 0.97 * np.max(swing))[0])
+    start, end = span(fast) if circle else (z_start, z_end)
+    m = (t_a >= start) & (t_a <= end)
+    if m.sum() < 10:
+        return dict(kind=None)
+    t, p = t_a[m], act[m]
+    sp = np.column_stack([resample(t_c, cmd[:, i], t) for i in range(3)])
+    d = p - sp
+    d = d[np.isfinite(d).all(axis=1)]
+    if circle:
+        off = np.hypot(p[:, 0] - cx, p[:, 1] - cy) - r
+        fx, fy, fr = fit_circle(p[:, 0], p[:, 1])
+        half = np.ptp(np.unwrap(np.arctan2(p[:, 1] - fy, p[:, 0] - fx))) >= math.pi
+        n["radius commanded [cm]"] = 100 * r
+        n["radius flown [cm]"] = 100 * (fr if half else r + np.mean(off))
+        if half:
+            n["centre shift x [cm]"] = 100 * (fx - cx)
+            n["centre shift y [cm]"] = 100 * (fy - cy)
+        n["distance from the circle rms [cm]"] = 100 * math.sqrt(np.mean(off ** 2))
+        n["distance from the circle max [cm]"] = 100 * np.max(np.abs(off))
+        n["delay [s]"] = time_delay(t_c, [cmd[:, 0], cmd[:, 1]], t, [p[:, 0], p[:, 1]])
+        n["error to the set point xy rms [cm]"] = 100 * math.sqrt(np.mean(np.sum(d[:, :2] ** 2, axis=1)))
+    else:
+        side = np.hypot(d[:, 0], d[:, 1])
+        n["sideways error rms [cm]"] = 100 * math.sqrt(np.mean(side ** 2))
+        n["sideways error max [cm]"] = 100 * np.max(side)
+    if height:
+        mz = (t_a >= z_start) & (t_a <= z_end)
+        t, p = t_a[mz], act[mz]
+        d = p - np.column_stack([resample(t_c, cmd[:, i], t) for i in range(3)])
+        d = d[np.isfinite(d).all(axis=1)]
+        if len(d) < 10:
+            return dict(kind=None)
+        tau = time_delay(t_c, [cmd[:, 2]], t, [p[:, 2]])
+        want = resample(t_c, cmd[:, 2], t - (tau or 0.0))
+        have = np.isfinite(want)
+        w, a = want[have] - np.mean(want[have]), p[have, 2] - np.mean(p[have, 2])
+        gain = float(np.dot(a, w) / np.dot(w, w)) if np.dot(w, w) > 0 else float("nan")
+        size = (np.nanpercentile(cmd[:, 2], 99.5) - np.nanpercentile(cmd[:, 2], 0.5)) / 2
+        n["up-down commanded +- [cm]"] = 100 * size
+        n["up-down reached +- [cm]"] = 100 * size * gain
+        n["up-down reached [% of commanded]"] = 100 * gain
+        n["height delay [s]"] = tau
+    n["height error mean [cm]"] = 100 * np.mean(d[:, 2])
+    n["height error rms [cm]"] = 100 * math.sqrt(np.mean(d[:, 2] ** 2))
+    return dict(kind="circle" if circle else "up-down", window=(start, end), numbers=n, centre=(cx, cy, r) if circle else None)
+
+
+def wave_figure(path, k, phases, t_c, cmd, actuals):
+    """droneK_wave.png: one row per WAVE phase: top view, distance from the circle (or from the set point), height, and the numbers of the
+    steady part (shaded). actuals = [(name, t, xyz)]. -> text lines for summary.txt, [] when there was no wave with a moving set point."""
+    waves = []
+    for ph in phases:
+        if ph["state"] != "WAVE" or cmd is None:
+            continue
+        tc, c = _cut(t_c, cmd, ph["start"], ph["end"], gap=1e9)
+        got = []
+        for name, t_a, p_a in actuals:
+            ta, a = _cut(t_a, p_a, ph["start"], ph["end"], gap=1e9)
+            if len(ta):
+                r = wave_tracking(tc, c, ta, a)
+                if r["kind"]:
+                    got.append((name, ta, a, r))
+        if got:
+            waves.append((ph, tc, c, got))
+    if not waves:
+        return []
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(len(waves), 4, figsize=(21, 4.8 * len(waves) + 0.8), squeeze=False,
+                             gridspec_kw=dict(width_ratios=[1, 1.25, 1.25, 0.9]))
+    lines = []
+    colours = ("#1f6fd1", "#ff7f0e")
+    for row, (ph, tc, c, got) in enumerate(waves):
+        top, dist, high, text = axes[row]
+        circle = got[-1][3]["kind"] == "circle"
+        top.plot(c[:, 0], c[:, 1], "k--", lw=1.2, label="commanded")
+        high.plot(tc, c[:, 2], "k--", lw=1.2, label="commanded")
+        if circle:
+            cx, cy, r = got[-1][3]["centre"]
+            top.plot(cx, cy, "k+", ms=9)
+            dist.axhline(0.0, color="k", ls="--", lw=1.2)
+        for i, (name, ta, a, res) in enumerate(got):
+            colour = colours[i % len(colours)]
+            top.plot(a[:, 0], a[:, 1], color=colour, lw=1.2, label=name)
+            high.plot(ta, a[:, 2], color=colour, lw=1.2, label=name)
+            if circle:
+                off = np.hypot(a[:, 0] - res["centre"][0], a[:, 1] - res["centre"][1]) - res["centre"][2]
+            else:
+                off = np.hypot(a[:, 0] - resample(tc, c[:, 0], ta), a[:, 1] - resample(tc, c[:, 1], ta))
+            dist.plot(ta, 100 * off, color=colour, lw=1.2, label=name)
+        for ax in (dist, high):
+            ax.axvspan(*got[-1][3]["window"], color="#4caf50", alpha=0.10)
+            ax.set_xlabel("time [s]", fontsize=8)
+        what = got[-1][3]["kind"] if not (circle and "up-down reached +- [cm]" in got[-1][3]["numbers"]) else "circle with up-down"
+        top.set_title("%s: %s, top view [m]" % (ph["name"], what), fontsize=10, loc="left")
+        top.set_aspect("equal", adjustable="datalim")
+        top.margins(0.15)
+        dist.set_title("outside (+) / inside (-) the commanded circle [cm]" if circle else "sideways distance from the set point [cm]",
+                       fontsize=10, loc="left")
+        high.set_title("height z [m]", fontsize=10, loc="left")
+        for ax in (top, dist, high):
+            ax.grid(True, alpha=0.3)
+            ax.tick_params(labelsize=8)
+        top.legend(fontsize=8, loc="upper right")
+        block = []
+        for name, _, _, res in got:
+            block.append("%s  (steady part %.1f-%.1f s)" % (name, res["window"][0], res["window"][1]))
+            block += ["  %-33s %8s" % (key, "-" if v is None else "%.2f" % v) for key, v in res["numbers"].items()]
+        text.axis("off")
+        text.text(0.0, 1.0, "\n".join(block), family="monospace", fontsize=8.5, va="top", transform=text.transAxes)
+        lines += ["drone%d %s: %s" % (k, ph["name"], what)] + block + [""]
+    height = fig.get_size_inches()[1]
+    fig.suptitle("drone%d: how it followed each wave (green = the steady part the numbers are taken from)" % k, fontsize=11, x=0.01,
+                 y=1 - 0.12 / height, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.45 / height))
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+    return lines
+
+
+def _sine_fit(t, z, w):
+    """z ~ amp sin(w t + phase) + offset + slope t -> (amp, phase rad)"""
+    A = np.column_stack([np.sin(w * t), np.cos(w * t), np.ones(len(t)), t - np.mean(t)])
+    a, b, _, _ = np.linalg.lstsq(A, z, rcond=None)[0]
+    return math.hypot(a, b), math.atan2(b, a)
+
+
+def _height_lag(tc, zc, ta, za, max_lag):
+    """delay [s] and gain of the measured height against its set point over the whole wave: the shift of the set point
+    that fits the measured height best (rms), each with its mean removed. Robust where a sine fit over a part of one
+    slow period is not."""
+    tg = np.arange(max(tc[0], ta[0]), min(tc[-1], ta[-1]), 0.02)
+    if len(tg) < 50:
+        return float("nan"), float("nan")
+    c = np.interp(tg, tc, zc)
+    c = c - np.mean(c)
+    a = np.interp(tg, ta, za)
+    a = a - np.mean(a)
+    best = (float("nan"), np.inf, float("nan"))
+    for lag in np.arange(-max_lag, max_lag + 1e-9, 0.02):
+        m = (tg - lag >= tg[0]) & (tg - lag <= tg[-1])
+        if m.sum() < 0.5 * len(tg):
+            continue
+        s = np.interp(tg[m] - lag, tg, c)
+        gain = float(np.dot(a[m], s) / max(np.dot(s, s), 1e-12))
+        e = float(np.mean((a[m] - s) ** 2))
+        if e < best[1]:
+            best = (float(lag), e, gain)
+    return best[0], best[2]
+
+
+def _bob_frequency(t, z):
+    """rad/s of the bobbing in these set points: the frequency whose sine leaves the smallest residual (coarse, then fine)"""
+    def resid(w):
+        A = np.column_stack([np.sin(w * t), np.cos(w * t), np.ones(len(t)), t - np.mean(t)])
+        x = np.linalg.lstsq(A, z, rcond=None)[0]
+        return float(np.sum((z - A @ x) ** 2))
+    grid = np.arange(0.05, 3.0, 0.01)
+    w0 = grid[int(np.argmin([resid(w) for w in grid]))]
+    fine = np.arange(max(0.02, w0 - 0.01), w0 + 0.01, 0.0002)
+    return float(fine[int(np.argmin([resid(w) for w in fine]))])
+
+
+def ring_wave_figure(path, ids, phases, tracks):
+    """swarm_ring_wave.png: every circular WAVE of the swarm (all drones together): the ring's turning speed (set point vs measured),
+    each drone's distance from the ring centre, and the bobbing phase of each drone around the ring (set point vs measured, and the
+    neighbour differences). -> text lines for summary.txt, [] when no circular wave was flown."""
+    waves = []
+    for ph in phases.get(ids[0], []) if ids else []:
+        if ph["state"] != "WAVE":
+            continue
+        per = []
+        for k in ids:
+            tc, c = tracks[k]["cmd"] if tracks[k]["cmd"][1] is not None else (None, None)
+            if c is None or not tracks[k]["actual"]:
+                continue
+            tc, c = _cut(tc, c, ph["start"], ph["end"], gap=1e9)
+            name, ta, pa = tracks[k]["actual"][-1]
+            ta, a = _cut(ta, pa, ph["start"], ph["end"], gap=1e9)
+            okc, oka = np.isfinite(c).all(axis=1), np.isfinite(a).all(axis=1)
+            tc, c, ta, a = tc[okc], c[okc], ta[oka], a[oka]
+            if len(tc) > 20 and len(ta) > 20 and max(np.ptp(c[:, 0]), np.ptp(c[:, 1])) > 0.1:
+                per.append((k, name, tc, c, ta, a))
+        if len(per) >= 2:
+            waves.append((ph, per))
+    if not waves:
+        return []
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(len(waves), 4, figsize=(22, 4.8 * len(waves) + 0.8), squeeze=False,
+                             gridspec_kw=dict(width_ratios=[1.25, 1.25, 1.0, 0.9]))
+    colours = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    lines = []
+    for row, (ph, per) in enumerate(waves):
+        sp_ax, rad_ax, ph_ax, text = axes[row]
+        # the ring: centre and radius of all set points together
+        allc = np.vstack([c for _, _, _, c, _, _ in per])
+        cx, cy, _ = fit_circle(allc[:, 0], allc[:, 1])
+        block, w_cmd_all, rows_ph = [], [], []
+        t_ref = per[0][2][0]
+        # the full-amplitude part of the bobbing, common to all drones: where every set point swings to >= 97 % of its largest swing
+        z_lo, z_hi = -np.inf, np.inf
+        for _, _, tc, c, _, _ in per:
+            zc = c[:, 2] - np.median(c[:, 2])
+            if np.ptp(zc) > 0.05:
+                full = np.where(np.abs(zc) >= 0.97 * np.max(np.abs(zc)))[0]
+                z_lo, z_hi = max(z_lo, tc[full[0]]), min(z_hi, tc[full[-1]])
+        bob = np.isfinite(z_lo) and z_hi - z_lo > 1.0
+        wz = None
+        if bob:
+            tc0, c0 = per[0][2], per[0][3]
+            mz = (tc0 >= z_lo) & (tc0 <= z_hi)
+            wz = _bob_frequency(tc0[mz] - t_ref, c0[mz, 2])
+        for i, (k, name, tc, c, ta, a) in enumerate(per):
+            col = colours[i % len(colours)]
+            ang_c = np.unwrap(np.arctan2(c[:, 1] - cy, c[:, 0] - cx))
+            ang_a = np.unwrap(np.arctan2(a[:, 1] - cy, a[:, 0] - cx))
+            w_c = smooth(tc, derivative(tc, ang_c), 0.3)
+            w_a = smooth(ta, derivative(ta, ang_a), 0.5)
+            sp_ax.plot(tc, w_c, "--", color=col, lw=1.0)
+            sp_ax.plot(ta, w_a, color=col, lw=1.2, label="drone%d (%s)" % (k, name))
+            r_c = np.hypot(c[:, 0] - cx, c[:, 1] - cy)
+            r_a = np.hypot(a[:, 0] - cx, a[:, 1] - cy)
+            rad_ax.plot(tc, 100 * r_c, "--", color=col, lw=1.0)
+            rad_ax.plot(ta, 100 * r_a, color=col, lw=1.2, label="drone%d" % k)
+            # steady part: the set point turns at >= 95 % of its top speed
+            top = np.nanpercentile(np.abs(w_c), 98)
+            fast = np.where(np.abs(w_c) >= 0.95 * top)[0]
+            lo, hi = (tc[fast[0]], tc[fast[-1]]) if len(fast) > 1 and tc[fast[-1]] - tc[fast[0]] > 1.0 else (tc[0], tc[-1])
+            mc, ma = (tc >= lo) & (tc <= hi), (ta >= lo) & (ta <= hi)
+            # mean turning speed over the steady part: angle turned / time (robust to the wobble around the ring)
+            w_cmd = float((ang_c[mc][-1] - ang_c[mc][0]) / (tc[mc][-1] - tc[mc][0])) if mc.sum() > 10 else float("nan")
+            w_act = float((ang_a[ma][-1] - ang_a[ma][0]) / (ta[ma][-1] - ta[ma][0])) if ma.sum() > 10 else float("nan")
+            w_cmd_all.append(w_cmd)
+            rc, ra = float(np.median(r_c[mc])), float(np.mean(r_a[ma])) if ma.sum() > 10 else float("nan")
+            # bobbing: frequency from the set points, then amplitude and phase of set point and measured over the whole wave
+            if wz:   # set point: amplitude and phase in the full-amplitude part (a pure sine there, exact);
+                # measured: the set point's phase minus the measured delay x frequency, and its amplitude x the measured gain, both
+                # over the WHOLE wave (a sine fit of the measured height over the few seconds every drone is at full amplitude
+                # -- a third of one 16 s period -- is badly conditioned and gave random phases and 80-320 % amplitudes)
+                bc = (tc >= z_lo) & (tc <= z_hi)
+                amp_c, phase_c = _sine_fit(tc[bc] - t_ref, c[bc, 2], wz)
+                lag, gain = _height_lag(tc, c[:, 2], ta, a[:, 2], min(0.5 * math.pi / wz, 4.0))
+                amp_a, phase_a = amp_c * gain, phase_c - wz * lag
+                rows_ph.append((k, i, phase_c, phase_a, amp_c, amp_a, wz, float(np.mean(ang_c[:5]))))
+            block.append("drone%d (%s, steady %.1f-%.1f s)" % (k, name, lo, hi))
+            block.append("  ring speed commanded [rad/s]   %8.3f" % w_cmd)
+            block.append("  ring speed flown [rad/s]       %8.3f" % w_act)
+            block.append("  radius commanded [cm]          %8.2f" % (100 * rc))
+            block.append("  radius flown [cm]              %8.2f" % (100 * ra))
+            if wz:
+                block.append("  bob amplitude cmd / flown [cm] %5.1f / %4.1f (%.0f %%)" % (100 * amp_c, 100 * amp_a, 100 * amp_a / amp_c if amp_c else float("nan")))
+        # phases around the ring, in ring order (start angle), relative to the first drone
+        if rows_ph:
+            rows_ph.sort(key=lambda r_: r_[7])
+            wz = rows_ph[0][6]
+            ref_c, ref_a = rows_ph[0][2], rows_ph[0][3]
+            xs = np.arange(len(rows_ph))
+            rel_c = [float(wrap_deg(math.degrees(r_[2] - ref_c))) for r_ in rows_ph]
+            rel_a = [float(wrap_deg(math.degrees(r_[3] - ref_a))) for r_ in rows_ph]
+            ph_ax.plot(xs, rel_c, "k--o", label="set point")
+            ph_ax.plot(xs, rel_a, "o-", color="#d62728", label="flown")
+            ph_ax.set_xticks(xs)
+            ph_ax.set_xticklabels(["drone%d" % r_[0] for r_ in rows_ph])
+            ph_ax.set_ylabel("bob phase vs the first drone [deg]")
+            ph_ax.set_title("bobbing phase around the ring (%.3f rad/s, period %.1f s)" % (wz, 2 * math.pi / wz), fontsize=10, loc="left")
+            ph_ax.legend(fontsize=8)
+            block.append("bobbing %.3f rad/s (period %.1f s), full amplitude %.1f-%.1f s; phase step to the next drone round the ring,"
+                         " set point / flown [deg]:" % (wz, 2 * math.pi / wz, z_lo, z_hi))
+            n = len(rows_ph)
+            for j in range(n):
+                a_, b_ = rows_ph[j], rows_ph[(j + 1) % n]
+                dc = float(wrap_deg(math.degrees(a_[2] - b_[2])))
+                da = float(wrap_deg(math.degrees(a_[3] - b_[3])))
+                block.append("  drone%d -> drone%d  %7.1f / %7.1f   (error %+.1f)" % (a_[0], b_[0], dc, da, float(wrap_deg(da - dc))))
+        if w_cmd_all:
+            ratio = (rows_ph[0][6] / np.median(w_cmd_all)) if rows_ph else float("nan")
+            block.insert(0, "ring speed %.3f rad/s (%.1f s per lap), bobbing / ring speed = %.2f" % (np.median(w_cmd_all), 2 * math.pi / abs(np.median(w_cmd_all)), ratio))
+        sp_ax.set_title("%s: ring turning speed [rad/s] (dashed = set point)" % ph["name"], fontsize=10, loc="left")
+        rad_ax.set_title("distance from the ring centre [cm] (dashed = set point)", fontsize=10, loc="left")
+        for ax in (sp_ax, rad_ax, ph_ax):
+            ax.grid(True, alpha=0.3)
+            ax.tick_params(labelsize=8)
+        sp_ax.legend(fontsize=8, loc="lower center")
+        for ax in (sp_ax, rad_ax):
+            ax.set_xlabel("time [s]", fontsize=8)
+        text.axis("off")
+        text.text(0.0, 1.0, "\n".join(block), family="monospace", fontsize=8, va="top", transform=text.transAxes)
+        lines += ["%s (whole swarm)" % ph["name"]] + block + [""]
+    height = fig.get_size_inches()[1]
+    fig.suptitle("circular waves of the swarm: ring speed, radius and bobbing phase", fontsize=11, x=0.01, y=1 - 0.12 / height, ha="left")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.45 / height))
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+    return lines
+
+
+# ------------------------------------------------------------------------------------------------ main
+
+def load_low_level(path=LOW_LEVEL_YAML):
+    with open(path) as f:
+        doc = yaml.safe_load(f)
+    return dict(doc["swarm_control_node"]["ros__parameters"]["low_level"])
+
+
+def run_settings(run):
+    """The controller settings of a test -> (low level values, text saying where they come from). They are saved into <run>/params/<time>/
+    each time the controller starts; a test without them (recorded before, or without a controller) uses today's file, which may differ."""
+    saved = sorted(glob.glob(os.path.join(run, "params", "*", "low_level_controller.yaml")))
+    if not saved:
+        return load_low_level(), "NOT SAVED with this test: today's low_level_controller.yaml is used (it may differ from the one flown)"
+    note = "saved with the test: %s" % os.path.relpath(os.path.dirname(saved[-1]), run)
+    values = [load_low_level(p) for p in saved]
+    if any(v != values[-1] for v in values):
+        note += "; the controller was started %d times with DIFFERENT values, the last ones are used" % len(saved)
+    return values[-1], note
+
+
+def read_run_info(run):
+    info = {}
+    p = os.path.join(run, "run.txt")
+    if os.path.isfile(p):
+        for line in open(p):
+            if "=" in line:
+                k, v = line.strip().split("=", 1)
+                info[k] = v
+    return info
+
+
+def find_drones(data):
+    ids = set()
+    for name in data:
+        m = re.match(r"^/(?:drone|ekf2/drone|real/mocap/drone)(\d+)/", name)
+        if m:
+            ids.add(int(m.group(1)))
+    return sorted(ids)
+
+
+def arena_limits(run):
+    """(arena_min, arena_max) the test was flown with (saved with the test), else today's mission.yaml."""
+    saved = sorted(glob.glob(os.path.join(run, "params", "*", "mission.yaml")))
+    with open(saved[-1] if saved else MISSION_YAML) as f:
+        swarm = yaml.safe_load(f)["swarm_control_node"]["ros__parameters"]["swarm"]
+    return swarm["arena_min"], swarm["arena_max"]
+
+
+def why_not_flown(texts, k, phases, position, arena):
+    """Why drone k has no set points, from the commands sent and the controller's log -> one sentence (or two).
+    phases: of this drone; position: (N,3) where it was (None: no position recorded); arena: (min, max)."""
+    logs = [s.split("swarm_control_node: ", 1)[1] for _, kind, s in texts if kind == "log" and s.startswith("swarm_control_node: ")]
+    if not logs:
+        return "the controller was not running (nothing from it in this recording)"
+    sent = [s.split()[0].upper() for _, kind, s in texts if kind == "command" and s.strip()]
+    armed = any(p["state"] == "READY_ARMED" or p["state"] in FLYING for p in phases)
+    word = "TAKEOFF" if armed else "ARM"
+    refused = [line for line in logs if re.match(r"(WARN|ERROR) %s refused" % word, line)]
+    refused = [line for line in refused if "drone%d " % k in line] or refused
+    if word not in sent:
+        why = "it was armed, but TAKEOFF was never sent" if armed else "ARM was never sent"
+        if "KILL" in sent:
+            why += " (KILL was sent)"
+    elif refused:
+        why = refused[-1].split(" ", 1)[1]
+    elif armed:
+        why = "TAKEOFF was sent, but the controller never took over the drone (see drones.log of this test)"
+    else:
+        why = "ARM was sent, but it did not arm"
+    if armed:
+        return why
+    state = phases[-1]["name"] if phases else "never seen by the controller"
+    why += ". Last state: %s" % state
+    if position is None or not len(position):
+        return why + "; there is no position of it in this recording"
+    x, y = np.nanmedian(np.asarray(position, float)[:, :2], axis=0)
+    lo, hi = arena
+    if not (lo[0] <= x <= hi[0] and lo[1] <= y <= hi[1]):
+        why += "; its position x %.2f, y %.2f m is OUTSIDE the allowed area (x %g to %g, y %g to %g m)" % (x, y, lo[0], hi[0], lo[1], hi[1])
+    return why
+
+
+def command_events(texts):
+    keep = ("ARM", "TAKEOFF", "LAND", "KILL", "FORMATION", "WAVE", "GOTO", "STOP")
+    return [(t, s.split()[0] if s else s) for t, kind, s in texts if kind == "command" and s and s.split()[0].upper() in keep]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("run", help="run folder, analysis/<case>/<run> (contains bag/)")
+    ap.add_argument("--case", choices=CASES, default="")
+    ap.add_argument("--drones", default="")
+    ap.add_argument("--window", default="", help="a:b seconds on the graphs' time axis (0 = ARM); all = the whole recording (default: ARM to landed)")
+    ap.add_argument("--cameras-file", default="")
+    a = ap.parse_args(argv)
+    run = os.path.abspath(a.run)
+    bag = os.path.join(run, "bag")
+    if not os.path.isdir(bag):
+        sys.exit("no bag folder in %s" % run)
+    info = read_run_info(run)
+    case = a.case or info.get("case") or os.path.basename(os.path.dirname(run))
+    if case not in CASES:
+        sys.exit("unknown case '%s' (one of %s)" % (case, ", ".join(CASES)))
+    sys.path.insert(0, HERE)
+    import bag_reader                                                       # reads the bag (needs rclpy)
+    wanted = set()
+    ids = [int(d) for d in (a.drones or info.get("drones", "")).replace(" ", ",").split(",") if d.strip()]
+    probe_ids = ids or [1, 2, 3, 4]
+    for k in probe_ids:
+        wanted |= {"/drone%d/controller/tracking" % k, "/drone%d/rpty" % k}
+        for c in ("real_mocap", "real_camera"):
+            t = actual_topics(c, k)
+            wanted |= {t["pose"], t["vel_topic"]}
+        wanted |= {"/drone%d/%s" % (k, n) for n in SENSOR_TOPICS}
+    wanted |= {"/swarm/command", "/rosout"}                       # /rosout: the controller's log, where the phases come from
+    data, texts, _, _, _ = bag_reader.read_bag(bag, wanted)
+    if not ids:
+        ids = find_drones({k: v for k, v in data.items() if v["t"].size})
+    if not ids:
+        sys.exit("no drone topics in the bag (was it recorded on the right ROS domain?)")
+    events = command_events(texts)
+    t_end = max([float(v["t"][-1]) for v in data.values() if len(v["t"])] or [0.0])
+    phases = {k: drone_phases(texts, k, t_end) for k in ids}
+    # one time axis for the whole flight: 0 = the first time a drone was armed (or flew); without a controller: the start of the recording
+    starts = [p["start"] for k in ids for p in phases[k] if p["state"] == "READY_ARMED" or p["state"] in FLYING]
+    zero = min(starts) if starts else 0.0
+    for v in data.values():
+        v["t"] = v["t"] - zero
+    events = [(t - zero, label) for t, label in events]
+    for k in ids:
+        for p in phases[k]:
+            p["start"] -= zero
+            p["end"] -= zero
+    xlabel = "time since ARM [s]" if starts else "time since the recording started [s]"
+    out_dir = os.path.join(run, "plots")
+    os.makedirs(out_dir, exist_ok=True)
+    cam = None
+    if case == "vision_test":
+        cfile = a.cameras_file or info.get("cameras_file") or os.path.join(WS, "calibration", "output", "cameras_mocap.yaml")
+        try:
+            sys.path.insert(0, os.path.join(WS, "src", "aruco_detection"))
+            from aruco_detection.geometry import load_cameras
+            c = load_cameras(cfile)["cameras"][0]
+            cam = (c["R_wc"], np.asarray(c["c"], float))
+        except Exception as exc:
+            print("camera axes figure skipped: cannot read the camera pose (%s): %s" % (cfile, exc))
+    offset = (0.0, 0.0, 0.0)
+    mocap_cam = room_cam = None
+    if case == "real_mocap_camera":
+        mocap_cam, room_cam = run_camera_poses(run)
+        with open(EVAL_YAML) as f:                              # where base_link is on the mocap body (the vision test's measured value)
+            offset = yaml.safe_load(f)["truth"].get("body_to_base_m", offset)
+    low, settings_note = run_settings(run)
+    summary = []
+    if case != "vision_test":
+        print("controller settings: " + settings_note)
+    if case != "real_mocap":                                    # the cases whose position comes from the camera + EKF
+        ekf = sorted(glob.glob(os.path.join(run, "params", "ekf_*")))
+        ekf_note = ("saved with the test: " + ", ".join(os.path.relpath(d, run) for d in ekf)) if ekf else "NOT SAVED with this test"
+        print("EKF settings: " + ekf_note)
+        summary.append("== EKF settings: %s\n" % ekf_note)
+    if case != "vision_test":
+        summary.append("== low level controller settings (%s)\n%s\n" % (settings_note, "\n".join("%-24s %s" % kv for kv in low.items())))
+    for k in ids:
+        tables = None
+        if case == "real_mocap_camera":
+            figs, tables = mocap_camera_figures(data, k, low, mocap_cam, room_cam, events, offset)
+        else:
+            figs = vision_figures(data, k, cam, events) if case == "vision_test" else flight_figures(data, case, k, low, events)
+        if a.window == "all":
+            window = None
+        elif a.window:
+            window = tuple(float(x) for x in a.window.split(":"))
+        else:
+            window = flight_window(phases[k])
+        if case != "vision_test" and not phases[k]:
+            print("drone%d: no phases in this recording (was the controller running?): the graphs have no phase bands" % k)
+        # the drone's own sensors against the reference(s) of this experiment
+        if case == "real_mocap_camera":
+            room = mocap_to_room(data, k, mocap_cam, room_cam, offset)
+            refs = [("EKF", data, "real_camera"), ("mocap", room, "real_mocap")]
+        elif case in ("real_mocap", "vision_test"):
+            refs = [("mocap", data, "real_mocap")]
+        else:
+            refs = [("EKF", data, "real_camera")]
+        sensors = sensor_figures(data, k, refs)
+        t_sp, _ = series(data, "/drone%d/controller/tracking" % k, ["data[1]"])
+        flown = case == "vision_test" or (t_sp is not None and len(t_sp) > 0)
+        if not flown:                                           # nothing to compare with: say why instead of drawing empty graphs
+            act = get_actual(data, "real_mocap" if case == "real_mocap" else "real_camera", k)
+            note = "drone%d never flew: %s" % (k, why_not_flown(texts, k, phases[k], act["p"], arena_limits(run)))
+            print(note + "\n   -> no set points, so no control, path or wave graphs for it")
+            summary.append("== %s\n   no set points, so no control, path or wave graphs for it\n" % note)
+            control = [f for f in figs if "setpoint" in f[0] or "command" in f[0]]
+            figs = [f for f in figs if f not in control]
+            old = [f[0] for f in control] + ["drone%d_phase_errors.png" % k, "drone%d_wave.png" % k]
+            for name in old:                                    # left from an earlier run of this script
+                if os.path.exists(os.path.join(out_dir, name)):
+                    os.remove(os.path.join(out_dir, name))
+            tables = [t for t in tables or [] if "estimation" in t[0]]
+        for name, title, panels in figs + sensors:
+            lines = draw(os.path.join(out_dir, name), title, panels, events, phases=phases[k], window=window, xlabel=xlabel)
+            summary.append("== %s\n%s\n" % (name, "\n".join(lines)))
+            print("wrote %s" % os.path.join(out_dir, name))
+        if tables is None:
+            tables = [("drone%d_phase_errors.png" % k, "drone%d (%s)" % (k, case), [p for _, _, ps in figs for p in ps])]
+        for table_name, table_title, panels in tables:
+            table = draw_phase_table(os.path.join(out_dir, table_name), table_title, panels, phases[k])
+            if table:
+                print("wrote %s" % os.path.join(out_dir, table_name))
+                summary.append("== %s: %s   (phases: %s)\n%s\n" % (table_name, table_title, ", ".join(
+                    "%s %.1f-%.1f s" % (p["name"], p["start"], p["end"]) for p in phases[k] if p["state"] in FLYING), "\n".join(table)))
+        sensor_panels = sensors[0][2] + sensors[1][2]
+        sensor_name = "drone%d_sensor_phase_errors.png" % k
+        table = draw_phase_table(os.path.join(out_dir, sensor_name), "drone%d: SENSOR difference, drone sensor - %s" % (k, refs[-1][0]),
+                                 sensor_panels, phases[k])
+        if table:
+            print("wrote %s" % os.path.join(out_dir, sensor_name))
+            summary.append("== %s: drone sensor - %s\n%s\n" % (sensor_name, refs[-1][0], "\n".join(table)))
+    if case != "vision_test":                                   # the paths of all drones: where they were against where they were told to be
+        if case == "real_mocap_camera":
+            room = data
+            for k in ids:
+                room = mocap_to_room(room, k, mocap_cam, room_cam, offset)
+            actuals = lambda k: [("EKF", data, "real_camera"), ("mocap", room, "real_mocap")]
+        elif case == "real_mocap":
+            actuals = lambda k: [("mocap", data, "real_mocap")]
+        else:
+            actuals = lambda k: [("EKF", data, "real_camera")]
+        tracks = path_tracks(data, ids, actuals)
+        for k in ids:                                           # circle / up-down tracking of every WAVE
+            name = "drone%d_wave.png" % k
+            lines = wave_figure(os.path.join(out_dir, name), k, phases[k], tracks[k]["cmd"][0], tracks[k]["cmd"][1], tracks[k]["actual"])
+            if lines:
+                print("wrote %s" % os.path.join(out_dir, name))
+                summary.append("== %s\n%s" % (name, "\n".join(lines)))
+        lines = ring_wave_figure(os.path.join(out_dir, "swarm_ring_wave.png"), ids, phases, tracks)
+        if lines:
+            print("wrote %s" % os.path.join(out_dir, "swarm_ring_wave.png"))
+            summary.append("== swarm_ring_wave.png\n%s" % "\n".join(lines))
+        whole, per_phase = path_rows(phases, ids)
+        if a.window and a.window != "all":
+            lo, hi = (float(x) for x in a.window.split(":"))
+            whole, per_phase = ("seconds %g to %g" % (lo, hi), lo, hi), []
+        if all(tr["cmd"][1] is None for tr in tracks.values()):
+            print("no set points in this recording (nothing was flown): no path plots")
+        else:
+            for name, rows in (("swarm_paths.png", [whole]), ("swarm_paths_by_phase.png", per_phase)):
+                if rows and draw_paths(os.path.join(out_dir, name), "all drones: commanded and actual paths (%s)" % case, tracks, rows):
+                    print("wrote %s" % os.path.join(out_dir, name))
+    with open(os.path.join(out_dir, "summary.txt"), "w") as f:
+        f.write("run %s, case %s, drones %s\n\n%s" % (run, case, ids, "\n".join(summary)))
+    print("\n" + "\n".join(summary))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

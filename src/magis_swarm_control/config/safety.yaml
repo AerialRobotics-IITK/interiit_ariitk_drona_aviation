@@ -12,11 +12,11 @@ swarm_control_node:
         enabled: true
         timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
       geofence: # position outside the arena (limits: swarm.arena_min / arena_max in mission.yaml)
-        enabled: true
+        enabled: false
       # geofence_limit: the speed limit that keeps a drone from reaching the geofence (horizontal only). Near a wall the speed OUT through it
       # is limited so the drone can always stop (a_brake, lag) before it is closer than stop_margin to the wall.
       geofence_limit:
-        enabled: true
+        enabled: false
         stop_margin: 0.10 # m, the drone is stopped this far inside the wall (the GEOFENCE fault is at 0)
         a_brake: 1.5 # m/s^2, deceleration the stop is planned with
         lag: 0.5 # s, delay of the velocity loop before the deceleration starts (like camera_cone.lag)
@@ -51,7 +51,7 @@ swarm_control_node:
       # stop_margin inside the cone surface (its outward speed through the surface is limited so it can always stop in time); outside
       # the cone it is a CAMERA_CONE fault like any other (F1).
       camera_cone:
-        enabled: true
+        enabled: false
         base_radius: 4.0 # m, radius of the cone at base_z
         base_z: 0.0 # m, height of the base circle (the floor)
         apex_z: 3.0 # m, height of the vertex: the cone radius is 0 here (the room ceiling)

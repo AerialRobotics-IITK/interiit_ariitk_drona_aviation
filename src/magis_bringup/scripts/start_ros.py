@@ -7,6 +7,7 @@
         live compact checklist of all topics of the profile (pane 3 of the tmux session)
 """
 import argparse
+import collections
 import os
 import shutil
 import sys
@@ -64,6 +65,8 @@ class Watcher:
 
 
 def context(a):
+    if a.profile == "camera-test":                              # make camera_test: the camera and the detector only, no use case
+        return a.env, ["camera"], [], [], False
     prof = g.load_profile(a.ws, a.profile)
     env, pipeline, _ = g.pipeline_of(prof)
     return env, pipeline, g.parse_ids(a.ids), g.parse_bodies(a.bodies), g.is_vision(prof)
@@ -71,7 +74,7 @@ def context(a):
 
 def gate(a):
     env, pipeline, ids, bodies, vision = context(a)
-    items = g.gate_items(a.step, env, pipeline, ids, bodies, vision)
+    items = g.gate_items(a.step, env, pipeline, ids, bodies, vision, a.profile == "camera-test")
     w = Watcher(items)
     start = time.time()
     ok_since = None
@@ -89,7 +92,12 @@ def gate(a):
             last_print = now
             print("%s: still waiting for %s" % (a.step, ", ".join(i["label"] + " (" + i["group"] + ")" for i in missing[:4]) or "a stable signal"), flush=True)
     ok, missing = g.evaluate(items, w.ob, time.time())
-    print("FAILED %s after %.0f s. Missing: %s" % (a.step, a.timeout, "; ".join(i["group"] + " " + i["label"] + " " + i["topic"] for i in missing)), flush=True)
+    by = collections.OrderedDict()                              # one entry per drone / body: "drones drone1 (state, imu/data, ...)"
+    for i in missing:
+        tail = i["topic"].split("/" + i["member"] + "/", 1)[1] if "/" + i["member"] + "/" in i["topic"] else i["topic"]
+        by.setdefault((i["group"], i["member"]), []).append(tail)
+    print("FAILED %s after %.0f s. Missing: %s" % (a.step, a.timeout, "; ".join(
+        "%s %s (%s)" % (g_, m_, ", ".join(t)) for (g_, m_), t in by.items())), flush=True)
     hints = []
     for i in missing:
         if i["hint"] and i["hint"] not in hints:
@@ -99,11 +107,12 @@ def gate(a):
     return 1
 
 
-TITLES = {"mocap": "MOCAP", "camera": "CAMERA", "raw": "RAW", "drones": "DRONES", "ekf": "EKF", "odom": "ODOM"}
-NOTES = {"mocap": "pose + velocity of each rigid body", "drones": "MSP connected, imu, attitude, altitude",
+TITLES = {"mocap": "MOCAP", "camera": "CAMERA", "detection": "DETECTION", "raw": "RAW", "drones": "DRONES", "ekf": "EKF", "odom": "ODOM"}
+NOTES = {"mocap": "pose + velocity of each rigid body", "detection": "ArUco detector: markers and the picture with the boxes", "drones": "MSP connected, imu, attitude, altitude",
          "ekf": "/ekf2/droneK/odom", "odom": "/droneK/odom", "raw": "/raw_aruco_detection/droneK/odom"}
 COL = {"ok": "32", "bad": "31", "opt": "90", "dim": "90", "head": "1"}
 SILENCE_S = 1.0                                                # s without a message -> false on the board
+ID_WINDOW_S = 3.0                                              # s over which the % of frames per ArUco id is counted
 ID_HOLD_S = 1.0                                                # s an ArUco id stays listed after it was last seen
 NAME_W = 8                                                     # fixed column width: nothing moves when a value changes
 
@@ -120,7 +129,8 @@ def fit(segments, width):
 
 def monitor(a):
     env, pipeline, ids, bodies, vision = context(a)
-    items = g.all_items(env, pipeline, ids, bodies, vision)
+    camera_test = a.profile == "camera-test"
+    items = g.all_items(env, pipeline, ids, bodies, vision, camera_test)
     w = Watcher(items)
     sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J")          # own screen, no cursor: the pane is a fixed board, redrawn in place
     last = 0.0
@@ -141,7 +151,7 @@ def monitor(a):
                     if m is None:
                         m = {"name": it["member"], "ok": True, "optional": True, "ids": None}
                         members.append(m)
-                    shown = dict(it, max_age=SILENCE_S)                        # the board turns false after SILENCE_S without a message
+                    shown = dict(it, max_age=SILENCE_S if it["max_age"] <= g.FRESH else it["max_age"])                        # the board turns false after SILENCE_S without a message
                     ok = g.is_ok(shown, w.ob.get(it["topic"]), now)
                     if not it["optional"]:
                         m["optional"] = False
@@ -149,12 +159,14 @@ def monitor(a):
                         m["ok"] = False
                     hist = (w.ob.get(it["topic"]) or {}).get("ids_hist")
                     if hist is not None:                                       # ids seen in the last second: a marker lost for one frame does not blink
-                        m["ids"] = sorted(set().union(*[s for t, s in hist if now - t <= ID_HOLD_S])) if ok else None
+                        recent = [s for t, s in hist if now - t <= ID_WINDOW_S]
+                        now_ids = set().union(*[s for t, s in hist if now - t <= ID_HOLD_S])     # still in view: seen within the last second
+                        m["ids"] = {i: round(100.0 * sum(i in s for s in recent) / len(recent)) for i in sorted(now_ids)} if ok and recent else ({} if ok else None)
                 req = [m for m in members if not m["optional"]]
                 n_ok = sum(1 for m in req if m["ok"])
                 all_ok = n_ok == len(req)
-                row = [("%-6s" % ("true" if all_ok else "false"), "ok" if all_ok else "bad"), ("%-8s" % TITLES.get(grp, grp), "head"),
-                       ("%d/%-2d " % (n_ok, len(req)), "dim")]
+                row = [("%-10s" % TITLES.get(grp, grp), "head"), ("%d/%-2d " % (n_ok, len(req)), "dim"),
+                       ("%-6s" % ("true" if all_ok else "false"), "ok" if all_ok else "bad")]
                 for m in members:
                     state = "true" if m["ok"] else "false"
                     col = ("ok" if m["ok"] else "bad") if not m["optional"] else ("ok" if m["ok"] else "opt")
@@ -163,8 +175,8 @@ def monitor(a):
                         bad.append("%s %s" % (TITLES.get(grp, grp), m["name"]))
                 rows.append(row)
                 ids_seen = next((m["ids"] for m in members if m["ids"] is not None), None)
-                if grp == "camera":                                          # always present: the line does not appear and disappear
-                    rows.append([("       ArUco ids in view: ", "dim"), (", ".join(str(i) for i in ids_seen) if ids_seen else "none", "ok" if ids_seen else "opt")])
+                if grp == ("detection" if camera_test else "camera"):         # always present: the line does not appear and disappear
+                    rows.append([("       ArUco ids in view, share of frames: ", "dim"), (",  ".join("id %d: %d%%" % (i, pc) for i, pc in ids_seen.items()) if ids_seen else "none", "ok" if ids_seen else "opt")])
                 elif grp in NOTES:
                     rows.append([("       " + NOTES[grp], "dim")])
             rows.append([])
@@ -185,6 +197,7 @@ def main():
     p.add_argument("--ids", required=True)
     p.add_argument("--bodies", default="")
     p.add_argument("--timeout", type=float, default=60.0)
+    p.add_argument("--env", default="real")                      # only for the profile camera-test (make camera_test): real | gazebo
     a = p.parse_args()
     try:
         return gate(a) if a.mode == "gate" else monitor(a)

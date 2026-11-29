@@ -2,17 +2,22 @@
 # One use case (the make profiles) in a tmux session: every step of the profile in its own pane, plus the topic checklist.
 # A step's make command is typed into its pane only after the previous step's topics are flowing.
 #
-#   ./swarm_up.sh gazebo [N]          gazebo-camera: N simulated drones (default 2), Gazebo window
-#   ./swarm_up.sh camera              real-camera:   camera, drones, ekf_fusion
-#   ./swarm_up.sh mocap               real-mocap:    mocap, drones
-#   ./swarm_up.sh vision              real-vision-test: mocap, camera, drones, ekf_fusion (one drone, no flight)
-#   ./swarm_up.sh                     the saved profile (make use)
-#   ./swarm_up.sh stop                stop everything (also the controller and the command panes)
+#   ./swarm_up.sh real_mocap     1,2,3    mocap: the position comes from the mocap.  Checks: mocap pose + velocity of these drones, their magisros topics
+#   ./swarm_up.sh real_camera    1,3      camera: the position comes from the camera + EKF.  Checks: the camera, the detector, magisros topics of these drones
+#   ./swarm_up.sh gazebo_camera  1,3      simulation (any of drones 1 to 4), the same checks as real_camera
+#   ./swarm_up.sh real_mocap_camera 1,2   camera + EKF fly the drones, the mocap only watches (for the graphs): checks of both
+#   ./swarm_up.sh vision_test    1,2      accuracy test, no flight: mocap (camera + these drones), camera, magisros, EKF; each drone compared separately
+#   ./swarm_up.sh                         the saved use case (make use)
+#   ./swarm_up.sh stop                    stop everything (also the controller and the command panes)
 #
-#   Make settings follow the use case and go to every step:  ./swarm_up.sh camera IDS=1,3 TOF=true MODE=browser
-#   Settings of this script: ROS_DOMAIN_ID=21 GATE_TIMEOUT=120 NO_ATTACH=1, gazebo also COUNT=2 SPACING=0.6 GUI=true
+# The list = the drones of THIS experiment (1 to 4, drone K carries ArUco id K): 1,2,3  or  1 2 3  or  drone1,drone2. Their addresses come from their
+# entries in src/magis_bringup/config/drones.yaml; the others are left alone. Other bodies in the mocap packets are ignored. (Short words work too:
+# mocap, camera, gazebo, vision.) Without a list: the enabled drones of drones.yaml (Gazebo: 2 drones).
 #
-# Next: ./swarm_controller.sh (not in vision), then ./swarm_commands.sh.
+#   Make settings follow the use case and go to every step:  ./swarm_up.sh real_camera 1,3 TOF=true MODE=browser
+#   Settings of this script: ROS_DOMAIN_ID=21 GATE_TIMEOUT=120 NO_ATTACH=1, gazebo also SPACING=0.6 GUI=true
+#
+# Next: ./swarm_controller.sh (not in vision_test; there ./vision_compare.sh), then ./swarm_commands.sh.
 # Panes show their start-up, then only changes, warnings and errors; the checklist redraws only when something changes.
 # Full output: ~/.magis/logs/<use case>_<time>/
 # In tmux: click a pane to select it, scroll with the mouse, Ctrl-b d leaves (everything keeps running).
@@ -26,14 +31,15 @@ CTL_SESSION="${GZ_CTL_SESSION:-swarmctl}"
 PROFILES_DIR="$REPO/src/magis_bringup/profiles"
 # every container a use case can start, in the order they are stopped
 ALL_CONTAINERS="magis-controller magis-eval magis-record magis-replay magis-ekf-fusion magis-drones-sim magis-real \
-magis-camera magis-gazebo magis-mocap"
+magis-camera magis-gazebo magis-mocap magis-bag"     # magis-bag last: it records the shutdown too
 
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-21}"
 export SPACING="${SPACING:-0.6}"       # gazebo: metres between drones at spawn; the planner needs more than 0.40
 export GUI="${GUI:-true}"
 export GATE_TIMEOUT="${GATE_TIMEOUT:-120}"
 
-die() { echo "swarm_up: $*" >&2; exit 1; }
+die() { printf '\033[1;91mswarm_up: %s\033[0m\n' "$*" >&2; exit 1; }
+warn() { printf '\033[93m%s\033[0m\n' "$*" >&2; }
 alive() { tmux has-session -t "=$SESSION" 2>/dev/null; }
 running() { docker ps --format '{{.Names}}' | grep -qx "$1"; }
 
@@ -69,6 +75,23 @@ clean_shared_memory() {
   done
 }
 
+# Nothing of ours runs yet, so any robot topic seen on this ROS domain comes from SOMEBODY ELSE: usually another computer on the same
+# network running this repository on the same domain. Two simulations on one domain break each other (two /clock, two /spawn_entity: the
+# drones never appear, the camera pictures stop). Refuse to start, and say what to do.   SKIP_DOMAIN_CHECK=1 starts anyway.
+check_domain_free() {
+  [ -z "${SKIP_DOMAIN_CHECK:-}" ] || return 0
+  docker image inspect magis-sim:foxy >/dev/null 2>&1 || return 0
+  echo "checking domain $ROS_DOMAIN_ID ..."
+  local seen
+  seen="$(docker run --rm --init --network host --ipc host --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_DOMAIN_ID="$ROS_DOMAIN_ID" \
+    --name magis-gate-domain magis-sim:foxy bash -c 'source /opt/ros/foxy/setup.bash && timeout 30 ros2 topic list --no-daemon --spin-time 5' 2>/dev/null |
+    grep -E '^/(clock$|gazebo/|real/|ekf2/|drone[0-9]+/|swarm/)' || true)"
+  [ -z "$seen" ] && return 0
+  printf '\033[1;91mdomain %s busy:\033[0m\n' "$ROS_DOMAIN_ID" >&2
+  printf '%s\n' "$seen" | head -6 | sed 's/^/    /' >&2
+  die "not started. Try ROS_DOMAIN_ID=37 (or SKIP_DOMAIN_CHECK=1)"
+}
+
 # ---------------------------------------------------------------- stop
 
 stop_all() {
@@ -76,9 +99,9 @@ stop_all() {
   saved="$(cat "$REPO/.magis_profile" 2>/dev/null || true)"
   [ -n "$saved" ] && [ -f "$PROFILES_DIR/$saved.yaml" ] && env="$(profile_value "$saved" env)"
   if [ "$env" = real ] && [ -z "${FORCE:-}" ] && { running magis-controller || running magis-real; }; then
-    echo "REAL DRONES are connected: stopping cuts their control link. Land and disarm them first."
-    [ -t 0 ] || die "not stopped (FORCE=1 ./swarm_up.sh stop to stop anyway)"
-    read -r -p "Are all drones landed and disarmed? Stop now? [y/N] " c
+    warn "real drones linked: stopping cuts control"
+    [ -t 0 ] || die "not stopped (FORCE=1 forces)"
+    read -r -p "all landed? stop? [y/N] " c
     [[ $c == [yY]* ]] || die "not stopped"
   fi
   for c in $ALL_CONTAINERS; do   # Ctrl-C first, so ROS shuts down cleanly
@@ -91,10 +114,11 @@ stop_all() {
     docker exec magis-monitor pkill -INT -f start_ros.py >/dev/null 2>&1 || true
     timeout 8 docker wait magis-monitor >/dev/null 2>&1 || true
   fi
-  for c in magis-monitor magis-view magis-cmd magis-mon $(docker ps --format '{{.Names}}' | grep '^magis-gate-' || true); do
+  for c in magis-monitor magis-view magis-cmd magis-mon magis-vcmp $(docker ps --format '{{.Names}}' | grep '^magis-gate-' || true); do
     running "$c" && { docker stop -t 3 "$c" >/dev/null 2>&1 || true; }
   done
   tmux kill-session -t "=$CMD_SESSION" 2>/dev/null || true
+  tmux kill-session -t "=${GZ_CMP_SESSION:-visioncmp}" 2>/dev/null || true
   tmux kill-session -t "=$CTL_SESSION" 2>/dev/null || true
   tmux kill-session -t "=$SESSION" 2>/dev/null || true
   clean_shared_memory
@@ -110,7 +134,7 @@ step, logdir, env = sys.argv[1], sys.argv[2], sys.argv[3]
 signal.signal(signal.SIGINT, signal.SIG_IGN)     # Ctrl-C stops the make command; this ends when its output ends
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Z0-9]")
 log = open(os.path.join(logdir, step + ".log"), "ab", buffering=0)
-GREEN, YELLOW, RED, GREY, BOLD = "32", "33", "31", "90", "1"
+GREEN, YELLOW, RED, GREY, BOLD = "32", "93", "1;91", "90", "1"
 
 
 def out(text=""):
@@ -205,10 +229,10 @@ def camera(line):
         if first("driver"):
             say("camera running at %.0f fps" % rate, GREEN)
         elif rate < 10 and not state["camera_low"]:
-            say("WARN camera slow: %.0f fps" % rate, YELLOW)
+            say("camera slow %.0f fps" % rate, YELLOW)
             state["camera_low"] = True
         elif rate >= 12 and state["camera_low"]:
-            say("camera speed back: %.0f fps" % rate, GREEN)
+            say("camera ok %.0f fps" % rate, GREEN)
             state["camera_low"] = False
         return True
     m = re.search(r"^gazebo: world (\S+), gui (\w+)", line)
@@ -227,22 +251,24 @@ def camera(line):
         if not m:
             return False
         rate, seen = float(m.group(1)), int(m.group(2))
+        per = re.search(r"per marker: (.*)$", line)
+        per = "   per marker: " + re.sub(r"(\d+):(\d+%)", r"id \1 \2", per.group(1)) if per and per.group(1) != "none" else ""
         if first("detector"):
             say("detector running")
         good = seen >= 90
         if good and state["markers"] is None:
-            say("markers in view in %d%% of frames, %.0f frames/s" % (seen, rate), GREEN)
+            say("markers seen in %d%% of frames, %.0f fps%s" % (seen, rate, per), GREEN)
         elif good and state["markers"] is False:
-            say("markers in view again: %d%% of frames" % seen, GREEN)
+            say("markers ok %d%%%s" % (seen, per), GREEN)
         elif not good and state["markers"]:
-            say("WARN markers seen in only %d%% of frames (%.0f frames/s)" % (seen, rate), YELLOW)
+            say("markers %d%% of frames (%.0f fps)%s" % (seen, rate, per), YELLOW)
         if good or state["markers"] is not None:
             state["markers"] = good
         if state["markers"] is not None and rate < 10 and not state["slow"]:
-            say("WARN detector slow: %.0f frames/s" % rate, YELLOW)
+            say("detector slow %.0f fps" % rate, YELLOW)
             state["slow"] = True
         elif state["slow"] and rate >= 12:
-            say("detector speed back: %.0f frames/s" % rate, GREEN)
+            say("detector ok %.0f fps" % rate, GREEN)
             state["slow"] = False
     return True
 
@@ -257,10 +283,10 @@ def odometry(line):
     if m:
         if m.group(2).startswith("no "):
             silent.add(m.group(1))
-            say("%s  %s: no odometry" % (m.group(1), m.group(2)), RED)
+            say("%s  no odometry" % m.group(1), RED)
         elif m.group(1) in silent:
             silent.discard(m.group(1))
-            say("%s  odometry back" % m.group(1), GREEN)
+            say("%s  odometry ok" % m.group(1), GREEN)
         return True
     return False
 
@@ -268,10 +294,10 @@ def odometry(line):
 def connected(drone):
     ready = fcu & physics if env == "gazebo" else fcu
     if drone in ready and first(drone + "connected"):
-        say("%s  CONNECTED (%s)" % (drone, "flight controller + physics" if env == "gazebo" else "flight controller"), GREEN)
+        say("%s  connected" % drone, GREEN)
         done = len(ready)
         if state["total"] and done == state["total"] and first("all"):
-            say("all %d drone(s) connected" % done, "1;32")
+            say("all %d connected" % done, "1;32")
 
 
 def drones(line):
@@ -288,7 +314,7 @@ def drones(line):
     m = re.search(r"\[(drone\d+)\.magisros\]: waiting for FCU at (.*)", line)
     if m:
         if first(m.group(1) + "waiting"):
-            say("%s  waiting for the flight controller at %s" % m.groups(), YELLOW)
+            say("%s  waiting for FCU" % m.group(1), YELLOW)
         return True
     m = re.search(r"\[(drone\d+)\.magisros\]: .*FCU link lost", line)
     if m:
@@ -316,7 +342,7 @@ def drones(line):
         else:
             physics.discard(m.group(1))
             once.discard(m.group(1) + "connected")
-            say("%s  physics stopped answering" % m.group(1), RED)
+            say("%s  physics lost" % m.group(1), RED)
         return True
     m = re.search(r"\[(drone\d+)\.magisros\]: FCU connected", line)
     if m:
@@ -346,12 +372,12 @@ def ekf_fusion(line):
         when, drone, mode = float(m.group(1)), m.group(2), m.group(3)
         if mode == "TRACKING":
             if drone in lost:
-                say("%s  TRACKING again (was lost %.1f s)" % (drone, when - lost.pop(drone)), GREEN)
+                say("%s  tracking (lost %.1f s)" % (drone, when - lost.pop(drone)), GREEN)
             elif first(drone + "tracking"):
                 say("%s  TRACKING" % drone, GREEN)
         elif mode == "LOST":
             lost[drone] = when
-            say("%s  LOST: no position from the camera" % drone, RED)
+            say("%s  camera LOST" % drone, RED)
         elif mode != "COASTING":                 # COASTING = a short gap, usually over within a frame or two
             say("%s  %s" % (drone, mode), YELLOW)
         return True
@@ -388,7 +414,7 @@ def pane():
     rules = {"mocap": mocap, "camera": camera, "drones": drones, "ekf_fusion": ekf_fusion}[step]
     sys.stdout.write("\x1b[H\x1b[2J")
     out("\033[1m%s\033[0m" % titles[step])
-    out("\033[90mstart-up, then only changes, warnings and errors | full log: %s/%s.log\033[0m" % (logdir.replace(os.path.expanduser("~"), "~"), step))
+    out("\033[90mchanges and problems only | log: %s/%s.log\033[0m" % (logdir.replace(os.path.expanduser("~"), "~"), step))
     last = collections.deque(maxlen=12)
     stopped, trace = False, None
     for raw in iter(sys.stdin.buffer.readline, b""):
@@ -419,9 +445,9 @@ def pane():
             if "Traceback (most recent" in line:
                 trace = line[:line.index("Traceback")]
     if stopped:
-        say("stopped   (arrow up + Enter runs it again)", YELLOW)
+        say("stopped (up + Enter restarts)", YELLOW)
     else:
-        say("THIS STEP ENDED UNEXPECTEDLY. Its last lines:", "1;31")
+        say("step died. last lines:", RED)
         for line in last:
             out(line)
 
@@ -442,6 +468,9 @@ orchestrate() { # logdir env checklist_pane step=pane...  [-- make settings...]
   for arg in "${settings[@]}"; do common+=" $(printf '%q' "$arg")"; done
   local filter="2>&1 | ./$(basename "$SELF") _filter"
 
+  if [ -f "$logdir/analysis_run" ]; then     # the recording of this test starts first, so the start-up is in it too
+    (cd "$REPO" && setsid $make _record_run ANALYSIS_RUN="$(cat "$logdir/analysis_run")" "${settings[@]}" </dev/null >"$logdir/bag.log" 2>&1 &)
+  fi
   sleep 1
   width=$(tmux display-message -p -t "$p_topics" '#{pane_width}')
   type_in "$p_topics" "$make _monitor$common TTY=\"-t -e COLUMNS=$width\" $filter checklist '$logdir' $env"
@@ -462,16 +491,21 @@ orchestrate() { # logdir env checklist_pane step=pane...  [-- make settings...]
           echo "$line" >>"$logdir/gate_$step.log"
           case $line in waiting*|"$step"*) status yellow "step $n/$total: $line" ;; esac
         done; then
-      status red "STOPPED at '$step': read that pane and $logdir/gate_$step.log | ./swarm_up.sh stop"
+      local why
+      why="$(grep -E '^ *(FAILED|look at)' "$logdir/gate_$step.log" 2>/dev/null | tr '\n' ' ')"
+      status red "STOPPED at $step: ${why:-no topics} (see gate_$step.log)"
       exit 1
+    fi
+    if [ "$step" = camera ]; then   # the camera picture with the detected markers: its own window, minimise it and open it when wanted
+      (cd "$REPO" && setsid $make view "${settings[@]}" </dev/null >"$logdir/view.log" 2>&1 &)
     fi
   done
 
   alive || exit 1
   if [ -f "$logdir/no_controller" ]; then
-    status green "READY (ROS domain $ROS_DOMAIN_ID) | next: ./swarm_commands.sh (eval, record, report) | stop: ./swarm_up.sh stop"
+    status green "READY d$ROS_DOMAIN_ID | next: swarm_commands.sh"
   else
-    status green "READY (ROS domain $ROS_DOMAIN_ID) | next: ./swarm_controller.sh, then ./swarm_commands.sh | stop: ./swarm_up.sh stop"
+    status green "READY d$ROS_DOMAIN_ID | next: swarm_controller.sh"
   fi
   echo "ready" >"$logdir/READY"
 }
@@ -480,7 +514,7 @@ orchestrate() { # logdir env checklist_pane step=pane...  [-- make settings...]
 
 attach() {
   if [ -n "${NO_ATTACH:-}" ] || [ ! -t 1 ]; then
-    echo "session '$SESSION' is running; look at it with:  tmux attach -t $SESSION"
+    echo "session '$SESSION' running: tmux attach -t $SESSION"
   elif [ -n "${TMUX:-}" ]; then
     exec tmux switch-client -t "=$SESSION"
   else
@@ -495,20 +529,33 @@ start() { # use case, then drone count and make settings
   command -v docker >/dev/null || die "docker is not installed"
   [ -f "$PROFILES_DIR/$profile.yaml" ] || die "no such profile: $profile"
   [[ $ROS_DOMAIN_ID =~ ^[0-9]+$ ]] || die "ROS_DOMAIN_ID must be a number"
-  [ -f "$REPO/install/setup.bash" ] || die "the workspace is not built: run  make build"
+  [ -f "$REPO/install/setup.bash" ] || die "not built: make build"
   local -a user=()
+  local listed=""
   for arg in "$@"; do
     case $arg in
-      [0-9]|10) count=$arg ;;
+      [0-9]*|drone[0-9]*) listed+=",${arg//drone/}" ;;     # the drones of this experiment: 1,2,3  or  1 2 3  or  drone1,drone2
       COUNT=*) count=${arg#COUNT=} ;;
       ROS_DOMAIN_ID=*) export ROS_DOMAIN_ID=${arg#*=} ;;
       GUI=*) export GUI=${arg#*=} ;;
       SPACING=*) export SPACING=${arg#*=} ;;
       GATE_TIMEOUT=*) export GATE_TIMEOUT=${arg#*=} ;;
+      SKIP_DOMAIN_CHECK=*) SKIP_DOMAIN_CHECK=${arg#*=} ;;
+      RUN_NAME=*) RUN_NAME=${arg#*=} ;;                  # a name for this test: analysis/<case>/<time>_<name>
+      BAG_IMAGES=*) export BAG_IMAGES=${arg#*=} ;;       # all | debug (default: no camera pictures in the recording)
       [A-Z]*=*) user+=("$arg") ;;
-      *) die "do not understand '$arg' (a drone count, or NAME=value)" ;;
+      *) die "unknown '$arg'" ;;
     esac
   done
+  listed=${listed#,}
+  local -a want=()
+  if [ -n "$listed" ]; then
+    [[ $listed =~ ^[0-9]+(,[0-9]+)*$ ]] || die "drones: like 1,2,3 (got '$listed')"
+    IFS=, read -r -a want <<<"$listed"
+    [ "${#want[@]}" -le 4 ] || die "max 4 drones (got ${#want[@]})"
+    [ "$(printf '%s\n' "${want[@]}" | sort -u | wc -l)" -eq "${#want[@]}" ] || die "drone listed twice"
+    for k in "${want[@]}"; do [ "$k" -ge 1 ] && [ "$k" -le 4 ] || die "the drones are numbered 1 to 4 (got $k)"; done
+  fi
   if alive; then
     echo "already started (./swarm_up.sh stop to restart)"
     attach
@@ -516,7 +563,7 @@ start() { # use case, then drone count and make settings
   fi
   local c
   for c in $ALL_CONTAINERS; do
-    running "$c" && die "container $c is already running: ./swarm_up.sh stop  (or make stop) first"
+    running "$c" && die "$c running: stop first"
   done
 
   local env steps step has_controller=""
@@ -527,26 +574,27 @@ start() { # use case, then drone count and make settings
   for step in mocap camera drones ekf_fusion; do
     [[ $steps == *" $step "* ]] && pipeline+=("$step")
   done
-  [ ${#pipeline[@]} -gt 0 ] || die "the profile $profile has no step to start"
+  [ ${#pipeline[@]} -gt 0 ] || die "profile $profile has nothing to start"
   if [ "$env" = gazebo ]; then
-    count=${count:-2}
-    [[ $count =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] && [ "$count" -le 10 ] || die "drone count must be 1..10, got '$count'"
-    settings+=("COUNT=$count")
-  elif [ -n "$count" ]; then
-    die "$profile uses real drones: choose them with IDS=1,3 or FCU=... (or drones.yaml), not a count"
+    if [ -n "$listed" ]; then     # the listed drones are simulated: drone K = /droneK with ArUco marker K, as on the real ones
+      settings+=("IDS=$listed")
+    else
+      count=${count:-2}
+      [[ $count =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] && [ "$count" -le 4 ] || die "gazebo: 1 to 4 drones, got '$count'"
+      settings+=("COUNT=$count")
+    fi
+  else
+    [ -z "$count" ] || die "$profile is real: list drones (./swarm_up.sh $profile 1,3); COUNT is Gazebo only"
+    if [ -n "$listed" ]; then     # the listed drones use their own entries of drones.yaml (address, aruco id); the others are left alone
+      python3 -I "$REPO/src/magis_bringup/scripts/drones.py" validate "$REPO/src/magis_bringup/config/drones.yaml" "$listed" || exit 1
+      settings+=("IDS=$listed")
+    fi
   fi
   settings+=("${user[@]}")
 
   local ids
   ids="$(make_value CTRL_IDS "${settings[@]}")"
-  [ -n "$ids" ] || die "no drones: enable one in src/magis_bringup/config/drones.yaml, or give IDS= / FCU="
-  if [ "$env" = real ] && [ -z "$has_controller" ] && [[ $ids == *,* ]]; then   # the accuracy test is for one drone
-    local fcu
-    fcu="$(make_value FCU "${settings[@]}" | cut -d, -f1)"
-    ids=${ids%%,*}
-    settings+=("FCU=$fcu" "IDS=$ids")
-    echo "accuracy test: one drone only, drone $ids"
-  fi
+  [ -n "$ids" ] || die "no drones: enable one in drones.yaml or give IDS="
   if [[ " ${pipeline[*]} " == *" mocap "* ]]; then   # what can never become true is refused before anything starts
     local bad
     bad="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import start_gates as g
@@ -555,11 +603,30 @@ print(g.problems(env, steps, g.parse_ids(sys.argv[4]), g.parse_bodies(sys.argv[5
       "$REPO/src/magis_bringup/scripts" "$REPO" "$profile" "$ids" "$(make_value BODIES "${settings[@]}")")"
     [ -z "$bad" ] || die "cannot start: $bad"
   fi
+  local missing                                         # calibration files a profile cannot do without (needs_files)
+  missing="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import start_gates as g
+print(g.missing_files(sys.argv[2], g.load_profile(sys.argv[2], sys.argv[3])))' "$REPO/src/magis_bringup/scripts" "$REPO" "$profile")"
+  [ -z "$missing" ] || die "cannot start: $missing"
 
+  check_domain_free
   (cd "$REPO" && make --no-print-directory use "$profile")
   clean_shared_memory
   local logdir="$HOME/.magis/logs/${profile}_$(date +%Y%m%d_%H%M%S)"
+  # every test is recorded by itself: analysis/<case>/<time>[_<name>]/bag (all topics) + run.txt; ./analyze.sh <case> makes the graphs
+  local case_dir run_dir
+  case $profile in
+    real-mocap) case_dir=real_mocap ;;
+    real-camera) case_dir=real_camera ;;
+    gazebo-camera) case_dir=gazebo_camera ;;
+    real-mocap-camera) case_dir=real_mocap_camera ;;
+    *) case_dir=vision_test ;;
+  esac
+  run_dir="$REPO/analysis/$case_dir/$(date +%Y%m%d_%H%M%S)${RUN_NAME:+_${RUN_NAME//[^A-Za-z0-9_.-]/_}}"
+  mkdir -p "$run_dir"
+  printf 'case=%s\ndrones=%s\ndomain=%s\nprofile=%s\nstarted=%s\ncameras_file=%s\n' "$case_dir" "$ids" "$ROS_DOMAIN_ID" "$profile" \
+    "$(date -Is)" "$(profile_value "$profile" cameras_file)" >"$run_dir/run.txt"
   mkdir -p "$logdir"
+  echo "$run_dir" >"$logdir/analysis_run"
   [ -n "$has_controller" ] || : >"$logdir/no_controller"
 
   # one pane per step plus the topic checklist, tiled in start order
@@ -594,23 +661,25 @@ print(g.problems(env, steps, g.parse_ids(sys.argv[4]), g.parse_bodies(sys.argv[5
   local -a pairs=()
   for ((i = 0; i < ${#pipeline[@]}; i++)); do
     pairs+=("${pipeline[i]}=${panes[i]}")
-    [ "$i" -gt 0 ] && type_in "${panes[i]}" "echo 'waiting: the steps start one by one'"
+    [ "$i" -gt 0 ] && type_in "${panes[i]}" "echo 'waiting for the previous step'"
   done
   p_topics=${panes[${#pipeline[@]}]}
-  status yellow "starting $profile: drones $ids, ROS domain $ROS_DOMAIN_ID, logs $logdir"
+  status yellow "starting $profile: drones $ids, domain $ROS_DOMAIN_ID"
 
   setsid bash "$SELF" _orchestrate "$logdir" "$env" "$p_topics" "${pairs[@]}" -- "${settings[@]}" \
     </dev/null >"$logdir/orchestrator.log" 2>&1 &
-  echo "$profile: drones $ids, ROS domain $ROS_DOMAIN_ID, logs in $logdir"
+  echo "$profile: drones $ids, domain $ROS_DOMAIN_ID, logs $logdir"
+  echo "recording to ${run_dir#$REPO/}/bag (./analyze.sh $case_dir)"
   attach
 }
 
 use_case() { # word -> profile name, empty if the word is not a use case
   case $1 in
-    gazebo | gazebo-camera) echo gazebo-camera ;;
-    camera | real-camera) echo real-camera ;;
-    mocap | real-mocap) echo real-mocap ;;
-    vision | real-vision-test) echo real-vision-test ;;
+    gazebo | gazebo_camera | gazebo-camera) echo gazebo-camera ;;
+    camera | real_camera | real-camera) echo real-camera ;;
+    mocap | real_mocap | real-mocap) echo real-mocap ;;
+    vision | vision_test | vision-test | real-vision-test) echo real-vision-test ;;
+    mocap_camera | real_mocap_camera | real-mocap-camera) echo real-mocap-camera ;;
   esac
 }
 

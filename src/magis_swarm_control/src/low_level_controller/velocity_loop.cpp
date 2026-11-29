@@ -9,6 +9,7 @@ namespace magis_swarm_control {
 
 namespace {
 constexpr double GRAVITY = 9.80665;  // m/s^2
+constexpr double AT_LIMIT = 0.999;   // a value this close to its cap counts as at the cap
 }
 
 // stores the settings
@@ -17,11 +18,16 @@ VelocityLoop::VelocityLoop(const LowLevelParams& params) : p_(params) {}
 // clears the integral, the filtered D term and the last acceleration
 void VelocityLoop::reset() { s_ = VelocityLoopState(); }
 
-// position P (capped) plus the reference velocity (feed-forward), capped again
+// position P (capped) plus the reference velocity (feed-forward), capped again.
+// z has no inner velocity loop in althold mode (thrust.cpp maps the rate request straight to a stick for the
+// firmware's own barometer altitude hold), so a pure P here is a gain wrapped around a laggy, unseen actuator:
+// it settles into a sustained oscillation instead of damping out (seen on a real drone, 27 Nov, ~0.2 m amplitude,
+// never decaying). pos_kd_z subtracts a share of the actual climb rate from the request, so the controller backs
+// off as soon as it is moving fast towards the target instead of only reacting to the position error.
 Vec3 VelocityLoop::velocitySetpoint(const DroneState& state, const ReferencePoint& ref) const {
   const Vec3 err = ref.position - state.position;
   Vec3 vel_sp = limitNormXY(Vec3(p_.pos_kp_xy * err.x(), p_.pos_kp_xy * err.y(), 0.0), p_.max_vel_xy);
-  vel_sp.z() = clamp(p_.pos_kp_z * err.z(), -p_.max_vel_z, p_.max_vel_z);
+  vel_sp.z() = clamp(p_.pos_kp_z * err.z() - p_.pos_kd_z * state.velocity.z(), -p_.max_vel_z, p_.max_vel_z);
   vel_sp += ref.velocity;
   vel_sp = limitNormXY(vel_sp, p_.max_vel_xy);
   vel_sp.z() = clamp(vel_sp.z(), -p_.max_vel_z, p_.max_vel_z);
@@ -39,6 +45,8 @@ VelocityLoop::Output VelocityLoop::update(const DroneState& state, const Referen
     vel_sp.z() = clamp(vel_override->z(), -p_.max_vel_z, p_.max_vel_z);
   }
   out.vel_sp = vel_sp;
+  if (std::hypot(vel_sp.x(), vel_sp.y()) >= p_.max_vel_xy * AT_LIMIT) out.limits |= LIMIT_VEL_XY;
+  if (std::fabs(vel_sp.z()) >= p_.max_vel_z * AT_LIMIT) out.limits |= LIMIT_VEL_Z;
 
   const double a_max = std::min(p_.max_accel_xy, GRAVITY * std::tan(p_.max_tilt_deg * M_PI / 180.0));
   const double ex = vel_sp.x() - state.velocity.x();
@@ -67,10 +75,13 @@ VelocityLoop::Output VelocityLoop::update(const DroneState& state, const Referen
       s_.integral[k] = clamp(s_.integral[k] + p_.vel_ki_xy * e[k] * dt, -p_.vel_i_max, p_.vel_i_max);
   }
   const Vec3 accel = limitNormXY(Vec3(ax, ay, 0.0), a_max);
+  if (saturated) out.limits |= LIMIT_ACCEL;
 
   // jerk limit
   const double step = p_.max_accel_slew * dt;
-  const Vec3 delta = limitNormXY(Vec3(accel.x() - s_.prev_accel_sp.x(), accel.y() - s_.prev_accel_sp.y(), 0.0), step);
+  const Vec3 wanted(accel.x() - s_.prev_accel_sp.x(), accel.y() - s_.prev_accel_sp.y(), 0.0);
+  if (wanted.norm() > step) out.limits |= LIMIT_JERK;
+  const Vec3 delta = limitNormXY(wanted, step);
   s_.prev_accel_sp = Vec3(s_.prev_accel_sp.x() + delta.x(), s_.prev_accel_sp.y() + delta.y(), 0.0);
   out.accel_sp = s_.prev_accel_sp;
   return out;

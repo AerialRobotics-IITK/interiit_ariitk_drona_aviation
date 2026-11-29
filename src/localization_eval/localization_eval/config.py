@@ -4,11 +4,11 @@ import os
 import yaml
 
 REQUIRED = {
-    "topics": ["ekf", "ekf_diag", "raw", "truth", "error_prefix", "stats"],
-    "truth": ["source", "body", "pose_topic", "velocity_topic", "velocity_timeout", "gazebo_topic", "extrinsics_file",
+    "topics": ["ekf", "ekf_diag", "raw", "truth", "error_prefix", "stats", "imu", "attitude"],
+    "truth": ["source", "drone_body", "body_to_base_m", "body", "pose_topic", "velocity_topic", "velocity_timeout", "gazebo_topic", "extrinsics_file",
               "use_time_offset", "marker_dz", "camera_body", "camera_motion_warn_m"],
     "compare": ["max_truth_gap_s", "warmup_s"],
-    "live": ["window_s", "refresh_hz"],
+    "live": ["window_s", "refresh_hz", "imu_window"],
 }
 
 
@@ -25,8 +25,8 @@ def load(path):
         problems.append("stats_period_s")
     if problems:
         raise RuntimeError("%s: missing %s" % (path, ", ".join(problems)))
-    if cfg["truth"]["source"] not in ("mocap", "gazebo"):
-        raise RuntimeError("%s: truth.source must be mocap or gazebo" % path)
+    if cfg["truth"]["source"] not in ("mocap_drone", "mocap", "gazebo"):
+        raise RuntimeError("%s: truth.source must be mocap_drone, mocap or gazebo" % path)
     return cfg
 
 

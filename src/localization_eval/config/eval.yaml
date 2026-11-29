@@ -3,7 +3,7 @@
 # mocap test that file is the camera pose in the MOCAP frame, from make mocap_extrinsics) and all for the drone's base_link:
 #   raw    /raw_aruco_detection/droneK/odom   single-frame PnP of the markers topic (make aruco), velocity = difference of two frames
 #   ekf    /ekf2/droneK/odom                  ekf_fusion (make ekf_fusion)
-#   truth  /eval/truth/droneK/odom            the mocap body of the ArUco plate moved to base_link (truth_node)
+#   truth  /eval/truth/droneK/odom            the mocap body of drone K (the drone carries its ArUco marker): its pose + velocity (truth_node)
 # K = the ArUco id of the marker on the drone.
 topics:
   ekf: /ekf2/drone{k}/odom
@@ -12,9 +12,18 @@ topics:
   truth: /eval/truth/drone{k}/odom
   error_prefix: /eval/error            # <prefix>/<ekf|raw>/droneK/<position|velocity|orientation>  (Vector3Stamped; orientation = roll pitch yaw error [rad])
   stats: /eval/stats                   # DiagnosticArray, one status per drone and source, every stats_period_s
+  imu: /drone{k}/magisros/imu/data     # the drone's own IMU (magisros): plotted in the IMU window, saved as imu_droneK.csv
+  attitude: /drone{k}/magisros/attitude   # the flight controller's own roll / pitch / yaw: in the roll / pitch graphs, fc_attitude_droneK.csv
 truth:
-  source: mocap                        # mocap | gazebo (gazebo needs the drones started with truth:=true: only for a dry run of this tool)
-  body: aruco_marker{k}                # the mocap body of the ArUco plate of drone K
+  source: mocap_drone                  # mocap_drone | mocap | gazebo
+                                       #   mocap_drone  the mocap body of the drone itself (drone{k}); the marker is on the drone. Each drone is compared
+                                       #                SEPARATELY with its own body. The aruco_marker1 body of the stand is not used.
+                                       #   mocap        the OLD way: the mocap body of an ArUco plate (body below) + T_BM of make mocap_extrinsics
+                                       #   gazebo       needs the drones started with truth:=true: only for a dry run of this tool
+  drone_body: drone{k}                 # mocap_drone: the mocap body of drone K (/real/mocap/<drone_body>/{pose,velocity})
+  body_to_base_m: [0.0039, -0.0097, -0.0422]   # (drone1, from make mocap_extrinsics 2026-11-28) mocap_drone: where the drone's base_link (the point the EKF gives) is, in the axes of the mocap body, from the
+                                       # body origin [m]. 0 = the origin of the rigid body is the base_link. Measure it if the body origin is elsewhere.
+  body: aruco_marker{k}                # mocap (old way): the mocap body of the ArUco plate of drone K
   pose_topic: /real/mocap/{body}/pose
   velocity_topic: /real/mocap/{body}/velocity
   velocity_timeout: 0.2                # s: a velocity older than this is not attached
@@ -30,4 +39,5 @@ compare:
 live:
   window_s: 30.0                       # the live window shows the last window_s seconds
   refresh_hz: 5.0
+  imu_window: true                     # a second window per drone: accelerometer + gyro vs the mocap, |a| vs g, the EKF accelerometer bias
 stats_period_s: 1.0

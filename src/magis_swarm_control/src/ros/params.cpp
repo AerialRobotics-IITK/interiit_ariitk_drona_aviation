@@ -167,6 +167,12 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.max_replans", p.max_replans);
   l.get("mission.precheck_retry", p.precheck_retry);
   l.get("mission.land_timeout", p.land_timeout);
+  l.getEnum<LandMode>("mission.land_mode", p.land_mode,
+                      {{"controlled", LandMode::CONTROLLED},
+                       {"firmware", LandMode::FIRMWARE}});
+  l.get("mission.land_speed", p.land_speed);
+  l.get("mission.land_disarm_height", p.land_disarm_height);
+  l.get("mission.land_max_lead", p.land_max_lead);
   l.get("mission.script_enabled", p.script_enabled);
   l.get("mission.script_arm_wait", p.script_arm_wait);
   l.get("mission.script", p.script);
@@ -221,7 +227,22 @@ void load(Loader& l, WaveParams& p) {
   l.get("wave.line_tol", p.line_tol);
   l.get("wave.laps", p.laps);
   l.get("wave.circle_tol", p.circle_tol);
+  l.getEnum<CircleMode>("wave.circle_mode", p.circle_mode,
+                        {{"rotate_once", CircleMode::ROTATE_ONCE}, {"continuous", CircleMode::CONTINUOUS}});
+  l.get("wave.ring_omega", p.ring_omega);
+  l.get("wave.ring_laps", p.ring_laps);
+  l.get("wave.ring_amplitude", p.ring_amplitude);
+  l.get("wave.z_phase_step", p.z_phase_step);
+  l.get("wave.ring_max_radius", p.ring_max_radius);
+  l.get("wave.ring_max_amplitude", p.ring_max_amplitude);
+  l.get("wave.max_speed_xy", p.max_speed_xy);
+  l.get("wave.max_speed_z", p.max_speed_z);
   l.get("wave.max_speed", p.max_speed);
+  l.get("wave.solo.radius", p.solo_radius);
+  l.get("wave.solo.lap_time", p.solo_lap_time);
+  l.get("wave.solo.laps", p.solo_laps);
+  l.get("wave.solo.min_radius", p.solo_min_radius);
+  l.get("wave.solo.min_period", p.solo_min_period);
   // one time for both parts of the circular wave: the ring turns during the whole wave (ramp up, cycles, ramp down)
   p.lap_time = 2.0 * p.ramp_time + p.cycles * p.period;
 }
@@ -287,6 +308,7 @@ void load(Loader& l, SafetyParams& p) {
 void load(Loader& l, LowLevelParams& p) {
   l.get("low_level.pos_kp_xy", p.pos_kp_xy);
   l.get("low_level.pos_kp_z", p.pos_kp_z);
+  l.get("low_level.pos_kd_z", p.pos_kd_z);
   l.get("low_level.max_vel_xy", p.max_vel_xy);
   l.get("low_level.max_vel_z", p.max_vel_z);
   l.get("low_level.vel_kp_xy", p.vel_kp_xy);

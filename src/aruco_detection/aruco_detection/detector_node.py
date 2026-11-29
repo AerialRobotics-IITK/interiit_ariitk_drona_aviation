@@ -82,6 +82,7 @@ class DetectorNode(Node):
         self.dbg_t = 0.0
         self.delayed = []          # (release wall time, msg) for inject_latency_s
         self.n_in = self.n_det = self.n_frames_with = 0
+        self.id_frames = {}        # marker id -> frames of this report period in which it was found
         self.t_proc = 0.0
         self.t0 = time.monotonic()
         if self.compressed:
@@ -162,6 +163,8 @@ class DetectorNode(Node):
         sec_to_stamp(out.header.stamp, t)
         self.n_det += len(found)
         self.n_frames_with += bool(found)
+        for mk in out.markers:
+            self.id_frames[mk.id] = self.id_frames.get(mk.id, 0) + 1
         if self.inject_latency > 0:
             self.delayed.append((time.monotonic() + self.inject_latency, out))
         else:
@@ -199,12 +202,14 @@ class DetectorNode(Node):
     def _report(self):
         dt = time.monotonic() - self.t0
         if self.n_in:
-            self.get_logger().info("cam%d: %.1f frames/s, marker seen in %d%% of frames, %.1f ms per frame" % (
-                self.idx, self.n_in / dt, 100 * self.n_frames_with / self.n_in, 1e3 * self.t_proc / self.n_in))
+            per = " ".join("%d:%d%%" % (k, round(100 * n / self.n_in)) for k, n in sorted(self.id_frames.items()))
+            self.get_logger().info("cam%d: %.1f frames/s, marker seen in %d%% of frames, %.1f ms per frame, per marker: %s" % (
+                self.idx, self.n_in / dt, 100 * self.n_frames_with / self.n_in, 1e3 * self.t_proc / self.n_in, per or "none"))
         else:
             self.get_logger().warn("cam%d: no images yet" % self.idx)
         self.t0 = time.monotonic()
         self.n_in = self.n_det = self.n_frames_with = 0
+        self.id_frames = {}
         self.t_proc = 0.0
 
 

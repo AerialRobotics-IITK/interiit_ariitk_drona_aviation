@@ -97,7 +97,14 @@ std::string toString(const OperatorCommand& c) {
     case OperatorCommandType::TAKEOFF:
       if (c.height > 0.0) o << ' ' << c.height;
       break;
-    case OperatorCommandType::FORMATION: o << ' ' << c.num_drones << ' ' << c.shape; break;
+    case OperatorCommandType::FORMATION:
+      o << ' ' << c.num_drones << ' ' << c.shape;
+      if (c.radius > 0.0) o << ' ' << c.radius;
+      break;
+    case OperatorCommandType::WAVE:
+      if (!c.shape.empty()) o << ' ' << c.shape;
+      for (double v : c.values) o << ' ' << v;
+      break;
     case OperatorCommandType::KILL:
       if (c.target >= 0) o << ' ' << c.target;
       break;

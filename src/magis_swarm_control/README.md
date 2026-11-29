@@ -60,8 +60,11 @@ Commands (the reply prints in **T2**, not in T3):
 | `cmd TAKEOFF` | take off to `takeoff_height` (1.0 m) | ARMED |
 | `cmd "TAKEOFF 1.2"` | take off to 1.2 m | ARMED |
 | `cmd "FORMATION 4 circle"` | form a circle with 4 drones, then back to HOVER | HOVER |
+| `cmd "FORMATION 4 circle 0.4"` | the same with a ring of radius 0.4 m (neighbour spacing 2 r sin(pi/n) instead of `formation.spacing`); refused when the drones would be closer than the planner allows or the ring leaves the arena | HOVER |
 | `cmd "FORMATION 4 line"` | form a line with 4 drones, along the axis set by `formation.line_axis` (default `y_axis`; or `x_axis`), then back to HOVER | HOVER |
-| `cmd WAVE` | wave of the formation: linear = drones bob up and down in turn (needs the line), circular = the ring turns one lap around its centre while the drones bob up and down (needs the circle formation); the type follows the existing formation (made with `FORMATION`), it is not set in a config file; without one it says `no existing formation` and does not run | HOVER |
+| `cmd WAVE` | wave of the formation: linear = drones bob up and down in turn (needs the line), circular = the ring turns around its centre while the drones bob up and down (needs the circle formation; `wave.circle_mode`: `rotate_once` = one lap over the wave time, `continuous` = the ring equations X_i = Cx + R cos(omega t + 2 pi/N (i-1)), Y_i likewise, Z_i = z0 + A sin((N/2) omega t - phz (i-1)) with omega = `ring_omega` (pi/6), A = `ring_amplitude`, phz = `z_phase_step` (pi), R and C from the formation (R <= `ring_max_radius` 1.5 m, A <= `ring_max_amplitude` 1.0 m, drones evenly spaced), `ring_laps` laps with min-jerk speed ramps; details in `config/wave_parameters.yaml`); the type follows the existing formation (made with `FORMATION`), it is not set in a config file; without one it says `no existing formation` and does not run | HOVER |
+| `cmd "WAVE bob [height] [s/cycle] [cycles]"` | ONE drone alone: smooth up and down (section 12) | HOVER, one drone in the air |
+| `cmd "WAVE circle [radius] [s/lap] [laps]"` | ONE drone alone: horizontal circle (section 12) | HOVER, one drone in the air |
 | `cmd STOP` | stop a running formation (drones hold where they are) or a wave (it ends smoothly), then HOVER | during a formation or wave |
 
 A formation typed while another one runs is queued and runs after HOVER. Shapes: `circle`, `line` only.
@@ -80,15 +83,14 @@ ros2 topic echo /drone1/magisros/state --once
 ros2 topic echo /drone1/rpty
 ```
 
-## 6. Stop and plot
+## 6. Stop
 
 1. In T2: press **Ctrl-C** (stops the controller; the flight log is saved).
 2. In the host terminal:
    ```bash
    make stop
-   make run CMD="python3 flight_logs/plot_flight.py"
    ```
-   The CSV files and the PNG plots are in the newest folder `flight_logs/<date_time>/`.
+   The flight log CSV files are in the newest folder `flight_logs/<date_time>/`. Graphs of a recorded test: `./analyze.sh` (root README).
 
 ## 7. Typing commands directly (optional)
 
@@ -126,9 +128,10 @@ refused the swarm state does not change, and the script stops with an error. A b
 |---|---|---|
 | `ARM` | arms every drone (all must be `READY_DISARMED`); any failure or `arm_timeout` disarms all and returns to PREFLIGHT | PREFLIGHT |
 | `TAKEOFF [h]` | every drone takes off to `h` metres (default `mission.takeoff_height`), then holds: ARMED -> TAKING_OFF -> HOVER | ARMED |
-| `FORMATION <n> circle` | the first `n` hovering drones form a circle (centre, spacing, theta from `high_level_controller.yaml`), then back to HOVER | HOVER |
+| `FORMATION <n> circle [radius]` | the first `n` hovering drones form a circle (centre, spacing, theta from `high_level_controller.yaml`; a radius in m replaces the spacing), then back to HOVER | HOVER |
 | `FORMATION <n> line` | same, as a line along `formation.line_axis` (`y_axis` by default, `x_axis` also possible; `theta` rotates it) | HOVER |
 | `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
+| `WAVE bob [height] [s/cycle] [cycles]`, `WAVE circle [radius] [s/lap] [laps]` | one drone alone, no formation (section 12) | HOVER, exactly one drone in the air |
 | `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
 | `LAND` | releases the sticks and lands every drone: HOVER -> LANDING -> LANDED  | HOVER only |
 | `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: the hold point of one hovering drone moves to the point, or to where drone `b` is; every safety limit stays active (use it to test the geofence / cone limits, the collision filter and its retreat) | HOVER |
@@ -216,11 +219,26 @@ issue of the running state.
   counter-clockwise around its centre (`laps` whole laps in the wave time, minimum-jerk, so the drones start from rest
   and stop on their start points; the wave time `lap_time = 2 ramp_time + cycles period` is one number for the bob and the rotation,
   there is no separate lap time key, so both end together), and the drones bob with the same vertical sine as the linear wave (ordered by
-  angle). `STOP` ramps the amplitude down and finishes the current lap smoothly (never reversing). `phase_step =
-  2 pi / n` makes the bob travel exactly once around the ring.
+  angle). `STOP` ramps the amplitude down and finishes the current lap smoothly (never reversing). `phase_step: 0`
+  (default) = automatic `2 pi / n` (n = drones in the wave, both wave types), so the bob travels exactly once around the ring.
 - Linear is refused when `2 pi A / period` is above `wave.max_speed`; circular when the combined peak speed
   `sqrt((1.875 r 2 pi laps / lap_time)^2 + (2 pi A / period)^2)` is. The type is not chosen: it follows the existing formation
   (see below).
+
+### One drone alone: `WAVE bob`, `WAVE circle`
+
+No formation; refused unless exactly one drone is airborne and it hovers, controlled, healthy, with fresh odometry. Values not typed come
+from `wave_parameters.yaml`. Both start from the commanded hover point and end on it.
+
+- **bob:** the linear wave with one drone (`amplitude`, `period`, `cycles`, `ramp_time`; typed values replace the first three).
+- **circle** (`wave/solo_circle.*`): centre one radius from the hover point toward `formation.centre` (closer than 5 cm: toward -x),
+  counter-clockwise, z and yaw fixed. Turning speed 0 -> `2 pi / lap_time` over `ramp_time` (min-jerk), constant, back to 0:
+  `laps * lap_time + ramp_time` in total. `STOP` ends at the first lap whose slow-down has not begun yet. Position and velocity are fed
+  forward (no centripetal acceleration, like every reference here). A fault lands the drone at once (as in the circular formation wave).
+- Refused: peak speed `2 pi size / time` above `wave.max_speed`, radius below `wave.solo.min_radius`, time below `wave.solo.min_period`,
+  or any point of the path outside the arena (with `geofence_limit.stop_margin` in xy) or the camera cone (with its `stop_margin`).
+
+If every drone of a wave faults or is killed, the wave ends at once.
 
 ## 13. Odometry, launch arguments and stdin
 
@@ -234,13 +252,12 @@ issue of the running state.
 - magisros: set `rpty_timeout` to about 0.3 s (default 0 holds the last sticks forever), so that magisros takes the sticks
   back if this node dies. magisros itself is not changed by this package.
 
-## 14. Flight log and plots
+## 14. Flight log and graphs
 
 While a drone's controller is ACTIVE the node writes one CSV row per 50 Hz tick to `flight_logs/<date_time>/drone<K>.csv`
 (keys `debug.flight_log_enabled` and `debug.flight_log_dir` in `config/mission.yaml`). `flight_logs/` is not in git. The
 terminal also prints a `[TRACK] droneK pos err rms ... max ...` line every `debug.tracking_log_period` seconds.
-Plot a run with `make run CMD="python3 flight_logs/plot_flight.py"`; the columns, the four figures and what to look for are
-in `flight_logs/README.md`.
+Graphs are made from the recording of a test with `./analyze.sh <experiment> [test]` (root `README.md`, section 7).
 
 ## 15. File map
 

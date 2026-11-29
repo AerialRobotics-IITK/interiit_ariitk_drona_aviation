@@ -31,16 +31,28 @@
   </node>
   <!-- The UDP sender: the POSE and the VELOCITY of each rigid body, both in the inertial frame, to the ROS 2 PC (make mocap).
        The qualisys `odom` is not used: its twist is in the body frame.
-       Packet slot 1..6 = bodies[0]..[5]  ->  /real/mocap/camera, drone1, drone2, drone3, drone4, aruco_marker1 on the ROS 2
-       side (body_names in magis_bringup/config/real.yaml: the SAME ORDER; the names here are the rigid bodies of QTM). Up to 3 bodies
-       the 364 B packet is sent (old receivers read it), 4 to 6 bodies the 724 B one. Topics read: /qualisys/<body>/pose and /qualisys/<body>/velocity.
+       WHICH DRONES you fly in this experiment is given here, at launch:
+           roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM PC IP> udp_port:=-1 target_ip:=<OUR PC IP> drones:=1,2,3
+       The packet always has six FIXED slots: 1 camera (cam), 2 to 5 drone1 to drone4 (QTM drone1 to drone4), 6 the plate on its stand (marker_1).
+       A drone that is not in `drones` (and the camera / marker when set to false) is sent as an empty slot, so the names on the ROS 2 PC
+       (camera, drone1 .. drone4, aruco_marker1: body_names in magis_bringup/config/real.yaml) never shift. Up to 3 slots the 364 B packet would
+       do, but with these fixed six slots the 724 B packet is always sent.
+       Topics read: /qualisys/<body>/pose and /qualisys/<body>/velocity. The QTM names: edit camera_body / drone_prefix / marker_body below.
        clear_params: delete this node's old parameters first. roslaunch never removes a parameter whose line was
        commented out; it stays on the parameter server until roscore restarts (that kept old topic names). -->
   <!-- no default: the IP of the ROS 2 PC (the one that runs make mocap) must be given on the command line: target_ip:=<IP> -->
   <arg name="target_ip" doc="IP of the ROS 2 PC that runs make mocap (required)"/>
+  <arg name="drones" default="1,2,3,4" doc="the drones of this experiment, 1 to 4, e.g. 1,2,3 (drone K = QTM rigid body droneK)"/>
+  <arg name="camera" default="true" doc="send the mocap body of the camera"/>
+  <arg name="marker" default="true" doc="send the plate on its stand (marker_1): published on our PC, not used by the tests"/>
   <node pkg="mocap_qualisys" type="ros1_udp_sender_pose_velocity.py" name="ros1_udp_sender" output="screen" clear_params="true">
     <param name="target_ip" value="$(arg target_ip)" />
     <param name="body_port" value="5555" />
-    <rosparam param="bodies">[cam, pluto_1, pluto_2, pluto_3, pluto_4, marker_1]</rosparam>
+    <param name="drones" type="str" value="$(arg drones)" />
+    <param name="camera" type="bool" value="$(arg camera)" />
+    <param name="marker" type="bool" value="$(arg marker)" />
+    <param name="camera_body" value="cam" />
+    <param name="drone_prefix" value="drone" />
+    <param name="marker_body" value="marker_1" />
   </node>
 </launch>

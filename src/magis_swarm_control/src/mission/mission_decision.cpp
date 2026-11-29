@@ -1,4 +1,5 @@
 #include "magis_swarm_control/mission/mission_decision.hpp"
+#include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -74,9 +75,10 @@ bool isFormationState(SwarmState s) {
   return s == SwarmState::FORMATION_MAKING_CIRCLE || s == SwarmState::FORMATION_MAKING_LINEAR;
 }
 
-// true if the drone is on the ground and not armed (disconnected, not ready, ready to arm)
+// true if the drone is on the ground and not armed (disconnected, not ready, ready to arm, landed)
 bool isGround(FlightState s) {
-  return s == FlightState::DISCONNECTED || s == FlightState::NOT_READY || s == FlightState::READY_DISARMED;
+  return s == FlightState::DISCONNECTED || s == FlightState::NOT_READY || s == FlightState::READY_DISARMED ||
+         s == FlightState::LANDED;
 }
 
 }  // namespace
@@ -195,7 +197,7 @@ MissionOutput MissionDecision::step(const SwarmSnapshot& snap, const std::vector
   }
   for (const auto& cmd : commands) {
     const bool urgent = cmd.type == OperatorCommandType::STOP || cmd.type == OperatorCommandType::KILL ||
-                        cmd.type == OperatorCommandType::STATUS;
+                        cmd.type == OperatorCommandType::STATUS || cmd.type == OperatorCommandType::LAND;
     if (!urgent && (inFormationState() || inWaveState() || !pending_.empty())) queueCommand(cmd, out);
     else handleCommand(cmd, now, out);
   }
@@ -268,6 +270,14 @@ void MissionDecision::updateDrones(const SwarmSnapshot& snap, double now, Missio
         if (!d.fcu.connected) changeFlight(r, FlightState::DISCONNECTED, "link lost", now, out);
         else if (!readyToArm(d)) changeFlight(r, FlightState::NOT_READY, "no longer ready", now, out);
         break;
+      // landed (a normal LAND, or an in-flight KILL): once it is confirmed disarmed on the ground, it re-enters
+      // the same DISCONNECTED/NOT_READY/READY_DISARMED cycle as at start-up, so the swarm can be armed again
+      // without restarting the controller
+      case FlightState::LANDED:
+        if (!d.fcu.connected) changeFlight(r, FlightState::DISCONNECTED, "link lost", now, out);
+        else if (readyToArm(d)) changeFlight(r, FlightState::READY_DISARMED, "landed, ready to arm again", now, out);
+        else changeFlight(r, FlightState::NOT_READY, "landed, not yet ready to arm", now, out);
+        break;
       default:
         break;
     }
@@ -308,6 +318,14 @@ void MissionDecision::updateSwarm(double now, MissionOutput& out) {
     case SwarmState::WAVE:
       updateWave(now, out);
       break;
+    // LANDED: same threshold as INIT -> PREFLIGHT (every drone reconnected); ARM itself still checks every
+    // drone is READY_DISARMED, same as any other PREFLIGHT
+    case SwarmState::LANDED: {
+      bool all = !records_.empty();
+      for (const auto& r : records_) all = all && r.flight != FlightState::DISCONNECTED;
+      if (all) changeState(SwarmState::PREFLIGHT, "every drone landed and reconnected", now, out);
+      break;
+    }
     default:
       break;
   }
@@ -323,7 +341,7 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
   const double h = cmd.height > 0.0 ? cmd.height : params_.mission.takeoff_height;
   const auto& a = params_.swarm.arena;
   if (h < a.min.z() || h > a.max.z()) {
-    warn("TAKEOFF refused: h = " + fmt("%.2f", h) + " m is outside the arena z range [" + fmt("%.2f", a.min.z()) +
+    warn("TAKEOFF refused: h " + fmt("%.2f", h) + " m outside z range [" + fmt("%.2f", a.min.z()) +
              ", " + fmt("%.2f", a.max.z()) + "] m",
          out);
     return;
@@ -331,8 +349,8 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
   bool ok = true;
   for (const auto& r : records_) {
     if (r.fault != FaultState::NONE) {
-      warn("TAKEOFF refused: " + names_[r.id] + " has an open fault (" + toString(r.fault) + ", " + toString(r.fault_cause) +
-               "); disarm and ARM again to clear it",
+      warn("TAKEOFF refused: " + names_[r.id] + " fault " + toString(r.fault) + " (" + toString(r.fault_cause) +
+               "), disarm and ARM again",
            out);
       ok = false;
     }
@@ -340,8 +358,8 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
   for (size_t i = 0; i < records_.size() && i < snap_.drones.size(); ++i) {
     const double lift = h - snap_.drones[i].position.z();
     if (lift <= 0.0) {
-      warn("TAKEOFF refused: " + names_[i] + " is at z = " + fmt("%.2f", snap_.drones[i].position.z()) +
-               " m, not below h = " + fmt("%.2f", h) + " m",
+      warn("TAKEOFF refused: " + names_[i] + " at z " + fmt("%.2f", snap_.drones[i].position.z()) +
+               " m, not below h " + fmt("%.2f", h) + " m",
            out);
       ok = false;
     }
@@ -370,9 +388,11 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
 // when every drone has stayed within tolerance for hover_hold_time -> HOVER, or takeoff_timeout
 void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
   const auto& m = params_.mission;
-  bool any_flying = false, all_steady = true, any_active = false;
+  bool any_flying = false, all_steady = true, any_active = false, any_taking_off = false;
   for (auto& r : records_) {
-    if (r.flight != FlightState::TAKING_OFF || r.fault != FaultState::NONE) continue;   // a faulty drone is not waited for
+    if (r.flight != FlightState::TAKING_OFF) continue;
+    any_taking_off = true;                                   // also a drone in F1: it is still in the air
+    if (r.fault != FaultState::NONE) continue;               // a faulty drone is not waited for
     any_flying = true;
     const DroneState& d = snap_.drones[r.id];
     // magisros lifted off 0.25 m and handed over: from here this node flies the drone to (x0, y0, h)
@@ -400,10 +420,11 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
       if (now - r.condition_since < m.hover_hold_time) all_steady = false;
     }
   }
-  if (!any_flying) {   // every take_off was refused
+  if (!any_taking_off) {   // every take_off was refused
     changeState(SwarmState::ARMED, "no drone took off", now, out);
     return;
   }
+  if (!any_flying) return;   // every drone in the air is in F1 (odometry lost): keep TAKING_OFF, they recover or land (fault_persist_time)
   if (all_steady) {
     finishTakeoff("every drone steady at h", now, out);
   } else if (now - takeoff_started_ > m.takeoff_timeout) {
@@ -495,7 +516,7 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
       bool ok = true;
       for (const auto& r : records_) {
         if (r.flight != FlightState::READY_DISARMED) {
-          warn("ARM refused: " + names_[r.id] + " not READY_DISARMED (" + toString(r.flight) + ")", out);
+          warn("ARM refused: " + names_[r.id] + " is " + toString(r.flight) + ", not READY_DISARMED", out);
           ok = false;
         }
       }
@@ -506,11 +527,11 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
       const int a = cmd.target, b = cmd.has_point ? 0 : cmd.num_drones;
       const int count = static_cast<int>(records_.size());
       if (state_ != SwarmState::HOVER || a < 0 || b < 0 || a >= count || b >= count || (!cmd.has_point && a == b)) {
-        warn("GOTO refused: needs HOVER and valid drones (two different ones for GOTO <a> <b>)", out);
+        warn("GOTO refused: needs HOVER and valid drones", out);
         return;
       }
       if (records_[a].flight != FlightState::HOVER || records_[a].controller != ControllerState::ACTIVE || records_[a].fault != FaultState::NONE) {
-        warn("GOTO refused: " + names_[a] + " is not hovering under this node's control", out);
+        warn("GOTO refused: " + names_[a] + " not hovering", out);
         return;
       }
       const Vec3 p = cmd.has_point ? cmd.point : snap_.drones[b].position;
@@ -526,7 +547,7 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
       startFormation(cmd, now, out);
       return;
     case OperatorCommandType::WAVE:
-      startWaveCommand(now, out);
+      startWaveCommand(cmd, now, out);
       return;
     case OperatorCommandType::STOP:
       stopCommand(now, out);
@@ -631,7 +652,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
     return;
   }
   if (cmd.num_drones < 2) {
-    warn("FORMATION refused: " + std::to_string(cmd.num_drones) + " drone(s), a formation needs at least 2", out);
+    warn("FORMATION refused: needs at least 2 drones (got " + std::to_string(cmd.num_drones) + ")", out);
     return;
   }
   std::vector<DroneId> healthy;   // airborne, hovering under this node's control, no fault, odom fresh
@@ -641,21 +662,45 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
       healthy.push_back(r.id);
   }
   if (cmd.num_drones > static_cast<int>(healthy.size())) {
-    warn("FORMATION refused: " + std::to_string(cmd.num_drones) + " drones asked, only " +
-             std::to_string(healthy.size()) + " healthy and hovering",
+    warn("FORMATION refused: " + std::to_string(cmd.num_drones) + " asked, only " +
+             std::to_string(healthy.size()) + " hovering",
          out);
     return;
   }
+  const auto& f = params_.high_level.formation;
+  // FORMATION <n> circle <radius>: the ring of that radius = neighbour spacing 2 r sin(pi / n) (the planner keeps working with
+  // the spacing); refused when neighbours would be closer than the planner allows or a slot leaves the arena
+  double spacing = f.spacing;
+  if (cmd.shape == "circle" && cmd.radius > 0.0) {
+    const auto& pl = params_.high_level.planner;
+    spacing = 2.0 * cmd.radius * std::sin(M_PI / cmd.num_drones);
+    const double need = pl.drone_diameter + pl.min_gap + pl.ds;
+    if (spacing < need) {
+      warn("FORMATION refused: radius " + fmt("%.2f", cmd.radius) + " m too small for " + std::to_string(cmd.num_drones) + " drones, needs >= " +
+               fmt("%.2f", need / (2.0 * std::sin(M_PI / cmd.num_drones))) + " m",
+           out);
+      return;
+    }
+    const ArenaBounds& a = params_.swarm.arena;
+    if (f.centre.x() - cmd.radius < a.min.x() || f.centre.x() + cmd.radius > a.max.x() || f.centre.y() - cmd.radius < a.min.y() ||
+        f.centre.y() + cmd.radius > a.max.y()) {
+      warn("FORMATION refused: ring of " + fmt("%.2f", cmd.radius) + " m around (" + fmt("%.2f", f.centre.x()) + ", " +
+               fmt("%.2f", f.centre.y()) + ") leaves the arena",
+           out);
+      return;
+    }
+    out.log_lines.push_back("[FORMATION] circle of radius " + fmt("%.3f", cmd.radius) + " m (neighbour spacing " + fmt("%.3f", spacing) +
+                            " m instead of formation.spacing " + fmt("%.3f", f.spacing) + " m)");
+  }
   participants_.assign(healthy.begin(), healthy.begin() + cmd.num_drones);
 
-  const auto& f = params_.high_level.formation;
   request_ = FormationRequest();
   request_.shape = cmd.shape;
   request_.num_drones = cmd.num_drones;
   request_.participants = participants_;
   request_.centre = f.centre;
   request_.theta = f.theta;
-  request_.spacing = f.spacing;
+  request_.spacing = spacing;
   request_.line_axis = f.line_axis;
 
   const bool circle = cmd.shape == "circle";
@@ -703,7 +748,7 @@ bool MissionDecision::enterNextGroup(double now, MissionOutput& out) {
 void MissionDecision::replan(const std::string& why, double now, MissionOutput& out) {
   ++cursor_.replans;
   if (cursor_.replans > params_.mission.max_replans) {
-    warn("max_replans (" + std::to_string(params_.mission.max_replans) + ") exceeded: " + why, out);
+    warn("replans exceeded (" + std::to_string(params_.mission.max_replans) + "): " + why, out);
     clearExistingFormation("formation aborted (max_replans)", out);
     endFormation("max_replans exceeded", now, out);
     return;
@@ -809,7 +854,7 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
         std::string who;
         for (size_t i = 0; i < pr.blocking.size(); ++i)
           who += (i ? ", " : "") + names_[pr.blocking[i].first] + " blocked by " + names_[pr.blocking[i].second];
-        warn("precheck blocked (" + who + "), margin " + fmt("%.2f", pr.min_margin) + " m: retry in " +
+        warn("precheck blocked (" + who + "), margin " + fmt("%.2f", pr.min_margin) + " m, retry in " +
                  fmt("%.1f", m.precheck_retry) + " s",
              out);
       } else if (now - precheck_blocked_since_ >= m.precheck_retry) {
@@ -823,13 +868,12 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
         if (!freeze_reported_) {
           freeze_reported_ = true;
           const FreezeDecision f = high_.lastFreeze();
-          warn("[SAFETY] move group frozen: " + describeFreeze(f, params_.safety, names_) +
-                   "\n        response: the reference stops (ramp " + fmt("%.1f", params_.high_level.transition.freeze_ramp) + " s) and the drones hold; resumes when the cause clears, " +
-                   "replans after t_freeze_max " + fmt("%.1f", params_.safety.t_freeze_max) + " s",
+          warn("[SAFETY] move frozen: " + describeFreeze(f, params_.safety, names_) +
+                   " (replan after " + fmt("%.1f", params_.safety.t_freeze_max) + " s)",
                out);
         }
         if (now - high_.frozenSince() > params_.safety.t_freeze_max) {
-          out.log_lines.push_back("WARN [SAFETY] freeze lasted longer than t_freeze_max: the move group is dropped");
+          out.log_lines.push_back("WARN [SAFETY] freeze too long: move dropped");
           high_.stopMoveGroup();
           replan("frozen longer than t_freeze_max (" + fmt("%.1f", params_.safety.t_freeze_max) + " s)", now, out);
         }
@@ -942,34 +986,72 @@ void MissionDecision::setWaveStage(WaveStage stage, const char* why, double now,
 
 // WAVE command: refused unless HOVER and a formation exists with every drone hovering
 // the wave type follows the formation (circle -> circular, line -> linear), goes to WAVE, stage CHECK
-void MissionDecision::startWaveCommand(double now, MissionOutput& out) {
+void MissionDecision::startWaveCommand(const OperatorCommand& cmd, double now, MissionOutput& out) {
   if (state_ != SwarmState::HOVER) {
-    warn(std::string("WAVE refused: swarm is in ") + toString(state_) + ", WAVE needs HOVER", out);
+    warn(std::string("WAVE refused: swarm is ") + toString(state_) + ", needs HOVER", out);
+    return;
+  }
+  const bool want_linear = cmd.shape == "linear";   // WAVE linear: the formation wave, but only on a line
+  if (!cmd.shape.empty() && !want_linear) {
+    startSoloWaveCommand(cmd, now, out);
     return;
   }
   validateExistingFormation(out);
   if (existing_shape_.empty()) {   // no state change: the wave only runs on a formation that was made
-    const std::string why = "WAVE refused: no existing formation (make one first with FORMATION <n> circle|line)";
+    const std::string why = "WAVE refused: no formation (FORMATION <n> circle|line first)";
     out.log_lines.push_back("ERROR " + why);
     report_.add(why);
+    return;
+  }
+  if (want_linear && existing_shape_ != "line") {
+    warn("WAVE linear refused: the formation is a " + existing_shape_ + " (FORMATION <n> line first)", out);
     return;
   }
   for (DroneId id : existing_drones_) {   // every drone of the formation must be hovering with fresh odometry
     const bool fresh = id < static_cast<int>(snap_.drones.size()) && snap_.drones[id].odom_fresh;
     if (records_[id].flight != FlightState::HOVER || !fresh) {
-      warn("WAVE refused: " + names_[id] + " of the existing formation is not hovering with fresh odometry", out);
+      warn("WAVE refused: " + names_[id] + " not hovering / no odometry", out);
       return;
     }
   }
   wave_kind_ = existing_shape_ == "circle" ? WaveKind::CIRCULAR : WaveKind::LINEAR;
   participants_ = existing_drones_;
+  wave_command_ = cmd;
+  wave_command_.shape.clear();   // a formation wave: the solo waves are told apart by a shape
+  enterWave(now, out);
+  out.log_lines.push_back(std::string("[STAGE] WAVE: CHECK (") + std::to_string(participants_.size()) + " drones, " +
+                          toString(wave_kind_) + " wave on the existing " + existing_shape_ + " formation)");
+}
+
+// WAVE bob / WAVE circle: refused unless exactly one drone is in the air and it hovers, controlled and healthy
+void MissionDecision::startSoloWaveCommand(const OperatorCommand& cmd, double now, MissionOutput& out) {
+  std::vector<DroneId> up;
+  for (const auto& r : records_)
+    if (isAirborne(r.flight)) up.push_back(r.id);
+  if (up.size() != 1) {
+    warn("WAVE " + cmd.shape + " refused: one drone alone only, " + std::to_string(up.size()) + " in the air", out);
+    return;
+  }
+  const DroneRecord& r = records_[up[0]];
+  const bool fresh = up[0] < static_cast<int>(snap_.drones.size()) && snap_.drones[up[0]].odom_fresh;
+  if (r.flight != FlightState::HOVER || r.controller != ControllerState::ACTIVE || r.fault != FaultState::NONE || !fresh) {
+    warn("WAVE " + cmd.shape + " refused: " + names_[up[0]] + " not hovering / no odometry", out);
+    return;
+  }
+  wave_kind_ = cmd.shape == "circle" ? WaveKind::CIRCULAR : WaveKind::LINEAR;
+  participants_ = up;
+  wave_command_ = cmd;
+  enterWave(now, out);
+  out.log_lines.push_back("[STAGE] WAVE: CHECK (" + names_[up[0]] + " alone, " + cmd.shape + ")");
+}
+
+// swarm and participants go to WAVE, stage CHECK
+void MissionDecision::enterWave(double now, MissionOutput& out) {
   changeState(SwarmState::WAVE, "WAVE command", now, out);
   for (DroneId id : participants_) changeFlight(records_[id], FlightState::WAVE, "WAVE command", now, out);
   wave_stage_ = WaveStage::CHECK;
   wave_stop_requested_ = false;
   stage_since_ = now;
-  out.log_lines.push_back(std::string("[STAGE] WAVE: CHECK (") + std::to_string(participants_.size()) + " drones, " +
-                          toString(wave_kind_) + " wave on the existing " + existing_shape_ + " formation)");
 }
 
 // the wave state is over: drones hold their start points, go back to HOVER, and so does the swarm
@@ -985,9 +1067,32 @@ void MissionDecision::endWave(const char* caller, double now, MissionOutput& out
 // every tick of WAVE: runs the current stage CHECK -> RUNNING -> HOLD
 void MissionDecision::updateWave(double now, MissionOutput& out) {
   const WaveParams& w = params_.wave;
+  if (participants_.empty()) {   // every drone of the wave faulted or was killed
+    endWave("no drone left in the wave", now, out);
+    return;
+  }
   switch (wave_stage_) {
     // CHECK: drones must be on the line or circle and the wave must not be faster than max_speed, otherwise the wave is refused
     case WaveStage::CHECK: {
+      if (!wave_command_.shape.empty()) {   // one drone alone: values not typed come from wave_parameters.yaml
+        const bool circle = wave_command_.shape == "circle";
+        const std::vector<double>& v = wave_command_.values;
+        const double size = v.size() > 0 ? v[0] : circle ? w.solo_radius : w.amplitude;
+        const double time = v.size() > 1 ? v[1] : circle ? w.solo_lap_time : w.period;
+        const int count = v.size() > 2 ? static_cast<int>(v[2]) : circle ? w.solo_laps : w.cycles;
+        std::string note;
+        const std::string refusal = high_.startSoloWave(wave_command_.shape, participants_[0], size, time, count, snap_, now, note);
+        if (!refusal.empty()) {
+          const std::string why = "WAVE " + wave_command_.shape + " refused: " + refusal;
+          out.log_lines.push_back("ERROR " + why);
+          report_.add(why);
+          endWave("wave refused", now, out);
+          break;
+        }
+        out.log_lines.push_back("[WAVE] " + names_[participants_[0]] + " alone, " + note);
+        setWaveStage(WaveStage::RUNNING, "check passed, wave started", now, out);
+        break;
+      }
       const std::string bad = high_.checkWave(wave_kind_, participants_, snap_);
       if (!bad.empty()) {
         const std::string prefix = "not in the expected formation";
@@ -1008,12 +1113,39 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
       }
       if (wave_kind_ == WaveKind::LINEAR) {
         out.log_lines.push_back("[WAVE] linear: A=" + fmt("%.2f", w.amplitude) + " m, period " + fmt("%.1f", w.period) +
-                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phase_step) +
+                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) +
                                 " rad, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
+      } else if (w.circle_mode == CircleMode::CONTINUOUS) {
+        const int n = high_.waveDrones();
+        const double kTwoPi = 6.283185307179586;
+        const double wz = 0.5 * n * w.ring_omega, r = high_.waveRadius(), vz = w.ring_amplitude * wz;
+        out.log_lines.push_back("[WAVE] circular ring (equations): N=" + std::to_string(n) + ", R=" + fmt("%.3f", r) + " m, omega " +
+                                fmt("%.3f", w.ring_omega) + " rad/s (" + fmt("%.1f", kTwoPi / w.ring_omega) + " s per lap, " +
+                                std::to_string(w.ring_laps) + " lap(s)), xy phase 2 pi / N = " + fmt("%.3f", kTwoPi / n) + " rad, A=" +
+                                fmt("%.2f", w.ring_amplitude) + " m at omega_z = (N/2) omega = " + fmt("%.3f", wz) + " rad/s (period " +
+                                fmt("%.1f", kTwoPi / wz) + " s), z phase step " + fmt("%.3f", w.z_phase_step) + " rad, peak speed xy " +
+                                fmt("%.2f", r * w.ring_omega) + " / z " + fmt("%.2f", vz) + " m/s, ramp " + fmt("%.1f", w.ramp_time) +
+                                " s, whole wave " + fmt("%.1f", high_.waveDuration()) + " s");
+        // the pattern closes round the ring only when N z phase steps are a whole number of turns (pi with odd N does not)
+        const double turns = w.z_phase_step * n / kTwoPi;
+        if (std::fabs(turns - std::round(turns)) > 1e-3)
+          out.log_lines.push_back("WARN [WAVE] z_phase_step " + fmt("%.3f", w.z_phase_step) + " rad with " + std::to_string(n) +
+                                  " drones does not close round the ring (" + fmt("%.2f", turns) + " turns): the last and the first drone are out of pattern");
+        // in althold the stick clamp, not max_vel_z, sets the fastest z the drone can be asked for
+        const LowLevelParams& ll = params_.low_level;
+        if (ll.z_mode == ZModeSetting::ALTHOLD && ll.stick_per_mps_z > 0.0) {
+          const double up = (ALTHOLD_STICK_MAX - ALTHOLD_STICK_CENTRE) / ll.stick_per_mps_z;
+          const double down = (ALTHOLD_STICK_CENTRE - ALTHOLD_STICK_MIN) / ll.stick_per_mps_z;
+          if (vz > down)
+            out.log_lines.push_back("WARN [WAVE] z speed " + fmt("%.2f", vz) + " m/s is above what althold can ask for (up " + fmt("%.2f", up) +
+                                    ", down " + fmt("%.2f", down) + " m/s: stick clamp " + fmt("%.0f", ALTHOLD_STICK_MIN) + ".." +
+                                    fmt("%.0f", ALTHOLD_STICK_MAX) + " us / stick_per_mps_z): the drones will not reach the full amplitude, "
+                                    "A <= " + fmt("%.2f", down / wz) + " m tracks");
+        }
       } else {
         out.log_lines.push_back("[WAVE] circular (the ring turns while the drones bob): A=" + fmt("%.2f", w.amplitude) +
                                 " m, period " + fmt("%.1f", w.period) + " s, " + std::to_string(w.cycles) +
-                                " cycles, phase step " + fmt("%.3f", w.phase_step) + " rad, " + std::to_string(w.laps) +
+                                " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) + " rad, " + std::to_string(w.laps) +
                                 " lap(s) in the wave time " + fmt("%.1f", w.lap_time) + " s, radius " + fmt("%.3f", high_.waveRadius()) +
                                 " m, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
       }
@@ -1049,45 +1181,119 @@ bool MissionDecision::isParticipant(DroneId id) const {
   return false;
 }
 
-// lands one drone: controller IDLE (one release is sent), hold cleared, land request sent, state LANDING
+// lands one drone, state LANDING. land_mode controlled (and fresh odometry): this controller keeps flying it, x/y held where it
+// is now, z sliding down at land_speed, disarmed at land_disarm_height (updateLanding). Otherwise, or with the odometry / link
+// as the fault cause: the firmware LAND (firmwareLand), which only forces the throttle and lets x/y drift.
 void MissionDecision::landDrone(DroneRecord& d, const char* caller, double now, MissionOutput& out) {
+  const auto& m = params_.mission;
+  const bool have = d.id >= 0 && d.id < static_cast<int>(snap_.drones.size());
+  const DroneState s = have ? snap_.drones[d.id] : DroneState();
+  const bool blind_cause = d.fault == FaultState::F1_FALLBACK &&
+                           (d.fault_cause == FaultCode::ODOM_LOST || d.fault_cause == FaultCode::LINK_LOST);
+  const bool controlled = m.land_mode == LandMode::CONTROLLED && have && s.odom_fresh && s.fcu.connected && !blind_cause;
+  if (std::string(caller) != "LAND command")   // landing because of an error, not an order
+    out.log_lines.push_back("ERROR " + names_[d.id] + ": LANDING due to " +
+                            (d.fault != FaultState::NONE ? std::string(toString(d.fault_cause)) + " (" + caller + ")" : std::string(caller)));
+  changeFlight(d, FlightState::LANDING, caller, now, out);
+  d.disarm_sent_at = -1.0;
+  if (!controlled) {
+    firmwareLand(d, m.land_mode == LandMode::FIRMWARE ? std::string("land_mode firmware")
+                                                      : std::string("no fresh odometry / FCU link, cannot hold x/y"), now, out);
+    return;
+  }
+  d.controller = ControllerState::ACTIVE;   // already ACTIVE from HOVER (no reset); IDLE after an F1: activated fresh
+  d.land_controlled = true;
+  high_.setLanding(d.id, s.position, now);
+  d.condition_since = now;                  // land_timeout counts from here
+  out.log_lines.push_back(names_[d.id] + ": controlled landing: holding x/y (" + fmt("%.2f", s.position.x()) + ", " +
+                          fmt("%.2f", s.position.y()) + "), descending at " + fmt("%.2f", m.land_speed) + " m/s from z " +
+                          fmt("%.2f", s.position.z()) + " m, disarm at " + fmt("%.2f", m.land_disarm_height) +
+                          " m above the floor z " + fmt("%.2f", d.start_position.z()) + " m");
+}
+
+// the firmware LAND: controller IDLE (one release is sent), hold cleared, land request sent; land_timeout restarts
+void MissionDecision::firmwareLand(DroneRecord& d, const std::string& why, double now, MissionOutput& out) {
   d.controller = ControllerState::IDLE;   // the node sends the one all-zero release
+  d.land_controlled = false;
   high_.clearHold(d.id);
   ActionRequest req;
   req.drone = d.id;
   req.action = DroneAction::LAND;
   out.actions.push_back(req);
-  changeFlight(d, FlightState::LANDING, caller, now, out);
   d.condition_since = now;                // land_timeout counts from the request
+  out.log_lines.push_back("WARN " + names_[d.id] + ": firmware LAND (" + why + "): throttle only, x/y are not held");
 }
 
-// LAND command: refused unless HOVER; goes to LANDING and lands every hovering drone
+// a drone LAND can act on right now: hovering, or already in the air during its own take-off (handed off or
+// not: landDrone works either way) -- never waits for the swarm to settle into HOVER first
+bool MissionDecision::landable(FlightState f) { return f == FlightState::HOVER || f == FlightState::TAKING_OFF; }
+
+// LAND command: lands every landable drone at once. Used to be refused unless the whole swarm had already
+// reached HOVER, so a take-off that never settles (altitude oscillating, tolerance never met) could only be
+// stopped with KILL (an uncontrolled disarm) instead of a normal descent. Now it always works while any drone
+// is hovering or mid-take-off.
 void MissionDecision::landCommand(double now, MissionOutput& out) {
-  if (state_ != SwarmState::HOVER) {
-    warn(std::string("LAND refused: swarm is in ") + toString(state_) + ", LAND needs HOVER", out);
+  bool any = false;
+  for (const auto& r : records_) any = any || landable(r.flight);
+  if (!any) {
+    warn(std::string("LAND refused: swarm is in ") + toString(state_) + ", no drone is hovering or taking off", out);
     return;
   }
   clearExistingFormation("LAND started", out);
   changeState(SwarmState::LANDING, "LAND command", now, out);
   for (auto& r : records_)
-    if (r.flight == FlightState::HOVER) landDrone(r, "LAND command", now, out);   // a drone in F1 lands too
+    if (landable(r.flight)) landDrone(r, "LAND command", now, out);   // a drone in F1 lands too
 }
 
-// a landing drone is LANDED when the firmware reports disarmed after the request, or after land_timeout
+// a landing drone is LANDED when the firmware reports disarmed after the request, or after land_timeout.
+// controlled landing: DISARM at land_disarm_height above the take-off floor z; odometry or link lost, or land_timeout before
+// that height -> firmware LAND; a DISARM not confirmed is sent again every second.
 void MissionDecision::updateLanding(double now, MissionOutput& out) {
+  const auto& m = params_.mission;
   for (auto& r : records_) {
     if (r.flight != FlightState::LANDING) continue;
     const DroneState& d = snap_.drones[r.id];
     // landed = the firmware reports disarmed in a status received after the land request
     const bool landed = d.fcu.stamp > r.condition_since && !d.fcu.armed;
-    const bool timeout = now - r.condition_since > params_.mission.land_timeout;
+    const bool timeout = now - r.condition_since > m.land_timeout;
     if (landed) {
+      r.controller = ControllerState::IDLE;
+      r.land_controlled = false;
+      high_.clearHold(r.id);
       changeFlight(r, FlightState::LANDED, "landed and disarmed", now, out);
-    } else if (timeout) {
+      continue;
+    }
+    if (r.land_controlled && r.disarm_sent_at < 0.0) {
+      const double height = d.position.z() - r.start_position.z();
+      if (!d.odom_fresh || !d.fcu.connected) {
+        firmwareLand(r, !d.fcu.connected ? "FCU link lost during the controlled landing" : "odometry lost during the controlled landing",
+                     now, out);
+      } else if (height <= m.land_disarm_height) {
+        r.controller = ControllerState::IDLE;   // release the sticks; magisros holds the throttle low once disarmed
+        high_.clearHold(r.id);
+        r.disarm_sent_at = now;
+        out.actions.push_back({r.id, DroneAction::DISARM, 0.0});
+        out.log_lines.push_back(names_[r.id] + ": controlled landing: " + fmt("%.2f", height) + " m above the floor (<= " +
+                                fmt("%.2f", m.land_disarm_height) + " m), x/y error " +
+                                fmt("%.1f", 100.0 * (d.position.head<2>() - r.start_position.head<2>()).norm()) +
+                                " cm from the take-off point, DISARM");
+      } else if (timeout) {
+        firmwareLand(r, "land_timeout " + fmt("%.0f", m.land_timeout) + " s, still " + fmt("%.2f", height) + " m above the floor", now, out);
+      }
+      continue;
+    }
+    if (r.land_controlled && now - r.disarm_sent_at >= 1.0) {   // not yet confirmed disarmed: ask again
+      r.disarm_sent_at = now;
+      out.actions.push_back({r.id, DroneAction::DISARM, 0.0});
+    }
+    if (timeout) {
       const std::string why = names_[r.id] + " did not report disarmed within land_timeout (" +
                               fmt("%.0f", params_.mission.land_timeout) + " s), treated as LANDED";
       out.log_lines.push_back("ERROR " + why);
       report_.add(why);
+      r.controller = ControllerState::IDLE;
+      r.land_controlled = false;
+      high_.clearHold(r.id);
       changeFlight(r, FlightState::LANDED, "land_timeout", now, out);
     }
   }
@@ -1181,9 +1387,17 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault = FaultState::NONE;
   d.fault_cause = FaultCode::NONE;
   d.fault_since = -1.0;
-  if (ev.drone < static_cast<int>(snap_.drones.size())) high_.setHold(d.id, snap_.drones[d.id].position);
+  const bool have = ev.drone < static_cast<int>(snap_.drones.size());
+  const bool resume_takeoff = d.flight == FlightState::TAKING_OFF && have && snap_.drones[d.id].takeoff_handoff;
+  if (have) {
+    Vec3 hold = snap_.drones[d.id].position;
+    if (resume_takeoff) hold.z() = takeoff_height_;   // one take-off: on from where it is (x/y kept), no restart from the ground
+    high_.setHold(d.id, hold);
+  }
   d.controller = ControllerState::ACTIVE;
-  out.log_lines.push_back("[SAFETY] " + names_[d.id] + ": cause cleared (" + ev.detail + ")\n        response: back under control, holding the current position, controller ACTIVE");
+  out.log_lines.push_back("[SAFETY] " + names_[d.id] + ": cause cleared (" + ev.detail + ")\n        response: " +
+                          (resume_takeoff ? "take-off continues to h from the current position" : "back under control, holding the current position") +
+                          ", controller ACTIVE");
   if (d.flight == FlightState::FORMATION_MAKING_CIRCLE || d.flight == FlightState::FORMATION_MAKING_LINEAR ||
       d.flight == FlightState::WAVE)
     changeFlight(d, FlightState::HOVER, "fault cleared", now, out);
@@ -1193,10 +1407,8 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
 void MissionDecision::updateFaults(double now, MissionOutput& out) {
   for (auto& d : records_) {
     if (d.fault != FaultState::F1_FALLBACK) continue;
-    if (d.flight == FlightState::LANDING || d.flight == FlightState::LANDED) continue;
+    if (!isAirborne(d.flight) || d.flight == FlightState::LANDING) continue;   // a landed (or never flown) drone is not landed again
     if (d.fault_since >= 0.0 && now - d.fault_since >= params_.safety.fault_persist_time) {
-      out.log_lines.push_back("WARN [SAFETY] " + names_[d.id] + ": " + toString(d.fault_cause) + " still present after fault_persist_time " +
-                              fmt("%.1f", params_.safety.fault_persist_time) + " s\n        response: landing this drone (land service, controller IDLE)");
       landDrone(d, "fault persisted", now, out);
     }
   }
@@ -1233,7 +1445,7 @@ void MissionDecision::killDrone(DroneRecord& d, const std::string& why, double n
 // KILL [id] command: kills one drone, or all if no id; ARMING or ARMED goes back to PREFLIGHT
 void MissionDecision::killCommand(const OperatorCommand& cmd, double now, MissionOutput& out) {
   if (cmd.target >= static_cast<int>(records_.size())) {
-    warn("KILL refused: unknown drone", out);
+    warn("KILL refused: no such drone", out);
     return;
   }
   for (auto& r : records_)

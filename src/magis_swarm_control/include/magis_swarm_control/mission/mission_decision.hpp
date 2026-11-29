@@ -95,7 +95,9 @@ class MissionDecision {
   bool inFormationState() const;
   void queueCommand(const OperatorCommand& cmd, MissionOutput& out);
   // wave state (S9/S10)
-  void startWaveCommand(double now, MissionOutput& out);
+  void startWaveCommand(const OperatorCommand& cmd, double now, MissionOutput& out);
+  void startSoloWaveCommand(const OperatorCommand& cmd, double now, MissionOutput& out);   // WAVE bob | circle: one drone alone
+  void enterWave(double now, MissionOutput& out);   // swarm and participants to WAVE, stage CHECK
   void updateWave(double now, MissionOutput& out);
   void setWaveStage(WaveStage stage, const char* why, double now, MissionOutput& out);
   void endWave(const char* caller, double now, MissionOutput& out);
@@ -114,6 +116,8 @@ class MissionDecision {
   void updateFaults(double now, MissionOutput& out);     // F1 persisted for fault_persist_time -> that drone lands
   void landCommand(double now, MissionOutput& out);
   void landDrone(DroneRecord& drone, const char* caller, double now, MissionOutput& out);
+  void firmwareLand(DroneRecord& drone, const std::string& why, double now, MissionOutput& out);   // controller IDLE + land service
+  static bool landable(FlightState s);                   // LAND can act on it right now (HOVER or TAKING_OFF)
   void updateLanding(double now, MissionOutput& out);    // LANDING drones -> LANDED
   void checkAllDown(double now, MissionOutput& out);     // nobody airborne any more -> swarm LANDED
   bool isParticipant(DroneId id) const;
@@ -168,6 +172,7 @@ class MissionDecision {
   WaveKind wave_kind_ = WaveKind::LINEAR;  // kind of the running / starting wave (from the existing formation)
   WaveStage wave_stage_ = WaveStage::CHECK;
   bool wave_stop_requested_ = false;
+  OperatorCommand wave_command_;           // the WAVE being run (shape empty = formation wave)
   std::deque<OperatorCommand> pending_;    // commands queued until the swarm is back in HOVER
 };
 

@@ -1,13 +1,15 @@
 # localization_eval: accuracy test of the vision positioning against the mocap
 
-A test with **no flight**. A drone (carried by hand or standing) with an ArUco plate is seen by the camera; the mocap measures the
-plate and the camera at the same time. Three estimates of the drone's pose are compared, live and afterwards:
+A test with **no flight**. One or more drones (carried by hand or standing), each carrying its ArUco marker, are seen by the camera; the
+mocap measures each drone and the camera at the same time. **Each drone is compared with its own mocap body, separately**; the drones are
+never mixed. Start it with `./swarm_up.sh vision_test 1,2`, then `./vision_compare.sh` (live numbers) and `./swarm_commands.sh` (eval with
+one window per drone, record, report; see the root `README.md`). Three estimates of the drone's pose are compared, live and afterwards:
 
 | Source | Topic | What it is |
 |---|---|---|
 | **raw detection** | `/raw_aruco_detection/droneK/odom` | single-frame PnP of the corner pixels (`make aruco`), no filter. Velocity = difference of two frames (noisy). |
 | **EKF** | `/ekf2/droneK/odom` | `ekf_fusion`: the same camera + the drone's IMU, attitude (and ToF) from `magisros` |
-| **mocap truth** | `/eval/truth/droneK/odom` | the mocap body of the plate, moved to the drone's base_link (`truth_node`) |
+| **mocap truth** | `/eval/truth/droneK/odom` | the mocap body of the drone itself, `/real/mocap/droneK/{pose,velocity}` (`truth_node`, `truth.source: mocap_drone`); its origin is the base_link unless `truth.body_to_base_m` says otherwise. The old way (the mocap body of an ArUco plate + T_BM) is `truth.source: mocap`. The `aruco_marker1` stand is not used. |
 
 K is the ArUco id of the marker on the drone. All three are for the drone's **base_link**, in the **same world frame** (the frame of the
 camera pose file given to `make aruco` and `make ekf_fusion`; in this test it is the camera pose **in the mocap frame**, so raw, EKF and
@@ -30,16 +32,19 @@ Each in its own terminal, each checked before the next. `PLOT=false make eval` =
 ### First time: the camera pose in the mocap frame
 
 ```bash
-make record NAME=calib                  # move the plate around under the camera (the mocap bodies camera and aruco_marker1 on), Ctrl-C
+make record NAME=calib                  # move drone 1 (marker 1 on it) around under the camera (mocap bodies camera and drone1 on), Ctrl-C
 make mocap_extrinsics RUN=calib_...     # -> calibration/output/cameras_mocap.yaml
 ```
-`cameras_mocap.yaml` holds the camera pose in the mocap frame, where the plate sits on its mocap body (T_BM) and the time offset between
+`cameras_mocap.yaml` holds the camera pose in the mocap frame, where marker 1 sits on its mocap body (T_BM) and the time offset between
 the mocap and the camera. `make aruco`, `make ekf_fusion` and the truth all read it (`cameras_file` / `extrinsics_file` of the profile).
 Without it the nominal camera pose is used and every step prints a warning: the numbers are then not comparable.
 
-## The live window
+## The live windows
 
-A 3 x 3 figure of the last 30 s (`live.window_s`), three curves in every graph: mocap (black), raw detection (orange), EKF (blue):
+Two windows per drone (`live.imu_window: false` = only the first).
+
+**1. Position window.** A 3 x 3 figure of the last 30 s (`live.window_s`), three curves in every graph: mocap (black), raw detection
+(orange), EKF (blue), plus the top view x-y on the right:
 
 | | x / roll | y / pitch | z / yaw |
 |---|---|---|---|
@@ -47,9 +52,39 @@ A 3 x 3 figure of the last 30 s (`live.window_s`), three curves in every graph: 
 | velocity [m/s] | vx | vy | vz |
 | orientation [deg] | roll | pitch | yaw |
 
-In the velocity and angle graphs the y range follows the mocap and the EKF (plus a margin), because the raw detection is much noisier (its
-velocity is a difference of two frames); raw points further out leave the graph. The title shows the EKF status (TRACKING / COASTING / LOST) and the message counts of the three sources. In the terminal the node logs once a
-second the running RMSE of the raw detection and of the EKF (position per axis and 3D, velocity, roll / pitch / yaw).
+The roll and pitch graphs also show the **flight controller's own roll / pitch** (green, `/droneK/magisros/attitude`; an EKF input; its yaw
+is magnetic and is not drawn). In the velocity and angle graphs the y range follows the mocap and the EKF (plus a margin), because the raw
+detection is much noisier; raw points further out leave the graph.
+
+Under the graphs, the **error table** (estimate - mocap) of the last window, for the EKF and the raw detection:
+
+```
+last 30 s: est - mocap         x       y       z  |      vx      vy      vz  |    roll   pitch     yaw      units: mm | cm/s | deg
+EKF  mean (offset)          -2.1     0.8   -66.7  |    -0.4     0.2   -19.8  |   -3.75   -1.95    1.32    n 3000
+     rmse                    8.3    15.1    69.3  |     3.1     5.2    20.2  |    3.81    2.29    1.88
+raw  mean (offset)   ...
+whole run rmse:  EKF pos ... raw pos ...
+FC attitude - mocap, mean of the window:  roll +1.73  pitch -1.16 deg
+```
+
+The **mean** is the constant offset; when the rmse is about the same as the mean, the error is almost all offset, not noise.
+
+**2. IMU window.** The drone's own IMU (`/droneK/magisros/imu/data`, body FLU, the EKF's prediction input) against what it should read
+according to the mocap:
+
+| | x | y | z | |
+|---|---|---|---|---|
+| accelerometer [m/s^2] | ax | ay | az | \|a\| against g |
+| gyro [deg/s] | gx | gy | gz | the EKF's learned accelerometer bias (diag, 1 Hz) |
+
+"Expected from mocap" = `R^T (dv/dt + g)` from the mocap velocity and attitude (the specific force an ideal accelerometer would measure)
+and the mocap body rates. The text under it gives the window means: the accelerometer, `|a|` against g, **IMU - expected** (the
+accelerometer's own error in body axes: bias, scale), the gyro mean (at rest = its bias), FC attitude - mocap and the EKF's learned biases.
+An accelerometer error larger than `imu.accel_bias_limit` cannot be learned by the EKF: its z position then sits below or above the
+camera by a constant amount. The comparison assumes the mocap body of the drone is defined level with the nose along +x (its axes = the
+IMU's axes).
+
+In the terminal the node logs once a second the running RMSE of the raw detection and of the EKF.
 
 ## Topics of the evaluation
 
@@ -67,7 +102,8 @@ They are standard types: `rqt_plot` and PlotJuggler read them too. The truth is 
 
 Every `make eval` / `make record` works in a run folder `~/.magis/vision_tests/<NAME>_<date>_<time>/` (the same NAME within two hours shares
 one folder between `eval` and `record`): `meta.yaml` (profile, drones, camera pose file, TOF, notes, git commit), the camera and extrinsics
-files used, the CSVs (`ekf_`, `raw_`, `truth_drone<K>.csv`, `status_drone<K>.csv`), `bag/` (the inputs) and `report/`.
+files used, the CSVs (`ekf_`, `raw_`, `truth_drone<K>.csv`, `status_drone<K>.csv`, and `imu_drone<K>.csv` = t ax ay az gx gy gz,
+`fc_attitude_drone<K>.csv` = t roll pitch yaw [rad], `ekf_diag_drone<K>.csv` = the EKF's accel / gyro bias, camera z bias, position sigma, horizon, camera age at 1 Hz), `bag/` (the inputs) and `report/`.
 
 ```bash
 make runs                                       # the list: number, name, data, minutes, note, accuracy
@@ -89,9 +125,9 @@ setting and see the errors without going back to the lab. Play at `RATE=1` (the 
 
 ## Settings: `config/eval.yaml`
 
-Topics, the mocap body names (`aruco_marker{k}`), the extrinsics file, the velocity timeout, `marker_dz`, the camera-motion warning, the
+Topics, the truth source and the mocap body names (`drone_body: drone{k}`, `body_to_base_m`; old way `body: aruco_marker{k}`), the extrinsics file (only its camera pose and time offset are used by `mocap_drone`), the velocity timeout, `marker_dz`, the camera-motion warning, the
 truth gap, the warm-up of the running RMSE, the window length. A missing key stops the node. The mocap receiver's `body_names`
-(`src/magis_bringup/config/real.yaml`) must name the bodies `camera` and `aruco_marker<K>` of the drones under test.
+(`src/magis_bringup/config/real.yaml`) must name the bodies `camera` and `drone<K>` of the drones under test (the default does: `camera, drone1..drone4, aruco_marker1`).
 
 ## Things to know
 
