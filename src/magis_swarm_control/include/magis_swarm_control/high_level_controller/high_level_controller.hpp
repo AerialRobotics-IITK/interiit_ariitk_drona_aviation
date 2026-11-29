@@ -31,7 +31,10 @@ class HighLevelController {
   // distance is the centre-to-centre distance of the closest pair, only for the log line
   void setCollisionBlocked(const std::vector<bool>& blocked, double distance);
   void holdAll(const SwarmSnapshot& snap);   // every drone holds its current measured position
-  void clearHold(DroneId drone);             // no reference for this drone (DesiredState.valid = false)
+  void clearHold(DroneId drone);             // no reference for this drone (DesiredState.valid = false); also ends a landing
+  // controlled landing (mission.land_mode controlled): x/y held at start, z reference start.z - land_speed * (t - now), never more than
+  // land_max_lead below the measured z, velocity feed-forward (0, 0, -land_speed). Wins over every other reference until clearHold.
+  void setLanding(DroneId drone, const Vec3& start, double now);
 
   // ---- formation planning: runs on a worker thread, the mission polls planReady() ----
   void requestPlan(const FormationRequest& request, const SwarmSnapshot& snap);
@@ -80,6 +83,11 @@ class HighLevelController {
     bool valid = false;
   };
 
+  struct LandingReference {
+    Vec3 start = Vec3::Zero();   // m, where the descent began (x/y are held)
+    double t0 = 0.0;             // s
+    bool valid = false;
+  };
   struct ActiveGroup {
     int key = 0;
     MoveGroup group;
@@ -95,6 +103,7 @@ class HighLevelController {
   SwarmControlParams params_;
   const SeparationChecker& separation_;
   std::vector<HoldReference> holds_;
+  std::vector<LandingReference> landings_;   // controlled landing, one per drone
 
   std::future<FormationPlan> plan_;
 

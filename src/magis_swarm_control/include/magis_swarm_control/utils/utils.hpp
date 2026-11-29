@@ -105,6 +105,11 @@ struct SwarmParams {  // mission.yaml
   ArenaBounds arena;
 };
 
+// mission.yaml land_mode: who flies the LAND descent
+//   CONTROLLED: this controller holds x/y where LAND started and descends at land_speed, disarms at land_disarm_height
+//   FIRMWARE  : the old way: the firmware LAND command (throttle only, no x/y hold: it drifts)
+enum class LandMode { CONTROLLED, FIRMWARE };
+
 struct MissionParams {  // mission.yaml
   double control_rate;      // Hz
   double takeoff_height;    // m, h
@@ -118,7 +123,11 @@ struct MissionParams {  // mission.yaml
   double command_hold;      // s, hold after a command, then HOVER
   int max_replans;          // more -> plan rejected -> HOVER
   double precheck_retry;    // s
-  double land_timeout;      // s, wait for disarm per drone
+  double land_timeout;      // s, per landing phase: controlled descent -> firmware LAND fallback; firmware LAND -> treated as LANDED
+  LandMode land_mode;       // controlled | firmware
+  double land_speed;        // m/s, controlled descent rate (velocity feed-forward and the slope of the z reference)
+  double land_disarm_height;  // m above the take-off floor z (start_position.z): at or below it the drone is disarmed
+  double land_max_lead;     // m, the z reference is never further than this below the measured z (no wind-up when it stalls)
   bool script_enabled;                // run `script` after start
   double script_arm_wait;             // s, a scripted ARM is not sent before this long after the node started (drones need time to become ready)
   std::vector<std::string> script;    // "<seconds> <COMMAND...>", e.g. "40 FORMATION 4 circle"
@@ -418,6 +427,7 @@ std::vector<std::string> validate(const SwarmControlParams& p);  // all of the a
 
 const char* toString(WaveKind v);
 const char* toString(FaultResponse v);
+const char* toString(LandMode v);
 const char* toString(ZModeSetting v);
 const char* toString(FaultCode v);
 const char* toString(PlanLevel v);
