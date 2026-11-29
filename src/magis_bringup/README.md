@@ -625,7 +625,7 @@ of the repo. `make drones_check` checks every entry: is the MSP port reachable, 
 `src/magis_bringup/config/real.yaml`. `make mocap` runs the UDP receiver, which publishes `/real/mocap/<body>/pose` and
 `/real/mocap/<body>/velocity` (both in the inertial frame). `make drones` starts the drones from `drones.yaml` and
 `drone_odom_publisher` (source `pose_velocity`), which turns the pose + velocity of each drone body into `/droneK/odom`; only the
-drone bodies are read, `camera` and `aruco_marker1` stay for analysis. Then `make controller` (use_sim_time false).
+drone bodies are read, `camera` and `charuco` stay for analysis. Then `make controller` (use_sim_time false).
 
 **Standalone image.** `make docker_app` builds `./Dockerfile` as a self-contained image (workspace built in):
 `docker run --rm -p 8080:8080 magis:latest`, open `http://localhost:8080`, press Start. `make docker` builds the

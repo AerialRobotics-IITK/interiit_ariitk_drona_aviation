@@ -52,7 +52,7 @@ def as_list(value):
 def plan_bodies(drones, camera=True, marker=True, camera_body="cam", drone_prefix="drone", marker_body="marker_1"):
     """The six FIXED packet slots: camera, drone 1 to 4, the plate on its stand. A slot that is not used is "-" (an empty block: nothing is
     published for it on the receiver). The drone K always has the same slot, whichever drones you list, so the names on the receiving PC
-    (camera, drone1 .. drone4, aruco_marker1: body_names in config/real.yaml) never shift."""
+    (camera, drone1 .. drone4, charuco: body_names in config/real.yaml) never shift."""
     drones = as_list(drones)
     if any(not 1 <= k <= 4 for k in drones) or len(set(drones)) != len(drones):
         raise ValueError("drones: 1 to 4, each once (got %s)" % drones)

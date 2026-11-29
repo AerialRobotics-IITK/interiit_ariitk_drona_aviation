@@ -9,7 +9,7 @@ The six bodies are the ones of the real setup, in the order of body_names (src/m
   slot 3 drone2          the same circle, phase 90 deg
   slot 4 drone3          phase 180 deg
   slot 5 drone4          phase 270 deg
-  slot 6 aruco_marker1   fixed at (1, 2, 0.5)   (the plate on its stand)
+  slot 6 charuco   fixed at (1, 2, 0.5)   (the plate on its stand)
 On our PC (port free, i.e. make stop first):  make mocap_probe        (or MOCAP_PORT=5556 for another port)
 it must show the six bodies, the four drones moving. Or  make mocap  and look at  make topics.
 If it does: network and packet format are fine, and any remaining problem is in the ROS side of the lab sender.
@@ -44,7 +44,7 @@ def main():
         for k in range(4):                                                                       # drone1 .. drone4
             ph = a + k * math.pi / 2
             values += block(t, (0.3 * math.cos(ph), 0.3 * math.sin(ph), 1.0), ph, (-0.3 * math.sin(ph), 0.3 * math.cos(ph), 0.0))
-        values += block(t, (1.0, 2.0, 0.5), 0.0, (0.0, 0.0, 0.0))                              # aruco_marker1
+        values += block(t, (1.0, 2.0, 0.5), 0.0, (0.0, 0.0, 0.0))                              # charuco
         try:
             sock.sendto(FMT.pack(n, *values), (ip, port))
             n += 1

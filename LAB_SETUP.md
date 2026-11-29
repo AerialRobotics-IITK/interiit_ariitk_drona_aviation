@@ -76,10 +76,10 @@ Two computers are involved. Do not mix them up:
    |---|---|---|---|
    | `cam` | the roof camera (mocap markers on it) | 1 | `camera` |
    | `drone1` ... `drone4` | the drones | 2 to 5 | `drone1` ... `drone4` |
-   | `marker_1` | the marker plate with balls (calibration only) | 6 | `aruco_marker1` |
+   | `marker_1` | the marker plate with balls (calibration only) | 6 | `charuco` |
 
    The slot order is fixed: it has to be the same as `body_names` in `src/magis_bringup/config/real.yaml`
-   (`camera,drone1,drone2,drone3,drone4,aruco_marker1`).
+   (`camera,drone1,drone2,drone3,drone4,charuco`).
 3. Find the two IPs: the **QTM PC** (`server_address`) and **our PC** (run `hostname -I` on our PC: `target_ip`).
    Both PCs must be on the **same subnet** (the wired lab network and WiFi are often different subnets). `ping` must work both ways.
 
