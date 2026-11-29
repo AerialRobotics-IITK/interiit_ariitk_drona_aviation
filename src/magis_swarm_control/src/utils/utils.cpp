@@ -55,6 +55,11 @@ std::vector<std::string> validate(const MissionParams& p) {
   if (p.max_replans < 0) o.push_back("max_replans must be >= 0");
   nonNegative(o, "precheck_retry", p.precheck_retry);
   positive(o, "land_timeout", p.land_timeout);
+  positive(o, "land_speed", p.land_speed);
+  if (p.land_speed > 0.5) o.push_back("land_speed must be <= 0.5 m/s (a slow descent)");
+  positive(o, "land_disarm_height", p.land_disarm_height);
+  if (p.land_disarm_height > 0.3) o.push_back("land_disarm_height must be <= 0.3 m (higher = a hard drop)");
+  positive(o, "land_max_lead", p.land_max_lead);
   return o;
 }
 
@@ -217,6 +222,7 @@ const char* toString(WaveKind v) { return v == WaveKind::LINEAR ? "linear" : "ci
 
 // name for the log
 const char* toString(FaultResponse v) { return v == FaultResponse::LAND_DRONE ? "land_drone" : "swarm_hover"; }
+const char* toString(LandMode v) { return v == LandMode::CONTROLLED ? "controlled" : "firmware"; }
 
 // name for the log
 const char* toString(ZModeSetting v) { return v == ZModeSetting::ALTHOLD ? "althold" : "direct"; }
