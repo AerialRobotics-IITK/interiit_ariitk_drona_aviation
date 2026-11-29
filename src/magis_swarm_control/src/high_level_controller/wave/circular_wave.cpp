@@ -164,7 +164,7 @@ double CircularWave::evenOffset(const std::vector<double>& ang) {
 // and arena are checked by the high level
 std::string CircularWave::startRefusal(const WaveParams& p, double radius, int n) {
   if (p.circle_mode == CircleMode::CONTINUOUS) {
-    const double w = p.ring_omega, wz = 0.5 * n * p.ring_omega;
+    const double w = p.ring_omega, wz = p.ringOmegaZ(n);   // omega_z = k (N/2) omega
     if (radius > p.ring_max_radius)
       return fmtSpeed("wave refused: ring radius %.3f m is above ring_max_radius %.3f m (%.0f drones, A %.2f m)", radius,
                       p.ring_max_radius, static_cast<double>(n), p.ring_amplitude);
@@ -175,7 +175,7 @@ std::string CircularWave::startRefusal(const WaveParams& p, double radius, int n
       return fmtSpeed("wave refused: ring speed R omega = %.3f x %.3f = %.3f m/s is above max_speed_xy %.3f m/s", radius, w,
                       radius * w, p.max_speed_xy);
     if (p.ring_amplitude * wz > p.max_speed_z)
-      return fmtSpeed("wave refused: z speed A (N/2) omega = %.3f x %.3f = %.3f m/s is above max_speed_z %.3f m/s",
+      return fmtSpeed("wave refused: z speed A k (N/2) omega = %.3f x %.3f = %.3f m/s is above max_speed_z %.3f m/s",
                       p.ring_amplitude, wz, p.ring_amplitude * wz, p.max_speed_z);
     // centripetal R w^2 at full speed; tangential R alpha peaks at 1.875 w / ramp_time mid-ramp (counted together: safe side)
     const double a_c = radius * w * w, a_t = p.ramp_time > 0.0 ? radius * PEAK_SPEED * w / p.ramp_time : 0.0;
@@ -367,8 +367,8 @@ ReferencePoint CircularWave::reference(DroneId d, double now) const {
   ref.acceleration.x() = -r_[j] * (alpha * s + omega * omega * c);
   ref.acceleration.y() = r_[j] * (alpha * c - omega * omega * s);
   if (continuous_ && p_.ring_omega > 0.0) {
-    // Z = z0 + A s sin(k phi - phz j), s = omega(t) / omega_ring, k = N / 2
-    const double k = 0.5 * static_cast<double>(order.size());
+    // Z = z0 + A s sin(k phi - phz j), s = omega(t) / omega_ring, k = z_omega_k N / 2 (z_omega_k = the k of WAVE [k], default 1)
+    const double k = p_.z_omega_k * 0.5 * static_cast<double>(order.size());
     const double arg = k * phi - p_.z_phase_step * static_cast<double>(j);
     const double A = p_.ring_amplitude, sc = omega / p_.ring_omega, dsc = alpha / p_.ring_omega;
     ref.position.z() = wave_.startPoints()[j].z() + A * sc * std::sin(arg);
