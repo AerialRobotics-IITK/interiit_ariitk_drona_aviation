@@ -31,6 +31,9 @@ swarm_control_node:
       fault_handling:
         fault_persist_time: 2.0 # s, time for which fault exists continuously at which fault_response is carried out.
         fault_response: land_drone # land_drone (the others carry on) | swarm_hover
+        fault_return_max_xy: 0.30 # m, F1 cleared in time: the drone goes back to the reference it had when the fault started
+                                  # (z always; x/y only if it drifted at most this far horizontally, else x/y stay where it is).
+                                  # Before 1 Dec 2026 it held where it had drifted to, so each dropout moved the hover point.
 
       # ---- freeze of a formation move group (the move stops, the drones hold; after t_freeze_max the plan is made again)
       freeze:

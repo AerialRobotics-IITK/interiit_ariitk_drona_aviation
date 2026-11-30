@@ -1,4 +1,5 @@
 #include "magis_swarm_control/mission/mission_decision.hpp"
+#include "magis_swarm_control/mission/fault_hold.hpp"
 #include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <cmath>
@@ -1406,6 +1407,7 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_since = ev.stamp > 0.0 ? ev.stamp : now;
   d.previous = d.flight;
   d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
+  d.fault_hold_valid = high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
   high_.clearHold(d.id);
   out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
                           "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
@@ -1443,14 +1445,30 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_since = -1.0;
   const bool have = ev.drone < static_cast<int>(snap_.drones.size());
   const bool resume_takeoff = d.flight == FlightState::TAKING_OFF && have && snap_.drones[d.id].takeoff_handoff;
+  std::string where = "holding the current position";
   if (have) {
-    Vec3 hold = snap_.drones[d.id].position;
-    if (resume_takeoff) hold.z() = takeoff_height_;   // one take-off: on from where it is (x/y kept), no restart from the ground
+    const Vec3 now_at = snap_.drones[d.id].position;
+    Vec3 hold = now_at;
+    if (resume_takeoff) {
+      hold.z() = takeoff_height_;   // one take-off: on from where it is (x/y kept), no restart from the ground
+    } else {
+      // back to the reference it had when the fault started, not where the firmware let it drift (see fault_hold.hpp)
+      const FaultResume r = resumeHoldAfterFault(now_at, d.fault_hold_valid, d.fault_hold, params_.safety.fault_return_max_xy);
+      hold = r.hold;
+      if (r.restored_xy)
+        where = "back to its pre-fault point (" + fmt("%.2f", hold.x()) + ", " + fmt("%.2f", hold.y()) + ", " + fmt("%.2f", hold.z()) +
+                "), drifted " + fmt("%.0f", 100.0 * (now_at - hold).norm()) + " cm";
+      else if (r.restored_z)
+        where = "back to its pre-fault height " + fmt("%.2f", hold.z()) + " m (dz " + fmt("%+.0f", 100.0 * (now_at.z() - hold.z())) +
+                " cm), x/y kept: drifted " + fmt("%.0f", 100.0 * std::hypot(now_at.x() - d.fault_hold.x(), now_at.y() - d.fault_hold.y())) +
+                " cm > fault_return_max_xy";
+    }
     high_.setHold(d.id, hold);
   }
+  d.fault_hold_valid = false;
   d.controller = ControllerState::ACTIVE;
   out.log_lines.push_back("[SAFETY] " + names_[d.id] + ": cause cleared (" + ev.detail + ")\n        response: " +
-                          (resume_takeoff ? "take-off continues to h from the current position" : "back under control, holding the current position") +
+                          (resume_takeoff ? "take-off continues to h from the current position" : "back under control, " + where) +
                           ", controller ACTIVE");
   if (d.flight == FlightState::FORMATION_MAKING_CIRCLE || d.flight == FlightState::FORMATION_MAKING_LINEAR ||
       d.flight == FlightState::WAVE)

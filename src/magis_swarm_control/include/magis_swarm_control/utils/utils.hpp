@@ -310,6 +310,7 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   double max_lead;            // m, behind reference -> freeze
   double t_freeze_max;        // s, frozen longer -> replan
   double fault_persist_time;  // s, F1 still present -> LANDING
+  double fault_return_max_xy = 0.30;  // m, F1 cleared: x/y go back to the pre-fault reference within this (z always)
   FaultResponse fault_response;
   CollisionFilterParams collision;
   CameraConeParams cone;

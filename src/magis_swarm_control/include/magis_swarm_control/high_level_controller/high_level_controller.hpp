@@ -32,6 +32,8 @@ class HighLevelController {
   void setCollisionBlocked(const std::vector<bool>& blocked, double distance);
   void holdAll(const SwarmSnapshot& snap);   // every drone holds its current measured position
   void clearHold(DroneId drone);             // no reference for this drone (DesiredState.valid = false); also ends a landing
+  // the last valid reference position step() gave this drone (hold, move group, wave or landing); false if it never had one
+  bool lastReference(DroneId drone, Vec3* position) const;
   // controlled landing (mission.land_mode controlled): x/y held at start, z reference start.z - land_speed * (t - now), never more than
   // land_max_lead below the measured z, velocity feed-forward (0, 0, -land_speed). Wins over every other reference until clearHold.
   void setLanding(DroneId drone, const Vec3& start, double now);
@@ -114,6 +116,7 @@ class HighLevelController {
   const SeparationChecker& separation_;
   std::vector<HoldReference> holds_;
   std::vector<LandingReference> landings_;   // controlled landing, one per drone
+  std::vector<HoldReference> last_ref_;      // the last valid reference position of every drone (lastReference)
 
   std::future<FormationPlan> plan_;
 
