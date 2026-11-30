@@ -106,7 +106,6 @@ ros2 run magis_swarm_control swarm_control_node --ros-args -p use_sim_time:=true
   --params-file install/magis_swarm_control/share/magis_swarm_control/config/high_level_controller.yaml \
   --params-file install/magis_swarm_control/share/magis_swarm_control/config/wave_parameters.yaml \
   --params-file install/magis_swarm_control/share/magis_swarm_control/config/safety.yaml \
-  --params-file install/magis_swarm_control/share/magis_swarm_control/config/geofence.yaml \
   --params-file install/magis_swarm_control/share/magis_swarm_control/config/low_level_controller.yaml
 ```
 
@@ -179,7 +178,7 @@ HOVER <-> FORMATION_MAKING_CIRCLE | FORMATION_MAKING_LINEAR | WAVE          HOVE
 Controller per drone: `IDLE` (magisros holds the sticks) or `ACTIVE` (this node sends `rpty`); on ACTIVE -> IDLE the node
 sends one all-zero `rpty`. Faults :
 - **Camera cone** (`safety.camera_cone`): the overhead camera sees a cone with its base circle (`base_radius` 4 m at `base_z`) on the floor and its vertex (radius 0) at `apex_z` (3 m) over the centre of the arena. A drone's velocity setpoint is limited so it can always stop `stop_margin` inside the surface; outside the cone it is a CAMERA_CONE fault (F1).
-- **Camera view geofence** (`safety.camera_view` in `config/geofence.yaml`, full description in `docs/GEOFENCE.md`; on by default): the real field of view of the camera the EKF flies with, as a rectangle at the
+- **Camera view geofence** (`safety.camera_view` in `config/safety.yaml`, full description in `docs/GEOFENCE.md`; on by default): the real field of view of the camera the EKF flies with, as a rectangle at the
   drone's own height (the picture shrunk by `margin_px`; `make controller` hands the profile's `cameras_file` to the launch file, which writes the
   pose and intrinsics into the node's parameters; no camera file = the measure is OFF and the node says so). It acts on the velocity setpoint of every
   ACTIVE drone in every state (HOVER, formation, wave, GOTO), so the mission simply carries on while a drone is held inside:
@@ -277,8 +276,8 @@ Graphs are made from the recording of a test with `./analyze.sh <experiment> [te
 ```
 src/magis_swarm_control/
 +-- CMakeLists.txt, package.xml, README.md
-+-- config/    mission.yaml, high_level_controller.yaml, wave_parameters.yaml, safety.yaml, geofence.yaml, low_level_controller.yaml
-+-- launch/    swarm_control.launch.py    merges the 6 YAMLs + overrides into ONE parameter dict (Foxy workaround); reads the camera pose for the geofence
++-- config/    mission.yaml, high_level_controller.yaml, wave_parameters.yaml, safety.yaml, low_level_controller.yaml
++-- launch/    swarm_control.launch.py    merges the 5 YAMLs + overrides into ONE parameter dict (Foxy workaround); reads the camera pose for the geofence
 +-- docs/      PLAN_EXECUTION.md (formation plans), GEOFENCE.md (the camera-view geofence)
 +-- test/      camera_view_test.cpp       gtest of the geofence (in make test)
 +-- include/magis_swarm_control/  and  src/  (one .cpp per header, same sub-folders)
