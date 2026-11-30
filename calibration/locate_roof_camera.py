@@ -52,7 +52,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--session", default="roof_" + cc.stamp())
     ap.add_argument("--board", default=BOARD)
-    ap.add_argument("--device", help="e.g. /dev/video0 (default /dev/cam1 or the first Logitech)")
+    ap.add_argument("--device", help="e.g. /dev/video0 (default /dev/cam1 or the first Logitech); 'udp:5600' = the Jetson pole camera")
+    ap.add_argument("--jetson", action="store_true",
+                    help="the Jetson pole camera: --device udp:5600 and the lens file ~/.magis/cameras/cam1_pole.yaml "
+                         "(use it with --solve-only too; stop make camera / cam_check first, one receiver per port)")
     ap.add_argument("--frames", type=int, default=15)
     ap.add_argument("--focus", type=int, default=0, help="the locked focus used for the intrinsics")
     ap.add_argument("--exposure", type=int, default=50,
@@ -67,6 +70,9 @@ def main():
                     help="no positions to measure: placement 1 defines the frame, the others are solved (see above)")
     ap.add_argument("--out", default=cc.OUT_DIR)
     a = ap.parse_args()
+    if a.jetson:
+        a.device = a.device or "udp:5600"
+        env.INTRINSICS_FILE = "cam%d_pole.yaml"
     if not a.solve_only and a.board_is_world:
         capture_board_is_world(a)
     elif not a.solve_only:

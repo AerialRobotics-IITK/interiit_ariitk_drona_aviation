@@ -269,6 +269,25 @@ struct CameraConeParams {  // safety.yaml: camera_cone (the drone must stay insi
   double lag;            // s, lag of the velocity loop (dead time + time constant)
 };
 
+struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in the field of view of the camera the EKF flies with)
+  bool enabled;            // false: nothing happens
+  bool pose_loaded;        // set by the launch file when it could read the camera pose below from the cameras file (false: the measure is off)
+  Vec3 position;           // m, camera centre in the world (the EKF's frame)
+  std::vector<double> R_wc;   // 9 numbers, row-major: optical -> world rotation of the camera
+  double fx, fy, cx, cy;   // px, intrinsics
+  double width, height;    // px, picture size
+  double margin_px;        // px, the usable view is the picture shrunk by this on every side (the whole marker must be in it)
+  double field_width;      // m, the backward force field starts this far inside an edge
+  double push_speed;       // m/s, its strength at the edge (and outside)
+  double stop_margin;      // m, the hard wall: the drone is stopped this far inside an edge
+  double a_brake;          // m/s^2, deceleration the stop is planned with
+  double lag;              // s, delay of the velocity loop before the deceleration starts
+  double outside_return_after;  // s, outside the usable view this long: return to the origin
+  std::vector<double> origin;   // m, x y the drone returns to (its own height is kept)
+  double return_speed;     // m/s, the horizontal speed of the return
+  double return_tolerance; // m, the return ends this close to the origin (and inside the force field zone)
+};
+
 struct SafetyParams {  // safety.yaml: every measure has its own section with `enabled`
   // faults (F1): each one can be switched off on its own
   bool odom_lost_enabled;     // ODOM_LOST
@@ -294,6 +313,7 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   FaultResponse fault_response;
   CollisionFilterParams collision;
   CameraConeParams cone;
+  CameraViewParams view;
   GeofenceLimitParams geo_limit;
 };
 
