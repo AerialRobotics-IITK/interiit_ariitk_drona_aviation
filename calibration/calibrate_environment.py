@@ -142,9 +142,12 @@ def capture(args, log=print):
 # =====================================================================================================
 # Stations: solve
 # =====================================================================================================
+INTRINSICS_FILE = "cam%d_c920.yaml"      # locate_roof_camera.py --jetson sets "cam%d_pole.yaml" (the Jetson pole camera's lens file)
+
+
 def load_intrinsics(index, dirs, size, log):
     for d in dirs:
-        p = os.path.join(os.path.expanduser(d), "cam%d_c920.yaml" % index)
+        p = os.path.join(os.path.expanduser(d), INTRINSICS_FILE % index)
         if os.path.isfile(p):
             K, dist, sz, extra = cc.read_intrinsics_yaml(p)
             if tuple(sz) != tuple(size):
