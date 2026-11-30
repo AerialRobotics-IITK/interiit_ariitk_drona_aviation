@@ -149,14 +149,14 @@ refused the swarm state does not change, and the script stops with an error. A b
 | Command | What it does | Works in |
 |---|---|---|
 | `ARM` | arms every drone (all must be `READY_DISARMED`); any failure or `arm_timeout` disarms all and returns to PREFLIGHT | PREFLIGHT |
-| `TAKEOFF [h]` | every drone takes off to `h` metres (default `mission.takeoff_height`), then holds: ARMED -> TAKING_OFF -> HOVER | ARMED |
+| `TAKEOFF [h]` | every drone takes off to `h` metres (default `mission.takeoff_height`), then holds: ARMED -> TAKING_OFF -> HOVER. After magisros' hand-off (`cmd_pos`) the high level flies the climb as a minimum-jerk move from the measured position to `(x0, y0, h)` (`takeoff` in `high_level_controller.yaml`: `speed_z` 0.50 m/s, `speed_xy` 0.50 m/s, `accel_z` 1.00, `accel_xy` 0.50 m/s2; duration = the longest of `1.875 L / speed`, `sqrt(5.7735 L / accel)` and 1 s, about 3.4 s for 1 m) and sends position, velocity and acceleration feed-forward every tick. The reference carries speed caps (`ReferencePoint.max_vel_xy` / `max_vel_z`, 0 = none) that the velocity loop applies on top of `low_level.max_vel_xy` / `max_vel_z`, so the climb never asks for more than 0.5 m/s. At the end the target is the hold point; `setHold` (F1 hold, `STOP`) ends the climb. Limit: in althold mode the throttle stick is clamped to 1150..1980 us (about +0.30 m/s requested), so the real climb rate can stay below 0.5 m/s and the drone lags the reference | ARMED |
 | `FORMATION <n> circle [radius]` | the first `n` hovering drones form a circle (centre, spacing, theta from `high_level_controller.yaml`; a radius in m replaces the spacing), then back to HOVER | HOVER |
 | `FORMATION <n> line [gap] [angle]` | same, as a line along `formation.line_axis` (`y_axis` by default, `x_axis` also possible; `theta` rotates it); a gap in m (centre to centre) replaces the spacing, an angle in deg from +x replaces `line_axis` + `theta` | HOVER |
 | `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
 | `WAVE bob [height] [s/cycle] [cycles]`, `WAVE circle [radius] [s/lap] [laps]` | one drone alone, no formation (section 12) | HOVER, exactly one drone in the air |
 | `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
 | `LAND` | releases the sticks and lands every drone: HOVER -> LANDING -> LANDED  | HOVER only |
-| `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: the hold point of one hovering drone moves to the point, or to where drone `b` is; every safety limit stays active (use it to test the geofence / cone limits, the collision filter and its retreat) | HOVER |
+| `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: one hovering drone flies to the point, or to where drone `b` is. The high level plans a minimum-jerk move from the drone's hold point (duration = the longest of `1.875 L / go_to.speed`, `sqrt(5.7735 L / go_to.accel)` and 1 s; `go_to` in `high_level_controller.yaml`, 0.40 m/s and 0.40 m/s2) and sends position, velocity and acceleration feed-forward every tick; at the end the point is the hold point. A target outside the arena in z is refused, so is a second GOTO while one runs; `STOP` or any new hold point ends it. Every safety limit stays active (use it to test the collision filter and its retreat) | HOVER |
 | `KILL [id]` | emergency stop: disarms drone `id` (the number in its name, e.g. `KILL 2`), or all drones without an id  | any time |
 | `STATUS` | prints the swarm state and a table of all drones; not a state change | any time |
 
@@ -268,7 +268,7 @@ from `wave_parameters.yaml`. Both start from the commanded hover point and end o
   `laps * lap_time + ramp_time` in total. `STOP` ends at the first lap whose slow-down has not begun yet. Position and velocity are fed
   forward (no centripetal acceleration, like every reference here). A fault lands the drone at once (as in the circular formation wave).
 - Refused: peak speed `2 pi size / time` above `wave.max_speed`, radius below `wave.solo.min_radius`, time below `wave.solo.min_period`,
-  or any point of the path outside the arena (with `geofence_limit.stop_margin` in xy) or the camera cone (with its `stop_margin`).
+  or any point of the path outside the arena.
 
 If every drone of a wave faults or is killed, the wave ends at once.
 
@@ -281,8 +281,7 @@ If every drone of a wave faults or is killed, the wave ends at once.
   (`true` records the tracking and state topics with `ros2 bag`).
 - `ros2 launch` does not pass the keyboard to the node: send commands on `/swarm/command` (section 4). Type them directly
   only when the node runs with `ros2 run` (section 7).
-- magisros: set `rpty_timeout` to about 0.3 s (default 0 holds the last sticks forever), so that magisros takes the sticks
-  back if this node dies. magisros itself is not changed by this package.
+- magisros: `rpty_timeout` is 0.5 s by default: when `rpty` stops arriving the sticks centre and the altitude hold keeps the drone level. The link side (`fcu.py`) reads with a 0.25 s timeout and waits 0.25 s before it reconnects.
 
 ## 14. Flight log and graphs
 

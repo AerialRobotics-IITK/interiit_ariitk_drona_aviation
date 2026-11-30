@@ -11,15 +11,12 @@ swarm_control_node:
       link_lost: # magisros state message says not connected, or is too old
         enabled: true
         timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
-      geofence: # position outside the arena (limits: swarm.arena_min / arena_max in mission.yaml)
-        enabled: false
-      # geofence_limit: the speed limit that keeps a drone from reaching the geofence (horizontal only). Near a wall the speed OUT through it
-      # is limited so the drone can always stop (a_brake, lag) before it is closer than stop_margin to the wall.
-      geofence_limit:
-        enabled: false
-        stop_margin: 0.10 # m, the drone is stopped this far inside the wall (the GEOFENCE fault is at 0)
-        a_brake: 1.5 # m/s^2, deceleration the stop is planned with
-        lag: 0.5 # s, delay of the velocity loop before the deceleration starts (like camera_cone.lag)
+      # proximity_land: two airborne drones whose centre-to-centre distance (3-D) is below `distance` both LAND at once (a controlled landing;
+      # logged in bright red). Formation spacing is at least drone_diameter + min_gap (0.35 m), so this only acts when something went wrong.
+      # The take-off of close drones (mission.takeoff_stagger_*) is exempt until the hovering drone has moved away.
+      proximity_land:
+        enabled: true
+        distance: 0.30 # m, centre to centre
       crash: # the FCU crash flag
         enabled: true
       fcu_disarmed: # the FCU reports disarmed while the drone is airborne
@@ -29,7 +26,7 @@ swarm_control_node:
       signal_loss: # the FCU signal-loss flag
         enabled: true
       fault_handling:
-        fault_persist_time: 2.0 # s, time for which fault exists continuously at which fault_response is carried out.
+        fault_persist_time: 4.0 # s, time for which fault exists continuously at which fault_response is carried out (2 -> 4 s: link stalls of 1 to 3.5 s were measured).
         fault_response: land_drone # land_drone (the others carry on) | swarm_hover
 
       # ---- freeze of a formation move group (the move stops, the drones hold; after t_freeze_max the plan is made again)
