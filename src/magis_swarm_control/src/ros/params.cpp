@@ -211,6 +211,11 @@ void load(Loader& l, HighLevelParams& p) {
   l.get("planner.ds", q.ds);
   l.get("planner.park_spots", q.park_spots);
   l.get("planner.park_layer_dz", q.park_layer_dz);
+  l.get("planner.spread_enabled", q.spread_enabled);
+  l.get("planner.spread_slack", q.spread_slack);
+  l.get("planner.spread_max_move", q.spread_max_move);
+  l.get("planner.spread_settle_time", q.spread_settle_time);
+  l.get("planner.spread_timeout", q.spread_timeout);
 
   l.get("transition.speed", p.transition.speed);
   l.get("transition.accel", p.transition.accel);
