@@ -111,3 +111,26 @@ def test_flying_falls_back_to_the_barometer_without_fresh_odom():
     f = fake(odom_z=0.30, altitude=0.25)
     f.odom = (time.monotonic() - 5.0, 0.0, 0.0, 0.30, 0.0)      # stale
     assert N._flying_locked(f) is True
+
+
+def test_rpty_timeout_releases_sticks_only_when_a_message_is_overdue():
+    """rc_io: no rpty for rpty_timeout -> override released (sticks centred, altitude hold); nothing happens without an override."""
+    from magisros.plugins import rc_io
+
+    released, applied, warned = [], [], []
+    node = types.SimpleNamespace(
+        get_parameter=lambda n: types.SimpleNamespace(value=0.5),
+        release_sticks=lambda src: released.append(src),
+        set_sticks=lambda *a: applied.append(a),
+        warn_throttled=lambda *a: warned.append(a))
+    plug = types.SimpleNamespace(node=node, rpty=[1500, 1560, 1500, 1500], rpty_time=time.monotonic())
+    plug._apply_rpty = lambda: rc_io.RcIoPlugin._apply_rpty(plug)
+
+    rc_io.RcIoPlugin._hold_rpty(plug)             # fresh message: re-applied, not released
+    assert applied and not released
+    plug.rpty_time = time.monotonic() - 0.6       # 0.6 s old > 0.5 s timeout
+    rc_io.RcIoPlugin._hold_rpty(plug)
+    assert released == ["rpty"] and plug.rpty is None and warned
+    released.clear()
+    rc_io.RcIoPlugin._hold_rpty(plug)             # no override (controller let go): the timeout does not fire
+    assert not released

@@ -13,6 +13,11 @@ from urllib.parse import urlparse
 
 from . import msp
 
+# TCP link timing. The read timeout is only how often the reader wakes up to check for data / stop (a quiet link is not an error);
+# the retry wait is the pause before the next connect attempt after a failed connect or a lost link (retries never stop).
+READ_TIMEOUT = 0.25   # s, socket.settimeout of a tcp link (was 0.5)
+RETRY_WAIT = 0.25     # s, wait before reconnecting (was 1.0)
+
 
 class FcuLink:
     def __init__(self, url, logger, on_connect=None, on_disconnect=None):
@@ -71,7 +76,7 @@ class FcuLink:
         if self.scheme == "tcp":
             s = socket.create_connection((self.host, self.port), timeout=3.0)
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            s.settimeout(0.5)
+            s.settimeout(READ_TIMEOUT)
             self._conn = s
         else:
             import serial  # pyserial, only needed for serial links
@@ -113,7 +118,7 @@ class FcuLink:
                 if time.monotonic() >= retry_notice:
                     self.log.info("waiting for FCU at %s (%s)" % (self.url, e))
                     retry_notice = time.monotonic() + 5.0
-                self._stop.wait(1.0)
+                self._stop.wait(RETRY_WAIT)
                 continue
 
             self.connected = True
@@ -141,4 +146,4 @@ class FcuLink:
                 self._close()
                 if self.on_disconnect:
                     self.on_disconnect()
-            self._stop.wait(1.0)
+            self._stop.wait(RETRY_WAIT)

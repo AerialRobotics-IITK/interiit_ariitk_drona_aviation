@@ -158,6 +158,10 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.takeoff_height", p.takeoff_height);
   l.get("mission.takeoff_together", p.takeoff_together);
   l.get("mission.takeoff_timeout", p.takeoff_timeout);
+  l.get("mission.takeoff_stagger_enabled", p.takeoff_stagger_enabled);
+  l.get("mission.takeoff_stagger_d_min", p.takeoff_stagger_d_min);
+  l.get("mission.takeoff_stagger_d_max", p.takeoff_stagger_d_max);
+  l.get("mission.takeoff_stagger_clear_distance", p.takeoff_stagger_clear_distance);
   l.get("mission.arm_timeout", p.arm_timeout);
   l.get("mission.initial_settle_pos_tol", p.initial_settle_pos_tol);
   l.get("mission.initial_settle_drift_tol", p.initial_settle_drift_tol);
@@ -220,6 +224,15 @@ void load(Loader& l, HighLevelParams& p) {
   l.get("transition.speed", p.transition.speed);
   l.get("transition.accel", p.transition.accel);
   l.get("transition.freeze_ramp", p.transition.freeze_ramp);
+
+  l.get("go_to.speed", p.go_to.speed);
+  l.get("go_to.accel", p.go_to.accel);
+
+  l.get("takeoff.speed_z", p.takeoff.speed_z);
+  l.get("takeoff.speed_xy", p.takeoff.speed_xy);
+  l.get("takeoff.accel_z", p.takeoff.accel_z);
+  l.get("takeoff.accel_xy", p.takeoff.accel_xy);
+  l.get("takeoff.floor_height", p.takeoff.floor_height);
 }
 
 // wave.* keys: amplitude, period, phase step, cycles, ramp, laps, tolerances, max speed
@@ -259,11 +272,12 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.odometry_lost.timeout", p.t_lost);
   l.get("safety.link_lost.enabled", p.link_lost_enabled);
   l.get("safety.link_lost.timeout", p.fcu_timeout);
-  l.get("safety.geofence.enabled", p.geofence_enabled);
   l.get("safety.crash.enabled", p.crash_enabled);
   l.get("safety.fcu_disarmed.enabled", p.fcu_disarmed_enabled);
   l.get("safety.low_battery.enabled", p.low_battery_enabled);
   l.get("safety.signal_loss.enabled", p.signal_loss_enabled);
+  l.get("safety.proximity_land.enabled", p.proximity_land_enabled);
+  l.get("safety.proximity_land.distance", p.proximity_land_distance);
   l.get("safety.freeze.too_close.enabled", p.too_close_enabled);
   l.get("safety.freeze.too_close.d_stop", p.d_stop);
   l.get("safety.freeze.too_close.dz_layer", p.dz_layer);
@@ -346,6 +360,9 @@ void load(Loader& l, LowLevelParams& p) {
   l.get("low_level.vel_i_max", p.vel_i_max);
   l.get("low_level.max_accel_xy", p.max_accel_xy);
   l.get("low_level.max_accel_slew", p.max_accel_slew);
+  l.get("low_level.floor_hold.a0", p.floor_a0);
+  l.get("low_level.floor_hold.r0", p.floor_r0);
+  l.get("low_level.floor_hold.damping", p.floor_damping);
   l.get("low_level.drag_ff_xy", p.drag_ff_xy);
   l.get("low_level.max_tilt_deg", p.max_tilt_deg);
   l.get("low_level.stick_per_deg", p.stick_per_deg);

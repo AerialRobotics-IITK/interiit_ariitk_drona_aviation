@@ -9,7 +9,8 @@
 # 2 or more drones: a tmux session
 #       top:     swarm status            |  controller (make controller, unfiltered)
 #       bottom:  one pane per drone: its state, fault, battery, position, tracking error and events
-# 1 drone: no tmux, the controller runs in this terminal.
+# 1 drone: no tmux. This terminal shows the drone screen (state, fault, battery, position, errors, swarm and drone
+#       events); the controller runs behind it, its full log in ~/.magis/logs/. Ctrl-C stops both.
 #
 # ROS domain: ROS_DOMAIN_ID if set, else the one of the running use case. NO_ATTACH=1 creates the session only.
 set -euo pipefail
@@ -122,7 +123,7 @@ def short(state):
 
 def event(text, colour=PLAIN, who=None, quiet=0.0):
     "who: the drone it is about (None = the whole swarm). The swarm pane takes swarm events and what other panes mark."
-    if mine is not None and who != mine:
+    if mine is not None and who != mine and not (who is None and count == 1):    # one drone: its screen shows the swarm events too
         return
     key = re.sub(r"[-\d.]+", "N", text)
     now = time.strftime("%H:%M:%S")
@@ -199,7 +200,7 @@ def on_log(msg):
         return
     m = re.match(r"\[SAFETY\] boundary limit on drone(\d+):", line)
     if m:
-        what = " and ".join(w for w, key in (("wall", "arena wall"), ("camera cone", "camera cone")) if key in line)
+        what = " and ".join(w for w, key in (("wall", "arena wall"), ("geofence pyramid", "geofence pyramid")) if key in line)
         event("%s limit" % (what or "boundary"), YELLOW, int(m.group(1)), quiet=3)
         return
     m = re.match(r"\[SAFETY\] barrier ON drone(\d+): too close to drone(\d+) \(gap ([-\d.]+) cm\)", line)
@@ -229,6 +230,13 @@ def on_log(msg):
         if k in drones:
             drones[k]["limits"][re.split(r" at ", m.group(2))[0]] = m.group(2)
         event(m.group(2), YELLOW, k)
+        return
+    m = re.match(r"(?:ERROR )?\[SAFETY\] PROXIMITY: drone(\d+) and drone(\d+) are ([\d.]+) cm apart \(limit (\d+) cm\)", line)
+    if m:                                       # two drones too close in the air: both land (their own LANDING lines follow)
+        for k in (int(m.group(1)), int(m.group(2))):
+            if k in drones:
+                drones[k]["fault"] = "PROXIMITY"
+        event("TOO CLOSE: drone%s and drone%s %s cm apart (limit %s cm), both land" % (m.group(1), m.group(2), m.group(3), m.group(4)), ALERT)
         return
     m = re.match(r"ERROR drone(\d+): LANDING due to (.*)", line)
     if m:                                       # landing because of an error: the one thing that must not be missed
@@ -380,6 +388,8 @@ def header():
     rows = [("DRONE %d" % mine, BOLD)]
     if not up:
         rows.append(controller)
+    if count == 1 and up:
+        rows.append(("swarm    %s%s" % (short(swarm["state"]), "  stage " + swarm["stage"] if swarm["stage"] else ""), BOLD))
     rows += [("state    " + f["state"], PLAIN),
              ("fault    " + (f["fault"] or "none"), RED if f["fault"] else GREEN),
              ("link     " + ("ok" if f["link"] else "LOST"), PLAIN if f["link"] else RED),
@@ -600,11 +610,38 @@ start() { # drones: empty (all that are running) or ids
 
   if [ "$COUNT" -eq 1 ]; then
     running magis-controller && die "controller already running"
-    echo "drone $IDS: controller runs here (Ctrl-C stops), domain $DOMAIN"
-    cd "$REPO"
-    exec make --no-print-directory controller PROFILE="$PROFILE" "$drones_arg" ROS_DOMAIN_ID="$DOMAIN" TTY="$CONTROLLER_TTY"
+    single "$drones_arg"
+    return
   fi
   multi
+}
+
+# one drone: the drone screen here, the controller behind it (full log in a file); closing the screen stops the controller
+single() { # IDS=k
+  local logdir="$HOME/.magis/logs" log
+  mkdir -p "$logdir"
+  log="$logdir/controller_$(date +%Y%m%d_%H%M%S).log"
+  ensure_container || die "cannot start container $NAME (docker running?)"
+  (
+    sleep 3                               # the screen must be listening before the controller speaks
+    exec make --no-print-directory -C "$REPO" controller PROFILE="$PROFILE" "$1" ROS_DOMAIN_ID="$DOMAIN" \
+      TTY="${CONTROLLER_TTY#-t }" </dev/null >"$log" 2>&1
+  ) &
+  trap 'stop_controller_quietly' EXIT
+  echo "drone $IDS: starting the controller (log: $log), Ctrl-C stops it, domain $DOMAIN"
+  clear
+  docker exec -it "$NAME" /entrypoint.sh python3 -u -c "$MONITOR_PY" "$IDS" "$IDS" || true
+}
+
+stop_controller_quietly() {
+  trap - EXIT
+  if running magis-controller; then
+    docker exec magis-controller pkill -INT -f 'ros2 launch' >/dev/null 2>&1 || true
+    timeout 15 docker wait magis-controller >/dev/null 2>&1 || docker stop -t 5 magis-controller >/dev/null 2>&1 || true
+  fi
+  wait 2>/dev/null || true
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  echo "controller stopped"
 }
 
 stop() {
