@@ -115,6 +115,26 @@ ros2 run magis_swarm_control swarm_control_node --ros-args -p use_sim_time:=true
 The node has no built-in defaults: every number is in `config/`. A missing key stops the node and lists the key.
 Change a value in the YAML, then run `make build` (or use `profile:=/path/extra.yaml` on the launch command).
 
+### Yaw: the `yaw_lock` switch (`config/low_level_controller.yaml`)
+
+```yaml
+low_level:
+  yaw_lock: true   # true = yaw locked, false = yaw unlocked
+```
+
+| `yaw_lock` | What the controller does with yaw | Log line at take-off |
+|---|---|---|
+| `true` (default) | **Locked.** When the controller takes a drone over (the take-off hand-off, still on the ground) it stores that drone's heading from `/droneK/odom` and holds it for the whole flight: take-off, hover, formations, waves, `GOTO`, landing. The drone never turns; `yaw_kp` / `max_yaw_rate` only correct drift. | `drone2: yaw locked at 90 deg` |
+| `false` | **Unlocked.** No yaw control at all: the yaw stick stays at 1500 and the firmware's own heading hold applies, which drifts. | `drone2: yaw unlocked: no yaw control, yaw stick centred` |
+
+* `formation.yaw` (`high_level_controller.yaml`) is not used in either case.
+* Roll and pitch are always computed in each drone's own heading frame from the measured yaw, so position control works at any heading.
+  A wrong yaw in the odometry (e.g. a flipped marker) still spoils x/y control, locked or not.
+* A drone whose controller is released and taken over again in flight locks the heading it has at that moment.
+* In the flight log CSV, `cmd_yaw_deg` is the heading actually held (unlocked: the measured one); `yaw_d` still shows `formation.yaw`.
+* Gazebo check (1 Dec 2026, 3 drones spawned at 0 / 90 / -135 deg, take-off to 1 m, 20 s hover, land): locked, every drone stayed
+  within 0.5 deg of its start heading; unlocked, two drones drifted 21 and 23 deg in about 45 s.
+
 ---
 
 # Reference
@@ -281,6 +301,7 @@ src/magis_swarm_control/
 +-- launch/    swarm_control.launch.py    merges the 6 YAMLs + overrides into ONE parameter dict (Foxy workaround); reads the camera pose for the geofence
 +-- docs/      PLAN_EXECUTION.md (formation plans), GEOFENCE.md (the camera-view geofence)
 +-- test/      camera_view_test.cpp       gtest of the geofence (in make test)
+|              yaw_lock_test.cpp          gtest of low_level.yaw_lock (colcon test)
 +-- include/magis_swarm_control/  and  src/  (one .cpp per header, same sub-folders)
 |   +-- utils/                    utils (structs, parameters, validate), mission_types (states, commands), math_utils
 |   +-- mission/                  mission_decision: swarm + drone state machines, status blocks, command queue
