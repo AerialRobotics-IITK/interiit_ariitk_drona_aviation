@@ -26,6 +26,9 @@ summary.txt. Flying experiments also: swarm_paths.png and swarm_paths_by_phase.p
 drones in the XY, XZ, YZ planes, commanded against actual; droneK_wave.png when the drone flew a WAVE: radius, delay, centre shift (circle),
 swarm_wave_mean_lap.png for a circular WAVE: the average lap (all whole laps averaged) actual vs commanded in XY, YZ, ZX and unrolled
 (height against the position round the ring),
+swarm_separation.png (2 drones or more): the body gap (centre distance - planner.drone_diameter) of every two drones over the whole test
+against the required planner.min_gap (both from the settings saved with the test), the swarm's phases as bands with the smallest gap of
+each, the smallest gap of any two drones (red where below min_gap), the smallest gap per pair and per phase (counted while flying),
 how much of the height was reached (up and down), from the steady part of the wave. With the EKF as reference the IMU comparison is not independent (the EKF uses it).
 Camera flight with the mocap watching (real_mocap_camera): three curves, set point (or command), EKF and mocap, in room and camera axes; the
 error of those graphs is against the MOCAP; EKF vs mocap figures and a second phase table for the estimation error. The mocap is drawn
@@ -47,6 +50,7 @@ CASES = ("real_mocap", "real_camera", "gazebo_camera", "vision_test", "real_moca
 EVAL_YAML = os.path.join(WS, "src", "localization_eval", "config", "eval.yaml")
 LOW_LEVEL_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "low_level_controller.yaml")
 MISSION_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "mission.yaml")
+HIGH_LEVEL_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "high_level_controller.yaml")
 RAD2DEG = 180.0 / math.pi
 COL_A, COL_B, COL_C = "#111111", "#1f6fd1", "#e8710a"   # first curve (set point / mocap), second (what the drone did / EKF), third (mocap, real_mocap_camera)
 
@@ -1414,6 +1418,242 @@ def mean_lap_figure(path, ids, phases, tracks):
 
 # ------------------------------------------------------------------------------------------------ main
 
+def separation_settings(run):
+    """(drone_diameter, min_gap, where they come from) of the planner the test was flown with (saved with the test), else today's file."""
+    saved = sorted(glob.glob(os.path.join(run, "params", "*", "high_level_controller.yaml")))
+    with open(saved[-1] if saved else HIGH_LEVEL_YAML) as f:
+        planner = yaml.safe_load(f)["swarm_control_node"]["ros__parameters"]["planner"]
+    note = "saved with the test" if saved else "NOT SAVED with this test: today's high_level_controller.yaml"
+    return float(planner["drone_diameter"]), float(planner["min_gap"]), note
+
+
+def swarm_phases(texts, t_end):
+    """The phases of the whole swarm from the controller's log ("[FSM] OLD -> NEW (why)" without a drone) -> [dict start, end, state, name],
+    the same form as drone_phases. Repeated phases are numbered."""
+    changes = []
+    for t, kind, text in texts:
+        if kind == "log" and text.startswith("swarm_control_node: [FSM] "):
+            m = re.match(r"([A-Z_]+) -> ([A-Z_]+)", text.split("[FSM] ", 1)[1])
+            if m:
+                changes.append((t, m.group(2)))
+    out = []
+    for i, (t, state) in enumerate(changes):
+        end = changes[i + 1][0] if i + 1 < len(changes) else max(t_end, t)
+        if out and out[-1]["state"] == state:
+            out[-1]["end"] = end
+        elif end - t > 0.2:
+            out.append(dict(start=t, end=end, state=state, name=PHASE_NAMES.get(state, state)))
+    for state in set(p["state"] for p in out if p["state"] in FLYING):
+        same = [p for p in out if p["state"] == state]
+        if len(same) > 1:
+            for n, p in enumerate(same, 1):
+                p["name"] = "%s %d" % (p["name"], n)
+    return out
+
+
+def _on_grid(t, xyz, grid, gap=0.5):
+    """Positions (N,3) at the grid times (linear), NaN where no sample came within `gap` s (a link gap is not bridged)."""
+    t, xyz = np.asarray(t, float), np.asarray(xyz, float)
+    out = np.stack([resample(t, xyz[:, i], grid) for i in range(3)], axis=1)
+    if len(t) > 1:
+        j = np.clip(np.searchsorted(t, grid), 1, len(t) - 1)
+        near = np.minimum(np.abs(grid - t[j - 1]), np.abs(t[j] - grid))
+        out[near > gap] = np.nan
+    return out
+
+
+def _airborne(phases, grid):
+    """True at the grid times when the drone is in a flying phase (take-off to landed)."""
+    m = np.zeros(len(grid), bool)
+    for p in phases:
+        if p["state"] in FLYING:
+            m |= (grid >= p["start"]) & (grid < p["end"])
+    return m
+
+
+def pair_gaps(ids, tracks, phases, diameter, rate=20.0):
+    """The body gap (centre distance - drone diameter) of every two drones on one time grid, from the reference position of the test.
+    -> (grid, {(i, j): dict(gap, airborne)}) or (None, {}). airborne = at least one of the two is flying (only then a small gap matters)."""
+    pos = {k: tracks[k]["actual"][-1] for k in ids if tracks[k]["actual"]}
+    pos = {k: (np.asarray(t, float), np.asarray(p, float)) for k, (_, t, p) in pos.items() if t is not None and len(t) > 1}
+    have = sorted(pos)
+    if len(have) < 2:
+        return None, {}
+    lo = min(float(pos[k][0][0]) for k in have)
+    hi = max(float(pos[k][0][-1]) for k in have)
+    grid = np.arange(lo, hi, 1.0 / rate)
+    at = {k: _on_grid(pos[k][0], pos[k][1], grid) for k in have}
+    up = {k: _airborne(phases.get(k, []), grid) for k in have}
+    out = {}
+    for n, i in enumerate(have):
+        for j in have[n + 1:]:
+            d = np.linalg.norm(at[i] - at[j], axis=1)
+            if np.isfinite(d).sum() > 2:
+                out[(i, j)] = dict(gap=d - diameter, airborne=up[i] | up[j])
+    return grid, out
+
+
+def separation_figure(path, ids, phases, swarm, tracks, events, run, window=None, xlabel="time [s]"):
+    """swarm_separation.png: how well the required body gap (planner.min_gap) was kept between every two drones over the whole test.
+    Top: the gap of every pair, the swarm's phases as bands, the smallest gap of each phase; middle: the smallest gap of any two drones at
+    each moment (red where below min_gap); bottom: the smallest gap of every pair and of every phase. -> summary lines ([] = not drawn)."""
+    diameter, min_gap, note = separation_settings(run)
+    grid, pairs = pair_gaps(ids, tracks, phases, diameter)
+    if not pairs:
+        return []
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    keys = sorted(pairs)
+    up = np.zeros(len(grid), bool)
+    for v in pairs.values():
+        up |= v["airborne"]
+    flown = [p for drone in phases.values() for p in drone if p["state"] in FLYING]
+    if window is None:
+        window = (min(p["start"] for p in flown) - 3.0, max(p["end"] for p in flown) + 5.0) if flown else (grid[0], grid[-1])
+    in_win = (grid >= window[0]) & (grid <= window[1])
+    stack = np.stack([pairs[k]["gap"] for k in keys])
+    closest = np.full(len(grid), np.nan)
+    ok = np.isfinite(stack).any(axis=0)
+    closest[ok] = np.nanmin(stack[:, ok], axis=0)
+    dt = float(grid[1] - grid[0]) if len(grid) > 1 else 0.05
+
+    def low_point(gap, mask):
+        """(smallest gap, its time, seconds below min_gap) within mask, or None."""
+        m = mask & np.isfinite(gap)
+        if not m.any():
+            return None
+        i = np.where(m)[0][np.argmin(gap[m])]
+        return float(gap[i]), float(grid[i]), float(((gap < min_gap) & m).sum() * dt)
+
+    lines = ["required body gap: min_gap %.3f m (centre distance %.3f m = drone_diameter %.3f + min_gap; %s)" % (
+        min_gap, diameter + min_gap, diameter, note),
+        "position: %s; counted only while at least one drone of the pair is flying, inside the time window %.1f to %.1f s" % (
+            ", ".join(sorted(set(tracks[k]["actual"][-1][0] for k in ids if tracks[k]["actual"]))), window[0], window[1])]
+    pair_rows = []
+    for k in keys:
+        r = low_point(pairs[k]["gap"], pairs[k]["airborne"] & in_win)
+        flying_s = float((pairs[k]["airborne"] & in_win & np.isfinite(pairs[k]["gap"])).sum() * dt)
+        pair_rows.append((k, r))
+        if r:
+            lines.append("drone%d - drone%d: smallest gap %.3f m at %.1f s, below min_gap for %.1f s of %.1f s flown (%.1f %%)%s" % (
+                k + r[:3] + (flying_s, 100.0 * r[2] / flying_s if flying_s else 0.0, "   <-- TOO CLOSE" if r[0] < min_gap else "")))
+        else:
+            lines.append("drone%d - drone%d: never flying together with a position of both" % k)
+    shown = [p for p in swarm if p["state"] in FLYING and p["end"] > window[0] and p["start"] < window[1]]
+    phase_rows = []
+    for p in shown:
+        r = low_point(closest, up & in_win & (grid >= p["start"]) & (grid < p["end"]))
+        phase_rows.append((p, r))
+        if r:
+            who = min(keys, key=lambda k: abs(pairs[k]["gap"][np.argmin(np.abs(grid - r[1]))] - r[0])
+                      if np.isfinite(pairs[k]["gap"][np.argmin(np.abs(grid - r[1]))]) else np.inf)
+            lines.append("phase %-20s %6.1f-%6.1f s: smallest gap %.3f m (drone%d - drone%d at %.1f s), below min_gap %.1f s" % (
+                p["name"], p["start"], p["end"], r[0], who[0], who[1], r[1], r[2]))
+
+    fig = plt.figure(figsize=(18, 13))
+    gs = fig.add_gridspec(3, 2, height_ratios=(2.2, 1.2, 1.3), hspace=0.42, wspace=0.25)
+    ax_all = fig.add_subplot(gs[0, :])
+    ax_min = fig.add_subplot(gs[1, :], sharex=ax_all)
+    ax_pair = fig.add_subplot(gs[2, 0])
+    ax_phase = fig.add_subplot(gs[2, 1])
+    colours = plt.get_cmap("tab10")
+    def y_range(values):
+        """The y range of what matters: the FLYING part (on the ground the drones may stand metres apart and squash the graph)."""
+        v = values[np.isfinite(values)]
+        if not len(v):
+            return -0.05, min_gap * 3.0
+        return min(-0.05, float(v.min()) - 0.05), max(float(np.percentile(v, 99.5)) * 1.12, min_gap * 2.5)
+
+    fly_win = up & in_win
+    for ax, (y_lo, y_hi) in ((ax_all, y_range(stack[:, fly_win])), (ax_min, y_range(closest[fly_win]))):
+        for p in swarm:
+            if p["end"] < window[0] or p["start"] > window[1]:
+                continue
+            ax.axvspan(p["start"], p["end"], color=PHASE_COLOURS.get(p["state"], "#ffffff"), alpha=0.13, lw=0)
+            ax.axvline(p["start"], color="#777777", lw=0.7)
+        for t, _ in events:
+            ax.axvline(t, color="#222222", lw=0.6, ls=":")
+        ax.axhline(min_gap, color="#d32f2f", lw=1.6, ls="--", label="min_gap %.2f m" % min_gap)
+        ax.axhline(0.0, color="#555555", lw=1.0, label="touching (0 m)")
+        ax.grid(True, alpha=0.3)
+        ax.tick_params(labelsize=8)
+        ax.set_ylabel("body gap [m]", fontsize=9)
+        ax.set_ylim(y_lo, y_hi)
+        ax.set_xlim(*window)
+    for n, k in enumerate(keys):
+        ax_all.plot(*_gaps(grid, pairs[k]["gap"]), "-", color=colours(n % 10), lw=1.2, label="drone%d - drone%d" % k)
+        bad = pairs[k]["airborne"] & (pairs[k]["gap"] < min_gap)   # every moment too close, so a short dip is not missed
+        if bad.any():
+            ax_all.plot(grid[bad], pairs[k]["gap"][bad], "o", color=colours(n % 10), ms=4, mec="#d32f2f", mew=1.2)
+    for p, r in phase_rows:                      # the smallest gap of each phase, written in its band
+        if r:
+            ax_all.text(0.5 * (max(p["start"], window[0]) + min(p["end"], window[1])), 0.97, "min %.2f" % r[0],
+                        transform=ax_all.get_xaxis_transform(), ha="center", va="top", fontsize=8,
+                        color="#c62828" if r[0] < min_gap else "#333333", fontweight="bold" if r[0] < min_gap else "normal")
+    for t, label in events:
+        if window[0] <= t <= window[1]:
+            ax_all.text(t, 0.03, " " + label, transform=ax_all.get_xaxis_transform(), fontsize=6.5, rotation=90, va="bottom")
+    level = 0
+    for p in swarm:
+        lo, hi = max(p["start"], window[0]), min(p["end"], window[1])
+        if hi - lo <= 0:
+            continue
+        ax_all.text(0.5 * (lo + hi), 1.03 + 0.07 * (level % 2), p["name"], transform=ax_all.get_xaxis_transform(), ha="center",
+                    va="bottom", fontsize=8.5, fontweight="bold",
+                    bbox=dict(boxstyle="round,pad=0.25", fc=PHASE_COLOURS.get(p["state"], "#eeeeee"), alpha=0.35, lw=0))
+        level += 1
+    ax_all.set_title("body gap of every two drones (centre distance - drone diameter %.2f m)" % diameter, fontsize=10, loc="left", pad=38)
+    ax_all.legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    shown_closest = np.where(up, closest, np.nan)
+    ax_min.plot(*_gaps(grid, closest), "-", color="#bbbbbb", lw=0.9, label="closest pair (on the ground)")
+    ax_min.plot(*_gaps(grid, shown_closest), "-", color="#111111", lw=1.3, label="closest pair (flying)")
+    below = up & np.isfinite(closest) & (closest < min_gap)
+    ax_min.fill_between(grid, closest, min_gap, where=below, color="#e53935", alpha=0.45, lw=0)
+    ax_min.plot(grid[below], closest[below], "o", color="#e53935", ms=3.5, label="below min_gap")
+    total = float((up & in_win & np.isfinite(closest)).sum() * dt)
+    under = float((below & in_win).sum() * dt)
+    r = low_point(closest, up & in_win)
+    ax_min.set_title("smallest gap of ANY two drones: lowest %s, below min_gap %.1f s of %.1f s flown (%.1f %%)" % (
+        "%.3f m at %.1f s" % r[:2] if r else "-", under, total, 100.0 * under / total if total else 0.0), fontsize=10, loc="left")
+    ax_min.set_xlabel(xlabel, fontsize=9)
+    ax_min.legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    lines.append("whole flight: smallest gap of any two drones %s, below min_gap %.1f s of %.1f s flown (%.1f %%)" % (
+        "%.3f m at %.1f s" % r[:2] if r else "-", under, total, 100.0 * under / total if total else 0.0))
+
+    def bars(ax, labels, values, title):
+        v = np.array([np.nan if x is None else x for x in values], float)
+        y = np.arange(len(labels))
+        ax.barh(y, np.nan_to_num(v), color=["#e53935" if x < min_gap else "#43a047" for x in np.nan_to_num(v, nan=np.inf)], height=0.6)
+        for yi, x in zip(y, v):
+            ax.text((x if np.isfinite(x) else 0.0) + 0.005, yi, "%.3f m" % x if np.isfinite(x) else "no data", va="center", fontsize=8)
+        ax.axvline(min_gap, color="#d32f2f", lw=1.6, ls="--")
+        ax.axvline(0.0, color="#555555", lw=1.0)
+        ax.set_yticks(y)
+        ax.set_yticklabels(labels, fontsize=8)
+        ax.invert_yaxis()
+        ax.set_xlim(min(-0.02, np.nanmin(v) - 0.02) if np.isfinite(v).any() else -0.02,
+                    max(min_gap * 1.6, (np.nanmax(v) if np.isfinite(v).any() else 0.0) * 1.2))
+        ax.set_xlabel("smallest body gap while flying [m]", fontsize=9)
+        ax.set_title(title, fontsize=10, loc="left")
+        ax.grid(True, axis="x", alpha=0.3)
+        ax.tick_params(labelsize=8)
+
+    bars(ax_pair, ["drone%d - drone%d" % k for k, _ in pair_rows], [r[0] if r else None for _, r in pair_rows],
+         "per pair (red = closer than min_gap)")
+    if phase_rows:
+        bars(ax_phase, [p["name"] for p, _ in phase_rows], [r[0] if r else None for _, r in phase_rows], "per phase of the swarm")
+    else:
+        ax_phase.set_axis_off()
+        ax_phase.text(0.5, 0.5, "no swarm phases in this recording (was the controller running?)", ha="center", va="center")
+    fig.suptitle("all drones: SEPARATION, the required body gap min_gap %.2f m (= centre distance %.2f m) over the whole test   [%s]" % (
+        min_gap, diameter + min_gap, note), fontsize=11, x=0.01, ha="left")
+    fig.subplots_adjust(left=0.08, right=0.88, top=0.89, bottom=0.05)
+    fig.savefig(path, dpi=95)
+    plt.close(fig)
+    return lines
+
+
 def load_low_level(path=LOW_LEVEL_YAML):
     with open(path) as f:
         doc = yaml.safe_load(f)
@@ -1656,6 +1896,25 @@ def main(argv=None):
         for file, lines in mean_lap_figure(os.path.join(out_dir, "swarm_wave_mean_lap.png"), ids, phases, tracks):
             print("wrote %s" % file)
             summary.append("== %s: the average lap of a circular wave, actual against commanded\n%s" % (os.path.basename(file), "\n".join(lines)))
+        if len(ids) > 1:                                       # every two drones: was the required gap (planner.min_gap) kept?
+            if a.window == "all":
+                sep_window = None if not data else (min(float(v["t"][0]) for v in data.values() if len(v["t"])),
+                                                    max(float(v["t"][-1]) for v in data.values() if len(v["t"])))
+            elif a.window:
+                sep_window = tuple(float(x) for x in a.window.split(":"))
+            else:
+                sep_window = None
+            name = "swarm_separation.png"
+            swarm = swarm_phases(texts, t_end)
+            for p in swarm:
+                p["start"] -= zero
+                p["end"] -= zero
+            lines = separation_figure(os.path.join(out_dir, name), ids, phases, swarm, tracks, events, run, window=sep_window, xlabel=xlabel)
+            if lines:
+                print("wrote %s" % os.path.join(out_dir, name))
+                summary.append("== %s: the body gap of every two drones against min_gap\n%s\n" % (name, "\n".join(lines)))
+            else:
+                print("no separation graph: fewer than two drones with a position in this recording")
         whole, per_phase = path_rows(phases, ids)
         if a.window and a.window != "all":
             lo, hi = (float(x) for x in a.window.split(":"))

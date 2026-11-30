@@ -12,6 +12,7 @@
 # case: real_mocap | real_camera | gazebo_camera | vision_test | real_mocap_camera  (also: mocap, camera, gazebo, vision, mocap_camera)
 # Name a test when you start it:  ./swarm_up.sh real_mocap 1,2 RUN_NAME=test_one
 # The figures go to analysis/<case>/<test>/plots/ (+ summary.txt with the rms and max difference of every graph).
+# Flying cases with 2 drones or more also get swarm_separation.png: the gap between every two drones over all phases against min_gap.
 set -euo pipefail
 
 REPO="$(dirname "$(readlink -f "$0")")"
@@ -37,7 +38,7 @@ runs_of() { # case -> run folder names (with a bag), oldest first
 }
 
 case "${1:-}" in
-  "" | -h | --help | help) sed -n '2,16p' "$0"; exit 0 ;;
+  "" | -h | --help | help) sed -n '2,15p' "$0"; exit 0 ;;
   list)
     cases="$CASES"
     if [ -n "${2:-}" ]; then
