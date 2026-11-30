@@ -6,7 +6,7 @@
   ros2 launch magis_swarm_control swarm_control.launch.py profile:=/path/test_arena.yaml
 
 WHY ONE DICT. On ROS 2 Foxy, when a node gets a YAML file with a wildcard key (`/**:`) AND a parameter dict,
-the YAML is silently dropped. So this file reads the six YAMLs itself, layers `profile:=` and the
+the YAML is silently dropped. So this file reads the five YAMLs itself, layers `profile:=` and the
 command-line overrides on top, and hands the node ONE flat parameter dict. `respawn=False`: a crashed
 controller is never restarted mid-flight with a fresh state machine.
 
@@ -24,7 +24,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 PACKAGE = "magis_swarm_control"
-CONFIG_FILES = ["mission.yaml", "high_level_controller.yaml", "wave_parameters.yaml", "safety.yaml", "geofence.yaml",
+CONFIG_FILES = ["mission.yaml", "high_level_controller.yaml", "wave_parameters.yaml", "safety.yaml",
                 "low_level_controller.yaml"]
 NODE_NAME = "swarm_control_node"
 
