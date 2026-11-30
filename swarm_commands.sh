@@ -64,8 +64,8 @@ from std_msgs.msg import String
 SPECS = {
     "ARM": ("", "press Enter", False),
     "TAKEOFF": ("[height m]", "Enter = default height, or e.g. 1.0", False),
-    "FORMATION": ("<n> <circle [radius m]|line>", "e.g. 3 line, 3 circle, or 3 circle 0.4 (ring radius in metres)", True),
-    "WAVE": ("[k [v]|bob|circle]", "Enter = formation wave; circular: k = shape (k N/2 bobs per lap), v = speed (1 = fastest the drones follow; 1.3 faster, 0.7 slower), e.g. 3 1.2. One drone alone: bob [height m] [s/cycle] [cycles]  or  circle [radius m] [s/lap] [laps]", False),
+    "FORMATION": ("<n> <circle [radius m]|line [gap m] [angle deg]>", "e.g. 3 line, 3 line 0.6 (gap between neighbours, centre to centre, metres), 3 line 0.6 45 (line at 45 deg from +x, counter-clockwise; gap 0 = default), 3 circle, or 3 circle 0.4 (ring radius in metres)", True),
+    "WAVE": ("[k [v]|bob|circle]", "Enter = formation wave; circular: k = shape (k N/2 bobs per lap), v = speed (1 = fastest the drones follow; 1.3 faster, 0.7 slower), e.g. 3 1.2. Line: k = shape (phase step between neighbours k times; 2 = two crests along the line), v = speed (period / v; refused above max_speed), e.g. 2 1.5. One drone alone: bob [height m] [s/cycle] [cycles]  or  circle [radius m] [s/lap] [laps]", False),
     "LAND": ("", "press Enter", False),
     "STOP": ("", "Enter: stop the move", False),
     "GOTO": ("<drone> <x> <y> <z>  or  <drone a> <drone b>", "e.g. 1 0.3 0.0 1.0", True),
