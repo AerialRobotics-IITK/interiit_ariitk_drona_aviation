@@ -56,7 +56,40 @@ swarm_control_node:
         a_brake: 1.5 # m/s^2, deceleration used to stop it (below what the drone reaches: about 2 in Gazebo)
         lag: 0.5 # s, lag of the velocity loop (braking dead time + time constant measured in Gazebo, about 0.5 s)
 
-      # ---- camera view geofence (the force field at the edge of the camera's picture): config/geofence.yaml, docs/GEOFENCE.md
+      # ---- camera view geofence: keeps every flying drone inside the field of view of the camera the EKF flies with.
+      # Full description, behaviour and test procedure: docs/GEOFENCE.md.  Code: safety/camera_view.{hpp,cpp}.
+      # How it acts (on the velocity setpoint of every ACTIVE drone, in every state: HOVER, formation, wave, GOTO):
+      #   1. force field   from field_width inside the edge a speed pushes the drone back in, up to push_speed at the edge and beyond
+      #   2. hard wall     the outward speed is cut so the drone always stops stop_margin inside the edge (closer or outside: pushed back in)
+      #   3. return        outside the usable view for outside_return_after seconds in a row -> the horizontal setpoint flies to `origin`
+      #                    at return_speed (the drone's own height is kept) until it is back, then the mission has the drone again
+      # A drone whose odometry is stale is not acted on (its position is not known; ODOM_LOST lands it).
+      camera_view:
+        enabled: true # false: the measure is not made at all
+        # ---- region
+        margin_px: 90.0 # px, the usable view is the picture shrunk by this on every side (marker half size ~15 px + detector margin + tilt)
+        # ---- backward force field and hard wall
+        field_width: 0.35 # m, the force field starts this far inside an edge (must be >= stop_margin)
+        push_speed: 0.5 # m/s, push-back speed at the edge and outside; zero at field_width
+        stop_margin: 0.10 # m, the hard wall: the drone is stopped this far inside the edge
+        a_brake: 1.5 # m/s^2, deceleration the stop is planned with (below what the drone reaches)
+        lag: 0.5 # s, delay of the velocity loop before the deceleration starts
+        # ---- return to the origin
+        outside_return_after: 1.0 # s, outside the usable view this long in a row -> return to the origin
+        origin: [0.0, 0.0] # m, x y of the origin, in the camera's world (the frame of cameras_calibrated.yaml)
+        return_speed: 0.6 # m/s, horizontal speed of the return
+        return_tolerance: 0.15 # m, the return ends this close to the origin (and field_width inside the edge); at the latest after 30 s
+        # ---- camera pose: written by swarm_control.launch.py from the cameras file (cameras_file:=..., given by `make controller`).
+        # Do not edit. pose_loaded: false (no camera file, or it could not be read) = the measure is OFF and the node says so at start.
+        pose_loaded: false
+        position: [0.0, 0.0, 3.0] # m, camera centre
+        R_wc: [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0] # optical -> world rotation, row-major
+        fx: 1000.0 # px
+        fy: 1000.0
+        cx: 960.0
+        cy: 540.0
+        width: 1920.0 # px, picture size
+        height: 1080.0
 
       # ---- collision filter
       # drone-to-drone brake of ONE drone per pair: the one approaching faster has its closing speed brought to zero (the other drone is

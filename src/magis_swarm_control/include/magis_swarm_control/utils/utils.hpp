@@ -173,6 +173,12 @@ struct PlannerParams {  // high_level_controller.yaml
   double ds;                               // m, clearance sampling
   std::vector<double> park_spots;          // x0, y0, x1, y1, ...: the assigned parking spots (xy, m)
   double park_layer_dz;                    // m, parking layer height relative to the formation height (negative = below)
+  // start spread (stage SPREAD before PLANNING): drones hovering too close for the planner are pushed apart first
+  bool spread_enabled;
+  double spread_slack;                     // m, beyond d_safe + ds: the push target (half of it is the acceptance)
+  double spread_max_move;                // m, a longer horizontal push uses the vertical fallback instead
+  double spread_settle_time;             // s, the starts must stay clear this long before planning
+  double spread_timeout;                   // s, then plan anyway (the planner refuses if still too close)
 };
 
 struct TransitionParams {  // high_level_controller.yaml
@@ -350,6 +356,7 @@ struct LowLevelParams {  // low_level_controller.yaml
   double max_tilt_deg, stick_per_deg;
   std::vector<double> tilt_map_deg;
   std::vector<double> tilt_map_us;
+  bool yaw_lock = true;   // true: hold the heading of activate(); false: no yaw control, yaw stick centred
   double yaw_kp, max_yaw_rate, stick_per_rad_s;
   // thrust: althold
   double stick_per_mps_z, throttle_deadband;

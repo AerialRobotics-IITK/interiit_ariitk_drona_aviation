@@ -29,7 +29,7 @@ For each: note the time from the cause to the log line (detection time), the res
 |---|---|---|
 | `camera_cone` limit (stop 15 cm inside) | `GOTO 2 1.2 -0.5 2.3` (outside the cone at that height, inside the arena) | stops about 13 cm inside, `boundary limit ... camera cone` |
 | both together | into a corner near the cone | both stay satisfied |
-| `camera_view` geofence (`config/geofence.yaml`, stop 10 cm inside the usable view, force field 35 cm wide) | one drone in HOVER at 1 m, `GOTO 1 0 1.5 1.0` repeated outward in steps of 0.3 m past the edge of the camera's picture (the node logs the usable view at start: `camera view force field ON: usable view at z = 1.0 m is x .., y ..`) | the speed falls inside the force field, the drone stops about 10 cm inside the edge and waits there, never outside; `[SAFETY] camera view: droneK is at the edge ...`; the marker stays detected |
+| `camera_view` geofence (`config/safety.yaml`, stop 10 cm inside the usable view, force field 35 cm wide) | one drone in HOVER at 1 m, `GOTO 1 0 1.5 1.0` repeated outward in steps of 0.3 m past the edge of the camera's picture (the node logs the usable view at start: `camera view force field ON: usable view at z = 1.0 m is x .., y ..`) | the speed falls inside the force field, the drone stops about 10 cm inside the edge and waits there, never outside; `[SAFETY] camera view: droneK is at the edge ...`; the marker stays detected |
 
 ## Drone-to-drone
 | Measure | How to trigger | Expect |

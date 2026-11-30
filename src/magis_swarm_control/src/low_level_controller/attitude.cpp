@@ -31,7 +31,7 @@ double Attitude::tiltToStickUs(double deg) const {
 }
 
 // acceleration setpoint -> pitch and roll in the drone's heading frame (limited to max_tilt_deg) -> roll and pitch sticks, and yaw error -> yaw rate -> yaw stick
-Attitude::Output Attitude::update(const Vec3& accel, double yaw, double yaw_sp) const {
+Attitude::Output Attitude::update(const Vec3& accel, double yaw, double yaw_sp, bool steer_yaw) const {
   Output out;
   // world horizontal acceleration -> heading frame
   const double c = std::cos(yaw), s = std::sin(yaw);
@@ -49,6 +49,7 @@ Attitude::Output Attitude::update(const Vec3& accel, double yaw, double yaw_sp) 
   out.roll_us = stick(STICK_CENTRE + tiltToStickUs(out.roll_deg));
   out.pitch_us = stick(STICK_CENTRE + tiltToStickUs(out.pitch_deg));
 
+  if (!steer_yaw) return out;   // yaw unlocked: yaw_rate 0, yaw stick centred
   // yaw error -> turn rate -> stick (+ stick = clockwise, so a counter-clockwise turn lowers it)
   const double yaw_rate_wanted = p_.yaw_kp * wrapPi(yaw_sp - yaw);
   if (std::fabs(yaw_rate_wanted) >= p_.max_yaw_rate) out.limits |= LIMIT_YAW_RATE;
