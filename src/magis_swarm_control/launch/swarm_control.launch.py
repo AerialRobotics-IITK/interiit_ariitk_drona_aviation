@@ -6,7 +6,7 @@
   ros2 launch magis_swarm_control swarm_control.launch.py profile:=/path/test_arena.yaml
 
 WHY ONE DICT. On ROS 2 Foxy, when a node gets a YAML file with a wildcard key (`/**:`) AND a parameter dict,
-the YAML is silently dropped. So this file reads the five YAMLs itself, layers `profile:=` and the
+the YAML is silently dropped. So this file reads the six YAMLs itself, layers `profile:=` and the
 command-line overrides on top, and hands the node ONE flat parameter dict. `respawn=False`: a crashed
 controller is never restarted mid-flight with a fresh state machine.
 
@@ -24,7 +24,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 PACKAGE = "magis_swarm_control"
-CONFIG_FILES = ["mission.yaml", "high_level_controller.yaml", "wave_parameters.yaml", "safety.yaml",
+CONFIG_FILES = ["mission.yaml", "high_level_controller.yaml", "wave_parameters.yaml", "safety.yaml", "geofence.yaml",
                 "low_level_controller.yaml"]
 NODE_NAME = "swarm_control_node"
 
@@ -47,6 +47,30 @@ def _read_yaml(path):
         if isinstance(node_entry, dict):
             _flatten("", node_entry.get("ros__parameters", {}), flat)
     return flat
+
+
+def _camera_view(params, cameras_file):
+    """safety.camera_view: the pose and intrinsics of camera 1 of the cameras file the EKF flies with, so the force field at the edge of the
+    camera's picture is built from the same camera. Any problem = pose_loaded stays false (the measure is off, the node says so)."""
+    params["safety.camera_view.pose_loaded"] = False
+    if not cameras_file:
+        return "no cameras_file given"
+    path = os.path.expanduser(cameras_file)
+    if not os.path.isfile(path):
+        return "cameras file not found: %s" % path
+    try:
+        from aruco_detection.geometry import load_cameras
+        cam = load_cameras(path)["cameras"][0]
+        K, R, c = cam["K"], cam["R_wc"], cam["c"]
+        params["safety.camera_view.position"] = [float(v) for v in c]
+        params["safety.camera_view.R_wc"] = [float(R[i][j]) for i in range(3) for j in range(3)]
+        params["safety.camera_view.fx"], params["safety.camera_view.fy"] = float(K[0][0]), float(K[1][1])
+        params["safety.camera_view.cx"], params["safety.camera_view.cy"] = float(K[0][2]), float(K[1][2])
+        params["safety.camera_view.width"], params["safety.camera_view.height"] = float(cam["width"]), float(cam["height"])
+        params["safety.camera_view.pose_loaded"] = True
+        return ""
+    except Exception as exc:   # aruco_detection not sourced, a file without a camera, ...
+        return "cannot read the camera pose from %s: %s" % (path, exc)
 
 
 def _spawn(context):
@@ -81,6 +105,9 @@ def _spawn(context):
             centre[2] = height
             params["formation.centre"] = centre
     params["use_sim_time"] = arg("use_sim_time").lower() == "true"
+    problem = _camera_view(params, arg("cameras_file"))
+    if problem:
+        print("[swarm_control.launch] camera view force field OFF: %s" % problem)
 
     actions = [Node(package=PACKAGE, executable=NODE_NAME, name=NODE_NAME, output="screen",
                     respawn=False, emulate_tty=True, parameters=[params])]
@@ -102,5 +129,7 @@ def generate_launch_description():
         DeclareLaunchArgument("h", default_value="", description="take-off / formation height, m (empty: YAML)"),
         DeclareLaunchArgument("profile", default_value="", description="extra YAML layered on top"),
         DeclareLaunchArgument("bag", default_value="false", description="ros2 bag of tracking + state topics"),
+        DeclareLaunchArgument("cameras_file", default_value="", description="cameras_*.yaml of the camera the EKF flies with: its field of view "
+                                                                            "is the camera_view force field (empty: that measure is off)"),
         OpaqueFunction(function=_spawn),
     ])

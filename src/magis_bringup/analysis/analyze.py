@@ -26,6 +26,9 @@ summary.txt. Flying experiments also: swarm_paths.png and swarm_paths_by_phase.p
 drones in the XY, XZ, YZ planes, commanded against actual; droneK_wave.png when the drone flew a WAVE: radius, delay, centre shift (circle),
 swarm_wave_mean_lap.png for a circular WAVE: the average lap (all whole laps averaged) actual vs commanded in XY, YZ, ZX and unrolled
 (height against the position round the ring),
+swarm_separation.png (2 drones or more): the body gap (centre distance - planner.drone_diameter) of every two drones over the whole test
+against the required planner.min_gap (both from the settings saved with the test), the swarm's phases as bands with the smallest gap of
+each, the smallest gap of any two drones (red where below min_gap), the smallest gap per pair and per phase (counted while flying),
 how much of the height was reached (up and down), from the steady part of the wave. With the EKF as reference the IMU comparison is not independent (the EKF uses it).
 Camera flight with the mocap watching (real_mocap_camera): three curves, set point (or command), EKF and mocap, in room and camera axes; the
 error of those graphs is against the MOCAP; EKF vs mocap figures and a second phase table for the estimation error. The mocap is drawn
@@ -47,7 +50,9 @@ CASES = ("real_mocap", "real_camera", "gazebo_camera", "vision_test", "real_moca
 EVAL_YAML = os.path.join(WS, "src", "localization_eval", "config", "eval.yaml")
 LOW_LEVEL_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "low_level_controller.yaml")
 MISSION_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "mission.yaml")
+HIGH_LEVEL_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "high_level_controller.yaml")
 RAD2DEG = 180.0 / math.pi
+COL_CMD = "#2e9e44"                                       # the commanded curve added to graphs that have no command of their own (dashed)
 COL_A, COL_B, COL_C = "#111111", "#1f6fd1", "#e8710a"   # first curve (set point / mocap), second (what the drone did / EKF), third (mocap, real_mocap_camera)
 
 
@@ -153,10 +158,12 @@ def difference(a, b, angle=False):
 
 # ------------------------------------------------------------------------------------------------ the graphs
 
-def panel(title, unit, a, b, angle=False, c=None):
+def panel(title, unit, a, b, angle=False, c=None, cmd=None):
     """One graph = two curves (a, b), or three (c). Each = (label, t, y). The error of the graph (bands, table) is between a and the LAST
-    curve: with three curves that is the set point / command against the mocap, the real error."""
-    return dict(title=title, unit=unit, a=a, b=b, c=c, angle=angle)
+    curve: with three curves that is the set point / command against the mocap, the real error.
+    cmd = (label, t, y): the COMMANDED curve (set point / low level command) of a graph that has none among a, b, c. It is only drawn
+    (a wide translucent green ribbon): never part of an error, a band, a table or the summary numbers."""
+    return dict(title=title, unit=unit, a=a, b=b, c=c, angle=angle, cmd=cmd)
 
 
 def error_pair(p):
@@ -279,6 +286,9 @@ def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time 
         ax.plot(*_gaps(tb, yb), "-", color=COL_B, lw=1.0, label=lb)
         if third is not None:
             ax.plot(*_gaps(third[1], third[2]), "-", color=COL_C, lw=1.0, label=third[0])
+        if pn.get("cmd") is not None and len(pn["cmd"][1]):     # the commanded curve: dashed, display only (no error is computed from it)
+            ax.plot(*_gaps(pn["cmd"][1], pn["cmd"][2]), "-", color=COL_CMD, lw=3.4, alpha=0.5, label=pn["cmd"][0], zorder=1,
+                    solid_capstyle="butt")           # a wide translucent ribbon under the thin actual curves: what was asked, clearly
         (_, te, ye), (_, tf, yf) = error_pair(pn)
         diff = difference(ye, resample(tf, yf, te), pn["angle"]) if len(te) and len(tf) else None
         text = pn["title"] + (" [%s]" % pn["unit"] if pn["unit"] else "")
@@ -463,8 +473,62 @@ def flight_figures(data, case, k, low, events):
     return out
 
 
-def vision_figures(data, k, cam, events):
-    """EKF against the drone's own mocap body: room axes, and camera axes if the camera pose is known."""
+def command_curves(data, k, low, R_cw=None):
+    """What drone K was COMMANDED, as curves (label, t, y) by graph title, for graphs that have no commanded line of their own.
+    Room axes, or with R_cw (world -> camera optical axes) the camera axes: `data` must then already hold the set point in camera axes
+    (to_camera_axes); the commanded attitude (low level roll / pitch sticks + reference yaw) is turned into the camera axes here.
+      "position x|y|z", "velocity x|y|z"   set point of the high level controller
+      "roll", "pitch"                     low level command: stick -> tilt (the same conversion as the command graphs)
+      "yaw"                               reference yaw of the high level controller
+      sensor graphs (room axes only):  "barometer altitude" = set point z, "climb speed (barometer + accelerometer)" = commanded climb rate
+      (throttle stick, 0.5 s average), "gyro x|y|z" = d/dt of the commanded roll / pitch and the commanded yaw rate, and the set point
+      velocity "_sp" = (t, v) from which sensor_figures makes the expected accelerometer."""
+    out = {}
+    t_sp, sp = series(data, "/drone%d/controller/tracking" % k, ["data[%d]" % i for i in range(15)])
+    have_sp = sp is not None and len(t_sp) > 1
+    if have_sp:
+        label = "commanded: set point (high level)"
+        for i, ax in enumerate("xyz"):
+            out["position " + ax] = (label, t_sp, sp[:, 1 + i])
+            out["velocity " + ax] = (label, t_sp, sp[:, 7 + i])
+        out["_sp"] = (t_sp, sp[:, 7:10])
+        if R_cw is None:
+            out["barometer altitude"] = (label + " z", t_sp, sp[:, 3])
+            out["yaw"] = ("commanded: reference yaw (high level)", t_sp, np.degrees(sp[:, 13]))
+    t_r, r = series(data, "/drone%d/rpty" % k, ["roll", "pitch", "throttle", "yaw"])
+    if r is not None and len(r):
+        live = np.any(r > 0, axis=1)                                  # all four 0 = override released
+        t_r, r = t_r[live], r[live].astype(float)
+    if r is None or len(r) < 3:
+        return out
+    roll = stick_to_tilt_deg(r[:, 0], low["tilt_map_deg"], low["tilt_map_us"], low["stick_per_deg"])
+    pitch = stick_to_tilt_deg(r[:, 1], low["tilt_map_deg"], low["tilt_map_us"], low["stick_per_deg"])
+    if R_cw is None:
+        out["roll"] = ("commanded (low level)", t_r, roll)
+        out["pitch"] = ("commanded (low level)", t_r, pitch)
+        out["gyro x"] = ("commanded: d/dt of the commanded roll", t_r, moving_average(t_r, derivative(t_r, roll), 0.2))
+        out["gyro y"] = ("commanded: d/dt of the commanded pitch", t_r, moving_average(t_r, derivative(t_r, pitch), 0.2))
+        out["gyro z"] = ("commanded yaw rate (low level)", t_r, yaw_rate_deg_s(r[:, 3], low["stick_per_rad_s"]))
+        if low.get("z_mode") == "althold":
+            out["climb speed (barometer + accelerometer)"] = (
+                "commanded climb rate (throttle, 0.5 s average)", t_r, moving_average(t_r, climb_m_s(r[:, 2], low["stick_per_mps_z"]), 0.5))
+    elif have_sp:                                                     # commanded attitude R = Rz(yaw) Ry(pitch) Rx(roll), seen from the camera
+        yaw = np.interp(t_r, t_sp, np.unwrap(sp[:, 13]))
+        cr, sr, cp, spi = np.cos(np.radians(roll)), np.sin(np.radians(roll)), np.cos(np.radians(pitch)), np.sin(np.radians(pitch))
+        cy, sy = np.cos(yaw), np.sin(yaw)
+        R = np.empty((len(t_r), 3, 3))
+        R[:, 0, 0], R[:, 0, 1], R[:, 0, 2] = cy * cp, cy * spi * sr - sy * cr, cy * spi * cr + sy * sr
+        R[:, 1, 0], R[:, 1, 1], R[:, 1, 2] = sy * cp, sy * spi * sr + cy * cr, sy * spi * cr - cy * sr
+        R[:, 2, 0], R[:, 2, 1], R[:, 2, 2] = -spi, cp * sr, cp * cr
+        rpy = rpy_deg(np.einsum("ij,njk->nik", np.asarray(R_cw, float), R))
+        for i, name in enumerate(("roll", "pitch", "yaw")):
+            out[name] = ("commanded attitude (low level + reference yaw), in camera axes", t_r, rpy[:, i])
+    return out
+
+
+def vision_figures(data, k, cam, events, cmds=None):
+    """EKF against the drone's own mocap body: room axes, and camera axes if the camera pose is known.
+    cmds = {"room": {panel title: commanded curve}, "camera": {...}} (command_curves): drawn as an extra dashed line, not part of any error."""
     mo = get_actual(data, "vision_test", k)
     ek = get_actual(data, "real_camera", k)
     figs = []
@@ -495,7 +559,8 @@ def vision_figures(data, k, cam, events):
                 else:
                     a = ("mocap", a_s["t_p"], a_r[:, i]) if a_r is not None else _empty()
                     b = ("EKF", b_s["t_p"], b_r[:, i]) if b_r is not None else _empty()
-                ps.append(panel((group + " " + nm).strip() if group else nm, unit, a, b, angle=not group))
+                title = (group + " " + nm).strip() if group else nm
+                ps.append(panel(title, unit, a, b, angle=not group, cmd=((cmds or {}).get(frame) or {}).get(title)))
         figs.append(("drone%d_ekf_vs_mocap_%s.png" % (k, frame),
                      "drone%d: EKF vs mocap, %s axes (vision test)" % (k, "room (mocap)" if frame == "room" else "camera"), ps))
     return figs
@@ -598,7 +663,8 @@ def mocap_camera_figures(data, k, low, mocap_cam, room_cam, events, offset=(0.0,
             figs.append(("drone%d_attitude_command_vs_ekf_vs_mocap.png" % k,
                          "drone%d: commanded by the low level controller, EKF and mocap (real_mocap_camera)" % k, att))
             control = ps + att
-    est = vision_figures(room, k, room_cam, events)          # EKF against mocap: room and camera axes
+    cmds = {"room": command_curves(room, k, low), "camera": command_curves(cam, k, low, R_cw=np.asarray(room_cam[0], float).T)}
+    est = vision_figures(room, k, room_cam, events, cmds)    # EKF against mocap: room and camera axes (+ the commanded line, display only)
     figs += est
     tables = [("drone%d_phase_errors.png" % k, "drone%d: CONTROL error, set point / command - mocap" % k, control),
               ("drone%d_estimation_phase_errors.png" % k, "drone%d: ESTIMATION error, EKF - mocap (room axes)" % k, est[0][2])]
@@ -702,9 +768,12 @@ def _offset(t_s, y_s, t_r, y_r, angle=False):
     return float(np.median(d[use]))
 
 
-def sensor_figures(data, k, refs):
+def sensor_figures(data, k, refs, low=None):
     """The drone's own sensors (magisros) against one or two references. refs = [(name, data dict, case whose topics hold it)]; with two,
-    the first is the EKF and the LAST the mocap (the error of the graph is against the last). -> figures [(file, title, panels)]."""
+    the first is the EKF and the LAST the mocap (the error of the graph is against the last). -> figures [(file, title, panels)].
+    low (the low level settings): also draw what was COMMANDED where a command exists (command_curves): roll / pitch / yaw, barometer
+    altitude (set point z), climb speed, gyro (commanded rates) and the accelerometer expected from the set point velocity. Display only."""
+    cmd = command_curves(data, k, low) if low is not None else {}
     ref = []
     for name, d, case in refs:
         act = get_actual(d, case, k)
@@ -716,10 +785,16 @@ def sensor_figures(data, k, refs):
                 r["acc"] = expected_accel(act["t_v"], act["v"], act["t_p"], act["q"])
         ref.append(r)
 
+    if "_sp" in cmd and ref and ref[-1]["act"]["q"] is not None:         # accelerometer expected from the COMMANDED velocity (same formula as the references')
+        t_a, f_a = expected_accel(cmd["_sp"][0], cmd["_sp"][1], ref[-1]["act"]["t_p"], ref[-1]["act"]["q"])
+        for i, axis in enumerate("xyz"):
+            if len(t_a):
+                cmd["accelerometer " + axis] = ("expected from the set point velocity (commanded)", t_a, f_a[:, i])
+
     def make(title, unit, sensor, others, angle=False):
         """sensor = (label, t, y); others = one curve (label, t, y) or None per reference."""
         curves = [o if o is not None else ("no data", np.zeros(0), np.zeros(0)) for o in others]
-        return panel(title, unit, sensor, curves[0], angle, c=curves[1] if len(curves) > 1 else None)
+        return panel(title, unit, sensor, curves[0], angle, c=curves[1] if len(curves) > 1 else None, cmd=cmd.get(title))
 
     names = " and ".join(r["name"] for r in ref)
     imu_t, acc = series(data, "/drone%d/magisros/imu/data" % k, ["linear_acceleration.%s" % a for a in "xyz"])
@@ -1414,6 +1489,242 @@ def mean_lap_figure(path, ids, phases, tracks):
 
 # ------------------------------------------------------------------------------------------------ main
 
+def separation_settings(run):
+    """(drone_diameter, min_gap, where they come from) of the planner the test was flown with (saved with the test), else today's file."""
+    saved = sorted(glob.glob(os.path.join(run, "params", "*", "high_level_controller.yaml")))
+    with open(saved[-1] if saved else HIGH_LEVEL_YAML) as f:
+        planner = yaml.safe_load(f)["swarm_control_node"]["ros__parameters"]["planner"]
+    note = "saved with the test" if saved else "NOT SAVED with this test: today's high_level_controller.yaml"
+    return float(planner["drone_diameter"]), float(planner["min_gap"]), note
+
+
+def swarm_phases(texts, t_end):
+    """The phases of the whole swarm from the controller's log ("[FSM] OLD -> NEW (why)" without a drone) -> [dict start, end, state, name],
+    the same form as drone_phases. Repeated phases are numbered."""
+    changes = []
+    for t, kind, text in texts:
+        if kind == "log" and text.startswith("swarm_control_node: [FSM] "):
+            m = re.match(r"([A-Z_]+) -> ([A-Z_]+)", text.split("[FSM] ", 1)[1])
+            if m:
+                changes.append((t, m.group(2)))
+    out = []
+    for i, (t, state) in enumerate(changes):
+        end = changes[i + 1][0] if i + 1 < len(changes) else max(t_end, t)
+        if out and out[-1]["state"] == state:
+            out[-1]["end"] = end
+        elif end - t > 0.2:
+            out.append(dict(start=t, end=end, state=state, name=PHASE_NAMES.get(state, state)))
+    for state in set(p["state"] for p in out if p["state"] in FLYING):
+        same = [p for p in out if p["state"] == state]
+        if len(same) > 1:
+            for n, p in enumerate(same, 1):
+                p["name"] = "%s %d" % (p["name"], n)
+    return out
+
+
+def _on_grid(t, xyz, grid, gap=0.5):
+    """Positions (N,3) at the grid times (linear), NaN where no sample came within `gap` s (a link gap is not bridged)."""
+    t, xyz = np.asarray(t, float), np.asarray(xyz, float)
+    out = np.stack([resample(t, xyz[:, i], grid) for i in range(3)], axis=1)
+    if len(t) > 1:
+        j = np.clip(np.searchsorted(t, grid), 1, len(t) - 1)
+        near = np.minimum(np.abs(grid - t[j - 1]), np.abs(t[j] - grid))
+        out[near > gap] = np.nan
+    return out
+
+
+def _airborne(phases, grid):
+    """True at the grid times when the drone is in a flying phase (take-off to landed)."""
+    m = np.zeros(len(grid), bool)
+    for p in phases:
+        if p["state"] in FLYING:
+            m |= (grid >= p["start"]) & (grid < p["end"])
+    return m
+
+
+def pair_gaps(ids, tracks, phases, diameter, rate=20.0):
+    """The body gap (centre distance - drone diameter) of every two drones on one time grid, from the reference position of the test.
+    -> (grid, {(i, j): dict(gap, airborne)}) or (None, {}). airborne = at least one of the two is flying (only then a small gap matters)."""
+    pos = {k: tracks[k]["actual"][-1] for k in ids if tracks[k]["actual"]}
+    pos = {k: (np.asarray(t, float), np.asarray(p, float)) for k, (_, t, p) in pos.items() if t is not None and len(t) > 1}
+    have = sorted(pos)
+    if len(have) < 2:
+        return None, {}
+    lo = min(float(pos[k][0][0]) for k in have)
+    hi = max(float(pos[k][0][-1]) for k in have)
+    grid = np.arange(lo, hi, 1.0 / rate)
+    at = {k: _on_grid(pos[k][0], pos[k][1], grid) for k in have}
+    up = {k: _airborne(phases.get(k, []), grid) for k in have}
+    out = {}
+    for n, i in enumerate(have):
+        for j in have[n + 1:]:
+            d = np.linalg.norm(at[i] - at[j], axis=1)
+            if np.isfinite(d).sum() > 2:
+                out[(i, j)] = dict(gap=d - diameter, airborne=up[i] | up[j])
+    return grid, out
+
+
+def separation_figure(path, ids, phases, swarm, tracks, events, run, window=None, xlabel="time [s]"):
+    """swarm_separation.png: how well the required body gap (planner.min_gap) was kept between every two drones over the whole test.
+    Top: the gap of every pair, the swarm's phases as bands, the smallest gap of each phase; middle: the smallest gap of any two drones at
+    each moment (red where below min_gap); bottom: the smallest gap of every pair and of every phase. -> summary lines ([] = not drawn)."""
+    diameter, min_gap, note = separation_settings(run)
+    grid, pairs = pair_gaps(ids, tracks, phases, diameter)
+    if not pairs:
+        return []
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    keys = sorted(pairs)
+    up = np.zeros(len(grid), bool)
+    for v in pairs.values():
+        up |= v["airborne"]
+    flown = [p for drone in phases.values() for p in drone if p["state"] in FLYING]
+    if window is None:
+        window = (min(p["start"] for p in flown) - 3.0, max(p["end"] for p in flown) + 5.0) if flown else (grid[0], grid[-1])
+    in_win = (grid >= window[0]) & (grid <= window[1])
+    stack = np.stack([pairs[k]["gap"] for k in keys])
+    closest = np.full(len(grid), np.nan)
+    ok = np.isfinite(stack).any(axis=0)
+    closest[ok] = np.nanmin(stack[:, ok], axis=0)
+    dt = float(grid[1] - grid[0]) if len(grid) > 1 else 0.05
+
+    def low_point(gap, mask):
+        """(smallest gap, its time, seconds below min_gap) within mask, or None."""
+        m = mask & np.isfinite(gap)
+        if not m.any():
+            return None
+        i = np.where(m)[0][np.argmin(gap[m])]
+        return float(gap[i]), float(grid[i]), float(((gap < min_gap) & m).sum() * dt)
+
+    lines = ["required body gap: min_gap %.3f m (centre distance %.3f m = drone_diameter %.3f + min_gap; %s)" % (
+        min_gap, diameter + min_gap, diameter, note),
+        "position: %s; counted only while at least one drone of the pair is flying, inside the time window %.1f to %.1f s" % (
+            ", ".join(sorted(set(tracks[k]["actual"][-1][0] for k in ids if tracks[k]["actual"]))), window[0], window[1])]
+    pair_rows = []
+    for k in keys:
+        r = low_point(pairs[k]["gap"], pairs[k]["airborne"] & in_win)
+        flying_s = float((pairs[k]["airborne"] & in_win & np.isfinite(pairs[k]["gap"])).sum() * dt)
+        pair_rows.append((k, r))
+        if r:
+            lines.append("drone%d - drone%d: smallest gap %.3f m at %.1f s, below min_gap for %.1f s of %.1f s flown (%.1f %%)%s" % (
+                k + r[:3] + (flying_s, 100.0 * r[2] / flying_s if flying_s else 0.0, "   <-- TOO CLOSE" if r[0] < min_gap else "")))
+        else:
+            lines.append("drone%d - drone%d: never flying together with a position of both" % k)
+    shown = [p for p in swarm if p["state"] in FLYING and p["end"] > window[0] and p["start"] < window[1]]
+    phase_rows = []
+    for p in shown:
+        r = low_point(closest, up & in_win & (grid >= p["start"]) & (grid < p["end"]))
+        phase_rows.append((p, r))
+        if r:
+            who = min(keys, key=lambda k: abs(pairs[k]["gap"][np.argmin(np.abs(grid - r[1]))] - r[0])
+                      if np.isfinite(pairs[k]["gap"][np.argmin(np.abs(grid - r[1]))]) else np.inf)
+            lines.append("phase %-20s %6.1f-%6.1f s: smallest gap %.3f m (drone%d - drone%d at %.1f s), below min_gap %.1f s" % (
+                p["name"], p["start"], p["end"], r[0], who[0], who[1], r[1], r[2]))
+
+    fig = plt.figure(figsize=(18, 13))
+    gs = fig.add_gridspec(3, 2, height_ratios=(2.2, 1.2, 1.3), hspace=0.42, wspace=0.25)
+    ax_all = fig.add_subplot(gs[0, :])
+    ax_min = fig.add_subplot(gs[1, :], sharex=ax_all)
+    ax_pair = fig.add_subplot(gs[2, 0])
+    ax_phase = fig.add_subplot(gs[2, 1])
+    colours = plt.get_cmap("tab10")
+    def y_range(values):
+        """The y range of what matters: the FLYING part (on the ground the drones may stand metres apart and squash the graph)."""
+        v = values[np.isfinite(values)]
+        if not len(v):
+            return -0.05, min_gap * 3.0
+        return min(-0.05, float(v.min()) - 0.05), max(float(np.percentile(v, 99.5)) * 1.12, min_gap * 2.5)
+
+    fly_win = up & in_win
+    for ax, (y_lo, y_hi) in ((ax_all, y_range(stack[:, fly_win])), (ax_min, y_range(closest[fly_win]))):
+        for p in swarm:
+            if p["end"] < window[0] or p["start"] > window[1]:
+                continue
+            ax.axvspan(p["start"], p["end"], color=PHASE_COLOURS.get(p["state"], "#ffffff"), alpha=0.13, lw=0)
+            ax.axvline(p["start"], color="#777777", lw=0.7)
+        for t, _ in events:
+            ax.axvline(t, color="#222222", lw=0.6, ls=":")
+        ax.axhline(min_gap, color="#d32f2f", lw=1.6, ls="--", label="min_gap %.2f m" % min_gap)
+        ax.axhline(0.0, color="#555555", lw=1.0, label="touching (0 m)")
+        ax.grid(True, alpha=0.3)
+        ax.tick_params(labelsize=8)
+        ax.set_ylabel("body gap [m]", fontsize=9)
+        ax.set_ylim(y_lo, y_hi)
+        ax.set_xlim(*window)
+    for n, k in enumerate(keys):
+        ax_all.plot(*_gaps(grid, pairs[k]["gap"]), "-", color=colours(n % 10), lw=1.2, label="drone%d - drone%d" % k)
+        bad = pairs[k]["airborne"] & (pairs[k]["gap"] < min_gap)   # every moment too close, so a short dip is not missed
+        if bad.any():
+            ax_all.plot(grid[bad], pairs[k]["gap"][bad], "o", color=colours(n % 10), ms=4, mec="#d32f2f", mew=1.2)
+    for p, r in phase_rows:                      # the smallest gap of each phase, written in its band
+        if r:
+            ax_all.text(0.5 * (max(p["start"], window[0]) + min(p["end"], window[1])), 0.97, "min %.2f" % r[0],
+                        transform=ax_all.get_xaxis_transform(), ha="center", va="top", fontsize=8,
+                        color="#c62828" if r[0] < min_gap else "#333333", fontweight="bold" if r[0] < min_gap else "normal")
+    for t, label in events:
+        if window[0] <= t <= window[1]:
+            ax_all.text(t, 0.03, " " + label, transform=ax_all.get_xaxis_transform(), fontsize=6.5, rotation=90, va="bottom")
+    level = 0
+    for p in swarm:
+        lo, hi = max(p["start"], window[0]), min(p["end"], window[1])
+        if hi - lo <= 0:
+            continue
+        ax_all.text(0.5 * (lo + hi), 1.03 + 0.07 * (level % 2), p["name"], transform=ax_all.get_xaxis_transform(), ha="center",
+                    va="bottom", fontsize=8.5, fontweight="bold",
+                    bbox=dict(boxstyle="round,pad=0.25", fc=PHASE_COLOURS.get(p["state"], "#eeeeee"), alpha=0.35, lw=0))
+        level += 1
+    ax_all.set_title("body gap of every two drones (centre distance - drone diameter %.2f m)" % diameter, fontsize=10, loc="left", pad=38)
+    ax_all.legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    shown_closest = np.where(up, closest, np.nan)
+    ax_min.plot(*_gaps(grid, closest), "-", color="#bbbbbb", lw=0.9, label="closest pair (on the ground)")
+    ax_min.plot(*_gaps(grid, shown_closest), "-", color="#111111", lw=1.3, label="closest pair (flying)")
+    below = up & np.isfinite(closest) & (closest < min_gap)
+    ax_min.fill_between(grid, closest, min_gap, where=below, color="#e53935", alpha=0.45, lw=0)
+    ax_min.plot(grid[below], closest[below], "o", color="#e53935", ms=3.5, label="below min_gap")
+    total = float((up & in_win & np.isfinite(closest)).sum() * dt)
+    under = float((below & in_win).sum() * dt)
+    r = low_point(closest, up & in_win)
+    ax_min.set_title("smallest gap of ANY two drones: lowest %s, below min_gap %.1f s of %.1f s flown (%.1f %%)" % (
+        "%.3f m at %.1f s" % r[:2] if r else "-", under, total, 100.0 * under / total if total else 0.0), fontsize=10, loc="left")
+    ax_min.set_xlabel(xlabel, fontsize=9)
+    ax_min.legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    lines.append("whole flight: smallest gap of any two drones %s, below min_gap %.1f s of %.1f s flown (%.1f %%)" % (
+        "%.3f m at %.1f s" % r[:2] if r else "-", under, total, 100.0 * under / total if total else 0.0))
+
+    def bars(ax, labels, values, title):
+        v = np.array([np.nan if x is None else x for x in values], float)
+        y = np.arange(len(labels))
+        ax.barh(y, np.nan_to_num(v), color=["#e53935" if x < min_gap else "#43a047" for x in np.nan_to_num(v, nan=np.inf)], height=0.6)
+        for yi, x in zip(y, v):
+            ax.text((x if np.isfinite(x) else 0.0) + 0.005, yi, "%.3f m" % x if np.isfinite(x) else "no data", va="center", fontsize=8)
+        ax.axvline(min_gap, color="#d32f2f", lw=1.6, ls="--")
+        ax.axvline(0.0, color="#555555", lw=1.0)
+        ax.set_yticks(y)
+        ax.set_yticklabels(labels, fontsize=8)
+        ax.invert_yaxis()
+        ax.set_xlim(min(-0.02, np.nanmin(v) - 0.02) if np.isfinite(v).any() else -0.02,
+                    max(min_gap * 1.6, (np.nanmax(v) if np.isfinite(v).any() else 0.0) * 1.2))
+        ax.set_xlabel("smallest body gap while flying [m]", fontsize=9)
+        ax.set_title(title, fontsize=10, loc="left")
+        ax.grid(True, axis="x", alpha=0.3)
+        ax.tick_params(labelsize=8)
+
+    bars(ax_pair, ["drone%d - drone%d" % k for k, _ in pair_rows], [r[0] if r else None for _, r in pair_rows],
+         "per pair (red = closer than min_gap)")
+    if phase_rows:
+        bars(ax_phase, [p["name"] for p, _ in phase_rows], [r[0] if r else None for _, r in phase_rows], "per phase of the swarm")
+    else:
+        ax_phase.set_axis_off()
+        ax_phase.text(0.5, 0.5, "no swarm phases in this recording (was the controller running?)", ha="center", va="center")
+    fig.suptitle("all drones: SEPARATION, the required body gap min_gap %.2f m (= centre distance %.2f m) over the whole test   [%s]" % (
+        min_gap, diameter + min_gap, note), fontsize=11, x=0.01, ha="left")
+    fig.subplots_adjust(left=0.08, right=0.88, top=0.89, bottom=0.05)
+    fig.savefig(path, dpi=95)
+    plt.close(fig)
+    return lines
+
+
 def load_low_level(path=LOW_LEVEL_YAML):
     with open(path) as f:
         doc = yaml.safe_load(f)
@@ -1500,6 +1811,363 @@ def command_events(texts):
     return [(t, s.split()[0] if s else s) for t, kind, s in texts if kind == "command" and s and s.split()[0].upper() in keep]
 
 
+def camera_model(run):
+    """(K, R_wc, c, width, height) of the camera of this test (the pose saved with it, camera_pose_used.yaml), or None."""
+    try:
+        sys.path.insert(0, os.path.join(WS, "src", "aruco_detection"))
+        from aruco_detection.geometry import load_cameras
+        found = sorted(glob.glob(os.path.join(run, "params", "ekf_*", "camera_pose_used.yaml")))
+        cam = load_cameras(found[-1] if found else os.path.join(WS, "calibration", "output", "cameras_calibrated.yaml"))["cameras"][0]
+        return np.asarray(cam["K"], float), np.asarray(cam["R_wc"], float), np.asarray(cam["c"], float), int(cam["width"]), int(cam["height"])
+    except Exception:
+        return None
+
+
+def camera_fov(run, z):
+    """The camera's picture on the plane height z, in the room axes: [(x, y)] of the 4 image corners, or None."""
+    cm = camera_model(run)
+    if cm is None:
+        return None
+    K, R, c, w, h = cm
+    pts = []
+    for u, v in ((0, 0), (w, 0), (w, h), (0, h)):
+        d = R @ np.array([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], 1.0])
+        if d[2] >= 0:
+            return None
+        pts.append((c + (z - c[2]) / d[2] * d)[:2])
+    return pts
+
+
+DETECT_GAP_S = 0.15        # no detection of the drone's marker for longer than this = the camera LOST it (the camera runs at about 30 frames/s)
+EDGE_PX = 100              # the marker was last seen this close to the border of the picture = it probably left the picture
+GATE_M = 0.5               # a detection further than this from where the marker was last tracked is ANOTHER marker (a look-alike), not the drone
+REACQ_S = 1.0              # after this long without a detection inside the gate the tracker takes the nearest candidate again (like the EKF's reset)
+
+
+def track_marker(t, p, t_ref, p_ref, gate=GATE_M, reacq=REACQ_S):
+    """Which detections belong to THE drone? The raw stream can hold several candidates for the same id (the real marker and a look-alike in
+    the clutter), even in the same frame. Follow one track: start on the detection nearest to the EKF (p_ref at t_ref) at the first time the
+    EKF exists, then accept only detections within `gate` metres of the last accepted one; after `reacq` seconds without one, take the nearest
+    candidate again. -> (accepted bool array, [(t, jump m, seconds lost)] of the re-acquisitions, first time of the track)."""
+    n = len(t)
+    acc = np.zeros(n, bool)
+    if n == 0:
+        return acc, [], None
+    start = 0
+    if t_ref is not None and len(t_ref):
+        near = np.where(t >= t_ref[0])[0]
+        if len(near):
+            i0 = int(near[0])
+            j = np.arange(i0, min(n, i0 + 12))                         # the candidates of the first frame after the EKF exists
+            ref = np.array([np.interp(t[j[0]], t_ref, p_ref[:, a]) for a in range(3)])
+            start = int(j[np.argmin(np.linalg.norm(p[j] - ref, axis=1))])
+    last_p, last_t = p[start], t[start]
+    acc[start] = True
+    events = []
+    for i in range(start + 1, n):
+        d = float(np.linalg.norm(p[i] - last_p))
+        if d <= gate:
+            acc[i], last_p, last_t = True, p[i], t[i]
+        elif t[i] - last_t > reacq:                                    # nothing inside the gate for a long time: whatever is seen now
+            events.append((float(t[i]), d, float(t[i] - last_t)))
+            acc[i], last_p, last_t = True, p[i], t[i]
+    return acc, events, float(t[start])
+
+
+def detection_losses(t_det, lo, hi, gap=DETECT_GAP_S):
+    """[(start, end)] of the stretches of [lo, hi] in which no detection arrived for longer than `gap` seconds (t_det sorted)."""
+    t = np.asarray(t_det, float)
+    t = t[(t >= lo) & (t <= hi)]
+    edges = np.concatenate([[lo], t, [hi]])
+    d = np.diff(edges)
+    return [(float(edges[i]), float(edges[i + 1])) for i in np.where(d > gap)[0]]
+
+
+def detection_figure(path, k, data, texts, phases, events, window, run):
+    """When did the camera lose the marker of drone K? From the raw detections (/raw_aruco_detection/droneK/odom: one per frame in which
+    the marker was found and its pose solved). A LOSS = no detection for more than DETECT_GAP_S. Red bands in every graph; graphs: the
+    detection rate, where in the picture the marker was (pixels, projected from the detected position: if it was last seen at the border
+    it left the picture), its size in pixels (the detector needs about 16), the state of the EKF (TRACKING / COASTING / LOST) and the height.
+    -> (True, summary lines) or (False, [])."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import re
+    raw = data.get("/raw_aruco_detection/drone%d/odom" % k)
+    if raw is None or len(raw["t"]) < 2:
+        return False, []
+    ek = get_actual(data, "real_camera", k)
+    t_all = np.asarray(raw["t"], float)
+    lo, hi = window if window else (float(t_all[0]), float(t_all[-1]))
+    m = (t_all >= lo) & (t_all <= hi)
+    td = t_all[m]
+    p = np.c_[[np.asarray(raw["f"]["pose.pose.position." + c], float)[m] for c in "xyz"]].T
+    acc_all, reacq_events, t_first = track_marker(td, p, ek["t_p"] if ek["p"] is not None else None, ek["p"])
+    others = ~acc_all                                                  # candidates that are not the drone: look-alikes
+    td_all, p_all = td, p
+    td, p = td_all[acc_all], p_all[acc_all]
+    losses = detection_losses(td, lo, hi)
+    cam = camera_model(run)
+    marker = 0.06
+    for f in sorted(glob.glob(os.path.join(run, "params", "ekf_*", "info.txt"))):
+        mm = re.search(r"marker_cm=([0-9.]+)", open(f).read())
+        marker = float(mm.group(1)) / 100.0 if mm else marker
+    u = v = size = None
+    if cam is not None and len(td):
+        K, R, c, W, H = cam
+        pc = (p - c) @ R                                              # (p - c) in camera axes: R_cw (p - c)
+        z = np.where(pc[:, 2] > 1e-3, pc[:, 2], np.nan)
+        u, v = K[0, 0] * pc[:, 0] / z + K[0, 2], K[1, 1] * pc[:, 1] / z + K[1, 2]
+        size = K[0, 0] * marker / z
+    # EKF state from the log: "droneK [px4]: TRACKING | COASTING | LOST"
+    states = []
+    for t, kind, s in texts:
+        mm = re.search(r"drone%d \[px4\]: ([A-Z_]+)" % k, s)
+        if kind == "log" and mm:
+            states.append((t, mm.group(1)))
+    colours = {"TRACKING": "#4caf50", "COASTING": "#ff9800", "LOST": "#d32f2f"}
+    fly = [ph for ph in phases if ph["state"] in FLYING and ph["end"] > lo and ph["start"] < hi]
+    fig = plt.figure(figsize=(18, 12.5))
+    gs = fig.add_gridspec(6, 1, height_ratios=[1.15, 1.25, 0.95, 0.38, 0.9, 0.95], hspace=0.42)
+    axs = [fig.add_subplot(gs[0])] + [fig.add_subplot(gs[i], sharex=None) for i in range(1, 5)]
+    for a in axs:
+        a.set_xlim(lo, hi)
+        a.grid(True, alpha=0.3)
+        for (s0, s1) in losses:                                       # the losses, red, in every graph
+            a.axvspan(s0, s1, color="#d32f2f", alpha=0.22, lw=0)
+        for ph in fly:
+            a.axvline(ph["start"], color="#777777", lw=0.6)
+        for t, label in events:
+            if lo <= t <= hi:
+                a.axvline(t, color="#222222", lw=0.6, ls=":")
+        for t_r, _, _ in reacq_events:                                # the tracker had to take a candidate far away: the real marker did not come back
+            if lo <= t_r <= hi:
+                a.axvline(t_r, color="#b71c1c", lw=1.6, ls="--")
+    if reacq_events:
+        axs[0].plot([], [], "--", color="#b71c1c", lw=1.6, label="detection came back FAR from where the marker was lost (another marker?)")
+    for ph in fly:
+        axs[0].text(0.5 * (max(ph["start"], lo) + min(ph["end"], hi)), 1.03, ph["name"], transform=axs[0].get_xaxis_transform(), ha="center",
+                    va="bottom", fontsize=8.5, fontweight="bold", bbox=dict(boxstyle="round,pad=0.2", fc=PHASE_COLOURS.get(ph["state"], "#eeeeee"), alpha=0.4, lw=0))
+    # 1: detection rate and the gaps
+    bins = np.arange(lo, hi + 0.5, 0.5)
+    rate = np.histogram(td, bins)[0] / 0.5
+    axs[0].step(bins[:-1], rate, where="post", color=COL_B, lw=1.3, label="detections per second (0.5 s bins)")
+    gaps = np.diff(td)
+    axs[0].set_ylabel("detections / s")
+    axs[0].set_title("marker of drone%d: detections per second (red = LOST: no detection for more than %.2f s)" % (k, DETECT_GAP_S), fontsize=10, loc="left", pad=26)
+    ax2 = axs[0].twinx()
+    ax2.plot(td[1:], gaps, ".", ms=3, color="#7b1fa2", label="time since the previous detection [s]")
+    ax2.axhline(DETECT_GAP_S, color="#7b1fa2", lw=0.8, ls="--")
+    ax2.set_ylabel("gap [s]", color="#7b1fa2")
+    ax2.set_ylim(0, max(0.5, min(5.0, float(gaps.max()) * 1.1 if len(gaps) else 0.5)))
+    h1, l1 = axs[0].get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    axs[0].legend(h1 + h2, l1 + l2, loc="center left", bbox_to_anchor=(1.06, 0.5), fontsize=8, frameon=False)
+    # 2: where in the picture
+    if u is not None:
+        axs[1].plot(td, u, ".", ms=2, color="#1f6fd1", label="u (x in the picture)")
+        axs[1].plot(td, v, ".", ms=2, color="#e8710a", label="v (y in the picture)")
+        if others.any():                                              # the same id seen somewhere else: a look-alike in the clutter
+            po = (p_all[others] - c) @ R
+            zo = np.where(po[:, 2] > 1e-3, po[:, 2], np.nan)
+            axs[1].plot(td_all[others], K[1, 1] * po[:, 1] / zo + K[1, 2], "x", ms=3, color="#b71c1c", alpha=0.6,
+                        label="v of ANOTHER marker with the same id (look-alike; %d detections ignored)" % int(others.sum()))
+        for edge, lab in ((0, None), (cam[3], "picture width %d px" % cam[3]), (cam[4], "picture height %d px" % cam[4])):
+            axs[1].axhline(edge, color="#8a8a8a", lw=0.9, ls="--", label=lab)
+        axs[1].axhspan(-200, EDGE_PX, color="#8a8a8a", alpha=0.10, lw=0)
+        axs[1].set_ylim(-80, cam[3] + 80)
+        axs[1].legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    else:
+        axs[1].text(0.5, 0.5, "no camera pose saved with this test: no pixel positions", transform=axs[1].transAxes, ha="center")
+    axs[1].set_ylabel("pixel")
+    axs[1].set_title("where the marker was in the picture when it was detected (approximate: projected from the detected position)", fontsize=10, loc="left")
+    # 3: marker size
+    if size is not None:
+        axs[2].plot(td, size, ".", ms=2, color="#2e7d32", label="marker edge in the picture [px]")
+        axs[2].axhline(16, color="#d32f2f", lw=1.0, ls="--", label="about 16 px: the detector's limit")
+        axs[2].set_ylim(0, max(40, float(np.nanmax(size)) * 1.1) if len(size) else 40)
+        axs[2].legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    axs[2].set_ylabel("px")
+    axs[2].set_title("size of the marker edge (a smaller marker is harder to find: the higher the drone, the smaller)", fontsize=10, loc="left")
+    # 4: EKF state
+    axs[3].set_yticks([])
+    for i, (t, st) in enumerate(states):
+        t_next = states[i + 1][0] if i + 1 < len(states) else hi
+        if t_next > lo and t < hi:
+            axs[3].axvspan(max(t, lo), min(t_next, hi), ymin=0.15, ymax=0.85, color=colours.get(st, "#9e9e9e"), alpha=0.85, lw=0)
+    for st, col in colours.items():
+        axs[3].plot([], [], "s", color=col, label=st)
+    axs[3].legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    axs[3].set_title("state of the EKF (from the log)", fontsize=10, loc="left")
+    # 5: height
+    if ek["p"] is not None and len(ek["t_p"]):
+        axs[4].plot(ek["t_p"], ek["p"][:, 2], "-", color=COL_B, lw=1.2, label="EKF height z")
+        axs[4].legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    axs[4].set_ylabel("z [m]")
+    axs[4].set_xlabel("time since ARM [s]")
+    # the losses in words
+    lines = []
+    for i, (s0, s1) in enumerate(losses, 1):
+        where = ""
+        if u is not None and (td < s0).any():
+            j = int(np.where(td < s0)[0][-1])
+            side = [n for n, hit in (("left", u[j] < EDGE_PX), ("right", u[j] > cam[3] - EDGE_PX), ("top", v[j] < EDGE_PX), ("bottom", v[j] > cam[4] - EDGE_PX)) if hit]
+            where = "last seen at pixel (%4.0f, %4.0f)%s" % (u[j], v[j], ("  NEAR THE %s EDGE: it left the picture" % "/".join(side).upper()) if side else "")
+        st = [x for t, x in states if t <= s0]
+        lines.append("%2d  %7.2f s  lost for %5.2f s   %s   EKF at the start: %s" % (i, s0, s1 - s0, where, st[-1] if st else "?"))
+    for t_r, dist, lost in reacq_events[:12]:
+        lines.append("BACK %7.2f s  after %.2f s without a usable detection the next one was %.2f m from where the marker was last tracked: the drone moved a lot unseen, or another marker took over" % (t_r, lost, dist))
+    if reacq_events:
+        lines.append("      if a look-alike took over, the losses after a BACK line are gaps of that other marker, not of the drone (check the pixel graph)")
+    total = sum(b - a for a, b in losses)
+    n_other = int(others.sum())
+    head = "%d loss(es) of the tracked marker (%.2f s of %.1f s = %.1f %%); %d detections of the same id far from the track ignored (look-alikes or pose flips)%s" % (
+        len(losses), total, hi - lo, 100.0 * total / max(hi - lo, 1e-6), n_other,
+        "" if not reacq_events else "; %d time(s) the detection returned far away" % len(reacq_events))
+    at = fig.add_subplot(gs[5])
+    at.axis("off")
+    at.text(0.0, 1.0, head + "   [loss = no detection near the tracked marker (within %.1f m of the last one) for more than %.2f s]\n" % (GATE_M, DETECT_GAP_S) + ("\n".join(lines[:18]) if lines else "the marker was never lost for longer than that"),
+            va="top", fontsize=9, family="monospace")
+    fig.suptitle("drone%d: loss of the marker detection (camera)" % k, fontsize=13, x=0.01, ha="left")
+    fig.savefig(path, dpi=100, bbox_inches="tight")
+    plt.close(fig)
+    return True, [head] + lines
+
+
+def trajectory_figure(path, k, data, room, phases, events, window, run):
+    """ONE picture of what drone K was told to do and what it did (real_mocap_camera): left, the top view with the COMMANDED path as a thick
+    line coloured by phase, numbered, with arrows for the direction, over it the EKF and the mocap, and the camera's field of view at the flight
+    height; right, height and the distance from the commanded point against time; below, the numbered phases and the commands that were sent.
+    The axes follow the commanded and EKF paths only: a mocap track that wanders off (lost body) cannot squash the picture."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Polygon
+    t_sp, sp = series(data, "/drone%d/controller/tracking" % k, ["data[1]", "data[2]", "data[3]"])
+    if sp is None or len(t_sp) < 2:
+        return False
+    ek, mo = get_actual(data, "real_camera", k), get_actual(room, "real_mocap", k)
+    lo, hi = (window if window else (t_sp[0], t_sp[-1]))
+
+    def cut(t, y):
+        if t is None or y is None or len(t) == 0:
+            return np.zeros(0), np.zeros((0, 3))
+        m = (t >= lo) & (t <= hi)
+        return t[m], y[m]
+    ts, ps = cut(t_sp, sp)
+    te, pe = cut(ek["t_p"], ek["p"])
+    tm, pm = cut(mo["t_p"], mo["p"])
+    if len(ts) < 2:
+        return False
+    fly = [ph for ph in phases if ph["state"] in FLYING and ph["end"] > lo and ph["start"] < hi]
+    fig = plt.figure(figsize=(18, 11.5))
+    gs = fig.add_gridspec(3, 2, width_ratios=[1.15, 1.0], height_ratios=[1.0, 1.0, 0.55], hspace=0.34, wspace=0.16)
+    ax = fig.add_subplot(gs[0:2, 0])
+    zf = float(np.median(ps[:, 2][ps[:, 2] > 0.3])) if np.any(ps[:, 2] > 0.3) else 1.0
+    fov = camera_fov(run, zf)
+    if fov is not None:
+        ax.add_patch(Polygon(fov, closed=True, fill=False, ec="#8a8a8a", lw=1.6, ls="--", zorder=1))
+        ax.plot([], [], "--", color="#8a8a8a", lw=1.6, label="camera picture at the flight height (z = %.1f m): outside it the drone is not seen" % zf)
+    if len(tm):
+        ax.plot(pm[:, 0], pm[:, 1], "-", color=COL_C, lw=1.3, label="mocap", zorder=3)
+    if len(te):
+        ax.plot(pe[:, 0], pe[:, 1], "-", color=COL_B, lw=1.3, label="EKF (camera)", zorder=4)
+    for n, ph in enumerate(fly, 1):                                   # the commanded path, phase by phase
+        m = (ts >= max(ph["start"], lo)) & (ts <= min(ph["end"], hi))
+        if m.sum() < 2:
+            continue
+        x, y = ps[m, 0], ps[m, 1]
+        ax.plot(x, y, "-", color="#111111", lw=6.0, alpha=0.9, solid_capstyle="round", zorder=5)
+        ax.plot(x, y, "-", color=PHASE_COLOURS.get(ph["state"], "#2e9e44"), lw=3.6, solid_capstyle="round", zorder=6)
+        moved = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))])
+        if moved[-1] > 0.25:                                          # arrows along the path: which way it was told to go
+            for frac in (0.35, 0.7):
+                i = int(np.searchsorted(moved, frac * moved[-1]))
+                j = min(i + 3, len(x) - 1)
+                if np.hypot(x[j] - x[i], y[j] - y[i]) > 1e-3:
+                    ax.annotate("", xy=(x[j], y[j]), xytext=(x[i], y[i]), arrowprops=dict(arrowstyle="-|>", color="#111111", lw=1.6), zorder=7)
+        ax.annotate(str(n), (x[0], y[0]), xytext=(0, 0), textcoords="offset points", ha="center", va="center", fontsize=10, fontweight="bold",
+                    color="white", bbox=dict(boxstyle="circle,pad=0.25", fc="#111111", ec="white", lw=1.2), zorder=9)
+    ax.plot([], [], "-", color="#2e9e44", lw=4, label="COMMANDED path (set point), colour = phase, numbers = the phases below")
+    if len(te):
+        ax.plot(pe[0, 0], pe[0, 1], "o", ms=9, mfc="white", mec=COL_B, mew=2, zorder=8, label="EKF start")
+        ax.plot(pe[-1, 0], pe[-1, 1], "X", ms=11, mfc=COL_B, mec="white", zorder=8, label="EKF end")
+    ref = np.vstack([ps[:, :2]] + ([pe[:, :2]] if len(te) else []))
+    pad = 0.35
+    x0, x1, y0, y1 = ref[:, 0].min() - pad, ref[:, 0].max() + pad, ref[:, 1].min() - pad, ref[:, 1].max() + pad
+    if fov is not None:                                               # keep the picture's edge visible when it is near
+        fx, fy = [p[0] for p in fov], [p[1] for p in fov]
+        x0, x1, y0, y1 = min(x0, max(min(fx), x0 - 0.6)), max(x1, min(max(fx), x1 + 0.6)), min(y0, max(min(fy), y0 - 0.6)), max(y1, min(max(fy), y1 + 0.6))
+    half = max(x1 - x0, y1 - y0) / 2.0
+    cxm, cym = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    ax.set_xlim(cxm - half, cxm + half)
+    ax.set_ylim(cym - half, cym + half)
+    ax.set_aspect("equal")
+    ax.set_xlabel("x [m] (room axes)")
+    ax.set_ylabel("y [m]")
+    ax.grid(True, alpha=0.3)
+    note = ""
+    if len(tm) and len(te):
+        far = np.hypot(*(np.c_[[np.interp(tm, te, pe[:, i]) for i in range(2)]].T - pm[:, :2]).T)
+        if np.nanmax(far) > 1.0:
+            note = "   [mocap is up to %.1f m from the EKF: it leaves this picture]" % np.nanmax(far)
+    ax.set_title("drone%d top view: what it was told (thick, numbered) and what it did" % k, fontsize=11, loc="left")
+    if note:
+        ax.text(0.01, 0.99, note.strip(" []"), transform=ax.transAxes, va="top", fontsize=9, color="#b71c1c", fontweight="bold",
+                bbox=dict(fc="white", ec="#b71c1c", lw=0.8, alpha=0.9))
+    ax.legend(loc="lower right", fontsize=8, framealpha=0.93)
+    # ---- height and distance from the commanded point against time, with the phase bands
+    def bands(a):
+        for n, ph in enumerate(fly, 1):
+            a.axvspan(ph["start"], ph["end"], color=PHASE_COLOURS.get(ph["state"], "#ffffff"), alpha=0.16, lw=0)
+            a.text(0.5 * (max(ph["start"], lo) + min(ph["end"], hi)), 1.02, str(n), transform=a.get_xaxis_transform(), ha="center",
+                   va="bottom", fontsize=9, fontweight="bold")
+        for t, label in events:
+            if lo <= t <= hi:
+                a.axvline(t, color="#222222", lw=0.6, ls=":")
+        a.grid(True, alpha=0.3)
+        a.set_xlim(lo, hi)
+    az = fig.add_subplot(gs[0, 1])
+    bands(az)
+    az.plot(ts, ps[:, 2], "-", color=COL_CMD, lw=5, alpha=0.55, label="commanded height", solid_capstyle="butt")
+    if len(tm):
+        az.plot(tm, pm[:, 2], "-", color=COL_C, lw=1.2, label="mocap")
+    if len(te):
+        az.plot(te, pe[:, 2], "-", color=COL_B, lw=1.2, label="EKF")
+    az.set_ylabel("height z [m]")
+    az.legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    ae = fig.add_subplot(gs[1, 1], sharex=az)
+    bands(ae)
+    top = 0.3
+    for t_a, p_a, lab, col in ((te, pe, "EKF", COL_B), (tm, pm, "mocap", COL_C)):
+        if len(t_a) < 2:
+            continue
+        sx = np.interp(t_a, ts, ps[:, 0])
+        sy = np.interp(t_a, ts, ps[:, 1])
+        d = np.hypot(p_a[:, 0] - sx, p_a[:, 1] - sy)
+        ae.plot(t_a, d, "-", color=col, lw=1.2, label="%s: horizontal distance from the commanded point" % lab)
+        if lab == "EKF":
+            top = max(top, 3.0 * float(np.nanpercentile(d, 99)))
+    ae.set_ylim(0, top)
+    ae.set_ylabel("distance [m]")
+    ae.set_xlabel("time since ARM [s]")
+    ae.legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=8, frameon=False)
+    # ---- what the numbers mean: the phases and the commands, in words
+    at = fig.add_subplot(gs[2, :])
+    at.axis("off")
+    rows = ["%d  %-17s %6.1f - %6.1f s" % (n, ph["name"], max(ph["start"], lo), min(ph["end"], hi)) for n, ph in enumerate(fly, 1)]
+    cmds = ["%6.1f s  %s" % (t, label) for t, label in events if lo <= t <= hi]
+    at.text(0.0, 1.0, "PHASES (numbers in the pictures)\n" + "\n".join(rows), va="top", fontsize=9, family="monospace")
+    at.text(0.36, 1.0, "COMMANDS SENT (dotted lines in the time graph)\n" + "\n".join(cmds[:14]), va="top", fontsize=9, family="monospace")
+    at.text(0.70, 1.0, "HOW TO READ\nthick coloured line = commanded path\narrows = direction it was told to go\ncircled number = start of that phase\n"
+            "blue = EKF (what the controller flew on)\norange = mocap (reference)\ngrey dashed box = camera picture at flight height",
+            va="top", fontsize=9)
+    fig.suptitle("drone%d: commanded trajectory vs EKF vs mocap (real_mocap_camera)" % k, fontsize=13, x=0.01, ha="left")
+    fig.savefig(path, dpi=100, bbox_inches="tight")
+    plt.close(fig)
+    return True
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run", help="run folder, analysis/<case>/<run> (contains bag/)")
@@ -1527,6 +2195,7 @@ def main(argv=None):
             t = actual_topics(c, k)
             wanted |= {t["pose"], t["vel_topic"]}
         wanted |= {"/drone%d/%s" % (k, n) for n in SENSOR_TOPICS}
+        wanted.add("/raw_aruco_detection/drone%d/odom" % k)       # one per camera frame in which the drone's marker was found: for the detection-loss graph
     wanted |= {"/swarm/command", "/rosout"}                       # /rosout: the controller's log, where the phases come from
     data, texts, _, _, _ = bag_reader.read_bag(bag, wanted)
     if not ids:
@@ -1542,6 +2211,7 @@ def main(argv=None):
     for v in data.values():
         v["t"] = v["t"] - zero
     events = [(t - zero, label) for t, label in events]
+    texts_z = [(t - zero, kind, text) for t, kind, text in texts]               # the log on the same time axis (the EKF states of the detection graph)
     for k in ids:
         for p in phases[k]:
             p["start"] -= zero
@@ -1598,7 +2268,7 @@ def main(argv=None):
             refs = [("mocap", data, "real_mocap")]
         else:
             refs = [("EKF", data, "real_camera")]
-        sensors = sensor_figures(data, k, refs)
+        sensors = sensor_figures(data, k, refs, low if case == "real_mocap_camera" else None)   # + the commanded line (real_mocap_camera)
         t_sp, _ = series(data, "/drone%d/controller/tracking" % k, ["data[1]"])
         flown = case == "vision_test" or (t_sp is not None and len(t_sp) > 0)
         if not flown:                                           # nothing to compare with: say why instead of drawing empty graphs
@@ -1617,6 +2287,15 @@ def main(argv=None):
             lines = draw(os.path.join(out_dir, name), title, panels, events, phases=phases[k], window=window, xlabel=xlabel)
             summary.append("== %s\n%s\n" % (name, "\n".join(lines)))
             print("wrote %s" % os.path.join(out_dir, name))
+        dname = os.path.join(out_dir, "drone%d_detection.png" % k)     # when did the camera lose the marker?
+        ok, dlines = detection_figure(dname, k, data, texts_z, phases[k], events, window, run)
+        if ok:
+            print("wrote %s" % dname)
+            summary.append("== drone%d_detection.png: loss of the marker detection (no detection for more than %.2f s)\n%s\n" % (k, DETECT_GAP_S, "\n".join(dlines)))
+        if case == "real_mocap_camera" and flown:                      # one picture of the commanded trajectory against what happened
+            tname = os.path.join(out_dir, "drone%d_trajectory.png" % k)
+            if trajectory_figure(tname, k, data, room, phases[k], events, window, run):
+                print("wrote %s" % tname)
         if tables is None:
             tables = [("drone%d_phase_errors.png" % k, "drone%d (%s)" % (k, case), [p for _, _, ps in figs for p in ps])]
         for table_name, table_title, panels in tables:
@@ -1656,6 +2335,25 @@ def main(argv=None):
         for file, lines in mean_lap_figure(os.path.join(out_dir, "swarm_wave_mean_lap.png"), ids, phases, tracks):
             print("wrote %s" % file)
             summary.append("== %s: the average lap of a circular wave, actual against commanded\n%s" % (os.path.basename(file), "\n".join(lines)))
+        if len(ids) > 1:                                       # every two drones: was the required gap (planner.min_gap) kept?
+            if a.window == "all":
+                sep_window = None if not data else (min(float(v["t"][0]) for v in data.values() if len(v["t"])),
+                                                    max(float(v["t"][-1]) for v in data.values() if len(v["t"])))
+            elif a.window:
+                sep_window = tuple(float(x) for x in a.window.split(":"))
+            else:
+                sep_window = None
+            name = "swarm_separation.png"
+            swarm = swarm_phases(texts, t_end)
+            for p in swarm:
+                p["start"] -= zero
+                p["end"] -= zero
+            lines = separation_figure(os.path.join(out_dir, name), ids, phases, swarm, tracks, events, run, window=sep_window, xlabel=xlabel)
+            if lines:
+                print("wrote %s" % os.path.join(out_dir, name))
+                summary.append("== %s: the body gap of every two drones against min_gap\n%s\n" % (name, "\n".join(lines)))
+            else:
+                print("no separation graph: fewer than two drones with a position in this recording")
         whole, per_phase = path_rows(phases, ids)
         if a.window and a.window != "all":
             lo, hi = (float(x) for x in a.window.split(":"))

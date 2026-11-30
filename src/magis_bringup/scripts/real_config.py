@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read one value of config/real.yaml for the Makefile.
 
-  real_config.py mocap.receiver.body_names [FILE]     -> camera,drone1,drone2,drone3,drone4,aruco_marker1
+  real_config.py mocap.receiver.body_names [FILE]     -> camera,drone1,drone2,drone3,drone4,charuco
   real_config.py mocap.receiver.world_offset [FILE]   -> 0.0,0.0,0.0   (lists are comma separated)
 
 Prints nothing and exits 1 when the key is missing, so a Makefile can fall back to its own default.

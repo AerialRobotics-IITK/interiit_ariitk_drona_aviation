@@ -61,9 +61,11 @@ Commands (the reply prints in **T2**, not in T3):
 | `cmd "TAKEOFF 1.2"` | take off to 1.2 m | ARMED |
 | `cmd "FORMATION 4 circle"` | form a circle with 4 drones, then back to HOVER | HOVER |
 | `cmd "FORMATION 4 circle 0.4"` | the same with a ring of radius 0.4 m (neighbour spacing 2 r sin(pi/n) instead of `formation.spacing`); refused when the drones would be closer than the planner allows or the ring leaves the arena | HOVER |
+| `cmd "FORMATION 3 line 0.6 [45]"` | a line with neighbours 0.6 m apart (centre to centre) instead of `formation.spacing`; the optional angle (deg from +x, counter-clockwise: 0 = along x, 90 = along y) replaces `line_axis` + `theta` (`line 0 45` = default gap at 45 deg); refused when the drones would be closer than the planner allows (`drone_diameter + min_gap + ds`) or an end of the line leaves the arena | HOVER |
 | `cmd "FORMATION 4 line"` | form a line with 4 drones, along the axis set by `formation.line_axis` (default `y_axis`; or `x_axis`), then back to HOVER | HOVER |
 | `cmd WAVE` | wave of the formation: linear = drones bob up and down in turn (needs the line), circular = the ring turns around its centre while the drones bob up and down (needs the circle formation; `wave.circle_mode`: `rotate_once` = one lap over the wave time, `continuous` = the ring equations X_i = Cx + R cos(omega t + 2 pi/N (i-1)), Y_i likewise, Z_i = z0 + A sin((N/2) omega t - phz (i-1)) with omega = `ring_omega` (pi/6), A = `ring_amplitude`, phz = `z_phase_step` (pi), R and C from the formation (R <= `ring_max_radius` 1.5 m, A <= `ring_max_amplitude` 1.0 m, drones evenly spaced), `ring_laps` laps with min-jerk speed ramps; details in `config/wave_parameters.yaml`); the type follows the existing formation (made with `FORMATION`), it is not set in a config file; without one it says `no existing formation` and does not run | HOVER |
 | `cmd "WAVE bob [height] [s/cycle] [cycles]"` | ONE drone alone: smooth up and down (section 12) | HOVER, one drone in the air |
+| `cmd "WAVE k [v]"` | the formation wave with a shape factor k and a speed factor v (both 1 when left out). Line: phase step between neighbours k times the yaml one (`phase_step`, or 2 pi / n; `WAVE 2` = two crests along the line), period `wave.period / v` (`WAVE 1 1.5` = 1.5x faster; refused above `max_speed`). Circle (continuous): omega_z = k (N/2) omega, ring speed v x the fastest the drones follow. Refused on the rotate_once circle | HOVER |
 | `cmd "WAVE circle [radius] [s/lap] [laps]"` | ONE drone alone: horizontal circle (section 12) | HOVER, one drone in the air |
 | `cmd STOP` | stop a running formation (drones hold where they are) or a wave (it ends smoothly), then HOVER | during a formation or wave |
 
@@ -104,6 +106,7 @@ ros2 run magis_swarm_control swarm_control_node --ros-args -p use_sim_time:=true
   --params-file install/magis_swarm_control/share/magis_swarm_control/config/high_level_controller.yaml \
   --params-file install/magis_swarm_control/share/magis_swarm_control/config/wave_parameters.yaml \
   --params-file install/magis_swarm_control/share/magis_swarm_control/config/safety.yaml \
+  --params-file install/magis_swarm_control/share/magis_swarm_control/config/geofence.yaml \
   --params-file install/magis_swarm_control/share/magis_swarm_control/config/low_level_controller.yaml
 ```
 
@@ -129,7 +132,7 @@ refused the swarm state does not change, and the script stops with an error. A b
 | `ARM` | arms every drone (all must be `READY_DISARMED`); any failure or `arm_timeout` disarms all and returns to PREFLIGHT | PREFLIGHT |
 | `TAKEOFF [h]` | every drone takes off to `h` metres (default `mission.takeoff_height`), then holds: ARMED -> TAKING_OFF -> HOVER. After magisros' hand-off (`cmd_pos`) the high level flies the climb as a minimum-jerk move from the measured position to `(x0, y0, h)` (`takeoff` in `high_level_controller.yaml`: `speed_z` 0.50 m/s, `speed_xy` 0.50 m/s, `accel_z` 1.00, `accel_xy` 0.50 m/s2; duration = the longest of `1.875 L / speed`, `sqrt(5.7735 L / accel)` and 1 s, about 3.4 s for 1 m) and sends position, velocity and acceleration feed-forward every tick. The reference carries speed caps (`ReferencePoint.max_vel_xy` / `max_vel_z`, 0 = none) that the velocity loop applies on top of `low_level.max_vel_xy` / `max_vel_z`, so the climb never asks for more than 0.5 m/s. At the end the target is the hold point; `setHold` (F1 hold, `STOP`) ends the climb. Limit: in althold mode the throttle stick is clamped to 1150..1980 us (about +0.30 m/s requested), so the real climb rate can stay below 0.5 m/s and the drone lags the reference | ARMED |
 | `FORMATION <n> circle [radius]` | the first `n` hovering drones form a circle (centre, spacing, theta from `high_level_controller.yaml`; a radius in m replaces the spacing), then back to HOVER | HOVER |
-| `FORMATION <n> line` | same, as a line along `formation.line_axis` (`y_axis` by default, `x_axis` also possible; `theta` rotates it) | HOVER |
+| `FORMATION <n> line [gap] [angle]` | same, as a line along `formation.line_axis` (`y_axis` by default, `x_axis` also possible; `theta` rotates it); a gap in m (centre to centre) replaces the spacing, an angle in deg from +x replaces `line_axis` + `theta` | HOVER |
 | `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
 | `WAVE bob [height] [s/cycle] [cycles]`, `WAVE circle [radius] [s/lap] [laps]` | one drone alone, no formation (section 12) | HOVER, exactly one drone in the air |
 | `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
@@ -175,8 +178,19 @@ HOVER <-> FORMATION_MAKING_CIRCLE | FORMATION_MAKING_LINEAR | WAVE          HOVE
 
 Controller per drone: `IDLE` (magisros holds the sticks) or `ACTIVE` (this node sends `rpty`); on ACTIVE -> IDLE the node
 sends one all-zero `rpty`. Faults :
-- **F1_FALLBACK** (odom lost, link lost, low battery, crash, signal loss, disarmed in the air): the
-  drone is HELD at its current position under control when it can be flown (controller ACTIVE, odometry fresh, cause not odom lost, crash or disarmed); otherwise its controller goes IDLE (the firmware holds level and altitude). If the cause is still there after `safety.fault_handling.fault_persist_time` (4 s) the drone lands. With
+- **Camera cone** (`safety.camera_cone`): the overhead camera sees a cone with its base circle (`base_radius` 4 m at `base_z`) on the floor and its vertex (radius 0) at `apex_z` (3 m) over the centre of the arena. A drone's velocity setpoint is limited so it can always stop `stop_margin` inside the surface; outside the cone it is a CAMERA_CONE fault (F1).
+- **Camera view geofence** (`safety.camera_view` in `config/geofence.yaml`, full description in `docs/GEOFENCE.md`; on by default): the real field of view of the camera the EKF flies with, as a rectangle at the
+  drone's own height (the picture shrunk by `margin_px`; `make controller` hands the profile's `cameras_file` to the launch file, which writes the
+  pose and intrinsics into the node's parameters; no camera file = the measure is OFF and the node says so). It acts on the velocity setpoint of every
+  ACTIVE drone in every state (HOVER, formation, wave, GOTO), so the mission simply carries on while a drone is held inside:
+  (1) a **backward force field** pushes the setpoint back in, from `field_width` inside the edge, up to `push_speed` at the edge; (2) a **hard wall**
+  stops the drone `stop_margin` inside the edge (the outward speed is cut so it can always stop; closer or outside it is pushed back in);
+  (3) a drone **outside the usable view for `outside_return_after` s** (1 s: the field failed, wind, a bad estimate) has its horizontal setpoint
+  overridden to fly to `origin` (x y, its own height kept) at `return_speed`, then the mission has it back (or after 30 s). A drone with a stale
+  odometry is not acted on. A target outside the view (GOTO, a formation slot) is never reached: the drone waits at the wall. Logged as `[SAFETY] camera view: ...`.
+  The geometry and the three behaviours are unit tested: `make test` (`test/camera_view_test.cpp`).
+- **F1_FALLBACK** (odom lost, link lost, geofence (including the ceiling), outside the camera cone, low battery, crash, signal loss, disarmed in the air): the
+  drone's controller goes IDLE; if the cause is still there after `safety.fault_handling.fault_persist_time` the drone lands. With
   `safety.fault_handling.fault_response: land_drone` the others carry on, with `swarm_hover` everyone hovers. In a circular wave the
   faulty drone lands at once.
 - **F2_EMERGENCY_STOP**: `KILL [id]`, disarm at once.
@@ -262,8 +276,10 @@ Graphs are made from the recording of a test with `./analyze.sh <experiment> [te
 ```
 src/magis_swarm_control/
 +-- CMakeLists.txt, package.xml, README.md
-+-- config/    mission.yaml, high_level_controller.yaml, wave_parameters.yaml, safety.yaml, low_level_controller.yaml
-+-- launch/    swarm_control.launch.py    merges the 5 YAMLs + overrides into ONE parameter dict (Foxy workaround)
++-- config/    mission.yaml, high_level_controller.yaml, wave_parameters.yaml, safety.yaml, geofence.yaml, low_level_controller.yaml
++-- launch/    swarm_control.launch.py    merges the 6 YAMLs + overrides into ONE parameter dict (Foxy workaround); reads the camera pose for the geofence
++-- docs/      PLAN_EXECUTION.md (formation plans), GEOFENCE.md (the camera-view geofence)
++-- test/      camera_view_test.cpp       gtest of the geofence (in make test)
 +-- include/magis_swarm_control/  and  src/  (one .cpp per header, same sub-folders)
 |   +-- utils/                    utils (structs, parameters, validate), mission_types (states, commands), math_utils
 |   +-- mission/                  mission_decision: swarm + drone state machines, status blocks, command queue

@@ -7,9 +7,12 @@
 env: real
 test: camera                # make drones = magisros only: /droneK/odom comes from ekf_fusion, never from the mocap
 steps: [mocap, camera, drones, ekf_fusion, controller]
-camera_mode: usb            # usb | browser   (make camera MODE=browser for one run)
+# camera: the mode (jetson | usb | browser) and the Jetson address are in src/camera_driver/config/camera_driver.yaml (`mode:`);
+#         for one run: make camera MODE=usb   (a camera_mode: line here would override that file)
 tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof
 cameras_file: calibration/output/cameras_calibrated.yaml   # given to the detector AND ekf_fusion (the frame the drones fly in)
+# marker size: src/magis_bringup/config/markers.yaml (drone_marker_cm), the same for every profile
+corner_grow_px: 0           # px, 3x3 drone markers on the Jetson camera: fitted 30 Nov at 6 known heights (floor..1.24 m) -> ~0.1 px; the old 1.06 (board test marker) read the floor 17 cm high. Recheck: tmp/z_offset_fit.py
 extrinsics_file: calibration/output/cameras_mocap.yaml     # camera pose in the mocap frame: analysis only
 needs_files: [cameras_file, extrinsics_file]               # swarm_up.sh / make start refuse to start when one is missing
 use_sim_time: false

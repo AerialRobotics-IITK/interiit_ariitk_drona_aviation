@@ -87,6 +87,9 @@ class HighLevelController {
   // WAVE [k [v]] for the continuous circular wave of n drones, set before checkWave: the shape k (omega_z = k (N/2) omega) and the
   // ring speed omega = v min(ring_omega of the yaml, z_track_speed / (A k n/2)): the fastest the drones can follow, times v
   void setRingWave(double k, double v, int n);
+  // WAVE k v on a line: phase step between neighbours = k x the yaml one (or 2 pi / n), period = wave.period / v (1 1 = the yaml wave)
+  void setLineWave(double k, double v, int n);
+  const WaveParams& waveParams() const { return params_.wave; }   // the wave values in use (after WAVE k v)
   double ringOmega() const { return params_.wave.ring_omega; }   // rad/s, the ring speed of the checked / running wave
   double ringOmegaFollowable(double k, int n) const;              // rad/s, z_track_speed / (A k n/2) (infinite when A is 0)
   bool waveActive() const { return wave_started_; }
@@ -155,6 +158,8 @@ class HighLevelController {
   std::vector<DroneId> wave_drones_;     // the drones of the wave
   std::vector<DroneId> wave_order_;      // along the line / around the ring, from check()
   std::vector<Vec3> wave_start_;         // start point of each wave drone (same order as wave_drones_)
+  double base_period_ = 0.0;             // wave.period of the yaml (the line wave flies period / v)
+  double base_phase_step_ = 0.0;         // wave.phase_step of the yaml (0 = 2 pi / n; the line wave flies k times it)
   double base_ring_omega_ = 0.0;         // wave.ring_omega of the yaml: the ring speed never goes above it (times v)
   double wave_radius_ = 0.0;             // fitted radius of the ring (circular), for startRefusal
   Vec3 wave_centre_ = Vec3::Zero();      // fitted centre of the ring (circular), z = mean height

@@ -17,7 +17,7 @@ topics:
 truth:
   source: mocap_drone                  # mocap_drone | mocap | gazebo
                                        #   mocap_drone  the mocap body of the drone itself (drone{k}); the marker is on the drone. Each drone is compared
-                                       #                SEPARATELY with its own body. The aruco_marker1 body of the stand is not used.
+                                       #                SEPARATELY with its own body. The charuco body of the stand is not used.
                                        #   mocap        the OLD way: the mocap body of an ArUco plate (body below) + T_BM of make mocap_extrinsics
                                        #   gazebo       needs the drones started with truth:=true: only for a dry run of this tool
   drone_body: drone{k}                 # mocap_drone: the mocap body of drone K (/real/mocap/<drone_body>/{pose,velocity})

@@ -38,8 +38,10 @@ GPU     ?= auto
 RUN_DIR ?= $(HOME)/.magis/sitl
 ROS_DOMAIN_ID ?= 0
 # ArUco camera tracking (aruco_detection)
-# printed marker side [cm]: the profile's marker_cm, else 6 (60 mm markers); feeds make camera (the detector), make ekf_fusion, the replay
-MARKER_CM  ?= $(or $(call PCFG,marker_cm,),6)
+# printed drone marker side [cm]: drone_marker_cm of config/markers.yaml (THE place for marker sizes; MARKER_CM=.. on the command line wins,
+# a profile's marker_cm: too), else 6; feeds make camera (the detector), make ekf_fusion, Gazebo, the replay
+MARKERS_FILE ?= $(WS)/src/magis_bringup/config/markers.yaml
+MARKER_CM  ?= $(or $(call PCFG,marker_cm,),$(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py drone_marker_cm $(MARKERS_FILE) 2>/dev/null),6)
 MARKER_DICT ?= 3x3
 CAM_FPS    ?= 30
 ODOM       ?=
@@ -97,7 +99,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(VISION_DIR):/home/magis/.magis/vision_tests -e MAGIS_VISION_TESTS=/home/magis/.magis/vision_tests \
 	-w $(WS)
 
-.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib aruco_textures test mocap mocap_extrinsics mocap_probe
+.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib calibrate aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -129,7 +131,7 @@ help:
 	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
 	@echo "  drone numbers = ArUco ids of the markers: aruco_id in drones.yaml, or IDS=1,3,4 (make drones, ekf_fusion, controller follow it)"
 	@echo "  make drones_check            check the drones of drones.yaml (reachable, IP moved)"
-	@echo "  steps (see make use): make camera [MODE=usb|browser], make aruco, make drones [FCU=...], make ekf_fusion [TOF=true|false],"
+	@echo "  steps (see make use): make camera [MODE=auto|udp|usb|jetson_http|browser], make aruco, make drones [FCU=...], make ekf_fusion [TOF=true|false],"
 	@echo "                               make mocap, make controller; settings: config/real.yaml, camera_driver.yaml, ekf_fusion/config/real.yaml"
 	@echo "  DEBUG, no profile needed (src/magis_bringup/debug/README.md): each one starts what it checks and shows live if it works"
 	@echo "  make cam_check | mocap_check | drones_live     camera+ArUco | mocap bodies | drones (magisros); CHECK_ONLY=1 = look only, start nothing"
@@ -141,6 +143,7 @@ help:
 	@echo "Mocap ground truth (lab ROS 1 mocap over UDP, docs/mocap/README.md)"
 	@echo "  make mocap                           receiver (terminal A): /real/mocap/<body>/pose + /velocity for the bodies of config/real.yaml"
 	@echo "  make mocap_extrinsics BAG=...        camera pose in the mocap frame -> calibration/output/cameras_mocap.yaml"
+	@echo "  make board_mocap_calib BAG=... H=..  the same from the ChArUco board session (board body charuco, host python)"
 	@echo "  make mocap_probe                     raw UDP check: does anything arrive from the lab PC, which format?"
 	@echo "                                       options live in config/real.yaml; one run: MOCAP_PORT=.. MOCAP_NAMES=.. MOCAP_STAMP=.. MOCAP_YUP=.. MOCAP_WORLD=.. MOCAP_WORLD_YAW=.."
 	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
@@ -219,14 +222,25 @@ _real_drones: ws-check
 drones_check:
 	@python3 $(WS)/src/magis_bringup/scripts/drones.py check $(DRONES)
 
-# ---- the camera driver (src/camera_driver): a USB camera or a browser webcam ------------------------------------------
-#   make camera                 the mode in config/camera_driver.yaml (usb)
-#   make camera MODE=usb        the USB camera (found by name, see CAM_MATCH), read directly; focus / exposure / gain are set
+# ---- the camera driver (src/camera_driver): the Jetson network camera, a USB camera or a browser webcam -------------------
+#   make camera                 the mode in config/camera_driver.yaml (`mode:` is THE switch: jetson | jetson_http | usb | browser)
+#   make camera MODE=auto       decides by itself, in the order of auto.order (default: the Jetson UDP camera if its frames arrive, else the USB camera)
+#   make camera MODE=udp        = MODE=jetson;  MODE=usb = the USB camera;  case does not matter (also: make cam_check MODE=usb)
+#   make camera MODE=jetson     the Jetson pole camera: this PC receives its UDP frames over Ethernet (host / bind / port in the config, JETSON_* for one run)
+#   make camera MODE=jetson_http  the earlier Jetson test server (MJPEG over HTTP on the USB cable; JETSON_HTTP_* for one run)
+#   make camera MODE=usb        the previous USB camera (found by name, see CAM_MATCH), read directly; focus / exposure / gain are set
 #   make camera MODE=browser    a webcam captured by a web page: open http://localhost:<port> and press Start
-# Both publish /real/camera/image_raw/compressed + /real/camera/camera_info; every setting is in the config file.
+# All publish /real/camera/image_raw/compressed + /real/camera/camera_info; every setting is in the config file.
 CAMERA_CONFIG ?= $(WS)/src/camera_driver/config/camera_driver.yaml
 CAMCFG = $(or $(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py $(1) $(CAMERA_CONFIG) 2>/dev/null),$(2))
-MODE ?= $(or $(mode),$(call PCFG,camera_mode,),$(call CAMCFG,camera_driver.mode,usb))
+MODE ?= $(or $(mode),$(call PCFG,camera_mode,),$(call CAMCFG,camera_driver.mode,auto))
+# the camera source is `usb` or `udp` (udp = the Jetson pole camera = mode jetson) or `auto`; typed in any case on the command line (MODE=USB, MODE=udp, mode=usb) or as `mode:` in camera_driver.yaml
+override MODE_REQ := $(subst udp,jetson,$(shell echo '$(MODE)' | tr 'A-Z' 'a-z'))
+# MODE=auto: scripts/detect_camera.py takes the first source of auto.order (udp, then usb) that is really there: PCAM frames arriving from the Jetson,
+# else a USB camera. It runs ONCE, only when a camera recipe first needs MODE (never for make help / stop / ...), and answers "<jetson|usb|none> <why>".
+_AUTO_RES = $(or $(_AUTO_CACHE),$(eval _AUTO_CACHE := $(or $(strip $(shell python3 $(WS)/src/magis_bringup/scripts/detect_camera.py --config $(CAMERA_CONFIG) --host $(JETSON_HOST) --port $(JETSON_PORT) --bind $(JETSON_BIND) --match $(CAM_MATCH) $(if $(CAM_DEVICE),--device $(CAM_DEVICE)) 2>/dev/null; true)),none the detection script gave no answer))$(_AUTO_CACHE))
+override MODE = $(if $(filter auto,$(MODE_REQ)),$(firstword $(_AUTO_RES)),$(MODE_REQ))
+_AUTO_WHY = $(if $(filter auto,$(MODE_REQ)),$(wordlist 2,400,$(_AUTO_RES)))
 # typed on the command line for one run (they replace the value of the config file):
 #   make camera CAM_DEVICE=/dev/video4    make camera MODE=browser CAM_PORT=8081      CAM_RAW=true (calibration)  CAM_STRICT=false
 # The device number /dev/videoN changes whenever the camera is re-plugged or another camera is present, so make camera looks the camera up by
@@ -235,6 +249,20 @@ MODE ?= $(or $(mode),$(call PCFG,camera_mode,),$(call CAMCFG,camera_driver.mode,
 CAM_MATCH ?= $(call CAMCFG,camera_driver.usb.match,C920)
 CAMERA_DEVICE = $(or $(CAM_DEVICE),$(shell python3 $(WS)/src/magis_bringup/scripts/find_camera.py $(CAM_MATCH) 2>/dev/null))
 CAMERA_PORT = $(or $(CAM_PORT),$(call CAMCFG,camera_driver.browser.port,8080))
+# the Jetson pole camera (mode jetson, UDP frames over Ethernet): the values of camera_driver.jetson in the config; JETSON_HOST= / JETSON_PORT= /
+# JETSON_BIND= replace them for one run. The earlier HTTP test server (mode jetson_http) has JETSON_HTTP_HOST= / _PORT= / _PATH=.
+JETSON_HOST ?= $(call CAMCFG,camera_driver.jetson.host,192.168.10.2)
+JETSON_PORT ?= $(call CAMCFG,camera_driver.jetson.port,5600)
+JETSON_BIND ?= $(call CAMCFG,camera_driver.jetson.bind,0.0.0.0)
+JETSON_HTTP_HOST ?= $(call CAMCFG,camera_driver.jetson_http.host,192.168.55.1)
+JETSON_HTTP_PORT ?= $(call CAMCFG,camera_driver.jetson_http.port,8080)
+JETSON_HTTP_PATH ?= $(call CAMCFG,camera_driver.jetson_http.path,/stream)
+_CLI = $(filter command line environment,$(origin $(1)))
+JETSON_ARGS      = $(if $(call _CLI,JETSON_HOST),host:=$(JETSON_HOST)) $(if $(call _CLI,JETSON_PORT),port:=$(JETSON_PORT)) $(if $(call _CLI,JETSON_BIND),bind:=$(JETSON_BIND))
+JETSON_HTTP_ARGS = $(if $(call _CLI,JETSON_HTTP_HOST),host:=$(JETSON_HTTP_HOST)) $(if $(call _CLI,JETSON_HTTP_PORT),port:=$(JETSON_HTTP_PORT)) $(if $(call _CLI,JETSON_HTTP_PATH),path:=$(JETSON_HTTP_PATH))
+# warnings (not stops: UDP needs no connection, the driver waits for the Jetson) when the Jetson is not reachable now
+JETSON_CHECK = @if ping -c1 -W1 $(JETSON_HOST) >/dev/null 2>&1; then echo "jetson: $(JETSON_HOST) answers ping (UDP $(JETSON_PORT) must be free: only one receiver)"; else echo "WARNING: the Jetson $(JETSON_HOST) does not answer ping: powered (it needs ~40 s to boot) and the Ethernet cable connected? This PC needs 192.168.10.1/24 on its Ethernet port (ip -br addr; one time: sudo nmcli con add type ethernet ifname <port> con-name pole ipv4.method manual ipv4.addresses 192.168.10.1/24 ipv4.never-default yes ipv6.method ignore). The driver keeps waiting and shows the frames when they arrive."; fi; (ss -uln 2>/dev/null | grep -q ':$(JETSON_PORT) ' && echo "WARNING: something on this PC already listens on UDP $(JETSON_PORT) (pole_viewer.py? another make camera?): the driver will say 'already in use'") || true
+JETSON_HTTP_CHECK = @curl -s -m 3 -o /dev/null http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)/ && echo "jetson_http: http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)/ answers" || echo "WARNING: the Jetson HTTP server does not answer at http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)/ : is it powered and the USB cable connected? The driver keeps waiting and connects by itself when it comes up."
 # make camera (real profiles) = the camera driver AND the ArUco detector in one container: both start together and stop together.
 #   direct from the camera:  /real/camera/image_raw/compressed, /real/camera/camera_info
 #   after the detection:     /real/camera/markers, /real/camera/debug_image, /raw_aruco_detection/droneK/odom
@@ -243,9 +271,13 @@ CAMERA_PORT = $(or $(CAM_PORT),$(call CAMCFG,camera_driver.browser.port,8080))
 CORNER_GROW ?= $(call PCFG,corner_grow_px,)
 _real_camera: ws-check
 	@test -f $(WS)/install/aruco_detection/lib/aruco_detection/raw_pose_node -a -f $(WS)/install/camera_driver/share/camera_driver/package.xml || $(MAKE) --no-print-directory build
-	@test "$(MODE)" = usb -o "$(MODE)" = browser || { echo "MODE must be usb or browser (got '$(MODE)')"; exit 1; }
-	@test "$(MODE)" = browser -o -n "$(CAMERA_DEVICE)" || { echo "no USB camera found (looking for a name containing '$(CAM_MATCH)'): plug it in, or give CAM_DEVICE=/dev/videoN, or CAM_MATCH=<part of its name>"; python3 $(WS)/src/magis_bringup/scripts/find_camera.py $(CAM_MATCH) 2>&1 | tail -n +2; exit 1; }
-	@echo "camera: mode $(MODE)$(if $(filter usb,$(MODE)), on $(CAMERA_DEVICE)) + the ArUco detector (marker $(MARKER_CM) cm)  (camera settings from $(CAMERA_CONFIG))"
+	$(if $(filter auto,$(MODE_REQ)),@echo "$(_AUTO_WHY)")
+	@test "$(MODE)" != none || exit 1
+	@test "$(MODE)" = usb -o "$(MODE)" = browser -o "$(MODE)" = jetson -o "$(MODE)" = jetson_http || { echo "MODE must be auto, udp (= jetson), jetson_http, usb or browser (got '$(MODE)')"; exit 1; }
+	@test "$(MODE)" != usb -o -n "$(CAMERA_DEVICE)" || { echo "no USB camera found (looking for a name containing '$(CAM_MATCH)'): plug it in, or give CAM_DEVICE=/dev/videoN, or CAM_MATCH=<part of its name>"; python3 $(WS)/src/magis_bringup/scripts/find_camera.py $(CAM_MATCH) 2>&1 | tail -n +2; exit 1; }
+	@echo "camera: mode $(MODE)$(if $(filter usb,$(MODE)), on $(CAMERA_DEVICE))$(if $(filter jetson,$(MODE)), from the Jetson $(JETSON_HOST) on UDP $(JETSON_PORT))$(if $(filter jetson_http,$(MODE)), from http://$(JETSON_HTTP_HOST):$(JETSON_HTTP_PORT)$(JETSON_HTTP_PATH)) + the ArUco detector (marker $(MARKER_CM) cm)  (camera settings from $(CAMERA_CONFIG))"
+	$(if $(filter jetson,$(MODE)),$(JETSON_CHECK))
+	$(if $(filter jetson_http,$(MODE)),$(JETSON_HTTP_CHECK))
 	$(CAMFILE_CHECK)
 	$(if $(filter browser,$(MODE)),@echo "browser: open http://localhost:$(CAMERA_PORT) and press Start")
 	$(DOCKER_RUN) --name magis-camera --group-add video \
@@ -253,7 +285,7 @@ _real_camera: ws-check
 		source install/setup.bash && \
 		cleanup() { trap - EXIT INT TERM; kill -INT 0 2>/dev/null; }; trap cleanup EXIT INT TERM; \
 		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(MODE) \
-		$(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(CAM_PORT),port:=$(CAM_PORT)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) & \
+		$(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(filter browser,$(MODE)),$(if $(CAM_PORT),port:=$(CAM_PORT))) $(if $(filter jetson,$(MODE)),$(JETSON_ARGS)) $(if $(filter jetson_http,$(MODE)),$(JETSON_HTTP_ARGS)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) & \
 		ros2 launch aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(if $(CORNER_GROW),corner_grow_px:=$(CORNER_GROW)) $(ARUCO_ARGS) & \
 		wait -n; echo "one of the two (camera driver / detector) stopped: stopping both"'
 
@@ -302,6 +334,30 @@ aruco_calib: ws-check
 		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && cp ost.yaml /home/magis/.magis/cameras/cam$(CAM)_c920.yaml && \
 		echo "wrote $(CAM_DIR)/cam$(CAM)_c920.yaml (record the locked focus in it)"'
 
+# make calibrate [MODE=udp|usb] [SIZE=9x6] [SQUARE=0.025]: the ROS camera_calibration GUI on the live camera (starts the driver itself, stop
+# `make camera` first: one receiver of the Jetson UDP port). SIZE = inner corners of the board, SQUARE = square side in metres.
+# udp (Jetson pole camera) -> $(CAM_DIR)/cam1_pole.yaml, usb -> cam1_c920.yaml; the old file is kept as .bak. In the window: move the board
+# until X/Y/Size/Skew are green, CALIBRATE, SAVE (the file is written when you close the window).
+CALIB_SIZE   ?= $(or $(SIZE),9x6)
+CALIB_SQUARE ?= $(or $(SQUARE),0.025)
+CALIB_MODE   := $(if $(filter usb USB,$(MODE)),usb,udp)
+CALIB_FILE   := $(if $(filter usb,$(CALIB_MODE)),cam1_c920.yaml,cam1_pole.yaml)
+calibrate: ws-check
+	@xhost +local: >/dev/null 2>&1 || true
+	@test -n "$(DISPLAY)" || { echo "no display (DISPLAY is empty): run it from the desktop session"; exit 1; }
+	@mkdir -p $(CAM_DIR)
+	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video $(if $(filter usb,$(CALIB_MODE)),$(foreach d,$(wildcard $(CAMERA_DEVICE)),--device $(d)),) $(IMAGE) bash -c '\
+		source install/setup.bash && \
+		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(CALIB_MODE) publish_raw:=true strict:=false >/tmp/camera_driver.log 2>&1 & \
+		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
+		ros2 run camera_calibration cameracalibrator --size $(CALIB_SIZE) --square $(CALIB_SQUARE) --no-service-check --ros-args -r image:=/real/camera/image_raw; \
+		kill %1 2>/dev/null; \
+		test -f /tmp/calibrationdata.tar.gz || { echo "no result: press CALIBRATE and then SAVE in the window (camera log: tail /tmp/camera_driver.log)"; exit 1; }; \
+		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && \
+		{ test ! -f /home/magis/.magis/cameras/$(CALIB_FILE) || cp /home/magis/.magis/cameras/$(CALIB_FILE) /home/magis/.magis/cameras/$(CALIB_FILE).bak; } && \
+		cp ost.yaml /home/magis/.magis/cameras/$(CALIB_FILE) && \
+		echo "wrote $(CAM_DIR)/$(CALIB_FILE) (restart make camera)"'
+
 # regenerate the marker textures + Ogre material (committed: only needed to change them)
 aruco_textures:
 	python3 $(WS)/src/magis_gazebo/scripts/make_aruco_textures.py
@@ -317,7 +373,8 @@ test: ws-check
 		(cd $(WS)/src/magis_mocap_udp && python3 -m pytest -q -p no:cacheprovider test); MOCAP=$$?; \
 		(cd $(WS)/src/magisros/magisros && python3 -m pytest -q -p no:cacheprovider test); MAGISROS=$$?; \
 		build/ekf_fusion/ekf_fusion_tests; FUSION=$$?; \
-		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$MAGISROS -eq 0 && test $$FUSION -eq 0'
+		build/magis_swarm_control/camera_view_test; SWARM=$$?; \
+		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$MAGISROS -eq 0 && test $$FUSION -eq 0 && test $$SWARM -eq 0'
 
 dev: ws-check
 	$(DOCKER_RUN) --name magis-dev-$$$$ --hostname magis-dev --group-add dialout \
@@ -340,7 +397,7 @@ preview: ws-check
 #   profile real-vision-test: make record NAME=calib (move drone 1 around, Ctrl-C), then make mocap_extrinsics RUN=calib_...
 #   -> calibration/output/cameras_mocap.yaml (the camera pose in the mocap frame), which the profile gives to aruco and ekf_fusion
 # the extrinsics calibration always uses ArUco marker 1: the mocap body drone1 and the raw detection /raw_aruco_detection/drone1/odom;
-# the marker size is the one make aruco used (MARKER_CM). A plate instead: ARGS="--mocap-topic /real/mocap/aruco_marker1/pose"
+# the marker size is the one make aruco used (MARKER_CM). A plate instead: ARGS="--mocap-topic /real/mocap/charuco/pose"
 # the receiver's options come from config/real.yaml (mocap.receiver); MOCAP_PORT=... etc. on the command line override one run
 MOCAP_PORT  ?= $(call RC,mocap.receiver.port,5555)
 MOCAP_STAMP ?= $(call RC,mocap.receiver.stamp,auto)
@@ -370,6 +427,13 @@ mocap_extrinsics: ws-check
 	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
 		ros2 run magis_mocap_udp mocap_extrinsics $(if $(RUN),$$(ros2 run localization_eval localization_runs path $(RUN))/bag,$(abspath $(BAG))) \
 		--out $(MOCAP_FILE) $(ARGS)'
+
+# the camera's world (ChArUco board, locate_roof_camera.py --board-is-world) vs the mocap frame, from the board's mocap body `charuco`
+# recorded during the whole board session (make mocap + make bag NAME=board_calib NOIMAGES=1). Runs on the HOST (python3 + scipy,
+# like the calibration scripts). H = height of the body origin above the printed surface [m]. -> $(MOCAP_FILE) (+ _report.txt)
+board_mocap_calib:
+	@test -n "$(BAG)" -a -n "$(H)" || { echo "usage: make board_mocap_calib BAG=~/.magis/bags/board_calib_<time> H=<body origin height above the print, m>"; exit 1; }
+	python3 -I $(WS)/calibration/mocap_board_align.py --bag $(BAG) --body-height $(H) --out $(MOCAP_FILE) $(ARGS)
 
 
 # ---- profiles: choose the test ONCE, then the same short commands in every terminal -------------------------------------------
@@ -425,7 +489,7 @@ _real_controller _gazebo_controller: ws-check
 	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) controller "ids=$(CTRL_IDS) $(ARGS)"
 	$(DOCKER_RUN) --name magis-controller $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) $(ARGS)'
+		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(ARGS)'
 
 # ---- the Gazebo steps (profile gazebo-camera): everything the drone senses comes from simulated sensors ---------------------------
 # camera: Gazebo + the room + the simulated camera (/gazebo/camera/...); drones: the drones, their firmware (SITL) and magisros are
@@ -577,7 +641,7 @@ start:
 
 # make camera_test: ONLY the camera and the ArUco detector, no use case, no drones: a tmux window with the camera + detector, the topics
 # (camera, detection, ids in view) and the picture with the detected markers (rqt_image_view) opens by itself.   make stop closes it.
-#   make camera_test [MODE=usb|browser] [CAM_DEVICE=/dev/videoN] [MARKER_CM=6]      (USB camera found by name)
+#   make camera_test [MODE=auto|udp|usb|jetson_http|browser] [CAM_DEVICE=/dev/videoN] [MARKER_CM=6]      (a USB camera is found by name)
 CAMERA_ENV ?= real
 camera_test:
 	@python3 $(WS)/src/magis_bringup/scripts/start.py --camera-test --env $(CAMERA_ENV) --profile camera-test --ws $(WS) --ids 1 --timeout $(GATE_TIMEOUT) --overrides "$(MAKEOVERRIDES)"

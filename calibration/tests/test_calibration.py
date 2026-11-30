@@ -391,3 +391,78 @@ def test_roof_camera_pose_from_floor_board(roof_session):
     from aruco_detection.geometry import load_cameras
     cam = load_cameras(os.path.join(str(out), "cameras_calibrated.yaml"))["cameras"]
     assert len(cam) == 1 and np.linalg.norm(cam[0]["c"] - r["c"]) < 1e-9
+
+
+# ---------------------------------------------------------------------------------------------------
+# board is the world (locate_roof_camera.py --board-is-world): nothing measured but the thickness and a table height
+# ---------------------------------------------------------------------------------------------------
+BIW_THICK = 0.006
+# truth (hidden from the solver except the reference p1 at the origin, heading 0): floor placements near the picture
+# corners at any heading, and one on a table
+BIW_STATIONS = [("p1", (0.0, 0.0), BIW_THICK, 0.0, True), ("p2", (1.05, 0.55), BIW_THICK, 37.0, False),
+                ("p3", (-1.10, 0.50), BIW_THICK, -62.0, False), ("p4", (-1.00, -0.55), BIW_THICK, 151.0, False),
+                ("p5", (1.10, -0.50), BIW_THICK, -118.0, False), ("p6", (0.25, -0.15), 0.912, 20.0, False)]
+
+
+def _biw_session(out, stations):
+    stem = "charuco_8x6_85mm_A1"
+    sheet, meta = synth.load_sheet(stem)
+    board, _ = cc.load_board(os.path.join(CAL, "boards", stem + ".yaml"))
+    bw, bh = board.size_m
+    K, D = INTR_TRUE[1]
+    cc.write_intrinsics_yaml(str(out / "cam1_c920.yaml"), "cam1", K, D, SIZE)
+    t = math.radians(ROOF_TILT)
+    d = np.array(ROOF_TOWARD) / np.linalg.norm(ROOF_TOWARD)
+    R_wc = look_rotation([math.sin(t) * d[0], math.sin(t) * d[1], -math.cos(t)], (0, 1.0, 0))
+    for name, xy, z, yaw, ref in stations:
+        sd = out / "sessions" / "biw" / name
+        (sd / "cam1").mkdir(parents=True)
+        R_wb, t_wb = physical_board_pose(bw, bh, xy, z, yaw)
+        R_cb, t_cb = synth.cam_from_world_pose(R_wc, ROOF_POS, R_wb, t_wb)
+        for i in range(4):
+            cv2.imwrite(str(sd / "cam1" / ("frame_%03d.png" % i)),
+                        synth.render_plane(sheet, meta, K, D, SIZE, R_cb, t_cb, seed=40 + i, blur=0.6))
+        info = {"board_xy": [0.0, 0.0], "board_z": z, "board_yaw_deg": 0.0, "reference": ref, "free": not ref}
+        with open(sd / "station.yaml", "w") as f:
+            yaml.safe_dump(info, f)
+    return R_wc
+
+
+def test_board_is_world_recovers_the_camera(tmp_path):
+    """Only p1's frame, the thickness and the table height are known: camera within 5 mm / 0.15 deg, free placements found."""
+    R_true = _biw_session(tmp_path, BIW_STATIONS)
+    a = SolveArgs(tmp_path, session="biw", board=os.path.join(CAL, "boards", "charuco_8x6_85mm_A1.yaml"))
+    lines = []
+    out = env.solve(a, log=lines.append)
+    r = out["results"][1]
+    assert np.linalg.norm(r["c"] - ROOF_POS) < 0.005, (r["c"], ROOF_POS)
+    assert env.angle_between_deg(r["R_wc"], R_true) < 0.15
+    assert r["rms"] < 0.5
+    st = {s["name"]: s for s in env.load_stations(os.path.join(str(tmp_path), "sessions", "biw"))}
+    solved = {ps["info"]["name"]: ps["info"] for ps in r["per_station"].values()}
+    for name, xy, z, yaw, ref in BIW_STATIONS[1:]:
+        s = solved[name]
+        assert np.hypot(s["board_xy"][0] - xy[0], s["board_xy"][1] - xy[1]) < 0.01, (name, s["board_xy"], xy)
+        assert abs((s["board_yaw_deg"] - yaw + 180) % 360 - 180) < 0.3, (name, s["board_yaw_deg"], yaw)
+    text = "\n".join(lines)
+    assert "BOARD IS THE WORLD" in text and "solved at" in text and "[WARN] one placement only" not in text
+    assert st["p2"]["free"] and st["p1"]["reference"]
+    from aruco_detection.geometry import load_cameras
+    cam = load_cameras(os.path.join(str(tmp_path), "cameras_calibrated.yaml"))["cameras"]
+    assert len(cam) == 1 and np.linalg.norm(cam[0]["c"] - r["c"]) < 1e-9
+    # the solved placements are written out (mocap_board_align.py pairs them with the board's mocap body)
+    with open(os.path.join(str(tmp_path), "cameras_calibrated.yaml")) as f:
+        pls = {p["name"]: p for p in yaml.safe_load(f)["placements"]}
+    assert set(pls) == {s[0] for s in BIW_STATIONS} and pls["p1"]["reference"]
+    for name, xy, z, yaw, ref in BIW_STATIONS[1:]:
+        assert np.hypot(pls[name]["board_xy"][0] - xy[0], pls[name]["board_xy"][1] - xy[1]) < 0.01
+        assert pls[name]["free"] and abs(pls[name]["board_z"] - z) < 1e-9
+
+
+def test_board_is_world_single_placement_warns(tmp_path):
+    _biw_session(tmp_path, BIW_STATIONS[:1])
+    a = SolveArgs(tmp_path, session="biw", board=os.path.join(CAL, "boards", "charuco_8x6_85mm_A1.yaml"))
+    lines = []
+    env.solve(a, log=lines.append)
+    text = "\n".join(lines)
+    assert "[WARN] one placement only" in text

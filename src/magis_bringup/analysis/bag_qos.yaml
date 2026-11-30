@@ -5,8 +5,8 @@
 /gazebo/camera/markers: {history: keep_last, depth: 20, reliability: best_effort}
 /real/mocap/camera/pose: {history: keep_last, depth: 50, reliability: best_effort}
 /real/mocap/camera/velocity: {history: keep_last, depth: 50, reliability: best_effort}
-/real/mocap/aruco_marker1/pose: {history: keep_last, depth: 50, reliability: best_effort}
-/real/mocap/aruco_marker1/velocity: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/charuco/pose: {history: keep_last, depth: 50, reliability: best_effort}
+/real/mocap/charuco/velocity: {history: keep_last, depth: 50, reliability: best_effort}
 /real/mocap/drone1/pose: {history: keep_last, depth: 50, reliability: best_effort}
 /real/mocap/drone1/velocity: {history: keep_last, depth: 50, reliability: best_effort}
 /real/mocap/drone2/pose: {history: keep_last, depth: 50, reliability: best_effort}

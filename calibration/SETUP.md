@@ -42,10 +42,20 @@ the differences from the nominal `cameras_real.yaml` (0, 0, 3.0) (> 20° means a
 `python3 -I locate_roof_camera.py --session <name> --solve-only` re-solves stored frames.
 Accuracy rule of thumb: tape errors in the board position go 1:1 into the odometry offset (+-2 mm is fine); use >= 3 placements.
 
+### 3b. No tape measure: the board is the world (recommended)
+```bash
+python3 -I locate_roof_camera.py --board-is-world --board boards/charuco_8x6_85mm_A1.yaml --device /dev/video2
+```
+Type only the board thickness (and a table height if you use one). Placement 1: flat on the floor, roughly at the room centre, top edge of
+the print toward where you want +y: its grid centre **becomes** the origin, its top edge +y, the floor z = 0. Then 4 or more floor
+placements **anywhere, any heading**, near the corners of the picture (nothing typed: they are solved with the camera and pin its tilt),
+and (recommended) one on a table at ~1 m (type its surface height). Report: RMS < 0.5 px, each solved placement and "its own plane ...
+deg from the floor" (> 2 deg = not flat). Tested on rendered images: camera within 5 mm and 0.15 deg, placements within 1 cm.
+
 ## 4. Use it
 ```bash
 make use real-camera; make camera; make drones FCU=...             # terminal 1: camera driver; terminal 2: the drone (magisros)
-make aruco MARKER_CM=6.0 ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=<value>"
+make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=<value>"
 ```
 
 ## 5. Check it

@@ -4,7 +4,7 @@
   (make mocap_extrinsics RUN=calib_...)
 
 The calibration always uses ArUco marker 1, by default with the mocap body drone1 (for a plate: --mocap-topic
-/real/mocap/aruco_marker1/pose). Exactly two inputs, both recorded by `make record`:
+/real/mocap/charuco/pose). Exactly two inputs, both recorded by `make record`:
   /real/mocap/drone1/pose                 the mocap pose of drone 1 in the mocap frame             (mocap_udp_receiver)
   /raw_aruco_detection/drone1/odom        the raw detection of marker 1: its POSE part only         (raw_pose_node, started by make aruco)
 The detection pose is the drone base_link in the world frame of the camera pose file that make aruco used. The tool converts it back to
@@ -235,7 +235,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("bag")
     ap.add_argument("--mocap-topic", default="/real/mocap/drone1/pose",
-                    help="mocap pose of the body that carries marker 1 (default: drone 1; a plate: /real/mocap/aruco_marker1/pose)")
+                    help="mocap pose of the body that carries marker 1 (default: drone 1; a plate: /real/mocap/charuco/pose)")
     ap.add_argument("--detection-topic", default="/raw_aruco_detection/drone1/odom",
                     help="raw detection of marker 1 (only its pose is used)")
     ap.add_argument("--detection-cameras", default="",
