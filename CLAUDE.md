@@ -48,7 +48,7 @@ Camera-based (ArUco) indoor tracking of Pluto/Magis drones. Read the package REA
 - FINAL setup (competition allows ONE camera): room 3 x 3 x 3 m; one C920x flat on the roof centre (0,0,3.0) looking down (0.5 deg tilt:
   exactly vertical is a Gazebo rpy gimbal lock), 1920x1080, hfov 70.4 (fx 1360.9), `/cam1/image_raw` + `/cam1/camera_info`;
   `config/cameras_sim.yaml` (sim) and `cameras_real.yaml` (nominal real). Detector and EKF take K from camera_info.
-  Markers: 6 cm (60 mm) custom 3x3 dictionary (`aruco_detection/marker_dict.py`, `MARKER_DICT=3x3`; `4x4` also works), `MARKER_CM`.
+  Markers: 5.5 cm (55 mm) custom 3x3 dictionary (`aruco_detection/marker_dict.py`, `MARKER_DICT=3x3`; `4x4` also works). ALL marker sizes live in `src/magis_bringup/config/markers.yaml` (`drone_marker_cm` -> detector, EKF, Gazebo, every profile; `calibration.*` -> `locate_roof_camera.py` defaults); `MARKER_CM=..` overrides for one run.
   Footprint at h below the camera: x +-0.70 h, y +-0.40 h, so flight is at ~1.0 m (takeoff 1.0 m, drone spacing 0.4 m).
   4 drones: see `src/ekf_fusion/docs/RESULTS.md`.
 - Real world: `calibration/` (chessboard intrinsics -> `calibrate_roof.py`/`locate_roof_camera.py` with a ChArUco board lying on the floor

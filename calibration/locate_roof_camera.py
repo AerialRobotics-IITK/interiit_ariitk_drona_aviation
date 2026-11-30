@@ -40,6 +40,24 @@ import calib_common as cc  # noqa: E402
 import calibrate_environment as env  # noqa: E402
 
 BOARD = os.path.join(cc.REPO, "calibration", "boards", "charuco_7x5_70mm_A2.yaml")
+MARKERS_FILE = os.path.join(cc.REPO, "src", "magis_bringup", "config", "markers.yaml")   # THE place for marker sizes
+
+
+def marker_defaults():
+    """Defaults from src/magis_bringup/config/markers.yaml: board file, ChArUco square, test marker, drone marker (a missing file or
+    key = the old defaults; a command-line option always wins)."""
+    try:
+        with open(MARKERS_FILE) as f:
+            m = yaml.safe_load(f) or {}
+    except OSError:
+        m = {}
+    cal = m.get("calibration") or {}
+    board = cal.get("board")
+    if board and not os.path.isabs(board):
+        board = os.path.join(cc.REPO, "calibration", board)
+    drone_cm = m.get("drone_marker_cm")
+    return {"board": board or BOARD, "square_mm": cal.get("charuco_square_mm"), "marker_mm": cal.get("test_marker_mm"),
+            "marker_size": float(drone_cm) / 100.0 if drone_cm else 0.06}
 PLACEMENTS = [("0 0", 0.0, 0.0), ("0.6 0.4", 0.0, 30.0), ("-0.6 -0.4", 0.0, -35.0), ("0 0", 1.0, 15.0)]
 
 
@@ -49,9 +67,10 @@ def ask(prompt, default):
 
 
 def main():
+    md = marker_defaults()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--session", default="roof_" + cc.stamp())
-    ap.add_argument("--board", default=BOARD)
+    ap.add_argument("--board", default=md["board"], help="board file (default: calibration.board of markers.yaml)")
     ap.add_argument("--device", help="e.g. /dev/video0 (default /dev/cam1 or the first Logitech); 'udp:5600' = the Jetson pole camera")
     ap.add_argument("--jetson", action="store_true",
                     help="the Jetson pole camera: --device udp:5600 and the lens file ~/.magis/cameras/cam1_pole.yaml "
@@ -62,9 +81,12 @@ def main():
                     help="manual exposure, 100 us units (default 50 = 5 ms, as camera_driver.yaml); -1 = leave the camera as it is")
     ap.add_argument("--gain", type=int, default=100, help="gain (default 100, as camera_driver.yaml); -1 = leave it")
     ap.add_argument("--cameras-file", default=env.DEFAULT_CAMERAS, help="nominal pose (start value, comparison)")
-    ap.add_argument("--square-mm", type=float, help="MEASURED square size of the printed board")
-    ap.add_argument("--marker-mm", type=float, help="measured size of the test marker")
-    ap.add_argument("--marker-size", type=float, default=0.06, help="drone marker size [m]")
+    ap.add_argument("--square-mm", type=float, default=md["square_mm"],
+                    help="MEASURED square size of the printed board (default: calibration.charuco_square_mm of markers.yaml)")
+    ap.add_argument("--marker-mm", type=float, default=md["marker_mm"],
+                    help="measured size of the test marker (default: calibration.test_marker_mm of markers.yaml)")
+    ap.add_argument("--marker-size", type=float, default=md["marker_size"],
+                    help="drone marker size [m] (default: drone_marker_cm of markers.yaml)")
     ap.add_argument("--solve-only", action="store_true")
     ap.add_argument("--board-is-world", action="store_true",
                     help="no positions to measure: placement 1 defines the frame, the others are solved (see above)")
