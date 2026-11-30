@@ -14,6 +14,6 @@ steps: [camera, drones, ekf_fusion, controller]
 #         for one run: make camera MODE=usb   (a camera_mode: line here would override that file)
 tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof (magisros has no ToF publisher yet)
 cameras_file: calibration/output/cameras_calibrated.yaml   # the camera pose given to aruco (raw detection) AND ekf_fusion; missing = the nominal pose + a warning
-marker_cm: 6                # cm, printed black square of the drone markers (measured 29 Nov: 6.0 cm); detector + ekf_fusion
-corner_grow_px: 1.06        # px, detector corner bias measured by the Jetson board session roof_20261129_184425 (environment_report.txt, 8x6 85 mm board, assumed 85.0 mm / 49.5 mm marker); 0 = drone ~30 cm too low
+# marker size: src/magis_bringup/config/markers.yaml (drone_marker_cm), the same for every profile
+corner_grow_px: 0           # px, 3x3 drone markers on the Jetson camera: fitted 30 Nov at 6 known heights (floor..1.24 m) -> ~0.1 px; the old 1.06 (board test marker) read the floor 17 cm high. Recheck: tmp/z_offset_fit.py
 use_sim_time: false
