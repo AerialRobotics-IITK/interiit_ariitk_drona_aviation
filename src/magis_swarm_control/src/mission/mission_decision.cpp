@@ -1,5 +1,6 @@
 #include "magis_swarm_control/mission/mission_decision.hpp"
 #include "magis_swarm_control/mission/fault_hold.hpp"
+#include "magis_swarm_control/safety/start_spread.hpp"
 #include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <cmath>
@@ -45,6 +46,7 @@ std::string describeFreeze(const FreezeDecision& f, const SafetyParams& s, const
 // name of a formation stage for the log
 const char* toString(FormationStage s) {
   switch (s) {
+    case FormationStage::SPREAD: return "SPREAD";
     case FormationStage::PLANNING: return "PLANNING";
     case FormationStage::PRECHECK: return "PRECHECK";
     case FormationStage::FLY_MOVE_GROUP: return "FLY_MOVE_GROUP";
@@ -749,9 +751,65 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   checker_.reset();
   stage_ = FormationStage::PLANNING;
   stage_since_ = now;
+  if (startSpread(now, out)) return;   // SPREAD first: planning follows once the starts are clear
+  if (spread_refused_) return;         // the formation was refused (no way to separate the starts)
   out.log_lines.push_back(std::string("[STAGE] ") + toString(state_) + ": PLANNING (" + std::to_string(cmd.num_drones) +
                           " drones, shape " + cmd.shape + ")");
   high_.requestPlan(request_, snap_);
+}
+
+// the current positions of the participants (same order as participants_)
+std::vector<Vec3> MissionDecision::participantPositions() const {
+  std::vector<Vec3> p;
+  for (DroneId id : participants_)
+    p.push_back(id >= 0 && id < static_cast<int>(snap_.drones.size()) ? snap_.drones[id].position : Vec3::Zero());
+  return p;
+}
+
+// SPREAD: the planner refuses two starts closer than d_safe + ds. Before planning, such drones are pushed apart
+// (computeStartSpread: horizontal first, a vertical step as the fallback), their hold points move there, and
+// PLANNING starts once the starts stay clear for spread_settle_time. Returns true if the SPREAD stage was entered.
+bool MissionDecision::startSpread(double now, MissionOutput& out) {
+  spread_refused_ = false;
+  spread_targets_.clear();
+  spread_clear_since_ = -1.0;
+  const PlannerParams& pl = params_.high_level.planner;
+  if (!pl.spread_enabled) return false;
+  const std::vector<Vec3> starts = participantPositions();
+  const SpreadResult sr = computeStartSpread(starts, pl, params_.swarm.arena);
+  if (!sr.needed) return false;
+  const std::string pair = names_[participants_[sr.closest_a]] + " - " + names_[participants_[sr.closest_b]];
+  if (!sr.ok) {
+    const std::string why = "cannot separate " + names_[participants_[sr.fail_a]] + " and " + names_[participants_[sr.fail_b]] +
+                            ": " + sr.reason;
+    warn("FORMATION refused before planning: " + why, out);
+    spread_refused_ = true;
+    endFormation("start spread impossible", now, out);
+    return false;
+  }
+  spread_targets_ = sr.targets;
+  std::string moves;
+  for (size_t i = 0; i < participants_.size(); ++i) {
+    if (!sr.moved[i]) continue;
+    high_.setHold(participants_[i], sr.targets[i]);
+    const Vec3 d = sr.targets[i] - starts[i];
+    moves += "\n      " + names_[participants_[i]] + ": (" + fmt("%.2f", starts[i].x()) + ", " + fmt("%.2f", starts[i].y()) + ", " +
+             fmt("%.2f", starts[i].z()) + ") -> (" + fmt("%.2f", sr.targets[i].x()) + ", " + fmt("%.2f", sr.targets[i].y()) + ", " +
+             fmt("%.2f", sr.targets[i].z()) + "), " + fmt("%.3f", d.norm()) + " m";
+  }
+  out.log_lines.push_back("[SPREAD] starts too close for the planner (closest " + pair + ", margin " + fmt("%.3f", sr.closest_margin) +
+                          " m < ds " + fmt("%.3f", pl.ds) + " m): " + sr.reason + moves);
+  out.log_lines.push_back(std::string("[STAGE] ") + toString(state_) + ": SPREAD (" + std::to_string(participants_.size()) +
+                          " drones, shape " + request_.shape + ")");
+  stage_ = FormationStage::SPREAD;
+  stage_since_ = now;
+  return true;
+}
+
+// PLANNING from the current positions
+void MissionDecision::startPlanning(const char* why, double now, MissionOutput& out) {
+  high_.requestPlan(request_, snap_);
+  setStage(FormationStage::PLANNING, why, now, out);
 }
 
 // moves the cursor to the next move group that has movers and goes to PRECHECK; false if there is none left
@@ -836,6 +894,21 @@ void MissionDecision::stopCommand(double now, MissionOutput& out) {
 void MissionDecision::updateFormation(double now, MissionOutput& out) {
   const MissionParams& m = params_.mission;
   switch (stage_) {
+    // SPREAD: the pushed drones fly to their targets; PLANNING once every start pair has stayed clear for spread_settle_time
+    // (judged on the measured positions, half of spread_slack kept for the hover wobble), or after spread_timeout anyway
+    case FormationStage::SPREAD: {
+      const PlannerParams& pl = params_.high_level.planner;
+      const bool clear = startsClear(participantPositions(), pl, 0.5 * pl.spread_slack);
+      if (!clear) spread_clear_since_ = -1.0;
+      else if (spread_clear_since_ < 0.0) spread_clear_since_ = now;
+      if (clear && now - spread_clear_since_ >= pl.spread_settle_time) {
+        startPlanning("starts clear", now, out);
+      } else if (now - stage_since_ >= pl.spread_timeout) {
+        warn("[SPREAD] starts not clear after " + fmt("%.1f", pl.spread_timeout) + " s, planning anyway", out);
+        startPlanning("spread timeout", now, out);
+      }
+      break;
+    }
     // PLANNING: waits for the background plan, refuses on level 4, otherwise prints it and enters the first group
     case FormationStage::PLANNING: {
       if (!high_.planReady()) break;
