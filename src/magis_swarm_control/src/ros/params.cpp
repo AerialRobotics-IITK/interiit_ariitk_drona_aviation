@@ -281,6 +281,27 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.camera_cone.a_brake", cc.a_brake);
   l.get("safety.camera_cone.lag", cc.lag);
   p.camera_cone_enabled = cc.enabled;
+  CameraViewParams& cv = p.view;
+  l.get("safety.camera_view.enabled", cv.enabled);
+  l.get("safety.camera_view.pose_loaded", cv.pose_loaded);   // written by the launch file (cameras_file:=...)
+  l.get("safety.camera_view.position", cv.position);
+  l.get("safety.camera_view.R_wc", cv.R_wc);
+  l.get("safety.camera_view.fx", cv.fx);
+  l.get("safety.camera_view.fy", cv.fy);
+  l.get("safety.camera_view.cx", cv.cx);
+  l.get("safety.camera_view.cy", cv.cy);
+  l.get("safety.camera_view.width", cv.width);
+  l.get("safety.camera_view.height", cv.height);
+  l.get("safety.camera_view.margin_px", cv.margin_px);
+  l.get("safety.camera_view.field_width", cv.field_width);
+  l.get("safety.camera_view.push_speed", cv.push_speed);
+  l.get("safety.camera_view.stop_margin", cv.stop_margin);
+  l.get("safety.camera_view.a_brake", cv.a_brake);
+  l.get("safety.camera_view.lag", cv.lag);
+  l.get("safety.camera_view.outside_return_after", cv.outside_return_after);
+  l.get("safety.camera_view.origin", cv.origin);
+  l.get("safety.camera_view.return_speed", cv.return_speed);
+  l.get("safety.camera_view.return_tolerance", cv.return_tolerance);
   l.get("safety.geofence_limit.enabled", p.geo_limit.enabled);
   l.get("safety.geofence_limit.stop_margin", p.geo_limit.stop_margin);
   l.get("safety.geofence_limit.a_brake", p.geo_limit.a_brake);
