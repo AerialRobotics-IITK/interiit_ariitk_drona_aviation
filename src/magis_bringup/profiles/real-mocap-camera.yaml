@@ -12,7 +12,7 @@ steps: [mocap, camera, drones, ekf_fusion, controller]
 tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof
 cameras_file: calibration/output/cameras_calibrated.yaml   # given to the detector AND ekf_fusion (the frame the drones fly in)
 marker_cm: 6                # cm, printed black square of the drone markers (measured 29 Nov: 6.0 cm); detector + ekf_fusion
-corner_grow_px: 1.52        # px, detector corner bias measured by the board session roof_20261129_011443 (environment_report.txt); 0 = drone ~30 cm too low
+corner_grow_px: 1.06        # px, detector corner bias measured by the Jetson board session roof_20261129_184425 (environment_report.txt; one test marker, assumed 49.5 mm); 0 = drone ~30 cm too low
 extrinsics_file: calibration/output/cameras_mocap.yaml     # camera pose in the mocap frame: analysis only
 needs_files: [cameras_file, extrinsics_file]               # swarm_up.sh / make start refuse to start when one is missing
 use_sim_time: false

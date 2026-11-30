@@ -462,11 +462,94 @@ def apply_uvc_controls(device, controls, log=print):
     return bad
 
 
+def is_udp_device(device):
+    """'udp', 'udp:5600', 'jetson' ... = the Jetson pole camera (PCAM frames over Ethernet), not a V4L2 device."""
+    return str(device).lower().split(":")[0] in ("udp", "jetson")
+
+
+class UdpCapture:
+    """The Jetson pole camera as a minimal cv2.VideoCapture (isOpened/grab/read/get/set/release).
+
+    Receives the PCAM UDP packets of src/camera_driver (the same receiver code as `make camera`); only ONE program can hold the
+    port, so stop `make camera` / `make cam_check` first. Frames are greyscale JPEG: read() returns a 2-D uint8 image."""
+
+    def __init__(self, device="udp:5600", host="192.168.10.2", log=print, wait_s=6.0):
+        sys.path.insert(0, os.path.join(REPO, "src", "camera_driver"))
+        from camera_driver.udp_frames import UdpFrameReceiver      # noqa: E402  (no ROS imports in this module)
+        import threading
+        parts = str(device).split(":")
+        port = int(parts[1]) if len(parts) > 1 and parts[1] else 5600
+        if len(parts) > 2 and parts[2]:
+            host = parts[2]                                          # udp:5600:192.168.10.2
+        self._cv, self._latest, self._seq, self._read_seq, self._cur, self._fresh = threading.Condition(), None, 0, 0, None, False
+        self._rx = UdpFrameReceiver("0.0.0.0", port, self._on_frame, host=host, rcvbuf_mb=16, on_state=log)
+        try:
+            self._rx.open()
+        except OSError as e:
+            raise SystemExit(str(e))
+        self._rx.start()
+        self.width = self.height = 0
+        self._ok = self._wait_new(wait_s)
+        if not self._ok:
+            self._rx.stop()
+            raise SystemExit("no frames from the Jetson on UDP %d within %.0f s: `ping %s`, cable, Jetson booted (about 40 s), "
+                             "no other program receiving (make stop)" % (port, wait_s, host))
+        self._cur = self._decode(self._latest)
+        self._read_seq, self._fresh = self._seq, True
+
+    def _on_frame(self, f):
+        with self._cv:
+            self._latest, self._seq = f, self._seq + 1
+            self.width, self.height = f.width, f.height
+            self._cv.notify_all()
+
+    def _wait_new(self, timeout=3.0):
+        with self._cv:
+            return self._cv.wait_for(lambda: self._seq > self._read_seq, timeout)
+
+    @staticmethod
+    def _decode(f):
+        return cv2.imdecode(np.frombuffer(f.jpeg, np.uint8), cv2.IMREAD_UNCHANGED)
+
+    def isOpened(self):
+        return self._ok
+
+    def grab(self):
+        if not self._wait_new():
+            return False
+        with self._cv:
+            f, self._read_seq = self._latest, self._seq
+        self._cur, self._fresh = self._decode(f), True
+        return self._cur is not None
+
+    def read(self):
+        if not self._fresh and not self.grab():
+            return False, None
+        self._fresh = False
+        return self._cur is not None, self._cur
+
+    def get(self, prop):
+        return {cv2.CAP_PROP_FRAME_WIDTH: self.width, cv2.CAP_PROP_FRAME_HEIGHT: self.height,
+                cv2.CAP_PROP_FPS: 30.0}.get(prop, 0.0)
+
+    def set(self, prop, value):
+        return False
+
+    def release(self):
+        self._rx.stop()
+
+
 def open_camera(device, width=1920, height=1080, fps=30, fourcc="MJPG", focus=0, exposure=None, gain=None,
                 log=print):
     """Open a UVC camera in MJPEG 1080p30 with the focus LOCKED at `focus` (the intrinsics are only valid for the
     focus used while calibrating: use the same value for operation: camera_node default 0) and, optionally, a manual
-    exposure (100 us units) and gain. Returns an opened cv2.VideoCapture; raises SystemExit if it cannot."""
+    exposure (100 us units) and gain. Returns an opened cv2.VideoCapture; raises SystemExit if it cannot.
+    device 'udp[:port[:host]]' = the Jetson pole camera (focus / exposure / gain are the Jetson's, not touched here)."""
+    if is_udp_device(device):
+        cap = UdpCapture(device, log=log)
+        log("%s: Jetson pole camera, %dx%d greyscale JPEG over UDP (exposure / brightness are set on the Jetson)" % (
+            device, cap.width, cap.height))
+        return cap
     src = int(device) if str(device).isdigit() else device
     controls = {"focus_automatic_continuous": 0, "focus_absolute": focus, "white_balance_automatic": 0,
                 "power_line_frequency": 1}

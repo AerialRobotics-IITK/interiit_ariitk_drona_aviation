@@ -15,5 +15,5 @@ steps: [camera, drones, ekf_fusion, controller]
 tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof (magisros has no ToF publisher yet)
 cameras_file: calibration/output/cameras_calibrated.yaml   # the camera pose given to aruco (raw detection) AND ekf_fusion; missing = the nominal pose + a warning
 marker_cm: 6                # cm, printed black square of the drone markers (measured 29 Nov: 6.0 cm); detector + ekf_fusion
-corner_grow_px: 1.52        # px, detector corner bias measured by the board session roof_20261129_011443 (environment_report.txt); 0 = drone ~30 cm too low
+corner_grow_px: 1.06        # px, detector corner bias measured by the Jetson board session roof_20261129_184425 (environment_report.txt, 8x6 85 mm board, assumed 85.0 mm / 49.5 mm marker); 0 = drone ~30 cm too low
 use_sim_time: false

@@ -59,6 +59,8 @@ swarm_control_node:
         a_brake: 1.5 # m/s^2, deceleration used to stop it (below what the drone reaches: about 2 in Gazebo)
         lag: 0.5 # s, lag of the velocity loop (braking dead time + time constant measured in Gazebo, about 0.5 s)
 
+      # ---- camera view geofence (the force field at the edge of the camera's picture): config/geofence.yaml, docs/GEOFENCE.md
+
       # ---- collision filter
       # drone-to-drone brake of ONE drone per pair: the one approaching faster has its closing speed brought to zero (the other drone is
       # not touched), at the latest when the gap between the circumferences is target_gap. Two channels, braked the same way: along the
