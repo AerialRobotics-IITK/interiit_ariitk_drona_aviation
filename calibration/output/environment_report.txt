@@ -1,0 +1,24 @@
+
+=== camera pose, BOARD IS THE WORLD: origin = grid centre of placement p1, +y = its top edge, z up ===
+  placement p2   (floor, z 0.000 m): solved at x +2.190 y +0.548 m, heading -79.9 deg (1 sigma 0.9 1.2 mm, 0.05 deg); its own plane is 0.97 deg from the floor
+  placement p3   (floor, z 0.000 m): solved at x +2.026 y -0.848 m, heading -63.4 deg (1 sigma 0.8 1.1 mm, 0.05 deg); its own plane is 0.71 deg from the floor
+  placement p4   (floor, z 0.000 m): solved at x -1.599 y +0.804 m, heading -11.6 deg (1 sigma 0.7 0.9 mm, 0.04 deg); its own plane is 0.36 deg from the floor
+  placement p5   (floor, z 0.000 m): solved at x -1.415 y -0.839 m, heading +59.0 deg (1 sigma 0.7 0.8 mm, 0.04 deg); its own plane is 0.17 deg from the floor
+[note] no raised placement: the camera height comes from the board size and the lens only. One placement on a table (measure only its height) checks the scale where the drones fly.
+cam1: position  x -0.024  y -0.036  z +3.220 m   (1 sigma: 1.1 1.8 0.8 mm)
+      looks 4.53 deg from straight down toward heading -58 deg (0 = +x, 90 = +y); image right side points to heading -2.4 deg; orientation 1 sigma 0.037 deg
+      board corners: 171 used (3 rejected), reprojection RMS 0.327 px (max 0.97); stations: p1 0.16 px, p2 0.49 px, p3 0.43 px, p4 0.36 px, p5 0.28 px
+
+=== the drone marker (60 mm) seen by the calibrated cameras: pixels across its edge ===
+cam1  z=0.0: 20..22 px (6/9 spots seen)   z=0.5: 25..26 px (3/9 spots seen)   z=1.0: 30..33 px (3/9 spots seen)   z=1.5: 39..41 px (2/9 spots seen)
+      (the detector needs about 16 px; x, y in {-1.5, 0, 1.5} m)
+
+=== detector corner bias, measured on the test marker (id 1, 49.5 mm) ===
+cam1 / p1         range 3.24 m: edge 16.73 px detected vs 17.53 px expected -> the detector loses 0.80 px; centre offset (-0.83, +0.13) px
+cam1 / p2         range 3.82 m: edge 15.98 px detected vs 17.40 px expected -> the detector loses 1.43 px; centre offset (-0.07, -1.07) px
+cam1 / p3         range 3.68 m: edge 15.36 px detected vs 16.68 px expected -> the detector loses 1.32 px; centre offset (+1.02, +0.85) px
+cam1 / p4         range 3.81 m: edge 17.87 px detected vs 18.63 px expected -> the detector loses 0.76 px; centre offset (-1.98, -0.80) px
+cam1 / p5         range 3.68 m: edge 16.37 px detected vs 17.35 px expected -> the detector loses 0.98 px; centre offset (-1.43, +0.81) px
+=> corner_grow_px = 1.06   (one range only: assumes the print is exactly 49.5 mm)
+   cam1: if corner_grow_px stayed 0, the depth of a drone at z = 0.5 / 1.0 / 1.5 m would be off by 112 / 74 / 44 mm
+   [WARN] a corner bias outside 0..1 px is unusual: check the sheet was printed 100 % and the test marker was measured (--marker-mm)
