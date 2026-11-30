@@ -67,6 +67,8 @@ if(BUILD_TESTING AND TARGET magis_swarm_core)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(camera_view_test test/camera_view_test.cpp)
   target_link_libraries(camera_view_test magis_swarm_core)
+  ament_add_gtest(yaw_lock_test test/yaw_lock_test.cpp)
+  target_link_libraries(yaw_lock_test magis_swarm_core)
 endif()
 
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
