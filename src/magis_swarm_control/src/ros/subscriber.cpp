@@ -48,7 +48,7 @@ bool toDouble(const std::string& s, double& v) {
 
 }  // namespace
 
-// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle [radius]|line, WAVE, STOP, LAND, KILL [id], STATUS, GOTO) into an OperatorCommand
+// turns one typed line (ARM, TAKEOFF [h], FORMATION n circle [radius]|line [gap] [angle], WAVE, STOP, LAND, KILL [id], STATUS, GOTO) into an OperatorCommand
 // sets error and returns false if the line is wrong; only reads text, changes no state
 bool parseCommand(const std::string& line, double now, OperatorCommand& out, std::string& error) {
   std::istringstream in(line);
@@ -78,17 +78,17 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     const char* text = "WAVE [k [v]]   or   WAVE bob [height_m] [s_per_cycle] [cycles]   or   WAVE circle [radius_m] [s_per_lap] [laps]";
     if (nargs > 4) return usage(text);
     double k = 0.0;
-    if (nargs >= 1 && toDouble(w[1], k)) {   // WAVE k [v]: the formation wave, circular: omega_z = k (N/2) omega, ring speed factor v
+    if (nargs >= 1 && toDouble(w[1], k)) {   // WAVE k [v]: the formation wave; circular: omega_z = k (N/2) omega, ring speed factor v; line: phase step k x, period / v
       if (nargs > 2) return usage(text);
       if (!(k > 0.0) || !std::isfinite(k)) {
-        error = "WAVE k must be a number > 0 (omega_z = k (N/2) omega), got '" + w[1] + "'";
+        error = "WAVE k must be a number > 0 (circle: omega_z = k (N/2) omega, line: k x the phase step), got '" + w[1] + "'";
         return false;
       }
       cmd.z_k = k;
       if (nargs == 2) {
         double v = 0.0;
         if (!toDouble(w[2], v) || !(v > 0.0) || !std::isfinite(v)) {
-          error = "WAVE k v: the speed factor v must be a number > 0 (1 = the fastest the drones follow), got '" + w[2] + "'";
+          error = "WAVE k v: the speed factor v must be a number > 0 (circle: 1 = the fastest the drones follow, line: period / v), got '" + w[2] + "'";
           return false;
         }
         cmd.speed = v;
@@ -122,7 +122,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
     }
   } else if (word == "FORMATION") {
     cmd.type = OperatorCommandType::FORMATION;
-    if (nargs != 2 && nargs != 3) return usage("FORMATION <n> circle [radius_m]  |  FORMATION <n> line");
+    if (nargs < 2 || nargs > 4) return usage("FORMATION <n> circle [radius_m]  |  FORMATION <n> line [gap_m] [angle_deg]");
     int n = 0;
     if (!toInt(w[1], n) || n < 1) {
       error = "FORMATION n must be an integer >= 1, got '" + w[1] + "'";
@@ -133,17 +133,29 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
       error = "unknown shape '" + w[2] + "' (circle | line)";
       return false;
     }
-    if (nargs == 3) {   // FORMATION <n> circle <radius>: the ring radius instead of the one formation.spacing gives
+    if (nargs == 4 && shape != "line") {
+      error = "FORMATION circle takes only a radius (an angle is for a line: FORMATION <n> line [gap_m] [angle_deg])";
+      return false;
+    }
+    if (nargs >= 3) {   // FORMATION <n> circle <radius> | line <gap>: replaces the one formation.spacing gives
       double r = 0.0;
-      if (shape != "circle") {
-        error = "FORMATION " + w[1] + " line takes no radius (the line uses formation.spacing)";
+      const char* what = shape == "circle" ? "circle radius" : "line gap";
+      // a line with an angle may take gap 0 = formation.spacing
+      const bool zero_ok = shape == "line" && nargs == 4;
+      if (!toDouble(w[3], r) || r < 0.0 || (r == 0.0 && !zero_ok)) {
+        error = std::string("FORMATION ") + what + " must be a number > 0 (metres)" + (zero_ok ? " or 0 (= formation.spacing)" : "") +
+                ", got '" + w[3] + "'";
         return false;
       }
-      if (!toDouble(w[3], r) || r <= 0.0) {
-        error = "FORMATION circle radius must be a number > 0 (metres), got '" + w[3] + "'";
+      cmd.radius = r;   // circle: ring radius, line: neighbour gap (centre to centre)
+    }
+    if (nargs == 4) {   // FORMATION <n> line <gap> <angle>: direction of the line from +x, counter-clockwise, degrees
+      double a = 0.0;
+      if (!toDouble(w[4], a) || !std::isfinite(a)) {
+        error = "FORMATION line angle must be a number (degrees from +x, counter-clockwise), got '" + w[4] + "'";
         return false;
       }
-      cmd.radius = r;
+      cmd.angle_deg = a;
     }
     cmd.num_drones = n;
     cmd.shape = shape;
@@ -179,7 +191,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
       cmd.target = id;
     }
   } else {
-    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle [radius]|line, WAVE [k [v]|bob|circle], STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
+    error = "unknown command '" + w[0] + "' (ARM, TAKEOFF [h], FORMATION n circle [radius]|line [gap] [angle], WAVE [k [v]|bob|circle], STOP, LAND, KILL [id], STATUS, GOTO <drone> <x> <y> <z> | GOTO <a> <b>)";
     return false;
   }
   out = cmd;

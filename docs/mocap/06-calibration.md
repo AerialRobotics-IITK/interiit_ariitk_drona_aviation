@@ -4,7 +4,7 @@
 where the marker sits on the mocap rigid body. Result: `calibration/output/cameras_mocap.yaml`.
 
 **The default body is drone 1** (marker id 1 mounted on it, mocap body `drone1`): move the drone where this page says "plate".
-A separate plate still works with `ARGS="--mocap-topic /real/mocap/aruco_marker1/pose"`.
+A separate plate still works with `ARGS="--mocap-topic /real/mocap/charuco/pose"`.
 
 ## Before the lab day (once)
 

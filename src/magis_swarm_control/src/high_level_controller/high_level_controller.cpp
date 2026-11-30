@@ -17,6 +17,8 @@ HighLevelController::HighLevelController(const SwarmControlParams& params, const
       holds_(static_cast<size_t>(params.swarm.num_drones)),
       landings_(static_cast<size_t>(params.swarm.num_drones)),
       mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)),
+      base_period_(params.wave.period),
+      base_phase_step_(params.wave.phase_step),
       base_ring_omega_(params.wave.ring_omega) {}
 
 // the ring speed at which the bobbing asks for exactly z_track_speed: A k (N/2) omega = z_track_speed
@@ -30,6 +32,14 @@ void HighLevelController::setRingWave(double k, double v, int n) {
   params_.wave.z_omega_k = k;
   params_.wave.ring_speed_factor = v;
   params_.wave.ring_omega = v * std::min(base_ring_omega_, ringOmegaFollowable(k, n));
+}
+
+// always set from the yaml values, so a k / v of one wave never carries over to the next (or to the rotate_once circle,
+// which also uses period and phase_step)
+void HighLevelController::setLineWave(double k, double v, int n) {
+  params_.wave.period = base_period_ / v;
+  params_.wave.phase_step = base_phase_step_;
+  if (k != 1.0) params_.wave.phase_step = k * params_.wave.phaseStepFor(n);
 }
 
 // ------------------------------------------------------------------------------ hold points

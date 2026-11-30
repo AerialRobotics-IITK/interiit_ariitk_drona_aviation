@@ -43,6 +43,21 @@ swarm_control_node:
           enabled: true
           max_lead: 0.40 # m, maximum distance to moving reference point
 
+      # ---- camera cone: the overhead camera only sees a drone inside a cone whose base circle (base_radius) is at base_z and whose
+      # vertex (radius 0) is at apex_z over the middle of the arena (swarm.arena_min / arena_max in mission.yaml). A drone is stopped
+      # stop_margin inside the cone surface (its outward speed through the surface is limited so it can always stop in time); outside
+      # the cone it is a CAMERA_CONE fault like any other (F1).
+      camera_cone:
+        enabled: false
+        base_radius: 4.0 # m, radius of the cone at base_z
+        base_z: 0.0 # m, height of the base circle (the floor)
+        apex_z: 3.0 # m, height of the vertex: the cone radius is 0 here (the room ceiling)
+        stop_margin: 0.15 # m, the drone is stopped this far inside the cone surface
+        a_brake: 1.5 # m/s^2, deceleration used to stop it (below what the drone reaches: about 2 in Gazebo)
+        lag: 0.5 # s, lag of the velocity loop (braking dead time + time constant measured in Gazebo, about 0.5 s)
+
+      # ---- camera view geofence (the force field at the edge of the camera's picture): config/geofence.yaml, docs/GEOFENCE.md
+
       # ---- collision filter
       # drone-to-drone brake of ONE drone per pair: the one approaching faster has its closing speed brought to zero (the other drone is
       # not touched), at the latest when the gap between the circumferences is target_gap. Two channels, braked the same way: along the

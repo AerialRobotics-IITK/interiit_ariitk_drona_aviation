@@ -7,9 +7,9 @@
 | Receiver: `NO VELOCITY` for a body | the sender has no `/qualisys/<body>/velocity` for that slot, or the driver does not publish it | `rostopic hz /qualisys/<body>/velocity` on the lab PC |
 | Sender warns the velocity "looks like a BODY frame" | that velocity topic is not inertial | fix the topic / the driver before flying |
 | Probe shows packets, `unknown format` | different sender version | the size is printed: add it to `protocol.py` or send it to us |
-| Probe `body2 --` / receiver "aruco_marker1 not updating" | body 2 empty (NaN or zero quaternion) | mocap lost the plate / the body name in the launch file's `bodies` is wrong |
+| Probe `body2 --` / receiver "charuco not updating" | body 2 empty (NaN or zero quaternion) | mocap lost the plate / the body name in the launch file's `bodies` is wrong |
 | Receiver: `PROBLEM: ... IDENTICAL` | two slots carry the same body | check the `bodies` list in `rishabh_inter_iit.launch` (every name different); only one sender may run: `ps aux \| grep udp_sender` |
-| The plate is the body near the ceiling | bodies swapped | `MOCAP_NAMES=camera,drone1,drone2,drone3,drone4,aruco_marker1` |
+| The plate is the body near the ceiling | bodies swapped | `MOCAP_NAMES=camera,drone1,drone2,drone3,drone4,charuco` |
 | z does not increase when the plate is lifted | the mocap world is Y-up | `MOCAP_YUP=true` on **every** `make mocap*` command |
 | "cannot listen on udp port 5555 ... is another receiver running?" | probe, receiver, recorder already holds the port | `make stop`; stop the other process |
 | Receiver: "packets stopped N s ago" | sender stopped or network down | restart the sender; check Wi-Fi/LAN |

@@ -103,7 +103,7 @@ def gate_items(step, env, pipeline, ids, bodies, vision=False, camera_test=False
                       _it("detection" if camera_test else "camera", "markers", "/gazebo/camera/markers", hint="the ArUco detector not up yet")]
             debug = "/gazebo/camera/debug_image"
         else:
-            items += [_it("camera", "image", "/real/camera/image_raw/compressed", hint="camera plugged in? (make camera prints the device)"),
+            items += [_it("camera", "image", "/real/camera/image_raw/compressed", hint="neither the Jetson (powered, about 40 s to boot, Ethernet cable, ping 192.168.10.2) nor a USB camera was found: make cam_check, make camera prints what it chose and why"),
                       _it("camera", "info", "/real/camera/camera_info"),
                       _it("detection" if camera_test else "camera", "markers", "/real/camera/markers", hint="the ArUco detector needs the image first")]
             debug = "/real/camera/debug_image"

@@ -1,6 +1,6 @@
 # Everything about the wave. The WAVE command has no arguments.
 # The wave type is NOT set here: it follows the existing formation (made with FORMATION <n> circle|line):
-#   line   -> linear wave   (uses the 'linear' parameters)
+#   line   -> linear wave   (uses the 'linear' parameters; WAVE k v: phase step k x phase_step (or 2 pi / n), period / v)
 #   circle -> circular wave (uses the 'circular' parameters; the linear sine is part of it)
 # Without an existing formation WAVE is refused ("no existing formation").
 # ONE drone alone (exactly one in the air, no formation): WAVE bob [height] [s per cycle] [cycles]  (up and down, the linear sine)

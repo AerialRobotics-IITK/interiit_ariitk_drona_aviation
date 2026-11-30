@@ -9,7 +9,7 @@
 #   make controller     the controller (use_sim_time false)
 #
 # profile real-camera, the camera gives the position (5 terminals):
-#   make camera         the camera driver, MODE=usb|browser (src/camera_driver/config/camera_driver.yaml) -> /real/camera/image_raw/compressed
+#   make camera         the camera driver, mode auto|udp|usb|jetson_http|browser = `mode:` of src/camera_driver/config/camera_driver.yaml -> /real/camera/image_raw/compressed
 #   make aruco          the ArUco detector -> /real/camera/markers
 #   make drones         the drones only (reads  camera  below)  -> /droneK/magisros/{imu/data,attitude,state,...}
 #   make ekf_fusion     the filter + drone_odom_publisher (TOF=true|false; src/ekf_fusion/config/real.yaml) -> /droneK/odom
@@ -30,8 +30,8 @@ mocap:
   # ---- make mocap: magis_mocap_udp receiver ---------------------------------------------------------------------
   receiver:
     port: 5555                          # UDP port the lab sender sends to
-    body_names: camera,drone1,drone2,drone3,drone4,aruco_marker1   # name of packet slot 1..6 ("-" skips a slot): the SAME ORDER as `bodies` of the
-                                        # lab sender (rishabh_inter_iit.launch). drone K = the drone with ArUco id K; aruco_marker1 = the test stand
+    body_names: camera,drone1,drone2,drone3,drone4,charuco   # name of packet slot 1..6 ("-" skips a slot): the SAME ORDER as `bodies` of the
+                                        # lab sender (rishabh_inter_iit.launch). drone K = the drone with ArUco id K; charuco = the test stand
     topic_prefix: /real/mocap           # a body is published on <topic_prefix>/<body>/pose and /velocity
     frame_id: mocap                     # header.frame_id of those messages
     stamp: auto                         # auto | receive | sender

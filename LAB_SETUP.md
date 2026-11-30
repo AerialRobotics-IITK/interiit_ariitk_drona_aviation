@@ -28,7 +28,7 @@ Two computers are involved. Do not mix them up:
 - [ ] our PC (charged, Docker image built, `make build` done), power strip, long USB cable (active, for the roof camera)
 - [ ] Logitech C920 / C920x, mounted flat on the roof, lens down (section 4)
 - [ ] USB stick with the lab PC files (section 2)
-- [ ] 1 to 4 Pluto drones with a **printed ArUco marker 1..4** on top (6 cm black square, section 5), charged batteries, **propellers off** for the first run
+- [ ] 1 to 4 Pluto drones with a **printed ArUco marker 1..4** on top (5.5 cm black square, section 5), charged batteries, **propellers off** for the first run
 - [ ] printed boards: chessboard A4, ChArUco board **A2** (glued flat on a rigid board), the marker plate with mocap balls (for the mocap calibration)
 - [ ] tape measure (+-2 mm), calipers, tape, a table or box (for a 1 m high board)
 - [ ] the WiFi name and password of the lab router (`Qualisys` in `drones.yaml`)
@@ -76,10 +76,10 @@ Two computers are involved. Do not mix them up:
    |---|---|---|---|
    | `cam` | the roof camera (mocap markers on it) | 1 | `camera` |
    | `drone1` ... `drone4` | the drones | 2 to 5 | `drone1` ... `drone4` |
-   | `marker_1` | the marker plate with balls (calibration only) | 6 | `aruco_marker1` |
+   | `marker_1` | the marker plate with balls (calibration only) | 6 | `charuco` |
 
    The slot order is fixed: it has to be the same as `body_names` in `src/magis_bringup/config/real.yaml`
-   (`camera,drone1,drone2,drone3,drone4,aruco_marker1`).
+   (`camera,drone1,drone2,drone3,drone4,charuco`).
 3. Find the two IPs: the **QTM PC** (`server_address`) and **our PC** (run `hostname -I` on our PC: `target_ip`).
    Both PCs must be on the **same subnet** (the wired lab network and WiFi are often different subnets). `ping` must work both ways.
 
@@ -140,6 +140,13 @@ More: `docs/mocap/04-lab-pc-setup.md`, `docs/mocap/08-troubleshooting.md`.
 
 ## 4. The camera: mounting, name, driver
 
+**Which camera:** `mode:` in `src/camera_driver/config/camera_driver.yaml` = `auto` (default: the Jetson pole camera if its UDP frames arrive, else the USB camera; `auto.order`), `udp` (the pole camera) or `usb` (the previous C920). On the command line `MODE=auto|udp|usb`.
+The Jetson pole camera needs no `/dev/cam1` and no udev rule: from power-on it sends greyscale 1080p JPEG frames over **UDP on Ethernet**
+(Jetson `192.168.10.2` -> this PC `192.168.10.1`, port 5600, 30 fps; address in `jetson.host`). One time on this PC: give the Ethernet port `192.168.10.1/24`
+(nmcli), `net.core.rmem_max=26214400`, `sudo ufw allow 5600/udp` (commands in `src/camera_driver/README.md`). Then power the Jetson, wait about 40 s,
+`ping 192.168.10.2`, `make cam_check`. Only one program may receive the stream (not with `pole_viewer.py`). Calibrate it with `experiments/jetson_camera_aruco`
+(`calibrate=true`, copy the result to `~/.magis/cameras/cam1_pole.yaml`). The rest of this section (4.1 to 4.3) is for the USB camera.
+
 ### 4.1 Mount
 Logitech C920x flat against the roof, **centre of the room, lens facing straight down**, long image side along x. Use an **active** USB cable.
 (The cable may point to +x or -x: the pose calibration finds the heading.)
@@ -171,10 +178,10 @@ Instead of the USB camera a browser webcam works for tests: `make camera MODE=br
 
 ## 5. The drone markers
 
-* **Custom 3x3 dictionary**, ids 1 to 10, black square **6 cm** (`MARKER_CM=6`, `MARKER_DICT=3x3`). Drone N carries marker id N.
-* Print: `python3 -I calibration/generate_drone_markers.py --sizes 6 --ids 1 2 3 4` or take `calibration/boards/drone_markers_3x3_6cm_A4.pdf`.
+* **Custom 3x3 dictionary**, ids 1 to 10, black square **5.5 cm** (`drone_marker_cm` in `src/magis_bringup/config/markers.yaml`, `MARKER_DICT=3x3`). Drone N carries marker id N.
+* Print: `python3 -I calibration/generate_drone_markers.py --sizes 5.5 --ids 1 2 3 4` (-> `calibration/boards/drone_markers_3x3_5.5cm_A4.pdf`).
   Print at **100 %** (no "fit to page"), check the 100 mm bar with a ruler, matt paper, keep the white margin, glue it **flat** on the drone (no wrinkles), top side up.
-* If you print another size, tell the programs: `make cam_check MARKER_CM=5`, or set `marker_cm` in the profile.
+* If you print another size, write the measured size into `src/magis_bringup/config/markers.yaml` (`drone_marker_cm`), or for one run `make cam_check MARKER_CM=5`.
 
 ---
 
@@ -314,7 +321,7 @@ For the mocap test the lab PC sender must run with the same drones (`drones:=1,2
 | `EMPTY slot` for a drone | the body is not tracked in QTM, or not in `drones:=` on the lab PC |
 | `NaN position` | the mocap lost the body (balls hidden, body not labelled) |
 | no camera: `no USB camera found` | plug it in, `check_cameras.py`, `CAM_DEVICE=/dev/videoN`, `CAM_MATCH=...` |
-| marker not detected | print size and dictionary (`MARKER_CM=6`, `3x3`), flat marker with white margin, light, the marker is inside the camera footprint, camera focus unchanged |
+| marker not detected | print size and dictionary (`drone_marker_cm` in `config/markers.yaml`, `3x3`), flat marker with white margin, light, the marker is inside the camera footprint, camera focus unchanged |
 | EKF position off by a constant | the camera pose file is wrong or old: redo B (or C), check that the profile reads the right file |
 | drone not reachable | our PC on the router WiFi, IP moved (compare MAC), another client holds port 23, `make drones_check` |
 | red bar of `swarm_up.sh` | it names the drone and the missing topics; logs in `~/.magis/logs/<time>/` |
