@@ -407,9 +407,9 @@ uint16 yaw
 - `0` releases that channel to the default (centre; throttle 0 = hold in alt hold). All four
   `0` releases the override completely.
 - It has no AUX channels, so it **cannot arm**: arm with `/droneK/arm` first.
-- Parameter `rpty_timeout` (s, default `0` = hold until the next message) releases the
-  override when no message arrives for that long. Set it (for example `1.0`) as a failsafe
-  against a publisher that dies while the last values are still applied.
+- Parameter `rpty_timeout` (s, default `0.5`; `0` = hold until the next message) releases the
+  override when no message arrives for that long (sticks centre, altitude hold keeps the drone level):
+  a failsafe against a publisher that dies while the last values are still applied.
 - In alt hold the motors stay at idle after arming until the throttle goes above 1500 once;
   `take_off` does that for you.
 

@@ -18,10 +18,11 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
   separation_ = std::make_unique<SeparationChecker>(params_.safety, params_.high_level.planner);
   high_level_ = std::make_unique<HighLevelController>(params_, *separation_);
   mission_ = std::make_unique<MissionDecision>(params_, *high_level_, *separation_);
-  cone_ = std::make_unique<CameraCone>(params_.safety.cone, params_.swarm.arena);
-  geo_limit_ = std::make_unique<GeofenceLimit>(params_.safety.geo_limit, params_.swarm.arena);
-  prev_cone_limited_.assign(static_cast<size_t>(params_.swarm.num_drones), false);
-  last_cone_log_.assign(static_cast<size_t>(params_.swarm.num_drones), -1e9);
+  pyramid_ = std::make_unique<GeofencePyramid>(params_.safety.pyramid);
+  prev_pyramid_limited_.assign(static_cast<size_t>(params_.swarm.num_drones), false);
+  prev_wall_active_.assign(static_cast<size_t>(params_.swarm.num_drones), false);
+  prev_wall_reached_.assign(static_cast<size_t>(params_.swarm.num_drones), false);
+  last_pyramid_log_.assign(static_cast<size_t>(params_.swarm.num_drones), -1e9);
   collision_ = std::make_unique<CollisionFilter>(params_.safety.collision, 0.5 * params_.high_level.planner.drone_diameter,
                                               1.0 / params_.mission.control_rate);
   for (int i = 0; i < params_.swarm.num_drones; ++i) low_level_.emplace_back(params_.low_level);
@@ -42,15 +43,15 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
     auto on = [](bool b) { return b ? "on" : "OFF"; };
     RCLCPP_INFO(get_logger(),
                 "safety measures: ODOM_LOST %s | LINK_LOST %s | GEOFENCE %s | CRASH %s | FCU_DISARMED %s | LOW_BATTERY %s | SIGNAL_LOSS %s | "
-                "freeze TOO_CLOSE %s, OFF_PATH %s, LAGGING %s | camera cone %s | collision filter %s",
+                "freeze TOO_CLOSE %s, OFF_PATH %s, LAGGING %s | geofence pyramid %s | collision filter %s",
                 on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.geofence_enabled), on(s.crash_enabled),
                 on(s.fcu_disarmed_enabled), on(s.low_battery_enabled), on(s.signal_loss_enabled), on(s.too_close_enabled),
-                on(s.off_path_enabled), on(s.lagging_enabled), on(s.cone.enabled), on(s.collision.enabled));
+                on(s.off_path_enabled), on(s.lagging_enabled), on(s.pyramid.enabled), on(s.collision.enabled));
   }
-  if (params_.safety.cone.enabled)
-    RCLCPP_INFO(get_logger(), "camera cone: radius %.2f m at z = %.2f m, vertex (radius 0) at (%.2f, %.2f, %.2f) m; drones are stopped %.0f cm inside it",
-                params_.safety.cone.base_radius, params_.safety.cone.base_z, cone_->apex().x(), cone_->apex().y(), cone_->apex().z(),
-                100.0 * params_.safety.cone.stop_margin);
+  if (params_.safety.pyramid.enabled)
+    RCLCPP_INFO(get_logger(), "geofence pyramid: vertex (%.2f, %.2f, %.2f) m, base corners (%.2f, %.2f) and (%.2f, %.2f) at z = %.2f m; drones are stopped %.0f cm inside it",
+                pyramid_->vertex().x(), pyramid_->vertex().y(), pyramid_->vertex().z(), pyramid_->corner(0).x(), pyramid_->corner(0).y(),
+                pyramid_->corner(2).x(), pyramid_->corner(2).y(), pyramid_->corner(0).z(), 100.0 * params_.safety.pyramid.stop_margin);
   if (params_.safety.collision.enabled) {
     const CollisionFilterParams& c = params_.safety.collision;
     RCLCPP_INFO(get_logger(),
@@ -116,6 +117,17 @@ void SwarmControlNode::controlTick() {
     if (r.action == DroneAction::SET_MODE_ANGLE && r.drone >= 0 && r.drone < static_cast<int>(low_level_.size()))
       low_level_[r.drone].onSetModeResult(r.success, now);
   }
+  // geofence lines: the rest lines are 10 cm outside the arena until the first hover, inside it from then on (until the swarm lands);
+  // the GEOFENCE fault line moves with them
+  {
+    const SwarmState ms = mission_->state();
+    if (ms == SwarmState::HOVER) fence_tight_ = true;
+    else if (ms == SwarmState::INIT || ms == SwarmState::PREFLIGHT || ms == SwarmState::ARMING || ms == SwarmState::ARMED ||
+             ms == SwarmState::TAKING_OFF || ms == SwarmState::LANDED)
+      fence_tight_ = false;
+    high_level_->setFenceTight(fence_tight_);
+    safety_->setFenceOffset(params_.safety.geo_limit.enabled ? high_level_->faultOffset() : 0.0);
+  }
   // 4: safety monitor: fault events (only on change), applied by the mission before any command
   const std::vector<FaultEvent> faults = safety_->check(snap, mission_->records(), now);
   // 5: mission decisions (calls the high level: setHold)
@@ -147,47 +159,55 @@ void SwarmControlNode::controlTick() {
   }
   const std::vector<CollisionResult> filtered = collision_->apply(agents);
   const bool use_filter = params_.safety.collision.enabled;
-  // the boundary: the arena walls (horizontal) and the camera cone are limited TOGETHER. A drone's outward speed through each of them is cut
-  // so it can always stop inside, and the two limits are applied in turn until neither changes the velocity any more (a corner of the arena
-  // near the cone surface: cutting one must not give the other back), at most 3 sweeps.
+  // the boundary: the geofence pyramid limits the velocity set point here (its outward speed through a face is cut so the drone can
+  // always stop). The arena walls are NOT cut here: the high level makes the geofence profile (desired[i].boundary) and the low level
+  // enforces it together with its acceleration feed-forward (velocity_loop.cpp). Both are reported below.
   std::vector<Vec3> vel_out(n);
   for (size_t i = 0; i < n; ++i) {
     vel_out[i] = filtered[i].velocity;
-    const bool cone_on = params_.safety.cone.enabled, wall_on = params_.safety.geo_limit.enabled;
-    if ((!cone_on && !wall_on) || i >= records.size() || records[i].controller != ControllerState::ACTIVE || !agents[i].valid) continue;
-    const Vec3 p = snap.drones[i].position;
-    bool cone_hit = false, wall_hit = false;
-    double cone_depth = 0.0, wall_depth = 0.0;
-    for (int sweep = 0; sweep < 3; ++sweep) {
-      bool changed = false;
-      if (cone_on) {
+    const bool pyramid_on = params_.safety.pyramid.enabled;
+    if (i < records.size() && records[i].controller == ControllerState::ACTIVE && agents[i].valid && pyramid_on) {
+      const Vec3 p = snap.drones[i].position;
+      bool pyramid_hit = false;
+      double pyramid_depth = 0.0;
+      for (int sweep = 0; sweep < 3; ++sweep) {
         bool lim = false;
-        const Vec3 v = cone_->limit(p, vel_out[i], &lim, &cone_depth);
-        if (lim) { changed = cone_hit = true; vel_out[i] = v; }
+        const Vec3 v = pyramid_->limit(p, vel_out[i], &lim, &pyramid_depth);
+        if (!lim) break;
+        pyramid_hit = true;
+        vel_out[i] = v;
       }
-      if (wall_on) {
-        bool lim = false;
-        const Vec3 v = geo_limit_->limit(p, vel_out[i], &lim, &wall_depth);
-        if (lim) { changed = wall_hit = true; vel_out[i] = v; }
+      if (pyramid_hit && !prev_pyramid_limited_[i] && now - last_pyramid_log_[i] > 5.0) {   // log only when the limit starts
+        last_pyramid_log_[i] = now;
+        char buf[420];
+        std::snprintf(buf, sizeof(buf),
+                      "[SAFETY] boundary limit on drone%d: its outward speed is cut by the geofence pyramid (stop %d cm inside, now %d cm inside), so it can stop inside (the faults are at 0 cm)",
+                      params_.swarm.swarm_ids[i] + params_.swarm.id_offset, static_cast<int>(100.0 * params_.safety.pyramid.stop_margin),
+                      static_cast<int>(100.0 * pyramid_depth));
+        out.log_lines.push_back(buf);
       }
-      if (!changed) break;
+      prev_pyramid_limited_[i] = pyramid_hit;
     }
-    const bool limited = cone_hit || wall_hit;
-    if (limited && !prev_cone_limited_[i] && now - last_cone_log_[i] > 5.0) {   // log only when the limit starts
-      last_cone_log_[i] = now;
-      char buf[420];
-      std::string what;
-      if (wall_hit) what += "arena wall (stop " + std::to_string(static_cast<int>(100.0 * params_.safety.geo_limit.stop_margin)) + " cm inside, nearest wall " +
-                            std::to_string(static_cast<int>(100.0 * wall_depth)) + " cm away)";
-      if (cone_hit) what += std::string(wall_hit ? " and " : "") + "camera cone (stop " + std::to_string(static_cast<int>(100.0 * params_.safety.cone.stop_margin)) +
-                            " cm inside, now " + std::to_string(static_cast<int>(100.0 * cone_depth)) + " cm inside)";
-      std::snprintf(buf, sizeof(buf), "[SAFETY] boundary limit on drone%d: its outward speed is cut by the %s, so it can stop inside (the faults are at 0 cm)",
-                    params_.swarm.swarm_ids[i] + params_.swarm.id_offset, what.c_str());
+    // geofence profile of the high level: log its start / end, and tell the mission the first tick a drone is at the stop line
+    const BoundaryLimit& bl = desired[i].boundary;
+    const int id = params_.swarm.swarm_ids[i] + params_.swarm.id_offset;
+    // the ON / OFF lines have hysteresis (ON beyond 1 cm, OFF 5 mm inside the rest line): a drone resting on R with mocap noise must not flicker
+    const bool wall_active = bl.active && (prev_wall_active_[i] || -bl.depth > 0.01) && (!prev_wall_active_[i] || bl.depth < 0.005);
+    if (wall_active && !prev_wall_active_[i]) {
+      char buf[260];
+      std::snprintf(buf, sizeof(buf), "[SAFETY] geofence profile ON drone%d: %.0f cm beyond the rest line, braking at %.2f m/s2 to stop %.0f cm further out",
+                    id, -100.0 * bl.depth, params_.safety.geo_limit.a_brake, 100.0 * params_.safety.geo_limit.stop_distance);
+      out.log_lines.push_back(buf);
+    } else if (!wall_active && prev_wall_active_[i]) {
+      char buf[120];
+      std::snprintf(buf, sizeof(buf), "[SAFETY] geofence profile OFF drone%d: back inside the rest line", id);
       out.log_lines.push_back(buf);
     }
-    prev_cone_limited_[i] = limited;
+    if (bl.reached && !prev_wall_reached_[i]) mission_->reportBoundaryReached(static_cast<DroneId>(i));
+    prev_wall_active_[i] = wall_active;
+    prev_wall_reached_[i] = bl.reached;
   }
-  const bool use_override = use_filter || params_.safety.cone.enabled || params_.safety.geo_limit.enabled;
+  const bool use_override = use_filter || params_.safety.pyramid.enabled;
   std::vector<bool> blocked(n, false);
   double blocked_distance = 0.0;
   for (size_t i = 0; i < n; ++i) {

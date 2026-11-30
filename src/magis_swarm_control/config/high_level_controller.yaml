@@ -29,3 +29,16 @@ swarm_control_node:
       speed: 0.25 # maximum speed m/s
       accel: 0.25 # maximum acceleration m/s^2
       freeze_ramp: 0.6 # s, time to slow down to a stop (and to speed up again) when the safety check freezes a move group
+
+    go_to: # the GOTO command: a minimum-jerk move from the drone's reference to the point, planned here (not a step of the hold point)
+      speed: 0.40 # m/s, peak speed of the move
+      accel: 0.40 # m/s^2, peak acceleration of the move (duration = longest of 1.875 L / speed and sqrt(5.7735 L / accel))
+
+    takeoff: # the climb the controller flies from the hand-off (which happens at once on TAKEOFF, from the floor): a minimum-jerk move to (x0, y0, h), planned here
+      speed_z: 0.50 # m/s, peak and cap of the climb speed. 1 m takes about 3.45 s from the floor (1.875 L / speed, L = 0.92 m)
+      speed_xy: 0.50 # m/s, cap of the horizontal speed during the climb (the drone holds x/y, this limits the pull back to the start point)
+      accel_z: 1.00 # m/s^2, peak vertical acceleration (sqrt(5.7735 L / accel) is below the speed-limited time for L < 4 m)
+      accel_xy: 0.50 # m/s^2, peak horizontal acceleration
+      floor_height: 0.10 # m, the drone is off the floor when z is this far above its start z (not below ~0.08: a rocking drone raises its body origin 2.7 cm).
+                         # Until then the x/y reference is the start point (x0, y0), and the low level replaces its x/y loops by a pull back to it that
+                         # grows exponentially with the distance (low_level_controller.yaml floor_hold; integrators cleared, no wind-up).
