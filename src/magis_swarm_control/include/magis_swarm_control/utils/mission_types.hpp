@@ -2,6 +2,7 @@
 // Mission vocabulary: final states and the messages between mission, safety, low level and ros.
 // No ROS. toString() for every enum is in src/utils/mission_types.cpp (all log lines use it).
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -52,10 +53,11 @@ enum class OperatorCommandType { ARM, TAKEOFF, FORMATION, WAVE, STOP, LAND, KILL
 struct OperatorCommand {
   OperatorCommandType type = OperatorCommandType::STATUS;
   int         num_drones = 0;   // FORMATION
-  double      radius = 0.0;     // FORMATION circle: ring radius m, 0 = from formation.spacing
+  double      radius = 0.0;     // FORMATION circle: ring radius m; line: neighbour gap m (centre to centre); 0 = formation.spacing
+  double      angle_deg = std::numeric_limits<double>::quiet_NaN();   // FORMATION line: direction of the line from +x, CCW deg; NaN = formation.theta
   std::string shape;            // FORMATION: circle | line; WAVE: empty (formation wave) | bob | circle (one drone)
   std::vector<double> values;   // WAVE bob: height m, s per cycle, cycles; WAVE circle: radius m, s per lap, laps (0 to 3 given)
-  double      z_k = 1.0;        // WAVE [k] (formation wave, circular): omega_z = k (N/2) omega; 1 = the equations as written
+  double      z_k = 1.0;        // WAVE [k] (formation wave) circular: omega_z = k (N/2) omega; line: phase step k x; 1 = the yaml wave
   double      speed = 1.0;      // WAVE k [v]: ring speed factor on the fastest the drones can follow (wave.z_track_speed)
   double      height = 0.0;     // TAKEOFF, 0 = mission.yaml value
   DroneId     target = -1;      // KILL: one drone, -1 = all; GOTO: the drone that moves (number, then index)
