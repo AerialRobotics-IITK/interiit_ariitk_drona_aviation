@@ -82,6 +82,11 @@ class MissionDecision {
   void startTakeoff(const OperatorCommand& cmd, double now, MissionOutput& out);
   void updateTakeoff(double now, MissionOutput& out);
   void finishTakeoff(const char* caller, double now, MissionOutput& out);
+  // staggered take-off (mission.takeoff_stagger_*): groups of drones that are not close to each other, one group after the other
+  bool planTakeoffGroups(std::string& refusal);                          // fills takeoff_groups_; false = too close, refusal says why
+  void launchTakeoffGroup(size_t group, double now, MissionOutput& out); // take_off for the drones of the group, move-away of their hovering neighbours
+  void checkProximity(double now, MissionOutput& out);                   // two airborne drones closer than proximity_land.distance both land
+  bool takeoffGroupsPending() const { return takeoff_group_ + 1 < takeoff_groups_.size(); }
   // formation states (S7/S8)
   void startFormation(const OperatorCommand& cmd, double now, MissionOutput& out);
   bool formationSlotsInView(const OperatorCommand& cmd, MissionOutput& out);   // false: a slot is too near the camera view edge (refused)
@@ -92,6 +97,7 @@ class MissionDecision {
   std::vector<Vec3> participantPositions() const;
   bool enterNextGroup(double now, MissionOutput& out);          // false: no group left -> HOLD
   void replan(const std::string& why, double now, MissionOutput& out);
+  void holdAirborneHere();                                             // every airborne drone with an active controller holds its position
   void endFormation(const char* caller, double now, MissionOutput& out);
   void stopCommand(double now, MissionOutput& out);
   const MoveGroup* currentGroup() const;
@@ -163,7 +169,10 @@ class MissionDecision {
   bool arm_failed_ = false;
   std::string arm_failure_;
   double takeoff_height_ = 0.0;            // h of the running take-off, m
-  double takeoff_started_ = -1.0;          // clock at the TAKEOFF command (takeoff_timeout)
+  double takeoff_started_ = -1.0;          // clock at the TAKEOFF command, or at the start of the latest take-off group (takeoff_timeout)
+  std::vector<std::vector<DroneId>> takeoff_groups_;   // staggered take-off: the drones of each group (one group when nobody is close)
+  size_t takeoff_group_ = 0;               // index of the group that is taking off now
+  std::vector<std::pair<DroneId, DroneId>> takeoff_close_pairs_;   // (hovering, taking off) close pairs: exempt from proximity_land until they are apart
 
   // formation state
   FormationStage stage_ = FormationStage::PLANNING;

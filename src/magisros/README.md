@@ -15,7 +15,7 @@ ros2 launch magisros magisros.launch.py namespace:=drone2 fcu_url:=tcp://127.0.0
 | `imu` | `~/imu/data`, `~/imu/mag` (FLU = REP-103 `base_link`, orientation ENU) |
 | `altitude` | `~/altitude` |
 | `battery` | `~/battery` |
-| `rc_io` | `~/rc/in`, `~/rc/override` (expires after 0.5 s), `rpty` (`magisros_msgs/Rpty`: roll, pitch, throttle, yaw in µs, held until the next message; 0 releases a channel, all 0 releases the override; `/droneK/rpty`; parameter `rpty_timeout`, 0 = hold). Sticks only: it cannot arm |
+| `rc_io` | `~/rc/in`, `~/rc/override` (expires after 0.5 s), `rpty` (`magisros_msgs/Rpty`: roll, pitch, throttle, yaw in µs, held until the next message; 0 releases a channel, all 0 releases the override; `/droneK/rpty`; parameter `rpty_timeout`, default 0.5 s, 0 = hold). Sticks only: it cannot arm |
 | `command` | `arm` (`std_srvs/SetBool`), `take_off` (`magisros_msgs/TakeOff`), `land` (`std_srvs/SetBool`): relative names: `/droneK/arm`, `/droneK/take_off`, `/droneK/land` in namespace droneK, `/arm`, `/take_off`, `/land` with `plutonode`; deprecated aliases `~/cmd/arming`, `~/cmd/takeoff`, `~/cmd/land`; `~/set_mode` |
 | `pluto_compat` | `drone_command` + global `/drone_command` (`pluto_index`), `drone_ap_command`, `/pluto_service`: the `plutonode` interface of `pluto_ros2_package` |
 
@@ -42,8 +42,7 @@ in a new terminal before taking off (`ros2 launch magis_swarm_control swarm_cont
 count:=4 use_sim_time:=true`, without `use_sim_time` on a real drone) and leave it running; it calls
 `arm` / `take_off` / `land` itself when you send `ARM`, `TAKEOFF`, `LAND` on `/swarm/command`.
 Without a controller the drone just hovers at lift-off height (a warning is logged).
-For the swarm controller set `rpty_timeout` to about 0.3 s, so magisros takes the sticks back
-if the controller dies.
+`rpty_timeout` is 0.5 s by default, so magisros takes the sticks back (centred, altitude hold) if the controller dies.
 Parameters: `allow_msg_arming` (false), `default_takeoff_altitude` (1.0 m),
 `takeoff_alt_min` / `takeoff_alt_max` (0.2 / 2.5 m), `arm_timeout` (2.0 s). The `command`
 plugin needs `sys_status` (armed flag) and `altitude` to confirm arming and to climb.
@@ -85,13 +84,19 @@ centre, and a z-up (ENU) mocap world. Use `/<name>/odom` as your controllers' fe
 in µs (1000..2000, 1500 = centre). The values are stored and held until the next message
 (a timer re-applies them at 20 Hz) and override the sticks of a held `drone_command`; the
 newest source wins. `0` releases a channel, all four `0` release the override. It has no AUX
-channels and cannot arm. `rpty_timeout` (s, default 0 = hold) releases it after that long
-without a message. With the controller running set `rpty_timeout` to about 0.3 (the controller
-streams `rpty` at 50 Hz), so a dead controller cannot leave a stale tilt held.
+channels and cannot arm. `rpty_timeout` (s, default 0.5; 0 = hold) releases it after that long
+without a message: the sticks centre and the altitude hold keeps the drone level (the controller
+streams `rpty` at 50 Hz), so a dead controller cannot leave a stale tilt held. The link (`fcu.py`)
+reads with a 0.25 s timeout and waits 0.25 s before it reconnects.
 
 ```bash
 ros2 topic pub -r 10 /drone1/rpty magisros_msgs/msg/Rpty "{roll: 1500, pitch: 1560, throttle: 1500, yaw: 1500}"
 ```
+
+## FCU link timing
+The TCP link (`fcu.py`) reads with a 0.25 s socket timeout (`READ_TIMEOUT`; only the wake-up interval,
+a quiet link is not an error) and retries a failed connect or a lost link every 0.25 s (`RETRY_WAIT`),
+without a limit; one connect attempt gives up after 3 s. A stalled but open connection is not a lost link.
 
 ## How it flies the firmware
 - RC is streamed at 50 Hz from its own thread. AUX channels hold arm and mode

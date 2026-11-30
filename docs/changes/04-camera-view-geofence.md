@@ -29,9 +29,8 @@ circular cone; none of them knows the real field of view of the camera the EKF f
 | File | Change |
 |---|---|
 | `include/.../safety/camera_view.hpp`, `src/safety/camera_view.cpp` | `CameraView` (region, force field, hard wall) and `CameraViewGuard` (outside clock, return to the origin). Plain C++, no ROS. |
-| `config/geofence.yaml` (new) | all settings (`safety.camera_view.*`), moved apart from `safety.yaml`; the pose keys are written by the launch file |
-| `config/safety.yaml` | the camera-view block removed (pointer comment left); no other key touched |
-| `launch/swarm_control.launch.py` | merges `geofence.yaml`; reads the camera pose and intrinsics from the new `cameras_file:=` argument with `aruco_detection.geometry.load_cameras` |
+| `config/safety.yaml` | new `camera_view` block: all settings (`safety.camera_view.*`); the pose keys are written by the launch file; no other key touched |
+| `launch/swarm_control.launch.py` | reads the camera pose and intrinsics from the new `cameras_file:=` argument with `aruco_detection.geometry.load_cameras` |
 | `src/magis_bringup/Makefile` | `make controller` passes the profile's `cameras_file`; `make test` runs the new test |
 | `src/ros/swarm_control_node.cpp`, `include/.../ros/swarm_control_node.hpp` | one guard per drone in `controlTick()` step 7a; start-up log of the usable view |
 | `src/ros/params.cpp`, `src/utils/utils.cpp`, `include/.../utils/utils.hpp` | `CameraViewParams`: reading and validation |
@@ -40,7 +39,7 @@ circular cone; none of them knows the real field of view of the camera the EKF f
 
 ## How to use
 On by default. It needs the camera pose: `make controller` passes the profile's `cameras_file` (also `./swarm_controller.sh`). Without it the node prints
-`camera view force field OFF: ...` and drones are not held. Switch it off with `camera_view.enabled: false` in `config/geofence.yaml`
+`camera view force field OFF: ...` and drones are not held. Switch it off with `camera_view.enabled: false` in `config/safety.yaml`
 (or one test with `profile:=file.yaml`). The node logs `[SAFETY] camera view: ...` when the wall acts, a return starts and a return ends.
 
 ## Verification

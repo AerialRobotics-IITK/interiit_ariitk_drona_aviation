@@ -3,11 +3,11 @@
 The overhead camera only sees a drone while its marker is inside the picture. This measure keeps every flying drone inside the
 **usable part of the camera's field of view**, in every state of the swarm, and sends a drone that has left it back to the origin.
 
-Code paths are relative to `src/magis_swarm_control/`. Every number named here is a key of `config/geofence.yaml` unless another file is given.
+Code paths are relative to `src/magis_swarm_control/`. Every number named here is a key of `config/safety.yaml` unless another file is given.
 
 | | |
 |---|---|
-| Settings | `config/geofence.yaml` (`safety.camera_view.*`) |
+| Settings | `config/safety.yaml` (`safety.camera_view.*`) |
 | Code | `include/magis_swarm_control/safety/camera_view.hpp`, `src/safety/camera_view.cpp` (`CameraView`, `CameraViewGuard`) |
 | Where it acts | `src/ros/swarm_control_node.cpp`, `controlTick()`, step 7a (velocity setpoints) |
 | Camera pose | read by `launch/swarm_control.launch.py` from the cameras file of the profile |
@@ -30,7 +30,7 @@ look-alike marker on the floor, and the drone flew away. Holding the drone insid
 | `geofence` (fault) | the arena box (`swarm.arena_min/max`) | F1 fault, the drone lands after `fault_persist_time` | `safety.yaml` |
 | `geofence_limit` | the arena walls | outward speed cut so the drone stops inside | `safety.yaml` |
 | `camera_cone` | a circular cone over the arena centre (off) | the same two, for a cone | `safety.yaml` |
-| **`camera_view`** (this document) | **the real field of view of the camera, at the drone's height** | **force field, hard wall, return to the origin** | **`geofence.yaml`** |
+| **`camera_view`** (this document) | **the real field of view of the camera, at the drone's height** | **force field, hard wall, return to the origin** | **`safety.yaml`** |
 
 They are independent and can be on together. The speed limits are swept together (section 5), so none of them gives back what another cut.
 
@@ -118,7 +118,7 @@ profile cameras_file  ->  make controller  ->  swarm_control.launch.py cameras_f
 (`R_wc`, `yaw/pitch`, `forward/up_hint`, `nadir_tilt_deg`). If no file is given, it does not exist, or it cannot be read, `pose_loaded`
 stays `false`: the node prints `camera view force field OFF: ... drones are NOT held inside the view` and the measure does nothing.
 
-## 7. Settings (`config/geofence.yaml`)
+## 7. Settings (`config/safety.yaml`)
 
 | Key (`safety.camera_view.`) | Default | Unit | Meaning |
 |---|---|---|---|
@@ -150,7 +150,7 @@ camera view force field ON: usable view at z = 1.0 m is x -1.65..1.91, y -1.24..
 [SAFETY] camera view: drone1 is at the edge of the usable view (8 cm inside): its outward speed is cut, the force field pushes it back in
 [SAFETY] camera view: drone1 has been 0.21 m outside the usable view for 1.0 s (at ...): RETURN TO ORIGIN (0.00, 0.00), the mission for this drone is overridden until it is back
 [SAFETY] camera view: drone1 is back at the origin (0.12 m from the origin, 0.80 m inside the view): the mission has it back
-camera view force field OFF: enabled in config/geofence.yaml, but no camera pose was loaded ...        (warning, at start)
+camera view force field OFF: enabled in config/safety.yaml, but no camera pose was loaded ...        (warning, at start)
 ```
 
 ## 9. Tests

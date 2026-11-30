@@ -15,6 +15,7 @@ constexpr double REPORT_GRACE = 1.0;      // s
 constexpr int REPORTS_TO_REVERT = 2;
 constexpr double DT_MIN = 1e-3, DT_MAX = 0.1;  // s, tick dt limits (from node.py)
 constexpr double RAD2DEG = 180.0 / M_PI;
+constexpr double GRAVITY = 9.80665;  // m/s^2 (as in velocity_loop.cpp)
 
 // true if the firmware reports this mode box as active
 bool hasBox(const std::vector<std::string>& boxes, const char* name) {

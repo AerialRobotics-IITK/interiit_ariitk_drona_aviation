@@ -16,7 +16,7 @@ using Vec3 = Eigen::Vector3d;   // m, world ENU frame unless named *_body
 using DroneId = int;            // 0 .. num_drones-1, index into every vector
 using Path = std::vector<Vec3>; // polyline of straight segments, world frame
 
-struct ArenaBounds {  // mission.yaml: geofence
+struct ArenaBounds {  // mission.yaml: the flight arena box
   Vec3 min;           // m
   Vec3 max;           // m
 };
@@ -58,25 +58,27 @@ struct ReferencePoint {  // where a drone should be at time t
   Vec3 acceleration = Vec3::Zero();  // m/s^2, feed-forward (project sends 0)
   double yaw = 0.0;                  // rad
   double yaw_rate = 0.0;             // rad/s (project sends 0)
+  double max_vel_xy = 0.0;           // m/s, extra horizontal speed cap while this reference is flown (0 = only low_level.max_vel_xy)
+  double max_vel_z = 0.0;            // m/s, extra vertical speed cap (0 = only low_level.max_vel_z); set by the take-off climb
 };
 
 enum class ZModeSetting { ALTHOLD, DIRECT };  // low_level_controller.yaml z_mode
 
 enum class FaultCode {  // WHAT was detected (the response is FaultState)
   NONE,
-  ODOM_LOST, GEOFENCE,                // -> F1 FALLBACK
+  ODOM_LOST,                           // -> F1 FALLBACK
   LOW_BATTERY, CRASH, SIGNAL_LOSS,    // -> F1 FALLBACK
   FCU_DISARMED,                       // -> F1 FALLBACK (disarmed in the air)
   KILL_SWITCH,                        // -> F2 EMERGENCY_STOP
   LINK_LOST,                          // -> F1 (connected false / status too old)
-  CAMERA_CONE,                        // -> F1 FALLBACK (outside the cone the camera sees)
   TOO_CLOSE, OFF_PATH, LAGGING        // freeze reasons only, never a fault state
 };
 
 struct DesiredState {  // high level -> low level, one per drone
-  ReferencePoint ref;      // position + velocity feed-forward, yaw
+  ReferencePoint ref;      // position + velocity + acceleration feed-forward, yaw
   double stamp = 0.0;      // s
   bool valid = false;      // false -> low level holds (setpoint lost)
+  bool on_floor = false;   // take-off, drone not off the floor yet: the low level replaces its x/y loops by the exponential pull back to the start point
 };
 
 struct AttitudeThrustCommand {  // low level -> /droneK/rpty
@@ -127,6 +129,10 @@ struct MissionParams {  // mission.yaml
   double takeoff_height;    // m, h
   bool takeoff_together;
   double takeoff_timeout;   // s
+  bool takeoff_stagger_enabled;          // close drones take off one group after the other
+  double takeoff_stagger_d_min;          // m, centre distance at or below which TAKEOFF is refused
+  double takeoff_stagger_d_max;          // m, centre distance above which two drones are not close
+  double takeoff_stagger_clear_distance; // m, a hovering drone moves to this distance from the drone that takes off next to it
   double arm_timeout;       // s, ARM error -> logged -> back to PREFLIGHT
   double initial_settle_pos_tol;     // m, take-off: |z - h|
   double initial_settle_drift_tol;   // m, take-off: xy drift from the start point
@@ -181,10 +187,25 @@ struct TransitionParams {  // high_level_controller.yaml
   double freeze_ramp;  // s
 };
 
+struct GoToParams {    // high_level_controller.yaml: go_to (the GOTO command flies a minimum-jerk move)
+  double speed;        // m/s peak
+  double accel;        // m/s^2 peak
+};
+
+struct TakeoffParams {  // high_level_controller.yaml: takeoff (the climb the controller flies after magisros' hand-off)
+  double speed_z;      // m/s, peak and cap of the climb speed
+  double speed_xy;     // m/s, cap of the horizontal speed during the climb (the drone holds x/y)
+  double accel_z;      // m/s^2, peak vertical acceleration of the minimum-jerk climb
+  double accel_xy;     // m/s^2, peak horizontal acceleration (pull back to the start point)
+  double floor_height; // m, the drone counts as off the floor when z is this far above where it started; until then x/y is held at the start point
+};
+
 struct HighLevelParams {  // high_level_controller.yaml
   FormationParams formation;
   PlannerParams planner;
   TransitionParams transition;
+  GoToParams go_to;
+  TakeoffParams takeoff;
 };
 
 // Not a parameter: the wave type follows the existing formation (line -> LINEAR, circle -> CIRCULAR).
@@ -300,12 +321,12 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   double t_lost;              // s, odom age -> ODOM_LOST
   bool link_lost_enabled;     // LINK_LOST
   double fcu_timeout;         // s, magisros status age -> LINK_LOST
-  bool geofence_enabled;      // GEOFENCE (the limits are swarm.arena_min / arena_max)
   bool crash_enabled;         // CRASH
   bool fcu_disarmed_enabled;  // FCU_DISARMED (disarmed in the air)
   bool low_battery_enabled;   // LOW_BATTERY (fcu.low_battery)
   bool signal_loss_enabled;   // SIGNAL_LOSS
-  bool camera_cone_enabled;   // CAMERA_CONE fault: outside the camera cone (same switch as camera_cone.enabled)
+  bool proximity_land_enabled;   // two airborne drones closer than proximity_land_distance both land
+  double proximity_land_distance;   // m, centre to centre (3-D)
   // freeze of a move group
   bool too_close_enabled;     // TOO_CLOSE (live pair distance)
   double d_stop;              // m, live pair gap -> freeze
@@ -330,6 +351,8 @@ struct LowLevelParams {  // low_level_controller.yaml
   double vel_kp_xy, vel_ki_xy, vel_kd_xy;
   double vel_d_lpf_hz, vel_i_max;
   double max_accel_xy, max_accel_slew, drag_ff_xy;
+  // take-off, drone still on the floor: the pull back to the start point grows exponentially with the distance from it
+  double floor_a0, floor_r0, floor_damping;
   // attitude
   double max_tilt_deg, stick_per_deg;
   std::vector<double> tilt_map_deg;
