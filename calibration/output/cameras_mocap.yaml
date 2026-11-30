@@ -1,0 +1,105 @@
+# camera pose in the MOCAP frame, written by calibration/mocap_board_align.py from the ChArUco board session roof_20261129_011443.
+# The world of the camera (cameras_calibrated.yaml) = world_from_mocap * mocap. Used by analyze.py / localization_eval.
+intrinsics:
+  width: 1920
+  height: 1080
+cameras:
+- index: 1
+  name: cam1
+  position:
+  - 2.592012772536953
+  - -0.12735052139498235
+  - 3.1322721802925075
+  R_wc:
+  - 0.02678031043802256
+  - -0.9845065144743252
+  - 0.17329090550417628
+  - -0.9993912873854601
+  - -0.030245430110295596
+  - -0.01738587517135274
+  - 0.022357765337210612
+  - -0.17271982200968553
+  - -0.9847172149475543
+  intrinsics:
+    fx: 1466.038215
+    fy: 1466.038215
+    cx: 930.15837
+    cy: 505.191044
+    width: 1920
+    height: 1080
+    distortion:
+    - 0.018888
+    - -0.068833
+    - 0.00223
+    - -0.002661
+    - 0.0
+marker:
+  corner_grow_px: 1.516
+  size_m: 0.04953
+  scale_separated: false
+  samples: 4
+mocap:
+  frame: mocap
+  tool: calibration/mocap_board_align.py
+  date: '2026-11-29 01:21:23'
+  bag: /home/vaibhav/.magis/bags/board_calib_20261128_194408
+  base_cameras_file: /home/vaibhav/interiit_ariitk_drona_aviation/calibration/output/cameras_calibrated.yaml
+  session: roof_20261129_011443
+  board_topic: /real/mocap/charuco/pose
+  body_height_m: 0.014
+  time_offset_s: 0.0
+  world_from_mocap:
+    t:
+    - -0.028390164459123228
+    - -3.0044285641110555
+    - -0.01499727882945507
+    q_xyzw:
+    - -0.000360418356550924
+    - -0.004046664881963402
+    - 0.6995910068780193
+    - 0.7145319570861337
+    sigma_mm_deg:
+    - 5.437644946228126
+    - 2.071785659000678
+    - 8.274081544244623
+    - 0.12298220256266523
+    - 0.19396740585902006
+    - 0.09879392605213216
+  board_body_to_grid:
+    t:
+    - 1.590829719232668e-06
+    - -0.0002593950410074892
+    - -0.013992323342040236
+    q_xyzw:
+    - 0.008263907500521984
+    - -0.003948214473676297
+    - -0.7009139103172468
+    - 0.7131870790746838
+  placements:
+  - name: p1
+    residual_mm: 0.3752471040424164
+    residual_deg: 0.6983463318578985
+  - name: p2
+    residual_mm: 3.183779784654774
+    residual_deg: 0.9176186565960645
+  - name: p3
+    residual_mm: 1.676956418422754
+    residual_deg: 0.2835233676501273
+  - name: p4
+    residual_mm: 3.1513497959583914
+    residual_deg: 0.31349534907331245
+  - name: p5
+    residual_mm: 2.153892577782113
+    residual_deg: 0.24099161163705593
+  rmse_mm: 2.3520078957635224
+  warnings: []
+  camera_body_in_optical:
+    t:
+    - 0.052666127560608234
+    - 0.03314720997123155
+    - 0.12605675704850938
+    q_xyzw:
+    - 0.004222044247388353
+    - -0.051418293101462356
+    - -0.700602047524162
+    - 0.7116846945676555
