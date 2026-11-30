@@ -38,8 +38,10 @@ GPU     ?= auto
 RUN_DIR ?= $(HOME)/.magis/sitl
 ROS_DOMAIN_ID ?= 0
 # ArUco camera tracking (aruco_detection)
-# printed marker side [cm]: the profile's marker_cm, else 6 (60 mm markers); feeds make camera (the detector), make ekf_fusion, the replay
-MARKER_CM  ?= $(or $(call PCFG,marker_cm,),6)
+# printed drone marker side [cm]: drone_marker_cm of config/markers.yaml (THE place for marker sizes; MARKER_CM=.. on the command line wins,
+# a profile's marker_cm: too), else 6; feeds make camera (the detector), make ekf_fusion, Gazebo, the replay
+MARKERS_FILE ?= $(WS)/src/magis_bringup/config/markers.yaml
+MARKER_CM  ?= $(or $(call PCFG,marker_cm,),$(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py drone_marker_cm $(MARKERS_FILE) 2>/dev/null),6)
 MARKER_DICT ?= 3x3
 CAM_FPS    ?= 30
 ODOM       ?=

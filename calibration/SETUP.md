@@ -55,7 +55,7 @@ deg from the floor" (> 2 deg = not flat). Tested on rendered images: camera with
 ## 4. Use it
 ```bash
 make use real-camera; make camera; make drones FCU=...             # terminal 1: camera driver; terminal 2: the drone (magisros)
-make aruco MARKER_CM=6.0 ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=<value>"
+make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=<value>"
 ```
 
 ## 5. Check it

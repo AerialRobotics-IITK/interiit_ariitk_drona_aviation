@@ -11,8 +11,8 @@ steps: [mocap, camera, drones, ekf_fusion, controller]
 #         for one run: make camera MODE=usb   (a camera_mode: line here would override that file)
 tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof
 cameras_file: calibration/output/cameras_calibrated.yaml   # given to the detector AND ekf_fusion (the frame the drones fly in)
-marker_cm: 6                # cm, printed black square of the drone markers (measured 29 Nov: 6.0 cm); detector + ekf_fusion
-corner_grow_px: 1.06        # px, detector corner bias measured by the Jetson board session roof_20261129_184425 (environment_report.txt; one test marker, assumed 49.5 mm); 0 = drone ~30 cm too low
+# marker size: src/magis_bringup/config/markers.yaml (drone_marker_cm), the same for every profile
+corner_grow_px: 0           # px, 3x3 drone markers on the Jetson camera: fitted 30 Nov at 6 known heights (floor..1.24 m) -> ~0.1 px; the old 1.06 (board test marker) read the floor 17 cm high. Recheck: tmp/z_offset_fit.py
 extrinsics_file: calibration/output/cameras_mocap.yaml     # camera pose in the mocap frame: analysis only
 needs_files: [cameras_file, extrinsics_file]               # swarm_up.sh / make start refuse to start when one is missing
 use_sim_time: false
