@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <limits>
 
-#include "magis_swarm_control/safety/geofence_pyramid.hpp"
 #include "magis_swarm_control/utils/math_utils.hpp"
 
 namespace magis_swarm_control {
@@ -105,17 +104,8 @@ std::string HighLevelController::startGoto(DroneId drone, const Vec3& target, co
   if (drone < 0 || drone >= static_cast<int>(gotos_.size()) || drone >= static_cast<int>(snap.drones.size())) return "no such drone";
   if (gotos_[drone].valid) return "a GOTO is already running for this drone (STOP, or wait for it to arrive)";
   const Vec3 start = holds_[drone].valid ? holds_[drone].point : snap.drones[drone].position;
-  // the target must lie inside the rest lines (where a drone may come to rest) and inside the arena in z
+  // the target must lie inside the arena in z
   const ArenaBounds& a = params_.swarm.arena;
-  if (params_.safety.geo_limit.enabled) {
-    const Vec3 inside = geofence_.clampToRest(target, fence_tight_);
-    if ((inside - target).norm() > 1e-9) {
-      char text[200];
-      std::snprintf(text, sizeof(text), "target (%.2f, %.2f) is outside the geofence rest lines, nearest allowed point (%.2f, %.2f)",
-                    target.x(), target.y(), inside.x(), inside.y());
-      return text;
-    }
-  }
   if (target.z() < a.min.z() || target.z() > a.max.z()) {
     char text[160];
     std::snprintf(text, sizeof(text), "target z %.2f m is outside the arena (%.2f to %.2f m)", target.z(), a.min.z(), a.max.z());
@@ -138,10 +128,6 @@ std::string HighLevelController::startGoto(DroneId drone, const Vec3& target, co
                 PEAK_SPEED * L / r.T, PEAK_ACCEL * L / (r.T * r.T));
   note = text;
   return "";
-}
-
-Vec3 HighLevelController::restPoint(const Vec3& p) const {
-  return params_.safety.geo_limit.enabled ? geofence_.clampToRest(p, fence_tight_) : p;
 }
 
 // ------------------------------------------------------------------------------ planning
@@ -376,7 +362,7 @@ std::string HighLevelController::startWave(const std::vector<DroneId>& drones, c
         refusal = text;
       }
     }
-    // the whole ring (radius R round the fitted centre, at the top and bottom of the bobbing) inside the arena and geofence pyramid
+    // the whole ring (radius R round the fitted centre, at the top and bottom of the bobbing) inside the arena
     const Vec3& c = wave_centre_;
     for (int i = 0; i < 72 && refusal.empty(); ++i) {
       const double th = 6.283185307179586 * i / 72.0;
@@ -403,19 +389,13 @@ std::string HighLevelController::startWave(const std::vector<DroneId>& drones, c
   return "";
 }
 
-// inside the arena (with the geofence margin) and inside the geofence pyramid (with its margin)
+// inside the arena
 std::string HighLevelController::insideLimits(const Vec3& p) const {
   const ArenaBounds& a = params_.swarm.arena;
-  const double m = params_.safety.geo_limit.rest_margin;   // a path must stay inside the rest lines
   char text[160];
-  if (p.x() < a.min.x() + m || p.x() > a.max.x() - m || p.y() < a.min.y() + m || p.y() > a.max.y() - m ||
+  if (p.x() < a.min.x() || p.x() > a.max.x() || p.y() < a.min.y() || p.y() > a.max.y() ||
       p.z() < a.min.z() || p.z() > a.max.z()) {
     std::snprintf(text, sizeof(text), "the path leaves the arena at (%.2f, %.2f, %.2f)", p.x(), p.y(), p.z());
-    return text;
-  }
-  const PyramidParams& c = params_.safety.pyramid;
-  if (c.enabled && GeofencePyramid(c).depth(p) < c.stop_margin) {
-    std::snprintf(text, sizeof(text), "the path leaves the geofence pyramid at (%.2f, %.2f, %.2f)", p.x(), p.y(), p.z());
     return text;
   }
   return "";
@@ -587,17 +567,12 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
       }
       if (tau >= 1.0) setHold(static_cast<DroneId>(i), G.target);   // arrived: the target is the hold point from the next tick
     } else if (holds_[i].valid) {
-      // a held drone rests inside the geofence rest lines (a hold point beyond them would pull it into the braking zone)
-      d.ref.position = params_.safety.geo_limit.enabled ? geofence_.clampToRest(holds_[i].point, fence_tight_) : holds_[i].point;
+      d.ref.position = holds_[i].point;
       d.ref.velocity = Vec3::Zero();
     } else {
       continue;   // DesiredState{} has valid = false: the low level holds on its own
     }
     d.ref.yaw = params_.high_level.formation.yaw;   // yaw rate stays 0
-    // geofence profile of this drone (not while it lands: the landing holds x/y where it started)
-    if (params_.safety.geo_limit.enabled && !landings_[i].valid && i < snap.drones.size() && snap.drones[i].stamp >= 0.0 &&
-        snap.drones[i].odom_fresh)
-      d.boundary = geofence_.profile(snap.drones[i].position, snap.drones[i].velocity, fence_tight_);
     d.stamp = now;
     d.valid = true;
   }

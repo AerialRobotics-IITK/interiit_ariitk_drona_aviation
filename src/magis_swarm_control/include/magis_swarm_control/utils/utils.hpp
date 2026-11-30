@@ -16,7 +16,7 @@ using Vec3 = Eigen::Vector3d;   // m, world ENU frame unless named *_body
 using DroneId = int;            // 0 .. num_drones-1, index into every vector
 using Path = std::vector<Vec3>; // polyline of straight segments, world frame
 
-struct ArenaBounds {  // mission.yaml: geofence
+struct ArenaBounds {  // mission.yaml: the flight arena box
   Vec3 min;           // m
   Vec3 max;           // m
 };
@@ -66,32 +66,16 @@ enum class ZModeSetting { ALTHOLD, DIRECT };  // low_level_controller.yaml z_mod
 
 enum class FaultCode {  // WHAT was detected (the response is FaultState)
   NONE,
-  ODOM_LOST, GEOFENCE,                // -> F1 FALLBACK
+  ODOM_LOST,                           // -> F1 FALLBACK
   LOW_BATTERY, CRASH, SIGNAL_LOSS,    // -> F1 FALLBACK
   FCU_DISARMED,                       // -> F1 FALLBACK (disarmed in the air)
   KILL_SWITCH,                        // -> F2 EMERGENCY_STOP
   LINK_LOST,                          // -> F1 (connected false / status too old)
-  GEOFENCE_PYRAMID,                   // -> F1 FALLBACK (outside the geofence pyramid)
   TOO_CLOSE, OFF_PATH, LAGGING        // freeze reasons only, never a fault state
-};
-
-// Geofence profile of one drone, made by the high level every tick (GeofenceLimit::profile) and enforced by the low level
-// velocity loop. Per horizontal axis (0 = x, 1 = y) the velocity may lie between v_lo and v_hi. When the low level has to cut a
-// velocity setpoint to v_hi (v_lo) it also adds the acceleration a_hi (a_lo) as feed-forward, so the drone follows the braking
-// (or pull-back) profile instead of only being clipped. Outside the braking zone the interval is open and nothing changes.
-struct BoundaryLimit {
-  bool active = false;     // some axis is inside the braking zone or beyond the stop line
-  bool reached = false;    // some axis is at or beyond the stop line (the drone has used up its braking distance)
-  double v_lo[2] = {-1e9, -1e9};   // m/s, lowest allowed velocity per axis
-  double v_hi[2] = {1e9, 1e9};     // m/s, highest allowed velocity per axis
-  double a_lo[2] = {0.0, 0.0};     // m/s^2, acceleration set point used when v_lo binds (points towards +)
-  double a_hi[2] = {0.0, 0.0};     // m/s^2, acceleration set point used when v_hi binds (points towards -)
-  double depth = 1e9;      // m, distance of the nearest horizontal rest line (negative = beyond it)
 };
 
 struct DesiredState {  // high level -> low level, one per drone
   ReferencePoint ref;      // position + velocity + acceleration feed-forward, yaw
-  BoundaryLimit boundary;  // geofence profile (open interval when the drone is far from the walls)
   double stamp = 0.0;      // s
   bool valid = false;      // false -> low level holds (setpoint lost)
   bool on_floor = false;   // take-off, drone not off the floor yet: the low level replaces its x/y loops by the exponential pull back to the start point
@@ -289,41 +273,16 @@ struct CollisionFilterParams {  // safety.yaml: collision_filter (drone-to-drone
   double block_min_change;  // m/s, a setpoint change smaller than this does not count as braking (does not freeze a move group)
 };
 
-struct GeofenceLimitParams {  // safety.yaml: geofence_limit (braking profile towards the arena walls, horizontal)
-  // Per wall, with R = the rest line: the drone stops beyond R (braking starts there), O = R + stop_distance is where the
-  // profile brings it to a stop, then it is pushed back to R at rest; F = R + fault_distance is the GEOFENCE fault.
-  // R lies rest_margin inside the arena edge once the first hover is reached, and -start_margin outside it before.
-  bool enabled;          // false: no profile (the GEOFENCE fault itself is geofence.enabled)
-  double a_brake;        // m/s^2, deceleration of the braking and of the pull-back (both end at rest)
-  double rest_margin;    // m, R lies this far INSIDE the arena edge after the first hover
-  double start_margin;   // m, R lies this far OUTSIDE the arena edge until the first hover (take-off, first formation)
-  double stop_distance;  // m, O = R + stop_distance: the drone is brought to a stop here
-  double fault_distance; // m, F = R + fault_distance: the GEOFENCE fault line
-  double max_pull_speed; // m/s, largest inward speed of the pull-back
-};
-
-struct PyramidParams {  // safety.yaml: geofence_pyramid (the drone must stay inside the pyramid)
-  bool enabled;          // false: no limit and no fault
-  Vec3 vertex;           // m, the apex
-  Vec3 corner_a;         // m, one corner of the base (a horizontal rectangle at this z)
-  Vec3 corner_b;         // m, the opposite corner of the base (same z as corner_a)
-  double stop_margin;    // m, the drone is stopped this far inside a face
-  double a_brake;        // m/s^2, deceleration used to stop it
-  double lag;            // s, lag of the velocity loop (dead time + time constant)
-};
-
 struct SafetyParams {  // safety.yaml: every measure has its own section with `enabled`
   // faults (F1): each one can be switched off on its own
   bool odom_lost_enabled;     // ODOM_LOST
   double t_lost;              // s, odom age -> ODOM_LOST
   bool link_lost_enabled;     // LINK_LOST
   double fcu_timeout;         // s, magisros status age -> LINK_LOST
-  bool geofence_enabled;      // GEOFENCE (the limits are swarm.arena_min / arena_max)
   bool crash_enabled;         // CRASH
   bool fcu_disarmed_enabled;  // FCU_DISARMED (disarmed in the air)
   bool low_battery_enabled;   // LOW_BATTERY (fcu.low_battery)
   bool signal_loss_enabled;   // SIGNAL_LOSS
-  bool pyramid_enabled;       // GEOFENCE_PYRAMID fault: outside the geofence pyramid (same switch as geofence_pyramid.enabled)
   bool proximity_land_enabled;   // two airborne drones closer than proximity_land_distance both land
   double proximity_land_distance;   // m, centre to centre (3-D)
   // freeze of a move group
@@ -338,8 +297,6 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   double fault_persist_time;  // s, F1 still present -> LANDING
   FaultResponse fault_response;
   CollisionFilterParams collision;
-  PyramidParams pyramid;
-  GeofenceLimitParams geo_limit;
 };
 
 struct LowLevelParams {  // low_level_controller.yaml

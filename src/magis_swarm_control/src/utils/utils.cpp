@@ -144,21 +144,6 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
   positive(o, "proximity_land.distance", p.proximity_land_distance);
-  positive(o, "geofence_limit.a_brake", p.geo_limit.a_brake);
-  nonNegative(o, "geofence_limit.rest_margin", p.geo_limit.rest_margin);
-  nonNegative(o, "geofence_limit.start_margin", p.geo_limit.start_margin);
-  positive(o, "geofence_limit.stop_distance", p.geo_limit.stop_distance);
-  positive(o, "geofence_limit.max_pull_speed", p.geo_limit.max_pull_speed);
-  if (p.geo_limit.fault_distance <= p.geo_limit.stop_distance)
-    o.push_back("geofence_limit.fault_distance must be larger than geofence_limit.stop_distance (the fault line lies beyond the stop line)");
-  const PyramidParams& q = p.pyramid;
-  if (std::fabs(q.corner_a.z() - q.corner_b.z()) > 1e-6) o.push_back("geofence_pyramid: the two base corners need the same z");
-  if (std::fabs(q.corner_a.x() - q.corner_b.x()) < 1e-6 || std::fabs(q.corner_a.y() - q.corner_b.y()) < 1e-6)
-    o.push_back("geofence_pyramid: the two base corners must differ in x and in y (opposite corners of a rectangle)");
-  if (q.vertex.z() <= q.corner_a.z()) o.push_back("geofence_pyramid.vertex must be above the base (z larger than the corners' z)");
-  nonNegative(o, "geofence_pyramid.stop_margin", q.stop_margin);
-  positive(o, "geofence_pyramid.a_brake", q.a_brake);
-  nonNegative(o, "geofence_pyramid.lag", q.lag);
   const CollisionFilterParams& c = p.collision;
   nonNegative(o, "collision_filter.target_gap", c.target_gap);
   nonNegative(o, "collision_filter.stop_margin", c.stop_margin);
@@ -266,14 +251,12 @@ const char* toString(FaultCode v) {
   switch (v) {
     case FaultCode::NONE: return "NONE";
     case FaultCode::ODOM_LOST: return "ODOM_LOST";
-    case FaultCode::GEOFENCE: return "GEOFENCE";
     case FaultCode::LOW_BATTERY: return "LOW_BATTERY";
     case FaultCode::CRASH: return "CRASH";
     case FaultCode::SIGNAL_LOSS: return "SIGNAL_LOSS";
     case FaultCode::FCU_DISARMED: return "FCU_DISARMED";
     case FaultCode::KILL_SWITCH: return "KILL_SWITCH";
     case FaultCode::LINK_LOST: return "LINK_LOST";
-    case FaultCode::GEOFENCE_PYRAMID: return "GEOFENCE_PYRAMID";
     case FaultCode::TOO_CLOSE: return "TOO_CLOSE";
     case FaultCode::OFF_PATH: return "OFF_PATH";
     case FaultCode::LAGGING: return "LAGGING";
