@@ -1,0 +1,17 @@
+# THE ONE PLACE FOR MARKER SIZES. Measure every printed marker with calipers (the BLACK square, without the white margin) and write it here.
+#
+# Who reads what:
+#   drone_marker_cm        -> make camera / aruco / cam_check (ArUco detector + raw_pose_node), make ekf_fusion (PnP), make start /
+#                             swarm_up.sh, Gazebo (the marker on the simulated drones), the vision test. All profiles use it.
+#                             One run with another size: make camera MARKER_CM=6  (the command line wins over this file).
+#   calibration.*          -> calibration/locate_roof_camera.py defaults (--board, --square-mm, --marker-mm); a command-line option wins.
+#
+# After a change: restart make camera and make ekf_fusion (nothing to build). A wrong drone marker size scales the camera distance 1:1:
+# 2 % too small = the drone reads ~6 cm too high at 3.2 m below the camera.
+
+drone_marker_cm: 5.5            # cm, ArUco markers on the drones (custom 3x3 dictionary, ids 1..10; marker K = drone K)
+
+calibration:                    # the ChArUco board lying on the floor for the roof camera pose (locate_roof_camera.py)
+  board: boards/charuco_8x6_85mm_A1.yaml   # board file, relative to calibration/ (must match the print: 8 x 6 squares)
+  charuco_square_mm: 85.0       # mm, measured grid width / 8 (every height of the calibration scales with this)
+  test_marker_mm: 49.5          # mm, the small black test marker below the grid (gives corner_grow_px). NOT the 59.5 mm board markers
