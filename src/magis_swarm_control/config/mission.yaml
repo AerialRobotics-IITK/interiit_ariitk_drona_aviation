@@ -25,7 +25,7 @@ swarm_control_node:
                                    # in it 10-37 % of the time and seldom for hover_hold_time in a row, so TAKING_OFF always ended on
                                    # takeoff_timeout (30 s; 5 min with 3 drones). At 0.10 the same flights held it 6-12 s at a stretch.
       initial_settle_drift_tol: 0.10 # m, the maximum error in xy from commanded when switching from takeoff state to hover state.
-      hover_hold_time: 2.0 # s, how long a move group must stay in tolerance (settle_tol) before the next move group and after takeoff.
+      hover_hold_time: 1.0 # s, how long a move group must stay in tolerance (settle_tol) before the next move group and after takeoff.
       settle_tol: 0.10 # m, the maximum error in position from commanded
       command_hold: 2.5 # s, hold time after each command(formation and wave) for state to settle.
       max_replans: 5 # maximum number of times trajectory is planned again
