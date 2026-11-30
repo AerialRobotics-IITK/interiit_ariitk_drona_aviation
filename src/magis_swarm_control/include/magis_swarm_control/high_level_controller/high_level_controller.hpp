@@ -26,7 +26,20 @@ class HighLevelController {
 
   // Hold points are set only by the mission: (x0, y0, h) after take-off; the slot when a move group ends;
   // the current position when a command is stopped or a fault occurs.
-  void setHold(DroneId drone, const Vec3& point);
+  void setHold(DroneId drone, const Vec3& point);   // also ends a GOTO of that drone
+  // GOTO (test command): one drone in HOVER flies to `target` on a minimum-jerk move from where its reference is now; the duration is
+  // the longest of 1.875 L / go_to.speed and sqrt(5.7735 L / go_to.accel) (never below T_MIN), so peak speed and acceleration stay
+  // within go_to. Position, velocity and acceleration are sent every tick; at the end the target becomes the hold point.
+  // "" = started (note = what is flown, for the log), otherwise the refusal (target outside the rest lines, GOTO already running, ...).
+  std::string startGoto(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, std::string& note);
+  // TAKE-OFF climb: after magisros' hand-off the drone flies from `from` (its measured position) to `target` = (x0, y0, h) on a minimum-jerk
+  // move: peak climb speed takeoff.speed_z, horizontal speed capped at takeoff.speed_xy (the caps go to the velocity loop with every
+  // reference), peak accelerations takeoff.accel_z / accel_xy. The duration is the longest of the z and xy times (never below T_MIN).
+  // Returns what is flown (for the log). At the end the target is the hold point.
+  // Until the measured z is takeoff.floor_height above `from`.z the reference x/y is the target's x/y (no velocity, no acceleration) and
+  // DesiredState::on_floor is set: the low level then pulls the drone back to it with an exponentially growing force (low_level.floor_hold).
+  std::string startTakeoffClimb(DroneId drone, const Vec3& from, const Vec3& target);
+  bool gotoActive(DroneId drone) const;
   // from the collision filter (last tick): a mover with blocked[id] true freezes the move group like a TOO_CLOSE;
   // distance is the centre-to-centre distance of the closest pair, only for the log line
   void setCollisionBlocked(const std::vector<bool>& blocked, double distance);
@@ -62,7 +75,7 @@ class HighLevelController {
   std::string startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& snap, double now);
   // ONE drone alone, no formation: shape "bob" (the linear sine: size = height m, time = s per cycle, count = cycles) or
   // "circle" (size = radius m, time = s per lap, count = laps). Checks speed, limits and that the whole path stays in the
-  // arena and the camera cone, then starts it. "" = started (note = what is flown, for the log), otherwise the refusal.
+  // arena, then starts it. "" = started (note = what is flown, for the log), otherwise the refusal.
   std::string startSoloWave(const std::string& shape, DroneId drone, double size, double time, int count,
                             const SwarmSnapshot& snap, double now, std::string& note);
   void stopWave(double now);       // the wave ends the way it should: the amplitude ramps down to zero
@@ -93,6 +106,18 @@ class HighLevelController {
     bool valid = false;
   };
 
+  struct GotoReference {
+    Vec3 start = Vec3::Zero();    // m, the reference when the GOTO began
+    Vec3 target = Vec3::Zero();   // m
+    double t0 = 0.0;              // s, clock of the first tick that sampled it (-1 = not yet)
+    double T = 1.0;               // s, duration of the move
+    double cap_xy = 0.0;          // m/s, horizontal speed cap sent with the reference while it runs (0 = none): the take-off climb
+    double cap_z = 0.0;           // m/s, vertical speed cap (0 = none)
+    bool climb = false;           // the take-off climb: x/y held at the start point until the drone is off the floor
+    bool off_floor = false;       // latched once the measured z passed start.z + takeoff.floor_height
+    bool valid = false;
+  };
+
   struct LandingReference {
     Vec3 start = Vec3::Zero();   // m, where the descent began (x/y are held)
     double t0 = 0.0;             // s
@@ -114,6 +139,7 @@ class HighLevelController {
   const SeparationChecker& separation_;
   std::vector<HoldReference> holds_;
   std::vector<LandingReference> landings_;   // controlled landing, one per drone
+  std::vector<GotoReference> gotos_;         // GOTO move, one per drone
 
   std::future<FormationPlan> plan_;
 

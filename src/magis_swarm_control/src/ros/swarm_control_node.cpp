@@ -45,11 +45,11 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
     const SafetyParams& s = params_.safety;
     auto on = [](bool b) { return b ? "on" : "OFF"; };
     RCLCPP_INFO(get_logger(),
-                "safety measures: ODOM_LOST %s | LINK_LOST %s | GEOFENCE %s | CRASH %s | FCU_DISARMED %s | LOW_BATTERY %s | SIGNAL_LOSS %s | "
-                "freeze TOO_CLOSE %s, OFF_PATH %s, LAGGING %s | camera cone %s | collision filter %s",
-                on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.geofence_enabled), on(s.crash_enabled),
+                "safety measures: ODOM_LOST %s | LINK_LOST %s | CRASH %s | FCU_DISARMED %s | LOW_BATTERY %s | SIGNAL_LOSS %s | "
+                "freeze TOO_CLOSE %s, OFF_PATH %s, LAGGING %s | collision filter %s",
+                on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.crash_enabled),
                 on(s.fcu_disarmed_enabled), on(s.low_battery_enabled), on(s.signal_loss_enabled), on(s.too_close_enabled),
-                on(s.off_path_enabled), on(s.lagging_enabled), on(s.cone.enabled), on(s.collision.enabled));
+                on(s.off_path_enabled), on(s.lagging_enabled), on(s.collision.enabled));
   }
   if (params_.safety.cone.enabled)
     RCLCPP_INFO(get_logger(), "camera cone: radius %.2f m at z = %.2f m, vertex (radius 0) at (%.2f, %.2f, %.2f) m; drones are stopped %.0f cm inside it",
@@ -166,9 +166,6 @@ void SwarmControlNode::controlTick() {
   }
   const std::vector<CollisionResult> filtered = collision_->apply(agents);
   const bool use_filter = params_.safety.collision.enabled;
-  // the boundary: the arena walls (horizontal) and the camera cone are limited TOGETHER. A drone's outward speed through each of them is cut
-  // so it can always stop inside, and the two limits are applied in turn until neither changes the velocity any more (a corner of the arena
-  // near the cone surface: cutting one must not give the other back), at most 3 sweeps.
   std::vector<Vec3> vel_out(n);
   for (size_t i = 0; i < n; ++i) {
     vel_out[i] = filtered[i].velocity;
