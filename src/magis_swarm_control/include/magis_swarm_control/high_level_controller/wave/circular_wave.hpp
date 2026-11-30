@@ -15,7 +15,7 @@
 //   Z_i(t) = z_i0 + A s(t) sin((N/2) phi(t) - phz (i-1))           phz = z_phase_step (pi)
 //   phi(t): speed 0 -> omega over ramp_time (min jerk), CONSTANT omega, -> 0 over ramp_time, exactly ring_laps laps
 //           (ring_profile.hpp); at the constant speed phi = omega t + const, so (N/2) phi = omega_z t + const with
-//           omega_z = (N/2) omega: the equations as written. The ramps avoid a velocity step at the start and the end.
+//           omega_z = (N/2) omega: the equations as written (times k with the command WAVE k, WaveParams::z_omega_k, default 1). The ramps avoid a velocity step at the start and the end.
 //   s(t) = omega(t) / omega: the amplitude rises and falls with the ring speed (1 at the constant speed), so z and its
 //           velocity start and end at z_i0 and 0 for every phz
 //   R, C: the fitted circle of the formation; theta0: the formation's own orientation (the equations use 0; taking the
@@ -54,7 +54,7 @@ class CircularWave {
 
   // Text when the wave may not start, "" when fine (n = drones in the wave):
   //   rotate_once: sqrt((PEAK_SPEED r 2 pi laps / lap_time)^2 + (2 pi A / period)^2) > max_speed
-  //   continuous:  R > ring_max_radius, A > ring_max_amplitude, R omega > max_speed_xy, A (N/2) omega > max_speed_z,
+  //   continuous:  R > ring_max_radius, A > ring_max_amplitude, R omega > max_speed_xy, A k (N/2) omega > max_speed_z,
   //                ring acceleration > 1 m/s^2, or fewer than ramp_time seconds of turning
   static std::string startRefusal(const WaveParams& p, double radius, int n);
 
