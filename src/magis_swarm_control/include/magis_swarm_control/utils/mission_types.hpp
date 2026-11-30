@@ -95,6 +95,7 @@ struct DroneRecord {
   ControllerState controller = ControllerState::IDLE;
   int             slot = -1;            // assigned slot index, -1 = none
   Vec3            start_position = Vec3::Zero();   // (x0, y0, z0) at take-off
+  Vec3            takeoff_target = Vec3::Zero();   // the take-off hold point: (x0, y0, h) pulled into the clear camera view
   double          state_since = 0.0;    // s, last FlightState change
   double          condition_since = -1.0;          // s, hover / settle / hold timer
   double          arm_requested_at = -1.0;         // s, ARM timeout -> logged

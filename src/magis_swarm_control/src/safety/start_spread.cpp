@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "magis_swarm_control/safety/separation_checker.hpp"
+#include "magis_swarm_control/safety/view_fit.hpp"
 
 namespace magis_swarm_control {
 
@@ -27,7 +28,8 @@ bool startsClear(const std::vector<Vec3>& p, const PlannerParams& planner, doubl
   return true;
 }
 
-SpreadResult computeStartSpread(const std::vector<Vec3>& p, const PlannerParams& planner, const ArenaBounds& arena) {
+SpreadResult computeStartSpread(const std::vector<Vec3>& p, const PlannerParams& planner, const ArenaBounds& arena,
+                                const CameraView* view, double view_inside) {
   SpreadResult r;
   const int n = static_cast<int>(p.size());
   r.targets = p;
@@ -52,6 +54,13 @@ SpreadResult computeStartSpread(const std::vector<Vec3>& p, const PlannerParams&
   const double wall = 0.5 * planner.drone_diameter;   // keep the drone body inside the arena
   const double xlo = arena.min.x() + wall, xhi = arena.max.x() - wall;
   const double ylo = arena.min.y() + wall, yhi = arena.max.y() - wall;
+  const bool use_view = view && view->valid();
+  // a pushed target: inside the arena and, with a camera view, in its clear part (pullIntoView moves it straight in)
+  auto fit = [&](const Vec3& q) {
+    Vec3 f(clampTo(q.x(), xlo, xhi), clampTo(q.y(), ylo, yhi), q.z());
+    if (use_view) f = pullIntoView(*view, f, view_inside);
+    return f;
+  };
   std::vector<Vec3> t = p;
   bool converged = false;
   for (int it = 0; it < 50 && !converged; ++it) {
@@ -71,14 +80,16 @@ SpreadResult computeStartSpread(const std::vector<Vec3>& p, const PlannerParams&
         if (push <= 0.0) continue;
         converged = false;
         // each drone half; what the arena wall takes from one goes to the other
-        const Vec3 wi(clampTo(t[i].x() + ux * push, xlo, xhi), clampTo(t[i].y() + uy * push, ylo, yhi), t[i].z());
-        const Vec3 wj(clampTo(t[j].x() - ux * push, xlo, xhi), clampTo(t[j].y() - uy * push, ylo, yhi), t[j].z());
-        const double got_i = (wi - t[i]).head<2>().norm(), got_j = (wj - t[j]).head<2>().norm();
+        const Vec3 wi = fit(Vec3(t[i].x() + ux * push, t[i].y() + uy * push, t[i].z()));
+        const Vec3 wj = fit(Vec3(t[j].x() - ux * push, t[j].y() - uy * push, t[j].z()));
+        // how far each one actually moved APART along the push line (the arena wall or the view pull can shorten or turn it)
+        const double got_i = std::max(0.0, (wi.x() - t[i].x()) * ux + (wi.y() - t[i].y()) * uy);
+        const double got_j = std::max(0.0, -((wj.x() - t[j].x()) * ux + (wj.y() - t[j].y()) * uy));
         t[i] = wi;
         t[j] = wj;
         const double rest_i = push - got_j, rest_j = push - got_i;   // the partner's shortfall
-        if (rest_i > 1e-6) t[i] = Vec3(clampTo(t[i].x() + ux * rest_i, xlo, xhi), clampTo(t[i].y() + uy * rest_i, ylo, yhi), t[i].z());
-        if (rest_j > 1e-6) t[j] = Vec3(clampTo(t[j].x() - ux * rest_j, xlo, xhi), clampTo(t[j].y() - uy * rest_j, ylo, yhi), t[j].z());
+        if (rest_i > 1e-6) t[i] = fit(Vec3(t[i].x() + ux * rest_i, t[i].y() + uy * rest_i, t[i].z()));
+        if (rest_j > 1e-6) t[j] = fit(Vec3(t[j].x() - ux * rest_j, t[j].y() - uy * rest_j, t[j].z()));
       }
   }
   double max_move = 0.0;
@@ -108,6 +119,8 @@ SpreadResult computeStartSpread(const std::vector<Vec3>& p, const PlannerParams&
           Vec3 c = t[who];
           c.z() = t[other].z() + dir * dz;
           if (c.z() < zlo || c.z() > zhi) continue;
+          // never closer to the camera view edge than now (the view is smaller lower down): the marker must stay seen
+          if (use_view && view->depth(c) < std::min(view_inside, view->depth(t[who])) - 1e-6) continue;
           std::vector<Vec3> trial = t;
           trial[who] = c;
           bool clear = true;   // the stepped drone must be clear of everyone, not only of its partner
