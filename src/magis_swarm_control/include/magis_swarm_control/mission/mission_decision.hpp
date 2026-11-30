@@ -57,10 +57,6 @@ class MissionDecision {
 
   SwarmState state() const { return state_; }
   const std::vector<DroneRecord>& records() const { return records_; }
-  // The geofence profile of this drone reached its stop line (first tick of it, set by the node). Handled at the start of the next
-  // step(): in a formation move the move stops, every airborne drone hovers where it is and the plan is made again; in a wave the
-  // wave ends the same way; a running GOTO is dropped. Nothing happens in plain hover.
-  void reportBoundaryReached(DroneId drone) { boundary_hit_ = drone; }
 
  private:
   // Issues collected while one swarm state runs; printed on its END block and the next START block.
@@ -95,7 +91,6 @@ class MissionDecision {
   void setStage(FormationStage stage, const char* why, double now, MissionOutput& out);
   bool enterNextGroup(double now, MissionOutput& out);          // false: no group left -> HOLD
   void replan(const std::string& why, double now, MissionOutput& out);
-  void handleBoundary(DroneId drone, double now, MissionOutput& out);   // see reportBoundaryReached
   void holdAirborneHere();                                             // every airborne drone with an active controller holds its position
   void endFormation(const char* caller, double now, MissionOutput& out);
   void stopCommand(double now, MissionOutput& out);
@@ -185,7 +180,6 @@ class MissionDecision {
   std::vector<DroneId> existing_drones_;   // the participants of the existing formation
   WaveKind wave_kind_ = WaveKind::LINEAR;  // kind of the running / starting wave (from the existing formation)
   WaveStage wave_stage_ = WaveStage::CHECK;
-  DroneId boundary_hit_ = -1;   // drone whose geofence profile reached the stop line (-1 = none), from reportBoundaryReached
   bool wave_stop_requested_ = false;
   OperatorCommand wave_command_;           // the WAVE being run (shape empty = formation wave)
   std::deque<OperatorCommand> pending_;    // commands queued until the swarm is back in HOVER

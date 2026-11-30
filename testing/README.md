@@ -23,7 +23,7 @@ analyse it, and the pass criteria. Do a test only after the one before it passed
   (keep the single quotes inside the braces).
 * Commands: `ARM`, `TAKEOFF [h]`, `FORMATION <n> circle|line`, `WAVE`, `STOP`, `LAND`, `KILL [id]`, `STATUS`.
   Wait for the `[STATE] >>> HOVER STARTED` line before each new command.
-* Room: 3 x 3 x 3 m, origin at the floor centre, geofence arena x and y +-1.3 m, z 0.3 to 2.5 m (`config/mission.yaml`).
+* Room: 3 x 3 x 3 m, origin at the floor centre, flight arena x and y +-1.3 m, z 0.3 to 2.5 m (`config/mission.yaml`).
 
 ## Where the data is
 

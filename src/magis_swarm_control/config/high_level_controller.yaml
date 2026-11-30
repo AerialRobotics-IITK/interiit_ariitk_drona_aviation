@@ -14,8 +14,8 @@ swarm_control_node:
       min_gap: 0.15 # m, required body gap - minimum distance between circumference of drones
       e_z: 0.05 # m, noise assumed for each drone while planning
       dz_safe: 0.20 # m, minimum vertical distance between the circumferences of drones
-      z_min: 0.5 # m, minimum geofence in z
-      z_max: 2.3 # m, maximum geofence in z
+      z_min: 0.5 # m, minimum height layer in z
+      z_max: 2.3 # m, maximum height layer in z
       K_max: 30  # Maximum number of trajectories computed or Number of combinations of trajectories or Queue size after Hungarian algorithm Murty candidates
       alpha: 0.3 # trajectory rejection is done by 1+alpha times distance of best
       W_max: 10 # max drones per move group (also the most movers flying at the same time)

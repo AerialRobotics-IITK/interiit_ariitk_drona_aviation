@@ -14,7 +14,6 @@
 #include "magis_swarm_control/high_level_controller/wave/circular_wave.hpp"
 #include "magis_swarm_control/high_level_controller/wave/linear_wave.hpp"
 #include "magis_swarm_control/high_level_controller/wave/solo_circle.hpp"
-#include "magis_swarm_control/safety/geofence_limit.hpp"
 #include "magis_swarm_control/safety/separation_checker.hpp"
 #include "magis_swarm_control/utils/mission_types.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
@@ -41,12 +40,6 @@ class HighLevelController {
   // DesiredState::on_floor is set: the low level then pulls the drone back to it with an exponentially growing force (low_level.floor_hold).
   std::string startTakeoffClimb(DroneId drone, const Vec3& from, const Vec3& target);
   bool gotoActive(DroneId drone) const;
-  // the nearest point to `p` inside the geofence rest lines (p itself when the profile is off): where a drone may come to rest
-  Vec3 restPoint(const Vec3& p) const;
-  // the geofence rest lines are 10 cm outside the arena until the first hover is reached and inside it from then on
-  void setFenceTight(bool tight) { fence_tight_ = tight; }
-  bool fenceTight() const { return fence_tight_; }
-  double faultOffset() const { return geofence_.faultOffset(fence_tight_); }   // m outside the arena edge: the GEOFENCE fault line
   // from the collision filter (last tick): a mover with blocked[id] true freezes the move group like a TOO_CLOSE;
   // distance is the centre-to-centre distance of the closest pair, only for the log line
   void setCollisionBlocked(const std::vector<bool>& blocked, double distance);
@@ -82,7 +75,7 @@ class HighLevelController {
   std::string startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& snap, double now);
   // ONE drone alone, no formation: shape "bob" (the linear sine: size = height m, time = s per cycle, count = cycles) or
   // "circle" (size = radius m, time = s per lap, count = laps). Checks speed, limits and that the whole path stays in the
-  // arena and the geofence pyramid, then starts it. "" = started (note = what is flown, for the log), otherwise the refusal.
+  // arena, then starts it. "" = started (note = what is flown, for the log), otherwise the refusal.
   std::string startSoloWave(const std::string& shape, DroneId drone, double size, double time, int count,
                             const SwarmSnapshot& snap, double now, std::string& note);
   void stopWave(double now);       // the wave ends the way it should: the amplitude ramps down to zero
@@ -144,8 +137,6 @@ class HighLevelController {
   std::vector<HoldReference> holds_;
   std::vector<LandingReference> landings_;   // controlled landing, one per drone
   std::vector<GotoReference> gotos_;         // GOTO move, one per drone
-  GeofenceLimit geofence_;                   // braking / pull-back profile at the arena walls (safety.yaml geofence_limit)
-  bool fence_tight_ = false;                 // true from the first hover on: the rest lines move 10 cm inside the arena
 
   std::future<FormationPlan> plan_;
 

@@ -13,7 +13,6 @@ Use a profile YAML (`launch ... profile:=/path/file.yaml`, same structure as the
 |---|---|---|---|
 | `odometry_lost` (0.3 s) | stop the odometry node (sim: kill `drone_odom_publisher`; real: stop the odometry source) | `ODOMETRY_LOST`, controller released, lands after 2 s | restart the node, relaunch the controller |
 | `link_lost` (1.0 s) | sim: kill one SITL (`pkill -f 'magis_sitl -I 2'` for drone3); real: power off one drone | `LINK_LOST` for that drone, others keep holding | restart |
-| `geofence` | profile with a small arena, e.g. `swarm.arena_min/arena_max` of +-0.3 m; or let the geofence limit be off and send a drone out | `GEOFENCE` with the axis and limit in the text | normal arena |
 | `camera_cone` | a drone far out at height (outside the cone, radius 4 m at the floor to 0 at 3 m) | `CAMERA_CONE` | |
 | `crash`, `low_battery`, `signal_loss`, `fcu_disarmed` | the flags come from the FCU state message (`/droneK/magisros/state`); real drone only: a tilt past the crash limit, a low battery, RC signal off, disarm in the air | the matching fault | |
 
@@ -22,9 +21,7 @@ For each: note the time from the cause to the log line (detection time), the res
 ## Speed limits that keep a drone from reaching a fault
 | Measure | How to trigger | Expect |
 |---|---|---|
-| `geofence_limit` (stop 10 cm inside the wall) | `GOTO 2 1.7 -0.5 1.0` (a point 0.4 m past the +x wall) | speed falls as it nears, it stops about 8 to 10 cm inside, no fault; `[SAFETY] boundary limit ...` |
 | `camera_cone` limit (stop 15 cm inside) | `GOTO 2 1.2 -0.5 2.3` (outside the cone at that height, inside the arena) | stops about 13 cm inside, `boundary limit ... camera cone` |
-| both together | into a corner near the cone | both stay satisfied |
 
 ## Drone-to-drone
 | Measure | How to trigger | Expect |

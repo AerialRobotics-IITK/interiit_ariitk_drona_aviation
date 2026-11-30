@@ -8,7 +8,7 @@ swarm_control_node:
       swarm_ids: [1, 2, 3, 4] # drone id for comms
       id_offset: 0 # if comms id is different due to other cluster being run together
       namespace_format: "/drone%d"
-      # geofence = the 3 x 3 x 3 m room (origin: floor centre) with a margin: 0.2 m to the walls, 0.5 m to the ceiling
+      # arena = the 3 x 3 x 3 m room (origin: floor centre) with a margin: 0.2 m to the walls, 0.5 m to the ceiling
       # arena_min and arena_max are used to see position and disallow arming when drone outside arena
       # origin is at center of floor
       arena_min: [-10, -10, 0]   # m

@@ -52,7 +52,7 @@ void VelocityLoop::releaseHorizontal() {
 
 // velocity setpoint (or the collision filter's replacement of it) -> velocity PID with drag feed-forward -> acceleration setpoint, limited by max tilt and a jerk limit
 VelocityLoop::Output VelocityLoop::update(const DroneState& state, const ReferencePoint& ref, double dt,
-                                          const Vec3* vel_override, const BoundaryLimit* boundary) {
+                                          const Vec3* vel_override) {
   Output out;
 
   Vec3 vel_sp = velocitySetpoint(state, ref);
@@ -60,19 +60,8 @@ VelocityLoop::Output VelocityLoop::update(const DroneState& state, const Referen
     vel_sp = limitNormXY(*vel_override, capXY(ref));
     vel_sp.z() = clamp(vel_override->z(), -capZ(ref), capZ(ref));
   }
-  // acceleration feed-forward of the reference; on an axis the geofence profile cuts, the profile's acceleration replaces it
+  // acceleration feed-forward of the reference
   double a_ff[2] = {ref.acceleration.x(), ref.acceleration.y()};
-  if (boundary && boundary->active) {
-    for (int k = 0; k < 2; ++k) {
-      if (vel_sp[k] > boundary->v_hi[k]) {
-        vel_sp[k] = boundary->v_hi[k];
-        a_ff[k] = boundary->a_hi[k];
-      } else if (vel_sp[k] < boundary->v_lo[k]) {
-        vel_sp[k] = boundary->v_lo[k];
-        a_ff[k] = boundary->a_lo[k];
-      }
-    }
-  }
   out.vel_sp = vel_sp;
   if (std::hypot(vel_sp.x(), vel_sp.y()) >= p_.max_vel_xy * AT_LIMIT) out.limits |= LIMIT_VEL_XY;
   if (std::fabs(vel_sp.z()) >= p_.max_vel_z * AT_LIMIT) out.limits |= LIMIT_VEL_Z;

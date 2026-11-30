@@ -137,7 +137,7 @@ LowLevelController::Output LowLevelController::update(const DroneState& state, c
 
   zUpdate(state, now, out);
 
-  VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt, vel_override, &desired.boundary);
+  VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt, vel_override);
   if (desired.on_floor && !holding_) {   // take-off, still on the floor: level sticks, nothing wound up while the drone is not flying
     velocity_loop_.releaseHorizontal();
     // pull back to the reference x/y (= the start point), exponentially stronger with the distance, damped by the velocity

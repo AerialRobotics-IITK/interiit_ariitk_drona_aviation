@@ -185,11 +185,6 @@ MissionOutput MissionDecision::step(const SwarmSnapshot& snap, const std::vector
   updateDrones(snap, now, out);
   updateFaults(now, out);
   checkProximity(now, out);
-  if (boundary_hit_ >= 0) {
-    const DroneId hit = boundary_hit_;
-    boundary_hit_ = -1;
-    handleBoundary(hit, now, out);
-  }
   validateExistingFormation(out);
   updateLanding(now, out);
   checkAllDown(now, out);
@@ -433,7 +428,7 @@ bool MissionDecision::planTakeoffGroups(std::string& refusal) {
 }
 
 // take_off for the drones of group `group`. For group 2 and later every hovering drone that stands close to one of them moves away on a
-// minimum-jerk move (the GOTO planner) to takeoff_stagger_clear_distance from it, inside the geofence rest lines
+// minimum-jerk move (the GOTO planner) to takeoff_stagger_clear_distance from it
 void MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput& out) {
   const auto& m = params_.mission;
   takeoff_group_ = group;
@@ -476,7 +471,6 @@ void MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput
       s = std::max(s, -b + std::sqrt(std::max(0.0, b * b - c)));
     }
     Vec3 target(pi.x() + s * away.x(), pi.y() + s * away.y(), takeoff_height_);
-    target = high_.restPoint(target);
     double worst = 1e9;
     for (DroneId j : near) worst = std::min(worst, (target - snap_.drones[j].position).head<2>().norm());
     std::string note;
@@ -928,29 +922,6 @@ void MissionDecision::holdAirborneHere() {
     if (isAirborne(r.flight) && r.controller == ControllerState::ACTIVE && r.fault == FaultState::NONE &&
         r.id < static_cast<int>(snap_.drones.size()))
       high_.setHold(r.id, snap_.drones[r.id].position);
-}
-
-// a drone has used up its geofence braking distance: everything hovers, a formation is planned again from the real positions
-void MissionDecision::handleBoundary(DroneId drone, double now, MissionOutput& out) {
-  if (drone < 0 || drone >= static_cast<int>(records_.size())) return;
-  const std::string who = names_[drone];
-  if (inFormationState() && stage_ == FormationStage::FLY_MOVE_GROUP) {
-    warn("[SAFETY] geofence: " + who + " reached the stop line during the move: all drones hover, the plan is made again", out);
-    high_.stopMoveGroup();
-    holdAirborneHere();
-    replan("geofence stop line reached by " + who, now, out);
-  } else if (inWaveState() && wave_stage_ == WaveStage::RUNNING) {
-    warn("[SAFETY] geofence: " + who + " reached the stop line during the wave: the wave ends, all drones hover where they are", out);
-    if (high_.waveActive()) high_.finishWave();
-    holdAirborneHere();
-    endWave("geofence stop line reached", now, out);
-  } else if (state_ == SwarmState::HOVER) {
-    bool any_goto = false;
-    for (const DroneRecord& r : records_) any_goto = any_goto || high_.gotoActive(r.id);
-    if (!any_goto) return;   // a drone resting near a wall is pulled back by the profile, nothing else to do
-    warn("[SAFETY] geofence: " + who + " reached the stop line during a GOTO: every drone hovers where it is", out);
-    holdAirborneHere();
-  }
 }
 
 // plans again from the current positions; after max_replans the formation is abandoned
@@ -1568,7 +1539,6 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   if (d.fault == FaultState::F1_FALLBACK) {   // one more cause while already in F1: keep the clock, note the cause
     d.fault_cause = ev.code;
     out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        already in F1_FALLBACK: the cause changed, the fault_persist_time clock keeps running");
-    if (ev.code == FaultCode::GEOFENCE && d.flight != FlightState::LANDING) landDrone(d, "outside the geofence fault line: lands at once", now, out);
     return;
   }
   const bool participant = isParticipant(d.id);
@@ -1592,10 +1562,8 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: " +
                           (controllable ? std::string("holding the current position under control (hold point set here, sticks follow the controller)")
                                         : std::string("controller released (rpty off, the firmware holds level and altitude), hold point cleared")) + ";" +
-                          (ev.code == FaultCode::GEOFENCE
-                               ? std::string("\n        outside the geofence fault line: the drone lands at once")
-                               : "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
-                                     " s (fault_persist_time), or returns to HOVER if it clears first"));
+                          "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
+                              " s (fault_persist_time), or returns to HOVER if it clears first");
   report_.add("FAULT " + what);
 
   if (inFormationState() && participant) {   // the plan cannot continue without this drone
@@ -1614,7 +1582,6 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
     }
   }
   if (circular_wave) landDrone(d, "fault in a circular wave: descends first", now, out);
-  else if (ev.code == FaultCode::GEOFENCE) landDrone(d, "outside the geofence fault line: lands at once", now, out);
 }
 
 // the cause went away in time: the drone holds where it is, controller ACTIVE again, back to HOVER

@@ -11,25 +11,6 @@ swarm_control_node:
       link_lost: # magisros state message says not connected, or is too old
         enabled: true
         timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
-      geofence: # position outside the arena (limits: swarm.arena_min / arena_max in mission.yaml)
-        enabled: true
-      # geofence_limit: the braking profile at the arena walls (horizontal only), made by the high level every tick and enforced by the low
-      # level (velocity set point cut to the profile + its acceleration as feed-forward). Per wall four lines, measured from the arena edge E:
-      #   R rest line   = E - rest_margin after the first hover (E + start_margin before it, so take-off at the edge is not pushed)
-      #                   nothing is limited inside R; a held drone rests inside R
-      #   O stop line   = R + stop_distance: between R and O the outward speed is cut to sqrt(2 a (O - x)), i.e. a constant deceleration
-      #                   a_brake that ends at rest on O. When a drone reaches O during a move, ALL drones hover and the plan is made again
-      #   beyond O      = pulled back to rest on R (speed sqrt(2 a (x - R)), at most max_pull_speed)
-      #   F fault line  = R + fault_distance: the GEOFENCE fault (F1)
-      # 2 x 2 m arena after the first hover (from the centre): R 0.9 m, O 1.0 m, F 1.2 m. a_brake 0.32 stops 0.25 m/s (formation speed) in 0.1 m.
-      geofence_limit:
-        enabled: true
-        a_brake: 0.32 # m/s^2, deceleration of the braking and of the pull-back
-        rest_margin: 0.10 # m, R is this far inside the arena edge after the first hover
-        start_margin: 0.10 # m, R is this far outside the arena edge until the first hover
-        stop_distance: 0.10 # m, O = R + stop_distance
-        fault_distance: 0.30 # m, F = R + fault_distance (the GEOFENCE fault)
-        max_pull_speed: 0.30 # m/s, largest inward speed of the pull-back
       # proximity_land: two airborne drones whose centre-to-centre distance (3-D) is below `distance` both LAND at once (a controlled landing;
       # logged in bright red). Formation spacing is at least drone_diameter + min_gap (0.35 m), so this only acts when something went wrong.
       # The take-off of close drones (mission.takeoff_stagger_*) is exempt until the hovering drone has moved away.
@@ -61,21 +42,6 @@ swarm_control_node:
         lagging: # a mover farther from its moving reference point than max_lead
           enabled: true
           max_lead: 0.40 # m, maximum distance to moving reference point
-
-      # ---- geofence pyramid: a drone must stay inside a pyramid given by its vertex and two OPPOSITE corners of its base. The base is the
-      # horizontal rectangle between the two corners (both at the same z); the vertex is above it, anywhere (over the middle: a right
-      # pyramid). Its four side faces are the planes through the vertex and a base edge; above the vertex is outside. A drone is stopped
-      # stop_margin inside a face (its outward speed through the face is limited so it can always stop in time); outside the pyramid it is a
-      # GEOFENCE_PYRAMID fault like any other (F1). The example is the old camera cone as a pyramid: 8 x 8 m base on the floor round
-      # the arena centre (-2, 2), vertex 3 m above its middle.
-      geofence_pyramid:
-        enabled: false
-        vertex: [-2.0, 2.0, 3.0] # m, the apex
-        base_corner_a: [-6.0, -2.0, 0.0] # m, one corner of the base (x, y, z)
-        base_corner_b: [2.0, 6.0, 0.0] # m, the opposite corner (same z)
-        stop_margin: 0.15 # m, the drone is stopped this far inside a face
-        a_brake: 1.5 # m/s^2, deceleration used to stop it (below what the drone reaches: about 2 in Gazebo)
-        lag: 0.5 # s, lag of the velocity loop (braking dead time + time constant measured in Gazebo, about 0.5 s)
 
       # ---- collision filter
       # drone-to-drone brake of ONE drone per pair: the one approaching faster has its closing speed brought to zero (the other drone is

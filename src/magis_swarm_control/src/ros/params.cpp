@@ -267,7 +267,6 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.odometry_lost.timeout", p.t_lost);
   l.get("safety.link_lost.enabled", p.link_lost_enabled);
   l.get("safety.link_lost.timeout", p.fcu_timeout);
-  l.get("safety.geofence.enabled", p.geofence_enabled);
   l.get("safety.crash.enabled", p.crash_enabled);
   l.get("safety.fcu_disarmed.enabled", p.fcu_disarmed_enabled);
   l.get("safety.low_battery.enabled", p.low_battery_enabled);
@@ -287,22 +286,6 @@ void load(Loader& l, SafetyParams& p) {
                            {{"land_drone", FaultResponse::LAND_DRONE},
                             {"swarm_hover", FaultResponse::SWARM_HOVER}});
   CollisionFilterParams& c = p.collision;
-  PyramidParams& cc = p.pyramid;
-  l.get("safety.geofence_pyramid.enabled", cc.enabled);
-  l.get("safety.geofence_pyramid.vertex", cc.vertex);
-  l.get("safety.geofence_pyramid.base_corner_a", cc.corner_a);
-  l.get("safety.geofence_pyramid.base_corner_b", cc.corner_b);
-  l.get("safety.geofence_pyramid.stop_margin", cc.stop_margin);
-  l.get("safety.geofence_pyramid.a_brake", cc.a_brake);
-  l.get("safety.geofence_pyramid.lag", cc.lag);
-  p.pyramid_enabled = cc.enabled;
-  l.get("safety.geofence_limit.enabled", p.geo_limit.enabled);
-  l.get("safety.geofence_limit.a_brake", p.geo_limit.a_brake);
-  l.get("safety.geofence_limit.rest_margin", p.geo_limit.rest_margin);
-  l.get("safety.geofence_limit.start_margin", p.geo_limit.start_margin);
-  l.get("safety.geofence_limit.stop_distance", p.geo_limit.stop_distance);
-  l.get("safety.geofence_limit.fault_distance", p.geo_limit.fault_distance);
-  l.get("safety.geofence_limit.max_pull_speed", p.geo_limit.max_pull_speed);
   l.get("safety.collision_filter.enabled", c.enabled);
   l.get("safety.collision_filter.target_gap", c.target_gap);
   l.get("safety.collision_filter.stop_margin", c.stop_margin);

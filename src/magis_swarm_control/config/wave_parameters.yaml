@@ -33,7 +33,7 @@ swarm_control_node:
       #                Whole wave = ring_laps * 2 pi / omega + ramp_time.
       #                Refused when R > ring_max_radius, A > ring_max_amplitude, R omega > max_speed_xy,
       #                A (N/2) omega > max_speed_z or > low_level.max_vel_z, the ring acceleration > 1 m/s^2, z0 +- A leaves
-      #                planner z_min..z_max, or the ring leaves the arena / geofence pyramid.
+      #                planner z_min..z_max, or the ring leaves the arena.
       #                Peaks (omega pi/6): xy R omega = 0.785 m/s at R 1.5; z A (N/2) omega = 1.047 m/s at A 1.0, N 4;
       #                xy acceleration R omega^2 = 0.41 m/s^2 (+0.74 tangential mid-ramp at ramp_time 2), z A omega_z^2 = 1.10 m/s^2.
       circle_mode: continuous # rotate_once | continuous
