@@ -9,9 +9,14 @@
 //      one drone of every remaining too-close pair goes up (or down if up is blocked) by the vertical
 //      clearance of the planner (dz_safe + 2 e_z + ds + slack).
 //   3. still impossible: ok = false and the reason names the pair.
+// With a camera view (view != nullptr and valid), every pushed target is also kept view_inside m (camera_view.field_width) inside the
+// usable view, where the force field does not push it back: otherwise a drone at the edge is pushed out, the field pushes it back in,
+// the starts never become clear and the plan is refused after spread_timeout anyway. The vertical step never takes a drone closer to
+// the view edge than it already is (the view is smaller lower down).
 #include <string>
 #include <vector>
 
+#include "magis_swarm_control/safety/camera_view.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
 
 namespace magis_swarm_control {
@@ -31,7 +36,7 @@ struct SpreadResult {
 
 // positions: the hovering starts of the participants. margin rule = SeparationChecker::pairMargin.
 SpreadResult computeStartSpread(const std::vector<Vec3>& positions, const PlannerParams& planner,
-                                const ArenaBounds& arena);
+                                const ArenaBounds& arena, const CameraView* view = nullptr, double view_inside = 0.0);
 
 // true if every pair of points has a planner margin of at least planner.ds + extra
 bool startsClear(const std::vector<Vec3>& positions, const PlannerParams& planner, double extra);

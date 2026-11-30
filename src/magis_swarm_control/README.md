@@ -209,6 +209,12 @@ sends one all-zero `rpty`. Faults :
   overridden to fly to `origin` (x y, its own height kept) at `return_speed`, then the mission has it back (or after 30 s). A drone with a stale
   odometry is not acted on. A target outside the view (GOTO, a formation slot) is never reached: the drone waits at the wall. Logged as `[SAFETY] camera view: ...`.
   The geometry and the three behaviours are unit tested: `make test` (`test/camera_view_test.cpp`).
+  Targets are kept out of that field too (`safety/view_fit.hpp`, `test/view_fit_test.cpp`): the **take-off hold point** (x0, y0, h) is moved
+  inward to `field_width` deep when the drone was put down near the edge (`WARN droneK: take-off spot ... hold point moved N cm inward`);
+  the **SPREAD** stage never pushes a drone toward the edge; a **FORMATION** whose slot lies less than `field_width` inside the view at the
+  formation height is refused before anything flies, naming the line angles (or a smaller circle radius) that fit, e.g.
+  `FORMATION refused: 2 slot(s) closer than field_width 0.35 m ...; fits at 0, 15, 165 deg from +x, e.g. FORMATION 4 line 0.50 0`.
+  Without a camera pose (mocap) nothing is checked.
 - **F1_FALLBACK** (odom lost, link lost, geofence (including the ceiling), outside the camera cone, low battery, crash, signal loss, disarmed in the air): the
   drone's controller goes IDLE; if the cause is still there after `safety.fault_handling.fault_persist_time` the drone lands. With
   `safety.fault_handling.fault_response: land_drone` the others carry on, with `swarm_hover` everyone hovers. In a circular wave the

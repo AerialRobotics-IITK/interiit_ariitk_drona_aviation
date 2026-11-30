@@ -12,6 +12,7 @@
 
 #include "magis_swarm_control/high_level_controller/formation_transition/formation_check.hpp"
 #include "magis_swarm_control/high_level_controller/high_level_controller.hpp"
+#include "magis_swarm_control/safety/camera_view.hpp"
 #include "magis_swarm_control/safety/separation_checker.hpp"
 #include "magis_swarm_control/utils/mission_types.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
@@ -83,6 +84,7 @@ class MissionDecision {
   void finishTakeoff(const char* caller, double now, MissionOutput& out);
   // formation states (S7/S8)
   void startFormation(const OperatorCommand& cmd, double now, MissionOutput& out);
+  bool formationSlotsInView(const OperatorCommand& cmd, MissionOutput& out);   // false: a slot is too near the camera view edge (refused)
   void updateFormation(double now, MissionOutput& out);
   void setStage(FormationStage stage, const char* why, double now, MissionOutput& out);
   bool startSpread(double now, MissionOutput& out);             // false: starts already clear (or spread off / impossible -> refused)
@@ -140,6 +142,8 @@ class MissionDecision {
   SwarmControlParams params_;
   HighLevelController& high_;
   const SeparationChecker& separation_;
+  CameraView view_;   // the camera's usable view (safety.camera_view): take-off points, SPREAD targets and formation slots are kept
+                      // field_width inside it, where the force field does not push (invalid = no camera pose: nothing checked)
   FormationChecker checker_;
   std::vector<std::string> names_;
   std::vector<DroneRecord> records_;
