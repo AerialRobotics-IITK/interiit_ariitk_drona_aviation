@@ -1,5 +1,7 @@
 #include "magis_swarm_control/mission/mission_decision.hpp"
+#include "magis_swarm_control/mission/fault_hold.hpp"
 #include "magis_swarm_control/safety/start_spread.hpp"
+#include "magis_swarm_control/safety/view_fit.hpp"
 #include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <cmath>
@@ -96,7 +98,7 @@ std::string MissionDecision::StateReport::text() const {
 // one record per drone, named drone<id>
 MissionDecision::MissionDecision(const SwarmControlParams& params, HighLevelController& high_level,
                                  const SeparationChecker& separation)
-    : params_(params), high_(high_level), separation_(separation), checker_(params.mission) {
+    : params_(params), high_(high_level), separation_(separation), view_(params.safety.view), checker_(params.mission) {
   const int n = params_.swarm.num_drones;
   for (int i = 0; i < n; ++i) {
     const int hardware = i < static_cast<int>(params_.swarm.swarm_ids.size()) ? params_.swarm.swarm_ids[i] : i + 1;
@@ -382,6 +384,7 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
   takeoff_close_pairs_.clear();
   for (auto& r : records_) {
     r.start_position = snap_.drones[r.id].position;   // (x0, y0, z0)
+    r.takeoff_target = Vec3(r.start_position.x(), r.start_position.y(), h);   // pulled into the camera view at the hand-off
     r.controller = ControllerState::IDLE;
   }
   if (takeoff_groups_.size() > 1) {
@@ -540,14 +543,23 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
     const DroneState& d = snap_.drones[r.id];
     // magisros lifted off 0.25 m and handed over: from here this node flies the drone to (x0, y0, h)
     if (d.takeoff_handoff && r.controller != ControllerState::ACTIVE) {
-      // the high level flies the climb (minimum jerk, capped speeds) from here to (x0, y0, h); that point is the hold point afterwards
-      const std::string climb = high_.startTakeoffClimb(r.id, d.position, Vec3(r.start_position.x(), r.start_position.y(), takeoff_height_));
+      // (x0, y0, h), pulled into the clear part of the camera view: a point near the edge is never reached (the force field holds
+      // the drone off it) and the take-off would never settle (1 Dec: drone3 started at y 0.77, wall 0.73, 18 cm off all flight)
+      const Vec3 above(r.start_position.x(), r.start_position.y(), takeoff_height_);
+      r.takeoff_target = pullIntoView(view_, above, params_.safety.view.field_width);
+      high_.setHold(r.id, r.takeoff_target);
       r.controller = ControllerState::ACTIVE;
       const Vec3 moved = d.position - r.start_position;   // what the firmware lift-off did (it has no xy position hold)
-      out.log_lines.push_back(names_[r.id] + ": take-off hand-off received, controller ACTIVE, " + climb + ", target (" +
-                              fmt("%.2f", r.start_position.x()) + ", " + fmt("%.2f", r.start_position.y()) + ", " +
+      out.log_lines.push_back(names_[r.id] + ": take-off hand-off received, controller ACTIVE, hold point (" +
+                              fmt("%.2f", r.takeoff_target.x()) + ", " + fmt("%.2f", r.takeoff_target.y()) + ", " +
                               fmt("%.2f", takeoff_height_) + "); during the firmware lift-off it drifted " +
                               fmt("%.1f", 100.0 * moved.head<2>().norm()) + " cm in xy and rose " + fmt("%.1f", 100.0 * moved.z()) + " cm");
+      const double shift = (r.takeoff_target - above).norm();
+      if (shift > 0.005)
+        out.log_lines.push_back("WARN " + names_[r.id] + ": take-off spot (" + fmt("%.2f", above.x()) + ", " + fmt("%.2f", above.y()) +
+                                ") is closer than field_width " + fmt("%.2f", params_.safety.view.field_width) +
+                                " m to the camera view edge at h: hold point moved " + fmt("%.0f", 100.0 * shift) +
+                                " cm inward. Put the drone down further inside next time.");
     }
     if (r.controller != ControllerState::ACTIVE) {
       all_steady = false;
@@ -555,7 +567,7 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
     }
     any_active = true;
     const bool steady = std::abs(d.position.z() - takeoff_height_) <= m.initial_settle_pos_tol &&
-                        (d.position.head<2>() - r.start_position.head<2>()).norm() <= m.initial_settle_drift_tol;
+                        (d.position.head<2>() - r.takeoff_target.head<2>()).norm() <= m.initial_settle_drift_tol;
     if (!steady) {
       r.condition_since = -1.0;
       all_steady = false;
@@ -908,6 +920,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   request_.theta = theta;
   request_.spacing = spacing;
   request_.line_axis = f.line_axis;
+  if (!formationSlotsInView(cmd, out)) return;
 
   const bool circle = cmd.shape == "circle";
   const FlightState flight = circle ? FlightState::FORMATION_MAKING_CIRCLE : FlightState::FORMATION_MAKING_LINEAR;
@@ -929,6 +942,54 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   high_.requestPlan(request_, snap_);
 }
 
+// The slots of request_ must lie field_width inside the camera's usable view at the formation height: closer, the force field holds the
+// drone off its slot, SETTLE never passes and the formation never ends (1 Dec 2026: the y-axis line put a slot at y +0.75 with the view
+// edge at 0.83 and the hard wall at 0.73). Refused before anything flies, with the line angles / circle radii that would fit.
+bool MissionDecision::formationSlotsInView(const OperatorCommand& cmd, MissionOutput& out) {
+  if (!view_.valid()) return true;   // no camera pose (mocap, or the view check switched off): nothing to check
+  const double inside = params_.safety.view.field_width;
+  const FormationSlots slots = makeShape(request_.shape, request_);
+  const std::vector<int> bad = slotsNearViewEdge(view_, slots.positions, inside);
+  if (bad.empty()) return true;
+  std::string list;
+  for (int i : bad) {
+    const Vec3& s = slots.positions[i];
+    list += "\n      slot " + std::to_string(i) + " at (" + fmt("%.2f", s.x()) + ", " + fmt("%.2f", s.y()) + ", " + fmt("%.2f", s.z()) +
+            "): " + fmt("%.0f", 100.0 * view_.depth(s)) + " cm inside the view edge";
+  }
+  // what would fit: other line angles (same gap), or smaller circle radii
+  std::string hint;
+  const auto& pl = params_.high_level.planner;
+  if (cmd.shape == "line") {
+    std::string angles;
+    for (int a = 0; a < 180; a += 15) {
+      FormationRequest q = request_;
+      q.line_axis = "x_axis";
+      q.theta = a * M_PI / 180.0;
+      if (slotsNearViewEdge(view_, makeShape("line", q).positions, inside).empty()) angles += (angles.empty() ? "" : ", ") + std::to_string(a);
+    }
+    hint = angles.empty() ? "no line angle fits with this gap: try a smaller gap (>= " +
+                                fmt("%.2f", pl.drone_diameter + pl.min_gap + pl.ds) + " m) or fewer drones"
+                          : "fits at " + angles + " deg from +x, e.g. FORMATION " + std::to_string(cmd.num_drones) + " line " +
+                                fmt("%.2f", request_.spacing) + " " + angles.substr(0, angles.find(','));
+  } else if (cmd.shape == "circle") {
+    const double s = std::sin(M_PI / cmd.num_drones);
+    const double r_min = (pl.drone_diameter + pl.min_gap + pl.ds) / (2.0 * s);
+    double r_fit = -1.0;
+    for (double r = request_.spacing / (2.0 * s) - 0.05; r >= r_min - 1e-9; r -= 0.05) {
+      FormationRequest q = request_;
+      q.spacing = 2.0 * r * s;
+      if (slotsNearViewEdge(view_, makeShape("circle", q).positions, inside).empty()) { r_fit = r; break; }
+    }
+    hint = r_fit > 0.0 ? "a smaller ring fits, e.g. FORMATION " + std::to_string(cmd.num_drones) + " circle " + fmt("%.2f", r_fit)
+                       : "no ring of this many drones fits around the formation centre";
+  }
+  warn("FORMATION refused: " + std::to_string(bad.size()) + " slot(s) closer than field_width " + fmt("%.2f", inside) +
+           " m to the camera view edge (the force field would hold the drone off its slot, it never settles); " + hint + list,
+       out);
+  return false;
+}
+
 // the current positions of the participants (same order as participants_)
 std::vector<Vec3> MissionDecision::participantPositions() const {
   std::vector<Vec3> p;
@@ -947,7 +1008,7 @@ bool MissionDecision::startSpread(double now, MissionOutput& out) {
   const PlannerParams& pl = params_.high_level.planner;
   if (!pl.spread_enabled) return false;
   const std::vector<Vec3> starts = participantPositions();
-  const SpreadResult sr = computeStartSpread(starts, pl, params_.swarm.arena);
+  const SpreadResult sr = computeStartSpread(starts, pl, params_.swarm.arena, &view_, params_.safety.view.field_width);
   if (!sr.needed) return false;
   const std::string pair = names_[participants_[sr.closest_a]] + " - " + names_[participants_[sr.closest_b]];
   if (!sr.ok) {
@@ -1658,21 +1719,10 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_cause = ev.code;
   d.fault_since = ev.stamp > 0.0 ? ev.stamp : now;
   d.previous = d.flight;
-  // A drone that is under control and can still be flown (odometry fresh, FCU armed) is HELD at its current position by this
-  // controller; magisros releases the sticks by itself (rpty_timeout) if the commands stop arriving. Otherwise (no odometry, crash,
-  // disarmed, or the controller was not active yet) the controller is released and the firmware holds level and altitude.
-  const bool controllable = d.controller == ControllerState::ACTIVE && ev.code != FaultCode::ODOM_LOST &&
-                            ev.code != FaultCode::CRASH && ev.code != FaultCode::FCU_DISARMED &&
-                            d.id < static_cast<int>(snap_.drones.size()) && snap_.drones[d.id].odom_fresh;
-  if (controllable) {
-    high_.setHold(d.id, snap_.drones[d.id].position);   // also ends a GOTO; the controller stays ACTIVE
-  } else {
-    d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
-    high_.clearHold(d.id);
-  }
-  out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: " +
-                          (controllable ? std::string("holding the current position under control (hold point set here, sticks follow the controller)")
-                                        : std::string("controller released (rpty off, the firmware holds level and altitude), hold point cleared")) + ";" +
+  d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
+  d.fault_hold_valid = high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
+  high_.clearHold(d.id);
+  out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
                           "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
                               " s (fault_persist_time), or returns to HOVER if it clears first");
   report_.add("FAULT " + what);
@@ -1708,14 +1758,32 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_since = -1.0;
   const bool have = ev.drone < static_cast<int>(snap_.drones.size());
   const bool resume_takeoff = d.flight == FlightState::TAKING_OFF && have && snap_.drones[d.id].takeoff_handoff;
+  std::string where = "holding the current position";
   if (have) {
-    Vec3 hold = snap_.drones[d.id].position;
-    if (resume_takeoff) hold.z() = takeoff_height_;   // one take-off: on from where it is (x/y kept), no restart from the ground
+    const Vec3 now_at = snap_.drones[d.id].position;
+    Vec3 hold = now_at;
+    if (resume_takeoff) {
+      hold = d.takeoff_target;      // one take-off: on to its take-off hold point (the steady check is against it), no restart
+    } else {
+      // back to the reference it had when the fault started, not where the firmware let it drift (see fault_hold.hpp)
+      const FaultResume r = resumeHoldAfterFault(now_at, d.fault_hold_valid, d.fault_hold, params_.safety.fault_return_max_xy);
+      hold = r.hold;
+      if (r.restored_xy)
+        where = "back to its pre-fault point (" + fmt("%.2f", hold.x()) + ", " + fmt("%.2f", hold.y()) + ", " + fmt("%.2f", hold.z()) +
+                "), drifted " + fmt("%.0f", 100.0 * (now_at - hold).norm()) + " cm";
+      else if (r.restored_z)
+        where = "back to its pre-fault height " + fmt("%.2f", hold.z()) + " m (dz " + fmt("%+.0f", 100.0 * (now_at.z() - hold.z())) +
+                " cm), x/y kept: drifted " + fmt("%.0f", 100.0 * std::hypot(now_at.x() - d.fault_hold.x(), now_at.y() - d.fault_hold.y())) +
+                " cm > fault_return_max_xy";
+    }
     high_.setHold(d.id, hold);
   }
+  d.fault_hold_valid = false;
   d.controller = ControllerState::ACTIVE;
   out.log_lines.push_back("[SAFETY] " + names_[d.id] + ": cause cleared (" + ev.detail + ")\n        response: " +
-                          (resume_takeoff ? "take-off continues to h from the current position" : "back under control, holding the current position") +
+                          (resume_takeoff ? "take-off continues to its hold point (" + fmt("%.2f", d.takeoff_target.x()) + ", " +
+                                                fmt("%.2f", d.takeoff_target.y()) + ", " + fmt("%.2f", d.takeoff_target.z()) + ")"
+                                          : "back under control, " + where) +
                           ", controller ACTIVE");
   if (d.flight == FlightState::FORMATION_MAKING_CIRCLE || d.flight == FlightState::FORMATION_MAKING_LINEAR ||
       d.flight == FlightState::WAVE)
