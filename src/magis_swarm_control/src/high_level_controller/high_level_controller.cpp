@@ -17,9 +17,21 @@ HighLevelController::HighLevelController(const SwarmControlParams& params, const
       separation_(separation),
       holds_(static_cast<size_t>(params.swarm.num_drones)),
       landings_(static_cast<size_t>(params.swarm.num_drones)),
-      gotos_(static_cast<size_t>(params.swarm.num_drones)),
-      geofence_(params.safety.geo_limit, params.swarm.arena),
-      mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)) {}
+      mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)),
+      base_ring_omega_(params.wave.ring_omega) {}
+
+// the ring speed at which the bobbing asks for exactly z_track_speed: A k (N/2) omega = z_track_speed
+double HighLevelController::ringOmegaFollowable(double k, int n) const {
+  const WaveParams& w = params_.wave;
+  const double per_omega = w.ring_amplitude * k * 0.5 * static_cast<double>(n);   // m/s of climb per rad/s of ring speed
+  return per_omega > 0.0 ? w.z_track_speed / per_omega : std::numeric_limits<double>::infinity();
+}
+
+void HighLevelController::setRingWave(double k, double v, int n) {
+  params_.wave.z_omega_k = k;
+  params_.wave.ring_speed_factor = v;
+  params_.wave.ring_omega = v * std::min(base_ring_omega_, ringOmegaFollowable(k, n));
+}
 
 // ------------------------------------------------------------------------------ hold points
 
@@ -346,10 +358,10 @@ std::string HighLevelController::startWave(const std::vector<DroneId>& drones, c
   const WaveParams& w = params_.wave;
   if (refusal.empty() && circular_ && w.circle_mode == CircleMode::CONTINUOUS) {
     char text[200];
-    // the z velocity A (N/2) omega must be one the low level passes on (it clips at max_vel_z)
-    const double climb = w.ring_amplitude * 0.5 * static_cast<double>(wave_order_.size()) * w.ring_omega;
+    // the z velocity A k (N/2) omega must be one the low level passes on (it clips at max_vel_z)
+    const double climb = w.ring_amplitude * w.ringOmegaZ(static_cast<int>(wave_order_.size()));
     if (climb > params_.low_level.max_vel_z) {
-      std::snprintf(text, sizeof(text), "wave refused: z speed %.3f m/s (A (N/2) omega) is above low_level.max_vel_z %.3f m/s",
+      std::snprintf(text, sizeof(text), "wave refused: z speed %.3f m/s (A k (N/2) omega) is above low_level.max_vel_z %.3f m/s",
                     climb, params_.low_level.max_vel_z);
       refusal = text;
     }

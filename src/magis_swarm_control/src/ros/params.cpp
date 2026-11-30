@@ -245,6 +245,7 @@ void load(Loader& l, WaveParams& p) {
   l.get("wave.ring_omega", p.ring_omega);
   l.get("wave.ring_laps", p.ring_laps);
   l.get("wave.ring_amplitude", p.ring_amplitude);
+  l.get("wave.z_track_speed", p.z_track_speed);
   l.get("wave.z_phase_step", p.z_phase_step);
   l.get("wave.ring_max_radius", p.ring_max_radius);
   l.get("wave.ring_max_amplitude", p.ring_max_amplitude);
