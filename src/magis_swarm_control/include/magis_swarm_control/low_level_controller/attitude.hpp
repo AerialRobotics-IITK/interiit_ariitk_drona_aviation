@@ -29,7 +29,8 @@ class Attitude {
   };
 
   // accel: world horizontal acceleration (x, y used); yaw: measured; yaw_sp: desired (rad)
-  Output update(const Vec3& accel, double yaw, double yaw_sp) const;
+  // steer_yaw false: no yaw control, yaw stick centred (yaw_sp ignored); yaw is still used for the heading frame of roll/pitch
+  Output update(const Vec3& accel, double yaw, double yaw_sp, bool steer_yaw = true) const;
   // signed tilt (deg) -> signed stick offset from 1500 (us) through the measured map (linear if the map is empty)
   double tiltToStickUs(double deg) const;
 

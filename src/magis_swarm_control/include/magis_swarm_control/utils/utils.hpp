@@ -327,6 +327,7 @@ struct LowLevelParams {  // low_level_controller.yaml
   double max_tilt_deg, stick_per_deg;
   std::vector<double> tilt_map_deg;
   std::vector<double> tilt_map_us;
+  bool yaw_lock = true;   // true: hold the heading of activate(); false: no yaw control, yaw stick centred
   double yaw_kp, max_yaw_rate, stick_per_rad_s;
   // thrust: althold
   double stick_per_mps_z, throttle_deadband;

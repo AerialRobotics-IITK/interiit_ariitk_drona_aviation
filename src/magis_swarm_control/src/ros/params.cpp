@@ -345,6 +345,7 @@ void load(Loader& l, LowLevelParams& p) {
   l.get("low_level.stick_per_deg", p.stick_per_deg);
   l.get("low_level.tilt_map_deg", p.tilt_map_deg);
   l.get("low_level.tilt_map_us", p.tilt_map_us);
+  l.get("low_level.yaw_lock", p.yaw_lock);
   l.get("low_level.yaw_kp", p.yaw_kp);
   l.get("low_level.max_yaw_rate", p.max_yaw_rate);
   l.get("low_level.stick_per_rad_s", p.stick_per_rad_s);

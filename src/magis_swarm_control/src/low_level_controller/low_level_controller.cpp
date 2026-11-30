@@ -36,6 +36,11 @@ void LowLevelController::activate(const DroneState& state, double now) {
   last_status_stamp_ = -1.0;
   holding_ = false;
   last_state_ = state;
+  locked_yaw_ = std::isfinite(state.yaw) ? wrapPi(state.yaw) : 0.0;   // yaw_lock: keep the heading it has right now
+  if (p_.yaw_lock)
+    pending_messages_.push_back(state.name + ": yaw locked at " + std::to_string(static_cast<int>(std::lround(locked_yaw_ * RAD2DEG))) + " deg");
+  else
+    pending_messages_.push_back(state.name + ": yaw unlocked: no yaw control, yaw stick centred");
 }
 
 // stops controlling this drone: clears all loops
@@ -137,7 +142,9 @@ LowLevelController::Output LowLevelController::update(const DroneState& state, c
   zUpdate(state, now, out);
 
   const VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt, vel_override);
-  const Attitude::Output att = attitude_.update(vl.accel_sp, state.yaw, ref.yaw);
+  // yaw_lock true: steer to the heading of activate() (the high level's ref.yaw is not used); false: no yaw control
+  const double yaw_sp = p_.yaw_lock ? locked_yaw_ : state.yaw;
+  const Attitude::Output att = attitude_.update(vl.accel_sp, state.yaw, yaw_sp, p_.yaw_lock);
 
   int throttle;
   if (z_.mode == ZMode::SWITCHING) throttle = STICK_CENTRE;  // bridge: 1500 is "hold" in ALTHOLD and ~hover in manual
@@ -156,7 +163,7 @@ LowLevelController::Output LowLevelController::update(const DroneState& state, c
   out.debug.roll_deg = att.roll_deg;
   out.debug.pitch_deg = att.pitch_deg;
   out.debug.tilt_deg = att.setpoint.tilt * RAD2DEG;
-  out.debug.yaw_deg = ref.yaw * RAD2DEG;
+  out.debug.yaw_deg = yaw_sp * RAD2DEG;   // the heading actually steered to (unlocked: the measured one)
   out.debug.yaw_rate_deg_s = att.yaw_rate * RAD2DEG;
 
   if (pending_althold_) {

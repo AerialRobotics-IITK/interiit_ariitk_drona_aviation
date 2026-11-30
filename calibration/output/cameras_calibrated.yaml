@@ -1,0 +1,138 @@
+# written by calibration/calibrate_environment.py - use with: make aruco ARGS="cameras_file:=/home/tanmay/drona/pro/interiit_ariitk_drona_aviation/calibration/output/cameras_calibrated.yaml"
+intrinsics:
+  width: 1920
+  height: 1080
+cameras:
+- index: 1
+  name: cam1
+  position:
+  - -0.0235544276954035
+  - -0.03578539555027452
+  - 3.2204957336093925
+  R_wc:
+  - 0.9981255623299846
+  - -0.04502225564336081
+  - 0.04145308577459858
+  - -0.04217649491327637
+  - -0.9968518541598117
+  - -0.0671380974929727
+  - 0.04434529400379181
+  - 0.06526390545262672
+  - -0.9968821984290761
+  intrinsics:
+    fx: 1137.57221
+    fy: 1137.775149
+    cx: 957.856265
+    cy: 601.086591
+    width: 1920
+    height: 1080
+    distortion:
+    - 0.018864
+    - -0.03675
+    - 7.5e-05
+    - 0.000871
+    - 0.0
+calibration:
+  tool: calibration/calibrate_environment.py
+  date: '2026-11-30 17:52:38'
+  session: pole1
+  stations:
+  - p1
+  - p2
+  - p3
+  - p4
+  - p5
+  board: ChArUco 8x6 squares, square 85.0 mm, marker 59.5 mm, DICT_5X5_250
+  reprojection_rms_px:
+    cam1: 0.3268
+  position_sigma_mm:
+    cam1:
+    - 1.06
+    - 1.8
+    - 0.81
+marker:
+  corner_grow_px: 1.057
+  size_m: 0.0495
+  scale_separated: false
+  samples: 5
+placements:
+- name: p1
+  board_xy:
+  - 0.0
+  - 0.0
+  board_z: 0.0
+  board_yaw_deg: 0.0
+  reference: true
+  free: false
+  sigma_mm_mm_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  own_tilt_deg: 0.0
+  capture_time:
+  - 1796039954.0996246
+  - 1796039955.7356007
+- name: p2
+  board_xy:
+  - 2.189665643892017
+  - 0.5479052665133876
+  board_z: 0.0
+  board_yaw_deg: -79.89176865157047
+  reference: false
+  free: true
+  sigma_mm_mm_deg:
+  - 0.8620065900607864
+  - 1.2174577495068497
+  - 0.04903033241159911
+  own_tilt_deg: 0.9651122564849035
+  capture_time:
+  - 1796039983.2756736
+  - 1796039984.8732357
+- name: p3
+  board_xy:
+  - 2.025656618897213
+  - -0.8475349186353244
+  board_z: 0.0
+  board_yaw_deg: -63.42736987602217
+  reference: false
+  free: true
+  sigma_mm_mm_deg:
+  - 0.8416690924228046
+  - 1.1468968444679475
+  - 0.04648897683482293
+  own_tilt_deg: 0.7101554151309133
+  capture_time:
+  - 1796039995.2445676
+  - 1796039997.0478222
+- name: p4
+  board_xy:
+  - -1.598773131055484
+  - 0.8040124740947293
+  board_z: 0.0
+  board_yaw_deg: -11.582507923615594
+  reference: false
+  free: true
+  sigma_mm_mm_deg:
+  - 0.7024841683783462
+  - 0.9201499878282241
+  - 0.04399936633277763
+  own_tilt_deg: 0.3624981125650122
+  capture_time:
+  - 1796040009.060486
+  - 1796040010.6724741
+- name: p5
+  board_xy:
+  - -1.4145382297798392
+  - -0.8386163289880219
+  board_z: 0.0
+  board_yaw_deg: 59.028656127069155
+  reference: false
+  free: true
+  sigma_mm_mm_deg:
+  - 0.6562055122798665
+  - 0.8267726300224414
+  - 0.04434987336086435
+  own_tilt_deg: 0.16795079444727054
+  capture_time:
+  - 1796040018.598864
+  - 1796040020.4355705
