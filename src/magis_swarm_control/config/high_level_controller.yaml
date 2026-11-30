@@ -24,6 +24,14 @@ swarm_control_node:
       ds: 0.05 # m, path sampling step of the clearance checks (also sets their safety buffer)
       park_layer_dz: -0.45 # m, parking layer height relative to the formation height (negative = below); at least dz_safe + 2 e_z + 2 ds away
       park_spots: [1.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, -1.0] # x, y pairs (m): the assigned parking spots, tried in this order
+      # start spread (stage SPREAD before PLANNING): the planner refuses two starts closer than d_safe + ds (0.40 m centre to centre);
+      # such drones are first pushed apart (each half of the shortfall), fly there, settle, then the plan is made.
+      # Fallback when the push is longer than spread_max_move: one drone of the pair steps up/down by dz_safe + 2 e_z + ds + slack.
+      spread_enabled: true
+      spread_slack: 0.05 # m, push to d_safe + ds + slack (0.45 m); accepted at half the slack (hover wobble)
+      spread_max_move: 0.15 # m, longest horizontal push of one drone; longer -> vertical fallback
+      spread_settle_time: 1.0 # s, the starts must stay clear this long before planning
+      spread_timeout: 6.0 # s, then plan anyway (the planner refuses and names the reason if still too close)
 
     transition:
       speed: 0.25 # maximum speed m/s

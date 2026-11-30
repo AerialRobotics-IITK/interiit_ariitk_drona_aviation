@@ -19,6 +19,7 @@
 namespace magis_swarm_control {
 
 enum class FormationStage {   // inside FORMATION_MAKING_CIRCLE / FORMATION_MAKING_LINEAR
+  SPREAD,          // starts too close for the planner: pushed apart (or one steps up/down), fly, settle, then PLANNING
   PLANNING,        // worker thread: slots + assignment + paths
   PRECHECK,        // next move group vs everyone's real position
   FLY_MOVE_GROUP,  // min-jerk, shared duration, freeze ramp
@@ -84,6 +85,9 @@ class MissionDecision {
   void startFormation(const OperatorCommand& cmd, double now, MissionOutput& out);
   void updateFormation(double now, MissionOutput& out);
   void setStage(FormationStage stage, const char* why, double now, MissionOutput& out);
+  bool startSpread(double now, MissionOutput& out);             // false: starts already clear (or spread off / impossible -> refused)
+  void startPlanning(const char* why, double now, MissionOutput& out);
+  std::vector<Vec3> participantPositions() const;
   bool enterNextGroup(double now, MissionOutput& out);          // false: no group left -> HOLD
   void replan(const std::string& why, double now, MissionOutput& out);
   void endFormation(const char* caller, double now, MissionOutput& out);
@@ -165,6 +169,9 @@ class MissionDecision {
   FormationPlan plan_;
   std::vector<DroneId> participants_;
   double stage_since_ = 0.0;
+  std::vector<Vec3> spread_targets_;       // SPREAD: the target of every participant (same order as participants_)
+  double spread_clear_since_ = -1.0;       // SPREAD: first tick since which the starts are clear, -1 if not
+  bool spread_refused_ = false;            // the spread could not separate the starts: the formation was refused
   double precheck_blocked_since_ = -1.0;   // first tick of the current precheck block, -1 if clear
   bool freeze_reported_ = false;           // the current freeze was already listed as an issue
   std::string existing_shape_;             // "" (no existing formation) | "circle" | "line"
