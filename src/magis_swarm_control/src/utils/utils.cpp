@@ -45,6 +45,10 @@ std::vector<std::string> validate(const MissionParams& p) {
   positive(o, "control_rate", p.control_rate);
   positive(o, "takeoff_height", p.takeoff_height);
   positive(o, "takeoff_timeout", p.takeoff_timeout);
+  positive(o, "takeoff_stagger_d_min", p.takeoff_stagger_d_min);
+  if (p.takeoff_stagger_d_max <= p.takeoff_stagger_d_min) o.push_back("takeoff_stagger_d_max must be larger than takeoff_stagger_d_min");
+  if (p.takeoff_stagger_clear_distance <= p.takeoff_stagger_d_max)
+    o.push_back("takeoff_stagger_clear_distance must be larger than takeoff_stagger_d_max (the drone must end up not close any more)");
   positive(o, "arm_timeout", p.arm_timeout);
   positive(o, "initial_settle_pos_tol", p.initial_settle_pos_tol);
   positive(o, "initial_settle_drift_tol", p.initial_settle_drift_tol);
@@ -87,6 +91,13 @@ std::vector<std::string> validate(const HighLevelParams& p) {
   positive(o, "transition.speed", t.speed);
   positive(o, "transition.accel", t.accel);
   positive(o, "transition.freeze_ramp", t.freeze_ramp);
+  positive(o, "go_to.speed", p.go_to.speed);
+  positive(o, "go_to.accel", p.go_to.accel);
+  positive(o, "takeoff.speed_z", p.takeoff.speed_z);
+  positive(o, "takeoff.speed_xy", p.takeoff.speed_xy);
+  positive(o, "takeoff.accel_z", p.takeoff.accel_z);
+  positive(o, "takeoff.accel_xy", p.takeoff.accel_xy);
+  positive(o, "takeoff.floor_height", p.takeoff.floor_height);
   return o;
 }
 
@@ -131,14 +142,22 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "max_lead", p.max_lead);
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
-  nonNegative(o, "geofence_limit.stop_margin", p.geo_limit.stop_margin);
+  positive(o, "proximity_land.distance", p.proximity_land_distance);
   positive(o, "geofence_limit.a_brake", p.geo_limit.a_brake);
-  nonNegative(o, "geofence_limit.lag", p.geo_limit.lag);
-  positive(o, "camera_cone.base_radius", p.cone.base_radius);
-  if (p.cone.apex_z <= p.cone.base_z) o.push_back("camera_cone.apex_z must be above camera_cone.base_z");
-  nonNegative(o, "camera_cone.stop_margin", p.cone.stop_margin);
-  positive(o, "camera_cone.a_brake", p.cone.a_brake);
-  nonNegative(o, "camera_cone.lag", p.cone.lag);
+  nonNegative(o, "geofence_limit.rest_margin", p.geo_limit.rest_margin);
+  nonNegative(o, "geofence_limit.start_margin", p.geo_limit.start_margin);
+  positive(o, "geofence_limit.stop_distance", p.geo_limit.stop_distance);
+  positive(o, "geofence_limit.max_pull_speed", p.geo_limit.max_pull_speed);
+  if (p.geo_limit.fault_distance <= p.geo_limit.stop_distance)
+    o.push_back("geofence_limit.fault_distance must be larger than geofence_limit.stop_distance (the fault line lies beyond the stop line)");
+  const PyramidParams& q = p.pyramid;
+  if (std::fabs(q.corner_a.z() - q.corner_b.z()) > 1e-6) o.push_back("geofence_pyramid: the two base corners need the same z");
+  if (std::fabs(q.corner_a.x() - q.corner_b.x()) < 1e-6 || std::fabs(q.corner_a.y() - q.corner_b.y()) < 1e-6)
+    o.push_back("geofence_pyramid: the two base corners must differ in x and in y (opposite corners of a rectangle)");
+  if (q.vertex.z() <= q.corner_a.z()) o.push_back("geofence_pyramid.vertex must be above the base (z larger than the corners' z)");
+  nonNegative(o, "geofence_pyramid.stop_margin", q.stop_margin);
+  positive(o, "geofence_pyramid.a_brake", q.a_brake);
+  nonNegative(o, "geofence_pyramid.lag", q.lag);
   const CollisionFilterParams& c = p.collision;
   nonNegative(o, "collision_filter.target_gap", c.target_gap);
   nonNegative(o, "collision_filter.stop_margin", c.stop_margin);
@@ -166,6 +185,9 @@ std::vector<std::string> validate(const LowLevelParams& p) {
   positive(o, "max_vel_z", p.max_vel_z);
   positive(o, "max_accel_xy", p.max_accel_xy);
   positive(o, "max_accel_slew", p.max_accel_slew);
+  positive(o, "floor_hold.a0", p.floor_a0);
+  positive(o, "floor_hold.r0", p.floor_r0);
+  nonNegative(o, "floor_hold.damping", p.floor_damping);
   positive(o, "max_tilt_deg", p.max_tilt_deg);
   positive(o, "vel_d_lpf_hz", p.vel_d_lpf_hz);
   positive(o, "accel_lpf_hz", p.accel_lpf_hz);
@@ -250,7 +272,7 @@ const char* toString(FaultCode v) {
     case FaultCode::FCU_DISARMED: return "FCU_DISARMED";
     case FaultCode::KILL_SWITCH: return "KILL_SWITCH";
     case FaultCode::LINK_LOST: return "LINK_LOST";
-    case FaultCode::CAMERA_CONE: return "CAMERA_CONE";
+    case FaultCode::GEOFENCE_PYRAMID: return "GEOFENCE_PYRAMID";
     case FaultCode::TOO_CLOSE: return "TOO_CLOSE";
     case FaultCode::OFF_PATH: return "OFF_PATH";
     case FaultCode::LAGGING: return "LAGGING";

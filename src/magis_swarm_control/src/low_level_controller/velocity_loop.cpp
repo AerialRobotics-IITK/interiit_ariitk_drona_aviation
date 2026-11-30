@@ -15,6 +15,14 @@ constexpr double AT_LIMIT = 0.999;   // a value this close to its cap counts as 
 // stores the settings
 VelocityLoop::VelocityLoop(const LowLevelParams& params) : p_(params) {}
 
+// the speed caps in force: the low level maximum, or the lower cap the reference brings with it (the take-off climb)
+double VelocityLoop::capXY(const ReferencePoint& ref) const {
+  return ref.max_vel_xy > 0.0 ? std::min(p_.max_vel_xy, ref.max_vel_xy) : p_.max_vel_xy;
+}
+double VelocityLoop::capZ(const ReferencePoint& ref) const {
+  return ref.max_vel_z > 0.0 ? std::min(p_.max_vel_z, ref.max_vel_z) : p_.max_vel_z;
+}
+
 // clears the integral, the filtered D term and the last acceleration
 void VelocityLoop::reset() { s_ = VelocityLoopState(); }
 
@@ -26,23 +34,44 @@ void VelocityLoop::reset() { s_ = VelocityLoopState(); }
 // off as soon as it is moving fast towards the target instead of only reacting to the position error.
 Vec3 VelocityLoop::velocitySetpoint(const DroneState& state, const ReferencePoint& ref) const {
   const Vec3 err = ref.position - state.position;
-  Vec3 vel_sp = limitNormXY(Vec3(p_.pos_kp_xy * err.x(), p_.pos_kp_xy * err.y(), 0.0), p_.max_vel_xy);
-  vel_sp.z() = clamp(p_.pos_kp_z * err.z() - p_.pos_kd_z * state.velocity.z(), -p_.max_vel_z, p_.max_vel_z);
+  const double cap_xy = capXY(ref), cap_z = capZ(ref);
+  Vec3 vel_sp = limitNormXY(Vec3(p_.pos_kp_xy * err.x(), p_.pos_kp_xy * err.y(), 0.0), cap_xy);
+  vel_sp.z() = clamp(p_.pos_kp_z * err.z() - p_.pos_kd_z * state.velocity.z(), -cap_z, cap_z);
   vel_sp += ref.velocity;
-  vel_sp = limitNormXY(vel_sp, p_.max_vel_xy);
-  vel_sp.z() = clamp(vel_sp.z(), -p_.max_vel_z, p_.max_vel_z);
+  vel_sp = limitNormXY(vel_sp, cap_xy);
+  vel_sp.z() = clamp(vel_sp.z(), -cap_z, cap_z);
   return vel_sp;
+}
+
+void VelocityLoop::releaseHorizontal() {
+  s_.integral = Vec3::Zero();
+  s_.d_filtered = Vec3::Zero();
+  s_.prev_accel_sp = Vec3::Zero();
+  s_.has_prev_velocity = false;
 }
 
 // velocity setpoint (or the collision filter's replacement of it) -> velocity PID with drag feed-forward -> acceleration setpoint, limited by max tilt and a jerk limit
 VelocityLoop::Output VelocityLoop::update(const DroneState& state, const ReferencePoint& ref, double dt,
-                                          const Vec3* vel_override) {
+                                          const Vec3* vel_override, const BoundaryLimit* boundary) {
   Output out;
 
   Vec3 vel_sp = velocitySetpoint(state, ref);
   if (vel_override) {   // the filter only removes or redirects speed; the same caps apply
-    vel_sp = limitNormXY(*vel_override, p_.max_vel_xy);
-    vel_sp.z() = clamp(vel_override->z(), -p_.max_vel_z, p_.max_vel_z);
+    vel_sp = limitNormXY(*vel_override, capXY(ref));
+    vel_sp.z() = clamp(vel_override->z(), -capZ(ref), capZ(ref));
+  }
+  // acceleration feed-forward of the reference; on an axis the geofence profile cuts, the profile's acceleration replaces it
+  double a_ff[2] = {ref.acceleration.x(), ref.acceleration.y()};
+  if (boundary && boundary->active) {
+    for (int k = 0; k < 2; ++k) {
+      if (vel_sp[k] > boundary->v_hi[k]) {
+        vel_sp[k] = boundary->v_hi[k];
+        a_ff[k] = boundary->a_hi[k];
+      } else if (vel_sp[k] < boundary->v_lo[k]) {
+        vel_sp[k] = boundary->v_lo[k];
+        a_ff[k] = boundary->a_lo[k];
+      }
+    }
   }
   out.vel_sp = vel_sp;
   if (std::hypot(vel_sp.x(), vel_sp.y()) >= p_.max_vel_xy * AT_LIMIT) out.limits |= LIMIT_VEL_XY;
@@ -64,8 +93,8 @@ VelocityLoop::Output VelocityLoop::update(const DroneState& state, const Referen
   s_.has_prev_velocity = true;
 
   // feed-forward: the acceleration needed just to hold vel_sp against (linear) drag
-  double ax = p_.vel_kp_xy * ex + s_.integral.x() + p_.vel_kd_xy * s_.d_filtered.x() + p_.drag_ff_xy * vel_sp.x();
-  double ay = p_.vel_kp_xy * ey + s_.integral.y() + p_.vel_kd_xy * s_.d_filtered.y() + p_.drag_ff_xy * vel_sp.y();
+  double ax = p_.vel_kp_xy * ex + s_.integral.x() + p_.vel_kd_xy * s_.d_filtered.x() + p_.drag_ff_xy * vel_sp.x() + a_ff[0];
+  double ay = p_.vel_kp_xy * ey + s_.integral.y() + p_.vel_kd_xy * s_.d_filtered.y() + p_.drag_ff_xy * vel_sp.y() + a_ff[1];
   const bool saturated = std::hypot(ax, ay) > a_max;
   // conditional integration: do not wind up while saturated, unless it unwinds
   const double e[2] = {ex, ey};
