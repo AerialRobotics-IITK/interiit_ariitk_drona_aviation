@@ -1,5 +1,7 @@
 #include "magis_swarm_control/utils/mission_types.hpp"
 
+#include <cmath>
+
 #include <sstream>
 
 namespace magis_swarm_control {
@@ -99,7 +101,8 @@ std::string toString(const OperatorCommand& c) {
       break;
     case OperatorCommandType::FORMATION:
       o << ' ' << c.num_drones << ' ' << c.shape;
-      if (c.radius > 0.0) o << ' ' << c.radius;
+      if (c.radius > 0.0 || !std::isnan(c.angle_deg)) o << ' ' << c.radius;
+      if (!std::isnan(c.angle_deg)) o << ' ' << c.angle_deg;
       break;
     case OperatorCommandType::WAVE:
       if (!c.shape.empty()) o << ' ' << c.shape;

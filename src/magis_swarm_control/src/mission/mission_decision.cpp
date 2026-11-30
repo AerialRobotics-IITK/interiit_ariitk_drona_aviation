@@ -692,6 +692,38 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
     out.log_lines.push_back("[FORMATION] circle of radius " + fmt("%.3f", cmd.radius) + " m (neighbour spacing " + fmt("%.3f", spacing) +
                             " m instead of formation.spacing " + fmt("%.3f", f.spacing) + " m)");
   }
+  // FORMATION <n> line [gap] [angle]: neighbours <gap> m apart (centre to centre) instead of formation.spacing, the line pointing
+  // <angle> deg from +x (counter-clockwise) instead of line_axis + formation.theta; refused when closer than the planner allows or an
+  // end of the line leaves the arena
+  double theta = f.theta;
+  const bool has_angle = cmd.shape == "line" && !std::isnan(cmd.angle_deg);
+  const double base = f.line_axis == "x_axis" ? 0.0 : M_PI / 2.0;   // the planner lays the line along line_axis, then turns it by theta
+  if (has_angle) theta = cmd.angle_deg * M_PI / 180.0 - base;
+  if (cmd.shape == "line" && (cmd.radius > 0.0 || has_angle)) {
+    const auto& pl = params_.high_level.planner;
+    if (cmd.radius > 0.0) spacing = cmd.radius;
+    const double need = pl.drone_diameter + pl.min_gap + pl.ds;
+    if (spacing < need) {
+      warn("FORMATION refused: line gap " + fmt("%.2f", spacing) + " m too small, needs >= " + fmt("%.2f", need) + " m (centre to centre)", out);
+      return;
+    }
+    const double half = 0.5 * (cmd.num_drones - 1) * spacing;
+    const double dx = half * std::cos(base + theta), dy = half * std::sin(base + theta);
+    const ArenaBounds& a = params_.swarm.arena;
+    for (double s : {-1.0, 1.0}) {
+      const double x = f.centre.x() + s * dx, y = f.centre.y() + s * dy;
+      if (x < a.min.x() || x > a.max.x() || y < a.min.y() || y > a.max.y()) {
+        warn("FORMATION refused: line of " + std::to_string(cmd.num_drones) + " drones " + fmt("%.2f", spacing) + " m apart (" +
+                 fmt("%.2f", 2.0 * half) + " m long) around (" + fmt("%.2f", f.centre.x()) + ", " + fmt("%.2f", f.centre.y()) +
+                 ") at " + fmt("%.0f", (base + theta) * 180.0 / M_PI) + " deg leaves the arena",
+             out);
+        return;
+      }
+    }
+    out.log_lines.push_back("[FORMATION] line with gap " + fmt("%.3f", spacing) + " m (formation.spacing " + fmt("%.3f", f.spacing) +
+                            " m), " + fmt("%.2f", 2.0 * half) + " m long, at " + fmt("%.1f", (base + theta) * 180.0 / M_PI) +
+                            " deg from +x" + (has_angle ? "" : " (line_axis + formation.theta)"));
+  }
   participants_.assign(healthy.begin(), healthy.begin() + cmd.num_drones);
 
   request_ = FormationRequest();
@@ -699,7 +731,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   request_.num_drones = cmd.num_drones;
   request_.participants = participants_;
   request_.centre = f.centre;
-  request_.theta = f.theta;
+  request_.theta = theta;
   request_.spacing = spacing;
   request_.line_axis = f.line_axis;
 
@@ -1015,11 +1047,11 @@ void MissionDecision::startWaveCommand(const OperatorCommand& cmd, double now, M
     }
   }
   wave_kind_ = existing_shape_ == "circle" ? WaveKind::CIRCULAR : WaveKind::LINEAR;
-  // WAVE k: only the continuous circular wave has an omega_z to scale
-  if ((cmd.z_k != 1.0 || cmd.speed != 1.0) && (wave_kind_ != WaveKind::CIRCULAR || params_.wave.circle_mode != CircleMode::CONTINUOUS)) {
+  // WAVE k v: the linear wave (phase step, period) and the continuous circular wave (omega_z, ring speed); not rotate_once
+  if ((cmd.z_k != 1.0 || cmd.speed != 1.0) && wave_kind_ == WaveKind::CIRCULAR && params_.wave.circle_mode != CircleMode::CONTINUOUS) {
     const std::string why = std::string("WAVE refused: k and v (WAVE ") + fmt("%.3g", cmd.z_k) + " " + fmt("%.3g", cmd.speed) +
-                            ") only set the shape and speed of the circular wave with circle_mode continuous, "
-                            "this is the " + (wave_kind_ == WaveKind::CIRCULAR ? "rotate_once circular" : "linear") + " wave (send WAVE alone)";
+                            ") set the shape and speed of the linear wave and of the circular wave with circle_mode continuous, "
+                            "this is the rotate_once circular wave (send WAVE alone)";
     out.log_lines.push_back("ERROR " + why);
     report_.add(why);
     return;
@@ -1104,6 +1136,9 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
       }
       // WAVE k v: shape omega_z = k (N/2) omega, ring speed v x the fastest the drones follow (both 1 when not given)
       high_.setRingWave(wave_command_.z_k, wave_command_.speed, static_cast<int>(participants_.size()));
+      // line: phase step k x, period / v; anything else flies the yaml line values (rotate_once uses them too)
+      if (wave_kind_ == WaveKind::LINEAR) high_.setLineWave(wave_command_.z_k, wave_command_.speed, static_cast<int>(participants_.size()));
+      else high_.setLineWave(1.0, 1.0, static_cast<int>(participants_.size()));
       const std::string bad = high_.checkWave(wave_kind_, participants_, snap_);
       if (!bad.empty()) {
         const std::string prefix = "not in the expected formation";
@@ -1123,8 +1158,11 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
         break;
       }
       if (wave_kind_ == WaveKind::LINEAR) {
-        out.log_lines.push_back("[WAVE] linear: A=" + fmt("%.2f", w.amplitude) + " m, period " + fmt("%.1f", w.period) +
-                                " s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", w.phaseStepFor(static_cast<int>(participants_.size()))) +
+        const WaveParams& lw = high_.waveParams();   // period and phase step after WAVE k v
+        out.log_lines.push_back("[WAVE] linear: shape k " + fmt("%.3g", wave_command_.z_k) + ", speed v " + fmt("%.3g", wave_command_.speed) +
+                                ": A=" + fmt("%.2f", lw.amplitude) + " m, period " + fmt("%.2f", lw.period) + " s (wave.period " + fmt("%.1f", w.period) +
+                                " / v), peak speed " + fmt("%.3f", 6.283185307179586 * lw.amplitude / lw.period) +
+                                " m/s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", lw.phaseStepFor(static_cast<int>(participants_.size()))) +
                                 " rad, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
       } else if (w.circle_mode == CircleMode::CONTINUOUS) {
         const int n = high_.waveDrones();
