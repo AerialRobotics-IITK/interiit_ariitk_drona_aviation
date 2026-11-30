@@ -346,7 +346,10 @@ What the controller commands, and how it is drawn:
 * The low level controller does not give velocities. It gives **sticks** (`/droneK/rpty`, in microseconds). The graphs turn them back into what
   they mean: roll and pitch stick into degrees (with the measured tilt table of `low_level_controller.yaml`), the yaw stick into a turn rate, and
   the throttle stick into a **climb-rate request** (the drone's own altitude hold turns that into thrust; there is no thrust number to draw).
-* The yaw angle graph shows the fixed reference yaw (`formation.yaw`). The actual yaw rate is the change of the yaw angle per second.
+* The yaw angle graph's reference line is the high level's yaw (`formation.yaw`). With `low_level.yaw_lock: true` (the default) the
+  controller ignores it and holds each drone's take-off heading, so compare the yaw against its value at take-off instead; with
+  `yaw_lock: false` there is no yaw control at all (`src/magis_swarm_control/README.md`, section 8). The actual yaw rate is the change of
+  the yaw angle per second.
 
 ## 8. Other useful commands
 

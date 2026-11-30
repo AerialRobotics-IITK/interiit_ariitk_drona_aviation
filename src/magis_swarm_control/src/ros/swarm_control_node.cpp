@@ -66,7 +66,7 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                   std::min({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), std::max({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), v.margin_px,
                   100.0 * v.field_width, v.push_speed, 100.0 * v.stop_margin, v.outside_return_after, v.origin[0], v.origin[1], v.return_speed);
     } else if (v.enabled) {
-      RCLCPP_WARN(get_logger(), "camera view force field OFF: enabled in config/geofence.yaml, but no camera pose was loaded (swarm_control.launch.py cameras_file:=...), "
+      RCLCPP_WARN(get_logger(), "camera view force field OFF: enabled in config/safety.yaml, but no camera pose was loaded (swarm_control.launch.py cameras_file:=...), "
                                 "so the edge of the camera's picture is not known: drones are NOT held inside the view");
     }
   }

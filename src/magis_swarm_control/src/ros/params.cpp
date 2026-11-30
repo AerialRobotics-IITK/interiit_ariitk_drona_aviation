@@ -215,6 +215,11 @@ void load(Loader& l, HighLevelParams& p) {
   l.get("planner.ds", q.ds);
   l.get("planner.park_spots", q.park_spots);
   l.get("planner.park_layer_dz", q.park_layer_dz);
+  l.get("planner.spread_enabled", q.spread_enabled);
+  l.get("planner.spread_slack", q.spread_slack);
+  l.get("planner.spread_max_move", q.spread_max_move);
+  l.get("planner.spread_settle_time", q.spread_settle_time);
+  l.get("planner.spread_timeout", q.spread_timeout);
 
   l.get("transition.speed", p.transition.speed);
   l.get("transition.accel", p.transition.accel);
@@ -362,6 +367,7 @@ void load(Loader& l, LowLevelParams& p) {
   l.get("low_level.stick_per_deg", p.stick_per_deg);
   l.get("low_level.tilt_map_deg", p.tilt_map_deg);
   l.get("low_level.tilt_map_us", p.tilt_map_us);
+  l.get("low_level.yaw_lock", p.yaw_lock);
   l.get("low_level.yaw_kp", p.yaw_kp);
   l.get("low_level.max_yaw_rate", p.max_yaw_rate);
   l.get("low_level.stick_per_rad_s", p.stick_per_rad_s);
