@@ -25,7 +25,7 @@ std::string fmt(const char* format, double a, double b) {
 
 // stores the arena, the timeouts and the last cause of every drone
 SafetyMonitor::SafetyMonitor(const SwarmControlParams& params)
-    : swarm_(params.swarm), safety_(params.safety), cone_(params.safety.cone, params.swarm.arena),
+    : swarm_(params.swarm), safety_(params.safety), pyramid_(params.safety.pyramid),
       last_(static_cast<size_t>(params.swarm.num_drones), FaultCode::NONE) {}
 
 // finds the one cause that applies to a drone, in this order
@@ -52,8 +52,12 @@ SafetyMonitor::Found SafetyMonitor::evaluate(const DroneState& d, FlightState fl
   if (safety_.fcu_disarmed_enabled && !f.armed) return {FaultCode::FCU_DISARMED, "detected by the magisros state message: armed == false while the drone is airborne"};
 
   const Vec3& p = d.position;
-  const Vec3& lo = swarm_.arena.min;
-  const Vec3& hi = swarm_.arena.max;
+  Vec3 lo = swarm_.arena.min;
+  Vec3 hi = swarm_.arena.max;
+  for (int k = 0; k < 2; ++k) {   // the fault line of x and y moves with the geofence profile
+    lo[k] -= fence_offset_;
+    hi[k] += fence_offset_;
+  }
   // the lower z limit does not apply while climbing out from the ground
   const bool check_floor = flight != FlightState::TAKING_OFF;
   if (safety_.geofence_enabled && (p.x() < lo.x() || p.x() > hi.x() || p.y() < lo.y() || p.y() > hi.y() || p.z() > hi.z() ||
@@ -74,13 +78,13 @@ SafetyMonitor::Found SafetyMonitor::evaluate(const DroneState& d, FlightState fl
     if (check_floor && p.z() < lo.z()) add("z", p.z(), lo.z(), false);
     return {FaultCode::GEOFENCE, "detected by the odometry position: " + axes};
   }
-  if (safety_.camera_cone_enabled) {   // outside the cone the overhead camera sees: the drone cannot be tracked
-    const double depth = cone_.depth(p);
+  if (safety_.pyramid_enabled) {   // outside the geofence pyramid
+    const double depth = pyramid_.depth(p);
     if (depth < 0.0) {
       char buf[200];
-      std::snprintf(buf, sizeof(buf), "detected by the odometry position: (%.2f, %.2f, %.2f) m is %.2f m outside the camera cone (radius %.2f m at this height)",
-                    p.x(), p.y(), p.z(), -depth, cone_.radiusAt(p.z()));
-      return {FaultCode::CAMERA_CONE, buf};
+      std::snprintf(buf, sizeof(buf), "detected by the odometry position: (%.2f, %.2f, %.2f) m is %.2f m outside the geofence pyramid",
+                    p.x(), p.y(), p.z(), -depth);
+      return {FaultCode::GEOFENCE_PYRAMID, buf};
     }
   }
   if (safety_.low_battery_enabled && f.low_battery)

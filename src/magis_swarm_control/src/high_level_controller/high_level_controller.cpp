@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <limits>
 
-#include "magis_swarm_control/safety/camera_cone.hpp"
+#include "magis_swarm_control/safety/geofence_pyramid.hpp"
 #include "magis_swarm_control/utils/math_utils.hpp"
 
 namespace magis_swarm_control {
@@ -40,6 +40,7 @@ void HighLevelController::setHold(DroneId drone, const Vec3& point) {
   if (drone < 0 || drone >= static_cast<int>(holds_.size())) return;
   holds_[drone].point = point;
   holds_[drone].valid = true;
+  gotos_[drone].valid = false;   // a new hold point ends a GOTO move
 }
 
 // every drone holds where it is right now
@@ -52,6 +53,7 @@ void HighLevelController::clearHold(DroneId drone) {
   if (drone < 0 || drone >= static_cast<int>(holds_.size())) return;
   holds_[drone].valid = false;
   landings_[drone].valid = false;
+  gotos_[drone].valid = false;
 }
 
 // the drone descends from `start` at land_speed with x/y held (see step())
@@ -61,6 +63,85 @@ void HighLevelController::setLanding(DroneId drone, const Vec3& start, double no
   landings_[drone].t0 = now;
   landings_[drone].valid = true;
   holds_[drone].valid = false;
+  gotos_[drone].valid = false;
+}
+
+// ------------------------------------------------------------------------------ GOTO
+
+bool HighLevelController::gotoActive(DroneId drone) const {
+  return drone >= 0 && drone < static_cast<int>(gotos_.size()) && gotos_[drone].valid;
+}
+
+// the take-off climb: minimum jerk from the measured position at the hand-off to (x0, y0, h), speed caps sent with the reference
+std::string HighLevelController::startTakeoffClimb(DroneId drone, const Vec3& from, const Vec3& target) {
+  if (drone < 0 || drone >= static_cast<int>(gotos_.size())) return "no such drone";
+  const TakeoffParams& t = params_.high_level.takeoff;
+  const double Lz = std::fabs(target.z() - from.z());
+  const double Lxy = (target - from).head<2>().norm();
+  double T = T_MIN;
+  if (Lz > 0.0) T = std::max(T, duration(Lz, t.speed_z, t.accel_z));
+  if (Lxy > 0.0) T = std::max(T, duration(Lxy, t.speed_xy, t.accel_xy));
+  GotoReference& r = gotos_[drone];
+  r.start = from;
+  r.target = target;
+  r.T = T;
+  r.t0 = -1.0;
+  r.cap_xy = t.speed_xy;
+  r.cap_z = t.speed_z;
+  r.climb = true;
+  r.off_floor = false;
+  r.valid = true;
+  holds_[drone].valid = false;   // until the climb ends the move is the reference (setHold at its end brings the hold point back)
+  char text[200];
+  std::snprintf(text, sizeof(text),
+                "climb %.2f m in %.1f s (minimum jerk, peak climb speed %.2f m/s, xy speed capped at %.2f m/s; x/y pulled back to the start point, "
+                "exponentially stronger with distance, until %.0f cm off the floor)",
+                Lz, T, PEAK_SPEED * Lz / T, t.speed_xy, 100.0 * t.floor_height);
+  return text;
+}
+
+// plans one minimum-jerk move from the drone's current reference (its hold point) to the target
+std::string HighLevelController::startGoto(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, std::string& note) {
+  if (drone < 0 || drone >= static_cast<int>(gotos_.size()) || drone >= static_cast<int>(snap.drones.size())) return "no such drone";
+  if (gotos_[drone].valid) return "a GOTO is already running for this drone (STOP, or wait for it to arrive)";
+  const Vec3 start = holds_[drone].valid ? holds_[drone].point : snap.drones[drone].position;
+  // the target must lie inside the rest lines (where a drone may come to rest) and inside the arena in z
+  const ArenaBounds& a = params_.swarm.arena;
+  if (params_.safety.geo_limit.enabled) {
+    const Vec3 inside = geofence_.clampToRest(target, fence_tight_);
+    if ((inside - target).norm() > 1e-9) {
+      char text[200];
+      std::snprintf(text, sizeof(text), "target (%.2f, %.2f) is outside the geofence rest lines, nearest allowed point (%.2f, %.2f)",
+                    target.x(), target.y(), inside.x(), inside.y());
+      return text;
+    }
+  }
+  if (target.z() < a.min.z() || target.z() > a.max.z()) {
+    char text[160];
+    std::snprintf(text, sizeof(text), "target z %.2f m is outside the arena (%.2f to %.2f m)", target.z(), a.min.z(), a.max.z());
+    return text;
+  }
+  const double L = (target - start).norm();
+  if (L < 1e-3) return "the drone is already there";
+  const GoToParams& g = params_.high_level.go_to;
+  GotoReference& r = gotos_[drone];
+  r.start = start;
+  r.target = target;
+  r.T = duration(L, g.speed, g.accel);
+  r.t0 = -1.0;   // the clock starts with the first tick that samples it
+  r.cap_xy = 0.0;
+  r.cap_z = 0.0;
+  r.climb = false;
+  r.valid = true;
+  char text[200];
+  std::snprintf(text, sizeof(text), "%.2f m in %.1f s (minimum jerk, peak speed %.2f m/s, peak acceleration %.2f m/s2)", L, r.T,
+                PEAK_SPEED * L / r.T, PEAK_ACCEL * L / (r.T * r.T));
+  note = text;
+  return "";
+}
+
+Vec3 HighLevelController::restPoint(const Vec3& p) const {
+  return params_.safety.geo_limit.enabled ? geofence_.clampToRest(p, fence_tight_) : p;
 }
 
 // ------------------------------------------------------------------------------ planning
@@ -295,7 +376,7 @@ std::string HighLevelController::startWave(const std::vector<DroneId>& drones, c
         refusal = text;
       }
     }
-    // the whole ring (radius R round the fitted centre, at the top and bottom of the bobbing) inside the arena and camera cone
+    // the whole ring (radius R round the fitted centre, at the top and bottom of the bobbing) inside the arena and geofence pyramid
     const Vec3& c = wave_centre_;
     for (int i = 0; i < 72 && refusal.empty(); ++i) {
       const double th = 6.283185307179586 * i / 72.0;
@@ -322,19 +403,19 @@ std::string HighLevelController::startWave(const std::vector<DroneId>& drones, c
   return "";
 }
 
-// inside the arena (with the geofence margin) and inside the camera cone (with its margin)
+// inside the arena (with the geofence margin) and inside the geofence pyramid (with its margin)
 std::string HighLevelController::insideLimits(const Vec3& p) const {
   const ArenaBounds& a = params_.swarm.arena;
-  const double m = params_.safety.geo_limit.stop_margin;
+  const double m = params_.safety.geo_limit.rest_margin;   // a path must stay inside the rest lines
   char text[160];
   if (p.x() < a.min.x() + m || p.x() > a.max.x() - m || p.y() < a.min.y() + m || p.y() > a.max.y() - m ||
       p.z() < a.min.z() || p.z() > a.max.z()) {
     std::snprintf(text, sizeof(text), "the path leaves the arena at (%.2f, %.2f, %.2f)", p.x(), p.y(), p.z());
     return text;
   }
-  const CameraConeParams& c = params_.safety.cone;
-  if (c.enabled && CameraCone(c, a).depth(p) < c.stop_margin) {
-    std::snprintf(text, sizeof(text), "the path leaves the camera cone at (%.2f, %.2f, %.2f)", p.x(), p.y(), p.z());
+  const PyramidParams& c = params_.safety.pyramid;
+  if (c.enabled && GeofencePyramid(c).depth(p) < c.stop_margin) {
+    std::snprintf(text, sizeof(text), "the path leaves the geofence pyramid at (%.2f, %.2f, %.2f)", p.x(), p.y(), p.z());
     return text;
   }
   return "";
@@ -482,13 +563,41 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
       const auto s = groups_[gi].transition->sample(k, groups_[gi].progress.tau, groups_[gi].progress.scale);
       d.ref.position = s.position;
       d.ref.velocity = s.velocity;
+    } else if (gotos_[i].valid) {   // GOTO: a minimum-jerk move, position + velocity + acceleration feed-forward
+      GotoReference& G = gotos_[i];
+      if (G.t0 < 0.0) G.t0 = now;
+      const double tau = (now - G.t0) / G.T;
+      const MinJerkSample m = minJerk(tau);
+      const Vec3 delta = G.target - G.start;
+      d.ref.position = G.start + m.s * delta;
+      d.ref.velocity = (m.ds / G.T) * delta;
+      d.ref.acceleration = (m.dds / (G.T * G.T)) * delta;
+      d.ref.max_vel_xy = G.cap_xy;   // the take-off climb limits the speed of the velocity loop too (0 for a GOTO)
+      d.ref.max_vel_z = G.cap_z;
+      if (G.climb) {
+        if (!G.off_floor && i < snap.drones.size() && snap.drones[i].position.z() >= G.start.z() + params_.high_level.takeoff.floor_height)
+          G.off_floor = true;   // latched: a bounce does not put it back on the floor
+        if (!G.off_floor) {     // on the floor: x/y stay at the start point, z climbs
+          d.ref.position.x() = G.target.x();
+          d.ref.position.y() = G.target.y();
+          d.ref.velocity.x() = d.ref.velocity.y() = 0.0;
+          d.ref.acceleration.x() = d.ref.acceleration.y() = 0.0;
+          d.on_floor = true;
+        }
+      }
+      if (tau >= 1.0) setHold(static_cast<DroneId>(i), G.target);   // arrived: the target is the hold point from the next tick
     } else if (holds_[i].valid) {
-      d.ref.position = holds_[i].point;
+      // a held drone rests inside the geofence rest lines (a hold point beyond them would pull it into the braking zone)
+      d.ref.position = params_.safety.geo_limit.enabled ? geofence_.clampToRest(holds_[i].point, fence_tight_) : holds_[i].point;
       d.ref.velocity = Vec3::Zero();
     } else {
       continue;   // DesiredState{} has valid = false: the low level holds on its own
     }
-    d.ref.yaw = params_.high_level.formation.yaw;   // acceleration and yaw rate stay 0
+    d.ref.yaw = params_.high_level.formation.yaw;   // yaw rate stays 0
+    // geofence profile of this drone (not while it lands: the landing holds x/y where it started)
+    if (params_.safety.geo_limit.enabled && !landings_[i].valid && i < snap.drones.size() && snap.drones[i].stamp >= 0.0 &&
+        snap.drones[i].odom_fresh)
+      d.boundary = geofence_.profile(snap.drones[i].position, snap.drones[i].velocity, fence_tight_);
     d.stamp = now;
     d.valid = true;
   }

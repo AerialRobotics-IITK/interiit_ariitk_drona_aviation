@@ -15,6 +15,7 @@ constexpr double REPORT_GRACE = 1.0;      // s
 constexpr int REPORTS_TO_REVERT = 2;
 constexpr double DT_MIN = 1e-3, DT_MAX = 0.1;  // s, tick dt limits (from node.py)
 constexpr double RAD2DEG = 180.0 / M_PI;
+constexpr double GRAVITY = 9.80665;  // m/s^2 (as in velocity_loop.cpp)
 
 // true if the firmware reports this mode box as active
 bool hasBox(const std::vector<std::string>& boxes, const char* name) {
@@ -136,7 +137,20 @@ LowLevelController::Output LowLevelController::update(const DroneState& state, c
 
   zUpdate(state, now, out);
 
-  const VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt, vel_override);
+  VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt, vel_override, &desired.boundary);
+  if (desired.on_floor && !holding_) {   // take-off, still on the floor: level sticks, nothing wound up while the drone is not flying
+    velocity_loop_.releaseHorizontal();
+    // pull back to the reference x/y (= the start point), exponentially stronger with the distance, damped by the velocity
+    const Eigen::Vector2d e = (ref.position - state.position).head<2>();
+    const double r = e.norm();
+    const double a_max = std::min(p_.max_accel_xy, GRAVITY * std::tan(p_.max_tilt_deg * M_PI / 180.0));
+    Eigen::Vector2d a = Eigen::Vector2d::Zero();
+    if (r > 1e-6) a = e / r * (p_.floor_a0 * std::expm1(std::min(r / p_.floor_r0, 20.0)));
+    a -= p_.floor_damping * state.velocity.head<2>();
+    if (a.norm() > a_max) a *= a_max / a.norm();
+    vl.accel_sp = Vec3(a.x(), a.y(), 0.0);
+    vl.limits &= ~(LIMIT_ACCEL | LIMIT_JERK);
+  }
   const Attitude::Output att = attitude_.update(vl.accel_sp, state.yaw, ref.yaw);
 
   int throttle;
