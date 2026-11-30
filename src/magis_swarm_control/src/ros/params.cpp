@@ -268,6 +268,7 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.freeze.lagging.max_lead", p.max_lead);
   l.get("safety.freeze.t_freeze_max", p.t_freeze_max);
   l.get("safety.fault_handling.fault_persist_time", p.fault_persist_time);
+  l.get("safety.fault_handling.fault_return_max_xy", p.fault_return_max_xy);
   l.getEnum<FaultResponse>("safety.fault_handling.fault_response", p.fault_response,
                            {{"land_drone", FaultResponse::LAND_DRONE},
                             {"swarm_hover", FaultResponse::SWARM_HOVER}});

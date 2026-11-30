@@ -213,6 +213,8 @@ sends one all-zero `rpty`. Faults :
   drone's controller goes IDLE; if the cause is still there after `safety.fault_handling.fault_persist_time` the drone lands. With
   `safety.fault_handling.fault_response: land_drone` the others carry on, with `swarm_hover` everyone hovers. In a circular wave the
   faulty drone lands at once.
+  If the cause clears in time, the drone goes back to the reference it had when the fault started (z always, x/y if it drifted
+  at most `safety.fault_handling.fault_return_max_xy` = 0.30 m, else x/y stay), not where the firmware let it drift (`mission/fault_hold.hpp`).
 - **F2_EMERGENCY_STOP**: `KILL [id]`, disarm at once.
 
 ## 11. Status blocks

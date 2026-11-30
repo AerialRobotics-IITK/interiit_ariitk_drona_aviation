@@ -17,6 +17,7 @@ HighLevelController::HighLevelController(const SwarmControlParams& params, const
       separation_(separation),
       holds_(static_cast<size_t>(params.swarm.num_drones)),
       landings_(static_cast<size_t>(params.swarm.num_drones)),
+      last_ref_(static_cast<size_t>(params.swarm.num_drones)),
       mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)),
       base_period_(params.wave.period),
       base_phase_step_(params.wave.phase_step),
@@ -55,6 +56,12 @@ void HighLevelController::setHold(DroneId drone, const Vec3& point) {
 // every drone holds where it is right now
 void HighLevelController::holdAll(const SwarmSnapshot& snap) {
   for (size_t i = 0; i < holds_.size() && i < snap.drones.size(); ++i) setHold(static_cast<DroneId>(i), snap.drones[i].position);
+}
+
+bool HighLevelController::lastReference(DroneId drone, Vec3* position) const {
+  if (drone < 0 || drone >= static_cast<int>(last_ref_.size()) || !last_ref_[drone].valid) return false;
+  if (position) *position = last_ref_[drone].point;
+  return true;
 }
 
 // the drone has no hold point any more
@@ -501,6 +508,8 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
     d.ref.yaw = params_.high_level.formation.yaw;   // acceleration and yaw rate stay 0
     d.stamp = now;
     d.valid = true;
+    last_ref_[i].point = d.ref.position;
+    last_ref_[i].valid = true;
   }
   return out;
 }

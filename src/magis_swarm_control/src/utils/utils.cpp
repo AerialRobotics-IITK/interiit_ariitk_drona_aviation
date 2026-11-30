@@ -132,6 +132,7 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "max_lead", p.max_lead);
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
+  nonNegative(o, "fault_return_max_xy", p.fault_return_max_xy);
   nonNegative(o, "geofence_limit.stop_margin", p.geo_limit.stop_margin);
   positive(o, "geofence_limit.a_brake", p.geo_limit.a_brake);
   nonNegative(o, "geofence_limit.lag", p.geo_limit.lag);
