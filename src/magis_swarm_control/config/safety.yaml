@@ -16,7 +16,10 @@ swarm_control_node:
       # The take-off of close drones (mission.takeoff_stagger_*) is exempt until the hovering drone has moved away.
       proximity_land:
         enabled: true
-        distance: 0.30 # m, centre to centre
+        distance: 0.22 # m, centre to centre (3-D). 0.30 -> 0.22 on 1 Dec 2026: neighbouring line slots are 0.50 m apart, so 0.30 left only
+                       # 20 cm of combined hover error and landed drone1 + drone3 of a finished line (29.6 cm, normal +-10 cm swings).
+                       # 0.22 is just above drone_diameter 0.20: the props are about to touch.
+        persist_time: 0.3 # s, the pair must stay closer than `distance` this long (one noisy odometry sample does not land two drones)
       crash: # the FCU crash flag
         enabled: true
       fcu_disarmed: # the FCU reports disarmed while the drone is airborne
@@ -45,19 +48,6 @@ swarm_control_node:
         lagging: # a mover farther from its moving reference point than max_lead
           enabled: true
           max_lead: 0.40 # m, maximum distance to moving reference point
-
-      # ---- camera cone: the overhead camera only sees a drone inside a cone whose base circle (base_radius) is at base_z and whose
-      # vertex (radius 0) is at apex_z over the middle of the arena (swarm.arena_min / arena_max in mission.yaml). A drone is stopped
-      # stop_margin inside the cone surface (its outward speed through the surface is limited so it can always stop in time); outside
-      # the cone it is a CAMERA_CONE fault like any other (F1).
-      camera_cone:
-        enabled: false
-        base_radius: 4.0 # m, radius of the cone at base_z
-        base_z: 0.0 # m, height of the base circle (the floor)
-        apex_z: 3.0 # m, height of the vertex: the cone radius is 0 here (the room ceiling)
-        stop_margin: 0.15 # m, the drone is stopped this far inside the cone surface
-        a_brake: 1.5 # m/s^2, deceleration used to stop it (below what the drone reaches: about 2 in Gazebo)
-        lag: 0.5 # s, lag of the velocity loop (braking dead time + time constant measured in Gazebo, about 0.5 s)
 
       # ---- camera view geofence: keeps every flying drone inside the field of view of the camera the EKF flies with.
       # Full description, behaviour and test procedure: docs/GEOFENCE.md.  Code: safety/camera_view.{hpp,cpp}.
