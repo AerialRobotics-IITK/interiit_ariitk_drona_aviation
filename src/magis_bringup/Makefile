@@ -99,7 +99,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(VISION_DIR):/home/magis/.magis/vision_tests -e MAGIS_VISION_TESTS=/home/magis/.magis/vision_tests \
 	-w $(WS)
 
-.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib calibrate aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib
+.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics calibrate aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib calibration_ext _calib_cam_free
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -137,10 +137,13 @@ help:
 	@echo "  make cam_check | mocap_check | drones_live     camera+ArUco | mocap bodies | drones (magisros); CHECK_ONLY=1 = look only, start nothing"
 	@echo "  make doctor [ENV=gazebo] [IDS=1,2]             one snapshot of camera, mocap, drones, EKF, odom: what is missing and why"
 	@echo "  make bag [T=\"/topic ...\"] [NAME=x]             record topics without a profile (into ~/.magis/bags)"
+	@echo "  make calibrate [MODE=usb]     lens calibration (intrinsics) with a checkerboard: Jetson camera, or the USB one"
 	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
-	@echo "  make aruco_calib             intrinsics of the camera (camera_calibration, checkerboard)"
+	@echo "  make calibration_ext [SESSION=..] [CAM_DEVICE=/dev/videoN] [SQUARE=85.0] [MARKER=59.5] [SOLVE=1] [CALIB_BOARD=old]"
+	@echo "                               roof camera pose from the ChArUco board on the floor (locate_roof_camera.py --board-is-world,"
+	@echo "                               host python, camera found like make camera: Jetson UDP, else USB) -> calibration/output/cameras_calibrated.yaml"
 	@echo ""
-	@echo "Mocap ground truth (lab ROS 1 mocap over UDP, docs/mocap/README.md)"
+	@echo "Mocap ground truth (lab ROS 1 mocap over UDP, MOCAP_README.md)"
 	@echo "  make mocap                           receiver (terminal A): /real/mocap/<body>/pose + /velocity for the bodies of config/real.yaml"
 	@echo "  make mocap_extrinsics BAG=...        camera pose in the mocap frame -> calibration/output/cameras_mocap.yaml"
 	@echo "  make board_mocap_calib BAG=... H=..  the same from the ChArUco board session (board body charuco, host python)"
@@ -267,8 +270,13 @@ JETSON_HTTP_CHECK = @curl -s -m 3 -o /dev/null http://$(JETSON_HTTP_HOST):$(JETS
 #   direct from the camera:  /real/camera/image_raw/compressed, /real/camera/camera_info
 #   after the detection:     /real/camera/markers, /real/camera/debug_image, /raw_aruco_detection/droneK/odom
 # ARGS = extra launch arguments of the camera driver, ARUCO_ARGS = of the detector.
-# CORNER_GROW [px] = the detector's corner_grow_px, from the profile's corner_grow_px (not set: 0).
-CORNER_GROW ?= $(call PCFG,corner_grow_px,)
+# CORNER_GROW [px] = the detector's corner_grow_px, from the profile's corner_grow_px (not set: 0). The profile value
+# `from_cameras_file` = the marker.corner_grow_px that make calibration_ext wrote into the profile's cameras_file
+# (calibration/output/cameras_calibrated.yaml); missing file or key = 0 + a warning. CORNER_GROW=<px> on the command line wins.
+CORNER_GROW_CFG = $(call PCFG,corner_grow_px,)
+CORNER_GROW_FILE = $(if $(CAMFILE_USE),$(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py marker.corner_grow_px $(CAMFILE_USE) 2>/dev/null))
+CORNER_GROW ?= $(if $(filter from_cameras_file,$(CORNER_GROW_CFG)),$(CORNER_GROW_FILE),$(CORNER_GROW_CFG))
+CORNER_GROW_SRC = $(if $(call _CLI,CORNER_GROW),the command line,$(if $(filter from_cameras_file,$(CORNER_GROW_CFG)),$(if $(CORNER_GROW_FILE),$(CAMFILE_USE),WARNING: marker.corner_grow_px not found in the cameras_file '$(or $(CAMFILE_USE),missing)': 0 is used),$(if $(CORNER_GROW_CFG),the profile $(PROFILE),default 0)))
 _real_camera: ws-check
 	@test -f $(WS)/install/aruco_detection/lib/aruco_detection/raw_pose_node -a -f $(WS)/install/camera_driver/share/camera_driver/package.xml || $(MAKE) --no-print-directory build
 	$(if $(filter auto,$(MODE_REQ)),@echo "$(_AUTO_WHY)")
@@ -279,6 +287,8 @@ _real_camera: ws-check
 	$(if $(filter jetson,$(MODE)),$(JETSON_CHECK))
 	$(if $(filter jetson_http,$(MODE)),$(JETSON_HTTP_CHECK))
 	$(CAMFILE_CHECK)
+	@echo "corner_grow_px: $(or $(CORNER_GROW),0) (from $(CORNER_GROW_SRC))"
+	@echo "marker size: $(MARKER_M) m = $(MARKER_CM) cm x $(MARKER_SCALE) (scale from $(MARKER_SCALE_SRC))"
 	$(if $(filter browser,$(MODE)),@echo "browser: open http://localhost:$(CAMERA_PORT) and press Start")
 	$(DOCKER_RUN) --name magis-camera --group-add video \
 		$(if $(filter usb,$(MODE)),--device $(CAMERA_DEVICE)) $(IMAGE) bash -c '\
@@ -299,16 +309,24 @@ TOF ?= $(or $(call PCFG,tof,),false)
 EKF_DRONES = $(IDS)
 _real_ekf_fusion: ws-check
 	$(CAMFILE_CHECK)
+	@echo "marker size: $(MARKER_M) m = $(MARKER_CM) cm x $(MARKER_SCALE) (scale from $(MARKER_SCALE_SRC))"
 	@test -f $(WS)/install/ekf_fusion/share/ekf_fusion/package.xml || $(MAKE) --no-print-directory build
 	@test "$(TOF)" = true -o "$(TOF)" = false || { echo "TOF must be true or false (got '$(TOF)')"; exit 1; }
 	@echo "ekf fusion: drones $(EKF_DRONES), tof $(TOF), imu_rate $(call RC,camera.imu_rate,25)  (settings: $(EKF_CONFIG))"
-	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(EKF_DRONES) tof=$(TOF) imu_rate=$(call RC,camera.imu_rate,25) marker_cm=$(MARKER_CM) corner_grow_px=$(CORNER_GROW) $(ARGS)" real "$(CAMFILE_USE)" "$(EKF_CONFIG)" "$(if $(call PCFG,extrinsics_file,),$(EXTR_FILE_ABS))"
+	@bash $(WS)/src/magis_bringup/analysis/save_params.sh $(WS) ekf "drones=$(EKF_DRONES) tof=$(TOF) imu_rate=$(call RC,camera.imu_rate,25) marker_cm=$(MARKER_CM) marker_scale=$(MARKER_SCALE) marker_m=$(MARKER_M) corner_grow_px=$(CORNER_GROW) $(ARGS)" real "$(CAMFILE_USE)" "$(EKF_CONFIG)" "$(if $(call PCFG,extrinsics_file,),$(EXTR_FILE_ABS))"
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		ros2 launch ekf_fusion ekf_fusion.launch.py config:=$(EKF_CONFIG) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) marker_size:=$(MARKER_M) drones:=$(EKF_DRONES) tof:=$(TOF) imu_rate:=$(call RC,camera.imu_rate,25) $(ARGS)'
 
 # ---- ArUco camera tracking (aruco_detection) ---------------------------------------------------
-MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100}')
+# the marker size the detector / EKF run with = MARKER_CM x MARKER_SCALE. MARKER_SCALE: the profile's marker_size_scale; the value
+# `from_cameras_file` = marker.size_scale that make calibration_ext wrote into the cameras_file (drone markers on the board: the size
+# at which the drone pipeline reads a printed marker right); missing = 1. MARKER_CM=.. or MARKER_SCALE=.. on the command line: as given.
+MARKER_SCALE_CFG  = $(call PCFG,marker_size_scale,)
+MARKER_SCALE_FILE = $(if $(CAMFILE_USE),$(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py marker.size_scale $(CAMFILE_USE) 2>/dev/null))
+MARKER_SCALE ?= $(if $(call _CLI,MARKER_CM),1,$(if $(filter from_cameras_file,$(MARKER_SCALE_CFG)),$(or $(MARKER_SCALE_FILE),1),$(or $(MARKER_SCALE_CFG),1)))
+MARKER_SCALE_SRC = $(if $(call _CLI,MARKER_SCALE),the command line,$(if $(call _CLI,MARKER_CM),MARKER_CM on the command line: not scaled,$(if $(filter from_cameras_file,$(MARKER_SCALE_CFG)),$(if $(MARKER_SCALE_FILE),$(CAMFILE_USE),no marker.size_scale in the cameras_file '$(or $(CAMFILE_USE),missing)': 1),$(if $(MARKER_SCALE_CFG),the profile $(PROFILE),default 1))))
+MARKER_M = $(shell awk 'BEGIN{printf "%g", $(MARKER_CM)/100*$(MARKER_SCALE)}')
 
 # (the ArUco detector of the real profiles runs inside make camera, see _real_camera above)
 
@@ -321,18 +339,6 @@ aruco_extrinsics: ws-check
 		-p out:=/home/magis/.magis/cameras/cameras_refined.yaml \
 		-r /cam1/markers:=/real/camera/markers -r /cam1/camera_info:=/real/camera/camera_info \
 		-r /cam2/markers:=/real/camera2/markers -r /cam2/camera_info:=/real/camera2/camera_info $(ARGS)'
-
-# intrinsics of one camera (CAM=1|2) with a checkerboard (inner corners 9x6, 25 mm squares): result -> $(CAM_DIR)/camK_c920.yaml
-CAM ?= 1
-aruco_calib: ws-check
-	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video $(foreach d,$(wildcard $(CAMERA_DEVICE)),--device $(d)) $(IMAGE) bash -c '\
-		source install/setup.bash && \
-		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=usb publish_raw:=true strict:=false >/dev/null 2>&1 & \
-		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
-		ros2 run camera_calibration cameracalibrator --size 9x6 --square 0.025 --no-service-check --ros-args -r image:=/real/camera/image_raw; \
-		kill %1 2>/dev/null; \
-		cd /tmp && tar xzf calibrationdata.tar.gz ost.yaml && cp ost.yaml /home/magis/.magis/cameras/cam$(CAM)_c920.yaml && \
-		echo "wrote $(CAM_DIR)/cam$(CAM)_c920.yaml (record the locked focus in it)"'
 
 # make calibrate [MODE=udp|usb] [SIZE=9x6] [SQUARE=0.025]: the ROS camera_calibration GUI on the live camera (starts the driver itself, stop
 # `make camera` first: one receiver of the Jetson UDP port). SIZE = inner corners of the board, SQUARE = square side in metres.
@@ -393,7 +399,7 @@ preview: ws-check
 	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
 		ros2 run magis_gazebo preview_model.sh /home/magis/.magis/sitl/preview $(MODEL)'
 
-# ---- Mocap ground truth: the lab's ROS 1 mocap over UDP (docs/mocap/README.md) -----------------------------
+# ---- Mocap ground truth: the lab's ROS 1 mocap over UDP (MOCAP_README.md) -----------------------------
 # lab PC:  src/magis_mocap_udp/lab_pc/ (debug kit + senders, see its README.txt)
 #   profile real-vision-test: make record NAME=calib (move drone 1 around, Ctrl-C), then make mocap_extrinsics RUN=calib_...
 #   -> calibration/output/cameras_mocap.yaml (the camera pose in the mocap frame), which the profile gives to aruco and ekf_fusion
@@ -436,6 +442,44 @@ board_mocap_calib:
 	@test -n "$(BAG)" -a -n "$(H)" || { echo "usage: make board_mocap_calib BAG=~/.magis/bags/board_calib_<time> H=<body origin height above the print, m>"; exit 1; }
 	python3 -I $(WS)/calibration/mocap_board_align.py --bag $(BAG) --body-height $(H) --out $(MOCAP_FILE) $(ARGS)
 
+
+# make calibration_ext: the roof camera's pose (extrinsics) from the ChArUco board on the floor = calibration/locate_roof_camera.py
+# --board-is-world (calibration/README.md 3), on the HOST like the other calibration scripts, interactive (it asks per placement).
+#   camera            found by itself like make camera (MODE=auto, scripts/detect_camera.py): Jetson PCAM frames arriving on UDP 5600
+#                     -> --jetson (lens ~/.magis/cameras/cam1_pole.yaml), else the USB C920 (the script opens /dev/cam1 or the first
+#                     Logitech; lens cam1_c920.yaml). Pin it with MODE=udp|usb or CAM_DEVICE=/dev/videoN.
+#   SESSION=name      frames stored in calibration/output/sessions/<name> (default roof_<date>_<time>, an existing session is never
+#                     overwritten); re-solve them with SOLVE=1 (without SESSION: the newest session)
+#                     (no camera needed: the Jetson lens unless MODE=usb / CAM_DEVICE= says the frames came from the USB camera)
+#   SQUARE=<mm>       measured square size of the print (default 85.0 = calibration.charuco_square of config/markers.yaml)
+#   MARKER=<mm>       measured ArUco marker inside the board squares (default 59.5 = calibration.charuco_marker of markers.yaml)
+#   TEST_MARKER=<mm>  the small separate test marker below the grid (default 49.5 = calibration.test_marker_mm; gives corner_grow_px)
+#   MEASURED=1        the tape-measure mode (you type every placement's position) instead of --board-is-world
+#   CALIB_BOARD=old|<yaml>  the board: default the drone-marker board (charuco_7x5_85mm_drone_A1); old = the 8x6 board with the test marker
+#   placements        floor (camera pose) and raised (any height / tilt: drone marker calibration; an optional typed height is
+#                     checked against the picture and then helps the camera pose, ARGS="--height-tol-mm 40 --ignore-heights")
+#   ARGS="..."        anything else of locate_roof_camera.py (--frames, --focus, ...)
+# The previous cameras_calibrated.yaml is kept as cameras_calibrated.<time>.yaml.
+CALIB_SESSION ?= $(if $(SOLVE),$(notdir $(patsubst %/,%,$(shell ls -td $(WS)/calibration/output/sessions/*/ 2>/dev/null | head -1))),roof_$(shell date +%Y%m%d_%H%M))
+# CALIB_BOARD=old = the 8x6 board without drone markers, CALIB_BOARD=<file.yaml> any board file (default: calibration.board of markers.yaml)
+CALIB_BOARD_ARG = $(if $(CALIB_BOARD),--board $(if $(filter old,$(CALIB_BOARD)),boards/charuco_8x6_85mm_A1.yaml,$(abspath $(CALIB_BOARD))))
+CALIB_SRC = $(if $(CAM_DEVICE),usb,$(if $(and $(SOLVE),$(filter auto,$(MODE_REQ))),jetson,$(MODE)))
+CALIB_WHY = $(if $(or $(CAM_DEVICE),$(SOLVE)),,$(_AUTO_WHY))
+# a running camera container holds the camera / UDP port 5600: the detection would not see the frames, the script could not open them
+# (SOLVE=1 re-solves stored frames: no camera, no check)
+_calib_cam_free:
+	@if [ -z "$(SOLVE)" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qE '^magis-(camera|dbg-cam)'; then \
+		echo "a camera container is running (it holds the camera / UDP port 5600): make stop first"; exit 1; fi
+calibration_ext: _calib_cam_free
+	@case "$(CALIB_SRC)" in jetson|usb) ;; \
+		*) echo "no camera for the calibration: $(or $(CALIB_WHY),MODE=$(CALIB_SRC) is not udp or usb)"; exit 1;; esac
+	@echo "camera: $(CALIB_SRC)$(if $(CALIB_WHY), ($(CALIB_WHY)))   session: $(or $(SESSION),$(CALIB_SESSION))"
+	@f=$(WS)/calibration/output/cameras_calibrated.yaml; b=$${f%.yaml}.$$(date +%Y%m%d_%H%M%S).yaml; \
+		if test -f $$f; then cp $$f $$b && echo "kept the old pose as $$b"; fi
+	cd $(WS)/calibration && python3 -I locate_roof_camera.py $(if $(MEASURED),,--board-is-world) $(CALIB_BOARD_ARG) \
+		$(if $(filter jetson,$(CALIB_SRC)),--jetson,$(if $(CAM_DEVICE),--device $(CAM_DEVICE))) \
+		--session $(or $(SESSION),$(CALIB_SESSION)) $(if $(SQUARE),--square-mm $(SQUARE)) \
+		$(if $(MARKER),--charuco-marker-mm $(MARKER)) $(if $(TEST_MARKER),--marker-mm $(TEST_MARKER)) $(if $(SOLVE),--solve-only) $(ARGS)
 
 # ---- profiles: choose the test ONCE, then the same short commands in every terminal -------------------------------------------
 #   make use real-camera | real-mocap | real-vision-test | gazebo-camera   (remembered in .magis_profile, shared by all terminals; `make use` shows it)
