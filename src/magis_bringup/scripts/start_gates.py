@@ -57,8 +57,8 @@ def missing_files(ws, profile):
             gone.append("%s (%s)" % (path or "not set", key))
     if not gone:
         return ""
-    return ("missing calibration: %s. cameras_file = the calibrated camera pose in the room (calibration/SETUP.md); extrinsics_file = the camera "
-            "in the mocap frame (make mocap_extrinsics, calibration/README.md)" % ", ".join(gone))
+    return ("missing calibration: %s. cameras_file = the calibrated camera pose in the room (calibration/README.md); extrinsics_file = the camera "
+            "in the mocap frame (make mocap_extrinsics, MOCAP_README.md section 7)" % ", ".join(gone))
 
 
 def mocap_bodies(ids, vision):
