@@ -7,6 +7,7 @@
 // line; changeState also prints the END block of the old state and the START block of the new one.
 
 #include <deque>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -129,7 +130,7 @@ class MissionDecision {
   void landCommand(double now, MissionOutput& out);
   void landDrone(DroneRecord& drone, const char* caller, double now, MissionOutput& out);
   void firmwareLand(DroneRecord& drone, const std::string& why, double now, MissionOutput& out);   // controller IDLE + land service
-  static bool landable(FlightState s);                   // LAND can act on it right now (HOVER or TAKING_OFF)
+  static bool landable(FlightState s);                   // LAND can act on it right now (any flying state except LANDING)
   void updateLanding(double now, MissionOutput& out);    // LANDING drones -> LANDED
   void checkAllDown(double now, MissionOutput& out);     // nobody airborne any more -> swarm LANDED
   bool isParticipant(DroneId id) const;
@@ -172,6 +173,7 @@ class MissionDecision {
   double takeoff_started_ = -1.0;          // clock at the TAKEOFF command, or at the start of the latest take-off group (takeoff_timeout)
   std::vector<std::vector<DroneId>> takeoff_groups_;   // staggered take-off: the drones of each group (one group when nobody is close)
   size_t takeoff_group_ = 0;               // index of the group that is taking off now
+  std::map<std::pair<DroneId, DroneId>, double> proximity_since_;   // pair (i < j) -> first tick closer than proximity_land.distance
   std::vector<std::pair<DroneId, DroneId>> takeoff_close_pairs_;   // (hovering, taking off) close pairs: exempt from proximity_land until they are apart
 
   // formation state

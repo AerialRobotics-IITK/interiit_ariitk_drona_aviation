@@ -49,7 +49,7 @@ class LowLevelController {
 
   ZMode zMode() const { return z_.mode; }
   bool holdingOwnPosition() const { return holding_; }
-  double lockedYaw() const { return locked_yaw_; }   // rad, the heading kept when yaw_lock is true
+  double lockedYaw() const { return locked_yaw_; }   // rad, the heading held when yaw_lock is true (yaw_lock_heading_deg)
 
  private:
   ReferencePoint selectReference(const DroneState& state, const DesiredState& desired, double now);
@@ -69,7 +69,7 @@ class LowLevelController {
   bool holding_ = false;             // setpoint lost: holding hold_pos_
   Vec3 hold_pos_ = Vec3::Zero();
   double hold_yaw_ = 0.0;
-  double locked_yaw_ = 0.0;          // rad, yaw_lock: the heading at activate()
+  double locked_yaw_ = 0.0;          // rad, yaw_lock: the world heading held (yaw_lock_heading_deg)
 };
 
 }  // namespace magis_swarm_control

@@ -41,19 +41,34 @@ DesiredState hover(double ref_yaw) {
 
 }  // namespace
 
-TEST(YawLock, LockedHoldsTheHeadingOfActivateNotRefYaw) {
+TEST(YawLock, LockedHoldsPlusXWhateverTheHeadingAtActivate) {   // yaw_lock_heading_deg 0: every drone faces +x
+  LowLevelController c(params(true));
+  c.activate(drone(1.2), 0.0);                                    // put down at 69 deg
+  EXPECT_NEAR(c.lockedYaw(), 0.0, 1e-12);
+  const auto o = c.update(drone(0.0), hover(0.7), 0.0, 0.02);    // on +x; the high level asks for 0.7 rad: ignored
+  EXPECT_EQ(o.command.yaw_us, STICK_CENTRE);                      // already on the locked heading: no turn
+}
+
+TEST(YawLock, ADroneAtAnotherHeadingTurnsToPlusX) {
   LowLevelController c(params(true));
   c.activate(drone(1.2), 0.0);
-  EXPECT_NEAR(c.lockedYaw(), 1.2, 1e-12);
-  const auto o = c.update(drone(1.2), hover(0.0), 0.0, 0.02);   // the high level asks for 0 rad: ignored
-  EXPECT_EQ(o.command.yaw_us, STICK_CENTRE);                     // already on the locked heading: no turn
-  EXPECT_NEAR(o.debug.yaw_deg, 1.2 * 180.0 / M_PI, 1e-9);
+  const auto o = c.update(drone(1.2), hover(0.0), 0.0, 0.02);    // 1.2 rad counter-clockwise of +x
+  EXPECT_GT(o.command.yaw_us, STICK_CENTRE);                      // clockwise turn back (stick + = clockwise)
+  EXPECT_NEAR(o.debug.yaw_rate_deg_s, -1.0 * 180.0 / M_PI, 1e-6);   // 1.5 x -1.2 rad/s, cut at max_yaw_rate 1.0
+}
+
+TEST(YawLock, TheHeadingIsConfigurable) {
+  LowLevelParams p = params(true);
+  p.yaw_lock_heading_deg = 90.0;                                  // nose along +y
+  LowLevelController c(p);
+  c.activate(drone(0.0), 0.0);
+  EXPECT_NEAR(c.lockedYaw(), M_PI / 2, 1e-12);
 }
 
 TEST(YawLock, LockedCorrectsDriftBackToTheLockedHeading) {
   LowLevelController c(params(true));
-  c.activate(drone(1.2), 0.0);
-  const auto o = c.update(drone(1.0), hover(0.0), 0.0, 0.02);   // drifted 0.2 rad clockwise
+  c.activate(drone(0.0), 0.0);
+  const auto o = c.update(drone(-0.2), hover(0.0), 0.0, 0.02);   // drifted 0.2 rad clockwise of +x
   EXPECT_LT(o.command.yaw_us, STICK_CENTRE);                     // counter-clockwise turn back (stick + = clockwise)
   EXPECT_NEAR(o.debug.yaw_rate_deg_s, 1.5 * 0.2 * 180.0 / M_PI, 1e-6);
 }
@@ -77,4 +92,18 @@ TEST(YawLock, UnlockedKeepsRollPitchInTheHeadingFrame) {
   EXPECT_EQ(steer.roll_us, free.roll_us);
   EXPECT_EQ(steer.pitch_us, free.pitch_us);
   EXPECT_EQ(free.yaw_us, STICK_CENTRE);
+}
+
+// take-off below low_level.yaw_lock_start_height (DesiredState::yaw_hold, set by the node): no turn yet, the yaw stick stays centred
+TEST(YawLock, NoTurnWhileTheTakeOffIsBelowTheStartHeight) {
+  LowLevelController c(params(true));
+  c.activate(drone(1.2), 0.0);                                    // 69 deg from +x
+  DesiredState d = hover(0.0);
+  d.yaw_hold = true;
+  const auto held = c.update(drone(1.2), d, 0.0, 0.02);
+  EXPECT_EQ(held.command.yaw_us, STICK_CENTRE);
+  EXPECT_EQ(held.debug.yaw_rate_deg_s, 0.0);
+  d.yaw_hold = false;                                             // above the start height: the turn to +x begins
+  const auto turning = c.update(drone(1.2), d, 0.02, 0.02);
+  EXPECT_GT(turning.command.yaw_us, STICK_CENTRE);
 }
