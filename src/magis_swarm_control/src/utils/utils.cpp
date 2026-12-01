@@ -56,6 +56,7 @@ std::vector<std::string> validate(const MissionParams& p) {
   nonNegative(o, "hover_hold_time", p.hover_hold_time);
   positive(o, "settle_tol", p.settle_tol);
   positive(o, "settle_peak_tol", p.settle_peak_tol);
+  nonNegative(o, "takeoff_max_view_pull", p.takeoff_max_view_pull);
   if (p.settle_peak_tol < p.settle_tol) o.push_back("settle_peak_tol must be at least settle_tol");
   nonNegative(o, "command_hold", p.command_hold);
   if (p.max_replans < 0) o.push_back("max_replans must be >= 0");
@@ -196,6 +197,7 @@ std::vector<std::string> validate(const LowLevelParams& p) {
   positive(o, "accel_lpf_hz", p.accel_lpf_hz);
   positive(o, "max_yaw_rate", p.max_yaw_rate);
   if (!(p.yaw_lock_heading_deg >= -180.0 && p.yaw_lock_heading_deg <= 180.0)) o.push_back("yaw_lock_heading_deg must be in -180..180");
+  nonNegative(o, "yaw_lock_start_height", p.yaw_lock_start_height);
   positive(o, "stick_per_rad_s", p.stick_per_rad_s);
   positive(o, "stick_per_mps_z", p.stick_per_mps_z);
   positive(o, "stick_per_deg", p.stick_per_deg);

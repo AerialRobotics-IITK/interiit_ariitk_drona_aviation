@@ -79,6 +79,7 @@ struct DesiredState {  // high level -> low level, one per drone
   double stamp = 0.0;      // s
   bool valid = false;      // false -> low level holds (setpoint lost)
   bool on_floor = false;   // take-off, drone not off the floor yet: the low level replaces its x/y loops by the exponential pull back to the start point
+  bool yaw_hold = false;   // take-off, drone less than low_level.yaw_lock_start_height above its start: no yaw control yet (stick centred)
 };
 
 struct AttitudeThrustCommand {  // low level -> /droneK/rpty
@@ -139,6 +140,7 @@ struct MissionParams {  // mission.yaml
   double hover_hold_time;            // s, a take-off or a move group counts as settled after this long in tolerance
   double settle_tol;        // m, formation in tolerance
   double settle_peak_tol;   // m, SETTLE / HOLD: no drone farther than this from its target during the hold window
+  double takeoff_max_view_pull;   // m, TAKEOFF refused when a drone's hold point would be pulled into the clear camera view by more
   double command_hold;      // s, hold after a command, then HOVER
   int max_replans;          // more -> plan rejected -> HOVER
   double precheck_retry;    // s
@@ -342,6 +344,7 @@ struct LowLevelParams {  // low_level_controller.yaml
   std::vector<double> tilt_map_us;
   bool yaw_lock = true;   // true: hold yaw_lock_heading_deg (world); false: no yaw control, yaw stick centred
   double yaw_lock_heading_deg = 0.0;   // deg, world heading every drone holds when yaw_lock is true (0 = nose along +x)
+  double yaw_lock_start_height = 0.5;  // m above the take-off start: the turn to yaw_lock_heading_deg starts only there
   double yaw_kp, max_yaw_rate, stick_per_rad_s;
   // thrust: althold
   double stick_per_mps_z, throttle_deadband;

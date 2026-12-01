@@ -168,6 +168,7 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.hover_hold_time", p.hover_hold_time);
   l.get("mission.settle_tol", p.settle_tol);
   l.get("mission.settle_peak_tol", p.settle_peak_tol);
+  l.get("mission.takeoff_max_view_pull", p.takeoff_max_view_pull);
   l.get("mission.command_hold", p.command_hold);
   l.get("mission.max_replans", p.max_replans);
   l.get("mission.precheck_retry", p.precheck_retry);
@@ -359,6 +360,7 @@ void load(Loader& l, LowLevelParams& p) {
   l.get("low_level.tilt_map_us", p.tilt_map_us);
   l.get("low_level.yaw_lock", p.yaw_lock);
   l.get("low_level.yaw_lock_heading_deg", p.yaw_lock_heading_deg);
+  l.get("low_level.yaw_lock_start_height", p.yaw_lock_start_height);
   l.get("low_level.yaw_kp", p.yaw_kp);
   l.get("low_level.max_yaw_rate", p.max_yaw_rate);
   l.get("low_level.stick_per_rad_s", p.stick_per_rad_s);

@@ -46,6 +46,8 @@ swarm_control_node:
                       # firmware's own gyro heading hold applies (it can drift slowly). formation.yaw is not used in either case.
       yaw_lock_heading_deg: 0.0 # deg, world heading held with yaw_lock true (0 = +x, 90 = +y). Until 1 Dec 2026 each drone kept the heading
                                 # it had at the hand-off instead.
+      yaw_lock_start_height: 0.5 # m above the take-off start: below it (during TAKING_OFF) there is no yaw control, the yaw stick stays centred;
+                                 # the turn to yaw_lock_heading_deg starts there. A turn near the floor adds to the spin-up kick.
       yaw_kp: 1.5 # 1/s, yaw error -> turn rate
       max_yaw_rate: 1.0 # rad/s
       stick_per_rad_s: 375.0     # us per rad/s of turn rate
