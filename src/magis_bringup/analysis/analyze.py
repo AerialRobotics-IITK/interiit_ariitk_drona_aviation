@@ -709,7 +709,7 @@ def run_camera_poses(run):
     from aruco_detection.geometry import load_cameras
     out = []
     for saved, today, what in (("camera_pose_mocap.yaml", "cameras_mocap.yaml", "camera in the mocap frame (make mocap_extrinsics)"),
-                               ("camera_pose_used.yaml", "cameras_calibrated.yaml", "calibrated camera pose in the room (calibration/SETUP.md)")):
+                               ("camera_pose_used.yaml", "cameras_calibrated.yaml", "calibrated camera pose in the room (calibration/README.md)")):
         found = sorted(glob.glob(os.path.join(run, "params", "ekf_*", saved)))
         path = found[-1] if found else os.path.join(WS, "calibration", "output", today)
         if not os.path.isfile(path):

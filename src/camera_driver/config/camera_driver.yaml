@@ -35,7 +35,7 @@ camera_driver:
   # ---- both modes ----------------------------------------------------------------------------------------------------
   camera_index: 1                     # frame_id cam<index>_optical
   topic_prefix: /real/camera          # the topics above; the ArUco detector (mode real) reads /real/camera/...
-  intrinsics_file: ~/.magis/cameras/cam1_c920.yaml   # camera_calibration output (make aruco_calib); missing = nominal values
+  intrinsics_file: ~/.magis/cameras/cam1_c920.yaml   # camera_calibration output (make calibrate MODE=usb); missing = nominal values
   hfov_deg: 70.4                      # nominal C920x, used when the intrinsics file is missing
   width: 1920
   height: 1080

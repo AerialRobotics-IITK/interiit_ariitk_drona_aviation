@@ -4,7 +4,8 @@
 #   drone_marker_cm        -> make camera / aruco / cam_check (ArUco detector + raw_pose_node), make ekf_fusion (PnP), make start /
 #                             swarm_up.sh, Gazebo (the marker on the simulated drones), the vision test. All profiles use it.
 #                             One run with another size: make camera MARKER_CM=6  (the command line wins over this file).
-#   calibration.*          -> calibration/locate_roof_camera.py defaults (--board, --square-mm, --marker-mm); a command-line option wins.
+#   calibration.*          -> calibration/locate_roof_camera.py defaults (--board, --square-mm, --charuco-marker-mm, --marker-mm) and so
+#                             make calibration_ext (SQUARE=, MARKER=, TEST_MARKER= win for one run); a command-line option wins.
 #
 # After a change: restart make camera and make ekf_fusion (nothing to build). A wrong drone marker size scales the camera distance 1:1:
 # 2 % too small = the drone reads ~6 cm too high at 3.2 m below the camera.
@@ -12,6 +13,10 @@
 drone_marker_cm: 6.0           # cm, ArUco markers on the drones (custom 3x3 dictionary, ids 1..10; marker K = drone K)
 
 calibration:                    # the ChArUco board lying on the floor for the roof camera pose (locate_roof_camera.py)
-  board: boards/charuco_8x6_85mm_A1.yaml   # board file, relative to calibration/ (must match the print: 8 x 6 squares)
-  charuco_square_mm: 85.0       # mm, measured grid width / 8 (every height of the calibration scales with this)
-  test_marker_mm: 49.5          # mm, the small black test marker below the grid (gives corner_grow_px). NOT the 59.5 mm board markers
+  board: boards/charuco_7x5_85mm_drone_A1.yaml   # board file, relative to calibration/ (must match the print). This one: 7 x 5
+                                # squares + six 60 mm drone markers (generate_charuco.py --preset a1drone). The older board without
+                                # drone markers: boards/charuco_8x6_85mm_A1.yaml (make calibration_ext CALIB_BOARD=old)
+  charuco_square: 85.0          # mm, measured grid width / 8 (every height of the calibration scales with this)
+  charuco_marker: 59.5          # mm, the ArUco markers INSIDE the board's white squares (measured black square; the detection uses it)
+  test_marker_mm: 49.5          # mm, the small 4x4 test marker of the OLD 8x6 board only (corner_grow_px there); the drone board uses
+                                # its six real drone markers instead

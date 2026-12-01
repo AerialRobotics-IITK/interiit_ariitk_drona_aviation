@@ -1,391 +1,237 @@
-# calibration: the roof camera and the room
+# calibration: the lens (intrinsics) and the pose (extrinsics) of the roof camera
 
-**Doing it for real: [SETUP.md](SETUP.md)** (`calibrate_intrinsics.py --camera 1` = chessboard lens, `locate_roof_camera.py` = camera pose in ENU from a ChArUco board lying on the floor). The rest of this file describes the general (also two-camera) tools.
+Two things are calibrated, in this order. Everything else in this folder helps with them.
 
-Everything to calibrate the two Logitech C920 / C920x of `aruco_detection` lives in this folder, apart from the ROS packages.
-Plain Python + OpenCV, no ROS, no Docker; it runs on the host (OpenCV 4.2 ... 5.x all work; on a machine with several
-Python installs use `python3 -I script.py` to get the system OpenCV).
+| | What it gives | Command | Result | Needed by |
+|---|---|---|---|---|
+| **1. Intrinsics** | the lens: focal length, centre, distortion | `make calibrate` | `~/.magis/cameras/cam1_pole.yaml` (Jetson) or `cam1_c920.yaml` (USB) | every camera test |
+| **2. Extrinsics** | where the camera is in the room: x, y, **height**, tilt, heading; and how the detector sees the drone marker (`corner_grow_px`, size scale) | `make calibration_ext` | `calibration/output/cameras_calibrated.yaml` | `real_camera` flights: the EKF flies with it |
+| 3. Extrinsics in the mocap frame | the same camera in the lab's mocap frame | `make mocap_extrinsics` | `calibration/output/cameras_mocap.yaml` | only the accuracy test and the graphs: see [MOCAP_README.md](../MOCAP_README.md) section 7 |
 
-| File | What it does |
-|---|---|
-| `check_cameras.py` | Are the cameras there? Lists them, tells a C920 from a laptop webcam, grabs a frame, prints the udev lines for `/dev/cam1` and `/dev/cam2` |
-| `generate_chessboard.py` | The chessboard for the **intrinsics** (10 × 7 squares of 25 mm, A4) → `boards/*.png / .pdf / .yaml` |
-| `generate_charuco.py` | The ChArUco board for the **environment**: **A4** by default (4 × 3 squares of 50 mm, with a 50 mm test marker on the sheet); `--preset a1` for a plotter-size 8 × 6 × 85 mm board |
-| `calibrate_intrinsics.py` | Intrinsics of **one** camera (focal length, principal point, distortion), live or from images |
-| `calibrate_environment.py` | Camera **poses in the room** (height, tilt, spacing), the marker size seen from there, and the detector's **corner bias** |
-| `locate_roof_camera.py` | Pose of the **one** roof camera in the room's ENU frame from a ChArUco board lying on the floor (sections 3a, 3b; SETUP.md) → `cameras_calibrated.yaml` with `corner_grow_px` |
-| `make mocap_extrinsics` | Not a script of this folder (it lives in `src/magis_mocap_udp`): camera pose in the **mocap frame** → `cameras_mocap.yaml` (section 4 below) |
-| `boards/` | The printable boards (generated, committed) |
-| `output/` | Results: `camN_c920.yaml`, `cameras_calibrated.yaml`, `cameras_mocap.yaml`, reports, stored frames, check images |
-| `cam1_c920.yaml` | The lens calibration of the roof C920 (12 Nov 2026, 1920x1080, fx 1466 px), committed. The nodes read `~/.magis/cameras/cam1_c920.yaml`: on a new PC `mkdir -p ~/.magis/cameras && cp calibration/cam1_c920.yaml ~/.magis/cameras/`. Recalibrate if the focus or resolution changed |
-| `cam1_pole.yaml` | The lens calibration of the Jetson pole camera (Arducam AR2034, 29 Nov 2026, 1920x1080, fx 1137.6 px, about 81 deg horizontal), committed. `camera_driver` mode `jetson` reads `~/.magis/cameras/cam1_pole.yaml`: on a new PC `mkdir -p ~/.magis/cameras && cp calibration/cam1_pole.yaml ~/.magis/cameras/`. Made with `make calibrate SIZE=7x5 SQUARE=0.032` (the square size was typed, not re-measured). Recalibrate if the lens, focus or resolution changes |
-| `tests/` | `python3 -I -m pytest -q tests` renders boards through a distorted camera and checks the tools recover the truth |
+```
+ chessboard ──► make calibrate ──► cam1_pole.yaml ─┐
+                                                   ├─► make calibration_ext ──► cameras_calibrated.yaml ──► camera + EKF steps of ./swarm_up.sh
+ ChArUco + drone-marker board on the floor ────────┘        (also corner_grow_px and the marker size scale)
+```
 
-The cameras are not needed for the tests. Nothing here replaces the existing nodes: the results are files that
-`aruco_detection` already reads.
+Redo **1** when the lens, focus or resolution changes. Redo **2** whenever the camera is touched, moved or refocused.
+All tools are plain Python + OpenCV, no ROS, no Docker; `make` runs them on the host (`python3 -I`).
 
-## 0. Is the hardware there?
+---
+
+## 1. Before you start (once)
+
+### 1.1 Mount the camera and check it
+
+| Camera | Mount | Check |
+|---|---|---|
+| **Jetson pole camera** (the one in use) | flat against the roof, lens straight down, in the room centre. Greyscale 1080p JPEG over **Ethernet UDP** (Jetson `192.168.10.2` -> this PC `192.168.10.1`, port 5600). One time on this PC: Ethernet port `192.168.10.1/24`, `net.core.rmem_max=26214400`, `sudo ufw allow 5600/udp` (commands: [src/camera_driver/README.md](../src/camera_driver/README.md)) | power the Jetson, wait about 40 s, `ping 192.168.10.2`, `make cam_check` |
+| **USB C920x** | the same; use an **active** USB cable | `python3 -I check_cameras.py` lists it; `--udev` prints the rule for the fixed name `/dev/cam1`: `sudo cp src/camera_driver/udev/99-c920.rules /etc/udev/rules.d/` (serial inserted), `sudo udevadm control --reload && sudo udevadm trigger` |
+
+The camera step of `./swarm_up.sh` and `make calibration_ext` find the camera by themselves: Jetson frames on UDP 5600 if they arrive, else the USB camera (`MODE=udp|usb` or
+`CAM_DEVICE=/dev/videoN` pins it). **Only one program may receive the Jetson stream**: `make stop` before calibrating.
+Camera settings (1920x1080, focus locked, manual exposure 5 ms) are in `src/camera_driver/config/camera_driver.yaml`. **Never change the focus after the intrinsics.**
+
+### 1.2 Print the boards
+
+Print at **100 % / actual size** (no "fit to page"), on matt paper, and glue **flat** on something stiff (foam board, aluminium composite). A bent sheet ruins the calibration.
+The PDF carries a 100 mm bar: check it. **Then measure one printed square with a ruler** (a wrong print scale is the commonest mistake: see section 6).
+
+| Board (`boards/`) | For | Print |
+|---|---|---|
+| `chessboard_10x7_25mm_A4.pdf` | **intrinsics** (inner corners 9x6, 25 mm squares) | A4 |
+| `charuco_7x5_85mm_drone_A1.pdf` | **extrinsics**: 7 x 5 squares of 85 mm **and six real drone markers** (3x3, 60 mm, ids 5..10) beside the grid | A1, or `*_tiles_A4.pdf` (cut, glue the tiles over their neighbours on the + marks) |
+| `drone_markers_3x3_6cm_A4.pdf` | **the drones' markers** (ids 1..10, black square 60 mm, white margin) | A4, glue flat on each drone |
+| `charuco_8x6_85mm_A1.pdf` | the older extrinsics board (`CALIB_BOARD=old`) | A1 |
+
+Regenerate or make others with `generate_charuco.py`, `generate_chessboard.py`, `generate_drone_markers.py` (`--help`).
+
+### 1.3 Mark the room frame
+
+World = ENU: origin on the floor, x east, y north (image up), z up. For `make calibration_ext` the **first board placement defines it**
+(its grid centre = origin, its top edge = +y), so tape a cross and an arrow toward +y on the floor where you want it.
+
+### 1.4 Measure the drones' markers
+
+Measure the **black square** of a drone marker with calipers and write it into `src/magis_bringup/config/markers.yaml` (`drone_marker_cm`, now `6.0`).
+The calibration only adds a small correction on top of this value: a marker that is really 58 mm but configured 60 mm reads about 10 cm too low at 3.4 m.
+
+---
+
+## 2. Intrinsics: the lens
 
 ```bash
-python3 -I check_cameras.py            # lists /dev/video*, vendor:product, serial; grabs a frame from each
-python3 -I check_cameras.py --udev     # the 99-c920.rules lines with the serial numbers filled in
-```
-
-It needs **two Logitech cameras** (`046d:...`). A laptop's built-in webcam shows up as a different vendor and is not one of
-the two measuring cameras; the tool says so. Install the udev rule (`sudo cp`, then `sudo udevadm control --reload && sudo
-udevadm trigger`) to get the fixed names `/dev/cam1`, `/dev/cam2`. `sudo apt install v4l-utils` lets the tools lock focus
-and exposure through `v4l2-ctl` (without it they fall back to OpenCV's properties and print which controls they could set).
-
-## 1. Print the boards
-
-```bash
-python3 -I generate_chessboard.py     # boards/chessboard_10x7_25mm_A4.pdf
-python3 -I generate_charuco.py        # boards/charuco_4x3_50mm_A4.pdf  (--preset a1 | a2 | a3 for bigger paper)
-```
-
-* Print at **100 % / actual size** (no "fit to page"). The PDF page is the paper size, with a 100 mm scale bar: check it
-  with a ruler. Glue **flat** on something stiff (glass, aluminium composite, MDF). A warped sheet ruins everything.
-* The chessboard (A4) is for the intrinsics, held a few decimetres from the camera. The ChArUco board (A4 too) is for the
-  room. A 50 mm square is only 17 px from 4 m and its marker cells under 2 px, too few to decode and locate the corners: **raise the sheet** (box, table,
-  stool, pole) so it is 2 to 2.5 m from the cameras (z = 1.7 ... 2.0 m: markers decode up to ~2.5 m; nearer than that it leaves the
-  image's short side) and use several heights.
-  With an A1 print (`--preset a1`, 85 mm squares, 29 px from 4 m) it can lie on the floor.
-* **Bigger boards from an A4 printer**: `--preset a3 | a2 | a1` also write `boards/<name>_tiles_A4.pdf`: the sheet cut into
-  A4 pages (page 1 = assembly overview, then the tiles row by row). Print all pages at 100 %, cut off the printer margin and the
-  strip beyond each dashed CUT line, glue every tile over its left / upper neighbour with the registration crosses (+) on top
-  of each other, then glue the whole sheet flat on a rigid board and measure the grid with a tape (`--square-mm`).
-  A3 = 2 × 2 tiles, A2 = 3 × 3, A1 = 4 × 4 (the A1 board is the one that can lie on the floor 4 m below the cameras).
-* Measure what you printed with calipers / a tape: the grid (`cols × square`) and the 50 mm test marker. If it differs,
-  pass `--square-mm` / `--marker-mm` below.
-* The ChArUco ids come from `DICT_5X5_250`, so they can never be mistaken for a drone marker (`DICT_4X4_50`, ids 1..10, 40..43).
-
-## 2. Intrinsics, one camera at a time
-
-```bash
-python3 -I calibrate_intrinsics.py --camera 1          # /dev/cam1 (or the first Logitech found); --device /dev/videoN to choose
-python3 -I calibrate_intrinsics.py --camera 2
-```
-
-The camera is opened in the mode the system uses (1920 × 1080 MJPEG, 30 fps) with the **focus locked** (`--focus`, default 0 =
-`camera_driver`'s default (`usb.focus_absolute`)). **The intrinsics only hold at that focus**: never calibrate with autofocus on, and fly with
-the same focus. Hold the printed chessboard in front of the camera. A view is stored automatically when the board is found,
-still, and different enough from the stored views; the overlay shows the 4 × 3 image cells that already have corners (green)
-and what to do next. Cover the corners of the image, vary distance and tilt the board up to 45° (a board facing the camera
-head-on cannot give the focal length). Keys: `q` finish, `c` store now, `u` undo, `a` auto on/off. 30 views take two minutes.
-
-It then fits fx = fy, the principal point and k1 k2 p1 p2 (`--model radial2|standard|full`, `--free-aspect`), throws out
-outlier views, cross-validates (fit on 4/5 of the views, test on the rest) and prints a verdict:
-
-```
-fx 1352.38  fy 1352.38  cx 950.02  cy 542.12  (1 sigma: f 0.97, cx 0.72, cy 0.68)
-  [ok  ] reprojection RMS 0.061 px (<= 0.35 good, <= 0.6 acceptable)
-  [ok  ] cross-validated RMS 0.061 px
-  [ok  ] fx = 1352.4 px (nominal C920x 1360, -0.6 %)
-  [ok  ] image coverage: 100 % of the 4x3 cells have corners
-  [ok  ] 11 of 28 views tilted more than 20 deg (max 37 deg)
-```
-
-(that is the tool on rendered images; real cameras will not reach 0.06 px: below 0.35 px is good). Output:
-`output/camN_c920.yaml` (the ROS camera_calibration format `aruco_detection` reads), `output/camN_intrinsics_report.json`, the stored
-frames (`output/captures/`, re-run offline with `--images 'dir/*.png'`) and an undistortion preview. `--install` copies the
-YAML to `~/.magis/cameras/`, where `cameras_real.yaml` looks for it (`intrinsics_file`). Warnings tell you what to fix
-(coverage holes, too little tilt, an fx more than 4 % from the nominal 1360 px = another lens / crop / video mode).
-
-### 2a. With the ROS calibration window: `make calibrate` (Jetson pole camera or USB)
-
-The same intrinsics with the ROS 2 `camera_calibration` GUI (live picture, X / Y / Size / Skew bars) on the camera of `camera_driver`, one command:
-
-```bash
-make calibrate                          # Jetson pole camera (UDP)  -> ~/.magis/cameras/cam1_pole.yaml
-make calibrate MODE=usb                 # USB camera                -> ~/.magis/cameras/cam1_c920.yaml
+make stop                               # nothing else may hold the camera
+make calibrate                          # Jetson pole camera -> ~/.magis/cameras/cam1_pole.yaml
+make calibrate MODE=usb                 # USB camera         -> ~/.magis/cameras/cam1_c920.yaml
 make calibrate SIZE=9x6 SQUARE=0.025    # inner corners of the board, square side in METRES (these are the defaults)
 ```
 
-* It starts the camera driver itself (`publish_raw`, `strict: false`, so it works before any calibration file exists), opens the window, and
-  copies the result to `~/.magis/cameras/` when the window is closed. The old file is kept as `<file>.bak`. Run it from the desktop session
-  (`DISPLAY`), not over plain ssh.
-* **Stop `make camera`, `make cam_check` and `pole_viewer.py` first**: the Jetson UDP port 5600 has one receiver.
-* `SIZE` counts INNER corners (a board of 10 x 7 squares is `9x6`), `SQUARE` is measured with a ruler, in metres (a wrong value only scales
-  the translation, but wrong `SIZE` finds nothing).
-* In the window: move the board until all four bars are green (all corners and the centre, tilted, near and far), press **CALIBRATE**
-  (about a minute), then **SAVE** and close the window. Closing without SAVE writes nothing (the command says so). Do not press COMMIT.
-* Restart `make camera` afterwards: the "no intrinsics_file: nominal fx" warning is gone and `camera_info` carries the new lens.
-* The window is first a small 320x240 `display` window at the top-left until the first picture arrives; no picture at all = look at
-  `/tmp/camera_driver.log` in the container (frames lost, fps).
-* The raw topic `/real/camera/image_raw` is RELIABLE and decoded in its own thread in the Jetson driver (decoding in the UDP receiver thread
-  once dropped the feed to 2 fps / 95 % lost, and a best-effort topic never reaches the calibration GUI). `/real/camera/image_raw/compressed`
-  (what `make aruco` reads) is unchanged.
-* Alternative without ROS: `experiments/jetson_camera_aruco/detect_stream.py calibrate=true` (its own window, 30 views automatic, writes
-  `calibration/jetson_cam_intrinsics.yaml`, to copy to `~/.magis/cameras/cam1_pole.yaml`).
-* The camera POSE (section 3) must be made again for the Jetson camera: another lens and another mounting (the picture is rotated by 90 degrees).
+| Option | Meaning |
+|---|---|
+| `MODE=udp\|usb` | which camera (default `udp`) |
+| `SIZE=9x6` | **inner** corners of the chessboard (10 x 7 squares = `9x6`); a wrong value finds nothing |
+| `SQUARE=0.025` | square side in **metres** (here metres; in `calibration_ext` the same name is millimetres) |
 
-## 3. The environment: where the cameras are, and what the marker looks like from there
+1. It starts the camera driver, opens the ROS `camera_calibration` window (run it from the desktop session, not over ssh).
+2. Hold the chessboard **0.3 to 1 m** from the lens, flat. Move it until all four bars (X, Y, Size, Skew) are green: corners and centre, near and far, **tilted up to 45°** (a board facing the camera head-on cannot give the focal length).
+3. Press **CALIBRATE** (about a minute), then **SAVE**, then close the window. Closing without SAVE writes nothing.
+4. The result is copied to `~/.magis/cameras/`; the old file is kept as `<file>.bak`. Restart the experiment (`./swarm_up.sh stop`, then start it again): the "no intrinsics_file" warning is gone.
 
-World frame (as everywhere in `aruco_detection`): ENU, origin at the **centre of the floor**, x along the breadth, y from cam1 to
-cam2, z up. First look at what to expect with the nominal layout:
+**Good:** reprojection error below about 0.5 px, and fx close to the previous value (Jetson pole camera: **1137.6 px**; more than 4 % different = another lens, crop or mode).
+The committed copies `calibration/cam1_pole.yaml` and `cam1_c920.yaml` are for a **new PC**: `mkdir -p ~/.magis/cameras && cp calibration/cam1_*.yaml ~/.magis/cameras/`.
+
+**Without ROS** (USB camera, offline images, ChArUco board): `python3 -I calibrate_intrinsics.py --camera 1 --install` (live; a view is stored when the board is found and still; 30 views, about 2 min;
+prints a verdict per check, wanted RMS <= 0.35 px) or `--images 'dir/*.png'`.
+
+---
+
+## 3. Extrinsics: the camera pose in the room
 
 ```bash
-python3 -I calibrate_environment.py plan                     # which corners / how many pixels per square each camera sees
+make stop
+make calibration_ext                    # asks for each board placement, captures, solves, writes the file
 ```
 
-Hold or fix the ChArUco sheet **flat, face up and level** (an A1 sheet may lie on the floor) and measure where its centre is. Then, for every
-placement ("station") grab frames with both cameras and, at the end, solve:
-
-```bash
-# A4 sheet held flat and level at 1.7 m above the floor at the room centre, top edge toward +y (heading 0)
-python3 -I calibrate_environment.py capture --session room1 --station z170 --board-xy 0 0 --board-z 1.7
-# the same sheet at 1.85 and 2.0 m, moved sideways and turned (measure the height of the sheet surface each time)
-python3 -I calibrate_environment.py capture --session room1 --station z185 --board-xy 0.2 0.05 --board-z 1.85 --board-yaw 30
-python3 -I calibrate_environment.py capture --session room1 --station z20 --board-xy -0.2 -0.05 --board-z 2.0 --board-yaw -35
-python3 -I calibrate_environment.py solve   --session room1      # add --square-mm / --marker-mm if the print differs
-```
-
-`--board-xy` is the centre of the grid in metres, `--board-z` the height of the sheet's surface, `--board-yaw` the heading of
-the sheet's top edge (0 = +y, 90 = −x). **Use at least three stations at different heights**: one flat board seen from 4 m
-leaves the camera's tilt and position partly ambiguous (the tool warns; in the tests a single station was 6 cm off while
-its own noise-based sigma said 1 cm; three stations were within 1 cm). Both cameras must see the sheet in every station;
-the tool prints how many corners each found.
-
-`solve` prints, per camera: the position (x, y, **z = height**), how far the optical axis leans from straight down and
-toward which heading, the heading of the image's right side, the 1-sigma of all that, the reprojection RMS of the board corners
-(< 0.5 px good), and the differences from the nominal `cameras_real.yaml`. Then the spacing of the two cameras, the
-triangulation angle at the room centre (z = 0.2 / 1.0 / 1.8 m: this is what separates a depth error from a bias), how many pixels
-the 60 mm drone marker has at z = 0 / 0.5 / 1.0 / 1.5 m over the room (the detector needs about 16), and the **corner bias**:
+### 3.1 What it does
 
 ```
-=== detector corner bias, measured on the test marker (id 1, 49.5 mm) ===
-cam1 / box05   range 3.52 m: edge 19.0 px detected vs 19.3 px expected -> the detector loses 0.30 px
-=> corner_grow_px = 0.30
-   cam1: if corner_grow_px stayed 0, the depth of a drone at z = 0.5 / 1.0 / 1.5 m would be off by 150 / 95 / 55 mm
+ for every placement: 15 frames  ──► output/sessions/<name>/pN/{cam1/*.png, station.yaml}
+ solve:
+   1. find the ChArUco corners (averaged over the frames)
+   2. camera pose: one least-squares fit of p1 + the floor placements  (6 camera numbers + x, y, heading of every board)
+   3. every raised board: its height and tilt from its own corners (and your typed height, checked: 3.3)
+   4. the six drone markers on every board: detected edge length vs the true one  ->  corner_grow_px and size scale
+ ──► cameras_calibrated.yaml  +  environment_report.txt  +  check_cam1_pN.jpg
 ```
 
-That bias is what limits the depth (z) accuracy of the camera odometry: the camera sees depth only through the marker's apparent
-size, so every 0.1 px the detector loses is about 25 mm at 3 m. The 50 mm test marker on the sheet is detected with the same
-detector the drones use and compared with where the ChArUco corners say it is. With stations at two or more different ranges
-the tool also separates the corner bias from a print-scale error (`MARKER_CM`).
+The old `cameras_calibrated.yaml` is kept as `cameras_calibrated.<time>.yaml`. A new capture is stored in `sessions/roof_<date>_<time>` and **never overwrites an older session**.
 
-Results, written to `output/`:
+| Option (on the command line) | Meaning |
+|---|---|
+| `MODE=udp\|usb`, `CAM_DEVICE=/dev/videoN` | pin the camera (default: found by itself, the report line says which and why) |
+| `SQUARE=<mm>` | the **measured** square of your print (default 85.0). The markers inside the board follow it |
+| `MARKER=<mm>` | the measured ChArUco marker inside the squares (default 59.5) |
+| `SESSION=<name>` | name of this session |
+| `SOLVE=1` | no capture: solve a stored session again (newest, or `SESSION=<name>`) |
+| `CALIB_BOARD=old` | the 8x6 board with the small test marker (`TEST_MARKER=<mm>`) instead of the drone-marker board |
+| `MEASURED=1` | the tape-measure mode: you type every board's position (3.7) |
+| `ARGS="..."` | anything else: `--frames 15`, `--height-tol-mm 40`, `--ignore-heights`, `--device` |
 
-* `cameras_calibrated.yaml`: position + full rotation + intrinsics + distortion per camera, and `marker.corner_grow_px`.
-  Use it as the camera file: `make aruco 2 ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=0.30"`
-  (the same file works for `aruco_extrinsics`' refinement; `corner_grow_px` default is 0 on real cameras).
-* `environment_report.txt`, `check_camN_<station>.jpg` (green = detected, red = reprojected: they must sit on each other).
-* Write the measured marker size into `MARKER_CM` (`make aruco MARKER_CM=6.0`).
+### 3.2 The placements
 
-## 3a. The one roof camera: `locate_roof_camera.py` (board lying on the floor)
+The board lies **flat and still** while 15 frames are taken; stay out of the picture (shadows too). **The whole sheet, including the drone markers on both sides, must be in view.**
+First it asks the **board thickness** (the height of the printed surface above the floor, `0.005` for 5 mm foam board). Then for every placement:
 
-This gives the **extrinsics** (position, height, tilt, heading) of the single roof camera in the room's ENU frame, for the
-camera test (profile `real-camera`). It captures and solves in one run. There is no separate "locate floor" script.
-
-### Which point of the board is its centre
-
-The centre is the **centre of the square grid**, not of the paper. For the A1 board (8 × 6 squares of 85 mm, 59.5 mm
-markers) the grid is 680 × 510 mm, so the centre is **340 mm from the grid's left edge and 255 mm from its top edge**: the
-inner corner after 4 squares from the left and 3 from the top. On the sheet that is 348 / 263 mm from the paper's top-left
-corner (8 mm margins); the paper's centre is about 72 mm right of it and 34 mm below it.
-
-The **bottom edge** is the one with the printed text and the small test marker. The heading you enter is the direction the
-**top edge** points: 0 = +y, positive anticlockwise seen from above (90 = −x).
-
-### Before you start
-
-* **Lens calibrated and installed** (section 2): `~/.magis/cameras/cam1_c920.yaml`. Without it the solver only warns and
-  assumes a nominal lens with no distortion. Same focus for the lens calibration, this step and flying.
-* **Camera free and picture good:** look at it (`make cam_check`), then stop it and `make camera`. `/dev/cam1` or the first
-  Logitech is used; `--device /dev/videoN` chooses one (`python3 -I check_cameras.py` lists them).
-* Floor centre taped with a cross, and an arrow toward +y.
-
-### Run
-
-A1 board, printed exactly at its design size:
-
-```bash
-cd calibration
-python3 -I locate_roof_camera.py --session roof1 \
-  --board boards/charuco_8x6_85mm_A1.yaml --square-mm 85 --marker-mm 49.5
-```
-
-Replace `85` and `49.5` with what you **measure** on your print. Add `--device /dev/videoN` if `/dev/cam1` does not exist
-and another Logitech would be picked.
-
-For every placement it asks three things, and **captures 15 frames as soon as you answer the third**: place the board first
-and stay out of the view.
-
-| Placement | board centre x y [m] | height [m] | heading [deg] |
+| # | Answer | What to do | Why |
 |---|---|---|---|
-| 1 | `0 0` (on the cross) | board thickness | `0` |
-| 2 | about `0.6 0.4` | board thickness | about `30` |
-| 3 | about `-0.6 -0.4` | board thickness | about `-35` |
-| 4 | `0 0`, on a table / box | about `1.0` | about `15` |
+| 1 | (Enter) | flat on the floor near the room centre, top edge toward +y | defines origin, axes and floor |
+| 2 to 5 | `floor` (the default) | flat on the floor near the **four corners of the picture**, any heading; move the board each time | these give the camera's tilt and height |
+| 6 to 11 | `raised` (the default after five floor placements) | on boxes, a chair, a stand: about **0.25, 0.5, 0.8, 1.0, 1.3, 1.5 m**, spread over the picture, a little tilt is fine | the drone-marker calibration at the heights the drones fly; optional check of the camera height |
+| last | `done` | | solves |
 
-* Type what you **measured** (the values in brackets are only suggestions). The height is that of the **printed surface**,
-  including the backing board (5 mm = `0.005`).
-* Keep the board flat, level, still and fully in view. Each placement should find it in most of the 15 frames.
-* **Do placement 4.** With every board at one height the tilt and position can be several cm off, and the corner bias
-  cannot be separated from the print scale (section 3b).
+* **Answer by what you did.** A board on a table that is saved as `floor` is forced flat onto the floor: everything then reports "not flat" and RMS is 10 px or more.
+  After every answer it prints what it saved: `-> p7 saved as RAISED ...`: read it.
+* If the board was hardly seen it says so and **saves nothing**: move it into the picture and the same placement is asked again.
+* Unclear answers are asked again. `raised 0.75`, `r 0.75` or just `0.75` mean "raised at 0.75 m".
 
-### The sizes: which number goes where
+### 3.3 The height of a raised placement (optional, recommended)
 
-The sheet has **two kinds of markers**:
+After `raised` it asks: `height of the printed surface at the board centre [m] (Enter = unknown)`. Measure from the floor to the **printed surface**.
 
-| On the sheet | Designed size | How the tool gets it | What it affects |
-|---|---|---|---|
-| ChArUco **square** | 85 mm | `--square-mm` (measured grid width / 8) | the camera pose: this is the important one |
-| ChArUco **marker** inside the white squares | 59.5 mm | read from the board file (`marker_mm: 59.5` in `boards/charuco_8x6_85mm_A1.yaml`, selected by `--board`); **no option needed** | only finding the board; the pose comes from the square corners |
-| **Test marker** below the grid | 49.5 mm | `--marker-mm` | only `corner_grow_px` (section 3b) |
+* The height is first **estimated from the picture** (the board's own corners, camera from p1 + floor placements; your number is not used for this).
+* If your number and the estimate agree within **40 mm**, and there are **3 or more floor placements besides p1**, the camera is solved again with it (tilt solved, never assumed level; height weighted for a tape, +-5 mm). This checks the scale where the drones fly.
+* If not, the placement still serves the drone-marker calibration, and the report says why it was not used for the pose.
+* Enter = unknown: the placement is used only for the drone markers.
+* All typed heights off by the same percentage: the **print is not the size you told** (`SQUARE=`) or the lens file is wrong; a tape does not err in proportion.
 
-**Never run `locate_roof_camera.py --marker-mm 59.5`.** Here the option replaces the size of the **test marker**: the tool
-would expect it 20 % larger than it is and report a `corner_grow_px` that is about 4.5 px too high (at 3 m). The pose
-itself would not change.
+### 3.4 Read the report
 
-The same option name means something else in `calibrate_intrinsics.py`: there `--marker-mm` is the **ChArUco** marker (only
-used when the lens is calibrated with a ChArUco board, and only together with `--square-mm`).
+`output/environment_report.txt` (also printed). What good looks like:
 
-| Option | Meaning in `locate_roof_camera.py` |
+| Line | Good | If not |
+|---|---|---|
+| `reprojection RMS` | **below 0.5 px** (about 0.2 to 0.3 in a good run) | one odd placement (a shadow, a bent board, a person in the picture): move its folder out of the session, `make calibration_ext SOLVE=1` |
+| `cam1: position` / `looks N deg from straight down` | your measured camera height (within a few cm); tilt a few degrees | height 1.4x too big or too small: the print scale (section 6) |
+| camera `1 sigma` | a few mm | too few or too similar placements |
+| floor placements `its own plane is N deg from the floor` | below 2 deg | a bent board, or a raised board answered as `floor` |
+| `raised placements` table | typed vs estimated within 40 mm | a wrong typed height, or a scale problem (see 3.3) |
+| `drone markers on the board`: every placement lists 6 markers | 6 per placement, `fit rms` about 0.2 px | markers cut off the picture, glare, a dark print |
+| `corner_grow_px` | 0 to 1.5 (about 0.7 to 1.0 here) | outside 0..1 is unusual: check the print and lighting |
+| `marker size scale` | 0.97 to 1.03 | a wrong print size or `drone_marker_cm` |
+| `x / y / z error ... before -> after` | x, y within about 5 mm, z within about 10 mm above 0.6 m | |
+| `check_cam1_pN.jpg` | the red dots sit in the green circles | |
+
+The "after" error is measured on the same pictures as the fit, so it is a consistency check, not an independent test: do section 3.6.
+
+### 3.5 What is written
+
+`calibration/output/cameras_calibrated.yaml`:
+
+| Section | Contents | Read by |
+|---|---|---|
+| `cameras:` | `position`, `R_wc` (optical frame -> world), intrinsics, distortion | the detector, `ekf_fusion`, `raw_pose_node` (the camera and EKF steps) |
+| `marker:` | `corner_grow_px`, `size_scale`, fit quality, error before / after per height | profiles `real-camera`, `real-mocap-camera` (`from_cameras_file`): the camera and EKF steps of `./swarm_up.sh` apply them by themselves; the start lines print the values and where they came from |
+| `calibration:` | session, board, reprojection RMS, position sigma | you |
+| `placements:` | every board's solved pose, typed / estimated height | `mocap_board_align.py` |
+
+The marker size used in flight = `drone_marker_cm` x `size_scale`. Override for one run: `./swarm_up.sh real_camera 1 MARKER_CM=5.9` (no scale then), `CORNER_GROW=0.8`.
+
+### 3.6 Check it on a real drone
+
+Put a drone (or just its marker) flat on the floor on a taped point, `./swarm_up.sh real_camera 1` (wait for READY), then in `ROS_DOMAIN_ID=21 make dev`: `ros2 topic echo /raw_aruco_detection/drone1/odom`.
+The topic reports the drone's **body centre**, which is 32 mm below its marker: a marker on the floor must read **z = -0.032**, a marker 0.75 m up reads 0.718.
+Do it at the floor and at one height. x and y should be within about 1 to 2 cm. A single reading from 3 m scatters by 2 to 3 cm in z (20 px marker: 0.1 px = 17 mm).
+A constant z error of several cm means the **marker's real size differs from `drone_marker_cm`**: measure it (section 1.4).
+
+### 3.7 Re-solve, fix, other modes
+
+* **Solve again** (nothing recaptured): `make calibration_ext SOLVE=1 [SESSION=<name>]`. To leave a placement out, move its folder `sessions/<name>/pN/` away first.
+* **Wrong typed value**: edit `sessions/<name>/pN/station.yaml` (`typed_z`, `board_z`) and solve again.
+* **Tape-measure mode** (`MEASURED=1`): you type each board's x, y, height and heading; use at least three heights. Details in `python3 -I locate_roof_camera.py --help`.
+* **Old board** (`CALIB_BOARD=old`, 8x6 with a 49.5 mm test marker below the grid, `--marker-mm` = its measured size): gives `corner_grow_px` from that one marker; the drone-marker board replaces it. **Never** give the 59.5 mm ChArUco marker as `--marker-mm`.
+
+---
+
+## 4. Order for a new camera or a moved camera
+
+1. Mount, `make cam_check` shows the picture and a marker (1.1).
+2. Print and measure the boards and the drone markers (1.2, 1.4); tape the floor cross (1.3).
+3. `make calibrate` (section 2), only if lens, focus or resolution changed.
+4. `make calibration_ext` (section 3): 1 + 4 floor + 6 raised placements, with heights if you can.
+5. Check on a drone at the floor and at one height (3.6).
+6. For the accuracy test with the mocap: [MOCAP_README.md](../MOCAP_README.md) section 7 (camera pose in the mocap frame).
+
+## 5. Files in this folder
+
+| File | What it does |
 |---|---|
-| `--board` | board file; **always pass it**, the default is the A2 board (7 × 5 squares of 70 mm: divide its grid width by 7) |
-| `--square-mm` | measured ChArUco square |
-| `--marker-mm` | measured test marker (black square) |
-| `--session` | name of this calibration, used to solve it again |
-| `--device` | camera, e.g. `/dev/video2` |
-| `--marker-size` | **drone** marker in metres (default `0.06`) |
+| `locate_roof_camera.py` | the front end of `make calibration_ext`: asks for the placements, captures, calls the solver |
+| `calibrate_environment.py` | the solver (board corners -> camera pose, drone-marker fit, report). Its `plan` / `capture` / `solve` commands also serve a two-camera room |
+| `calibrate_intrinsics.py` | lens calibration without ROS (section 2) |
+| `calib_common.py` | boards, detection, camera access, printing: shared by all |
+| `generate_charuco.py`, `generate_chessboard.py`, `generate_drone_markers.py` | make the printable sheets in `boards/` |
+| `mocap_board_align.py` | camera pose in the mocap frame from a board that carries a mocap body: `make board_mocap_calib` (MOCAP_README.md) |
+| `99-c920.rules` | udev rule for the fixed name `/dev/cam1` (one camera; two cameras: `src/camera_driver/udev/`) |
+| `check_cameras.py` | lists USB cameras, grabs a frame, prints the udev lines |
+| `cam1_pole.yaml`, `cam1_c920.yaml` | committed lens files, to copy to `~/.magis/cameras/` on a new PC |
+| `boards/` | the printable boards (generated, committed) |
+| `output/` | results and stored sessions (git-ignored, except the committed pose files) |
+| `tests/` | `cd calibration && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q tests`: boards are rendered through a distorted lens and the tools must recover the truth (camera within 5 mm / 0.15 deg, prompts, heights, `make` reading the values) |
 
-### Check the result (`output/`)
+Sessions are large (about 170 MB each): delete old ones in `output/sessions/` when you do not need them.
 
-| File | Content |
-|---|---|
-| `cameras_calibrated.yaml` | pose, intrinsics, distortion, and `marker.corner_grow_px` |
-| `environment_report.txt` | the numbers below |
-| `check_cam1_p*.jpg` | the red dots (reprojected) must sit inside the green circles (detected) |
+## 6. Problems
 
-* Reprojection RMS below 0.5 px.
-* Position near x 0, y 0 and your tape-measured camera height (3.0 m).
-* Close to straight down. More than 20° from the nominal orientation usually means a wrong heading.
-
-Solve the stored frames again, without capturing (keep `--board`):
-
-```bash
-python3 -I locate_roof_camera.py --session roof1 --solve-only \
-  --board boards/charuco_8x6_85mm_A1.yaml --square-mm 85 --marker-mm 49.5
-```
-
-A mistyped position, height or heading can be corrected in `output/sessions/roof1/pK/station.yaml` before solving again.
-Reusing a session name overwrites `p1`, `p2`, ... but keeps older placements beyond the ones you redo, and they are solved
-too: use a new name for a new calibration.
-
-## 3b. Finding `corner_grow_px` (the detector's corner bias)
-
-The ArUco detector finds a marker's edges slightly too small. The camera judges distance from the marker's apparent size, so
-this shifts the drone's height. `corner_grow_px` is how many pixels per edge to add back.
-
-**It is computed by the same run as 3a**, from the small **test marker** printed below the grid (`DICT_4X4_50` id 1): the
-ChArUco corners say how large it should appear, the detector says how large it does appear, and the difference is
-`corner_grow_px`.
-
-1. **Measure the black square of the test marker** with calipers (designed: 49.5 mm) and give it as `--marker-mm`.
-   `--marker-mm` is **this test marker, not the 59.5 mm ChArUco markers** (table in 3a).
-2. Keep the test marker flat and in view in every placement, including the raised one (it needs at least 16 px).
-3. Read the end of the report (also in `environment_report.txt`):
-
-   ```
-   === detector corner bias, measured on the test marker (id 1, 49.5 mm) ===
-   cam1 / p1   range 3.00 m: edge ... px detected vs ... px expected -> the detector loses 0.30 px
-   => corner_grow_px = 0.30
-   ```
-
-   The same value is saved in `cameras_calibrated.yaml` under `marker: corner_grow_px`.
-
-How to judge it:
-
-| Report says | Meaning |
-|---|---|
-| value between 0 and 1 px | plausible, use it |
-| `[WARN] a corner bias outside 0..1 px is unusual` | check the 100 % print and `--marker-mm`; do not use it |
-| `(one range only: ...)` | all views at about one distance: the value relies on `--marker-mm` being exact; add the raised placement |
-| `test marker not detected in any station` | no value: move it closer, check light, focus and exposure |
-
-**Do not copy the report's `use MARKER_CM=...` line to the drones.** With two ranges the tool also prints the size of the
-*test* marker (about 4.95 cm). `MARKER_CM` is the size of the **drone** markers (6 cm): measure those with calipers.
-
-The value is measured with a 4×4 marker and the default detector settings; the drone markers are 3×3, so treat it as a close
-estimate and check the height on a real drone (below).
-
-**Use it.** The detector does **not** read it from the camera file; give it explicitly (default on real cameras: 0):
-
-```bash
-make camera CORNER_GROW=0.30                      # one step by hand (profile real-camera)
-./swarm_up.sh real_camera 3 CORNER_GROW=0.30      # the whole use case
-```
-
-To keep it, add `corner_grow_px: 0.30` to `src/magis_bringup/profiles/real-camera.yaml`. The calibrated camera file is
-already picked up there (`cameras_file`).
-
-**Check:** put a drone on a taped point on the floor, then at a known height (on a box), and compare
-`make echo T=/drone3/odom ROS_DOMAIN_ID=21` (the domain of `swarm_up.sh`) with the tape measure. Redo 3a and 3b whenever the
-camera is moved or refocused.
-
-## 4. The camera pose in the MOCAP frame (`make mocap_extrinsics`)
-
-For the accuracy test in the mocap lab (profile `real-vision-test`) the camera pose must be in the **mocap frame**, so that the raw
-detection, the EKF and the mocap are in one frame. The mocap measures it for you, no tape measure and no board on the floor.
-
-**Idea.** Move one ArUco plate that also carries mocap balls under the camera. The calibration **always uses marker 1** and exactly two
-topics: the mocap pose of the plate, **`/real/mocap/charuco/pose`**, and the raw detection of marker 1, **`/raw_aruco_detection/drone1/odom`**
-(only its pose part; `make aruco` publishes it). The detection pose is in the world frame of the camera pose file `make aruco` used, so the tool
-converts it back to the camera frame with that same file (the run's `cameras_runtime.yaml`, else the nominal `cameras_real.yaml`). From the
-two it solves where the camera is in the mocap frame, where the marker sits on the plate's mocap body (`T_BM`) and the time offset between the
-camera and the mocap clocks. (After the calibration the drone numbers K of `/raw_aruco_detection/droneK/odom` and `/ekf2/droneK/odom` are the
-ArUco ids of the markers on the drones, as always.)
-
-**Prepare once.** The plate: marker id 1 (`generate_drone_markers.py`), glued flat on a stiff plate, the black square measured with
-calipers (60 mm) and that size given to `make aruco` (`MARKER_CM`, the PnP is done there); 4-5 reflective balls in an asymmetric
-layout, outside the marker area, 2-5 cm from its edge; defined as the mocap rigid body `charuco`. The lens intrinsics first (section 2;
-`~/.magis/cameras/cam1_c920.yaml`). `make build`.
-
-**Run** (the full step list: [docs/mocap/06-calibration.md](../docs/mocap/06-calibration.md)):
-
-```bash
-make use real-vision-test
-make mocap                    # terminal 1: the mocap receiver (/real/mocap/{camera,charuco}/{pose,velocity})
-make camera                   # terminal 2: the camera driver
-make aruco                    # terminal 3: the detector + raw_pose_node (/raw_aruco_detection/drone1/odom); marker size MARKER_CM, default 6 (60 mm)
-make record NAME=calib        # terminal 4: record, then move the plate under the camera for 60-120 s (below), Ctrl-C
-make mocap_extrinsics RUN=calib_<date>_<time>        # or RUN=latest;  make runs lists the runs
-```
-
-While recording: cover the whole floor area under the camera (at 1 m below it about ±0.7 m × ±0.4 m), several heights (floor to about
-1.5 m), tilt ±20-30° both ways and turn a full yaw circle (rotation is what separates "where the camera is" from "where the marker sits on
-the body"), move slowly (under 0.5 m/s, faster frames are dropped), and never hide the balls from the mocap or the marker from the camera.
-
-**Result:** `calibration/output/cameras_mocap.yaml`, plus `cameras_mocap_report.txt` and `cameras_mocap_residuals.png`. Good: the
-**sideways residual below about 8 mm** (the printout line "residual in the camera axes"; the depth residual of a small marker is always larger and is
-down-weighted on purpose), a rotation residual median of a few degrees, **no WARNING lines** (a warning says what was missing: more area, a higher plate, more rotation; record again). Options through `ARGS=` (for example `--pivot 0,0,0.01`) are in
-[src/magis_mocap_udp/README.md](../src/magis_mocap_udp/README.md).
-
-**Same file format as `locate_roof_camera.py`.** Both write the normal cameras file, loaded by the same code
-(`aruco_detection.geometry.load_cameras`): `cameras: [{index, name, position: [x, y, z], R_wc: <9 numbers, camera optical frame ->
-world>, intrinsics: ...}]`. They differ in two things only: **the frame** (the floor board defines the room's ENU frame, the mocap
-defines the mocap frame) and an extra section (`calibration:` from the board tool; `mocap:` from `mocap_extrinsics`, holding `T_BM` and the
-time offset that the evaluation's truth needs). `mocap_extrinsics` starts from `cameras_calibrated.yaml` if it exists (so the lens
-intrinsics are kept) and replaces the pose. If the mocap frame is ENU and its origin is where the board's centre was (heading
-matching), the two files should agree: a good check of both.
-
-## 5. Order
-
-1. `check_cameras.py` until both C920 are listed → udev rule → `/dev/cam1`, `/dev/cam2`.
-2. Print both boards. 3. `calibrate_intrinsics.py --camera 1 --install`, then `--camera 2 --install`.
-4. Mount the cameras (`src/aruco_detection/config/cameras_real.yaml`), then `calibrate_environment.py` with ≥ 3 stations
-   (or `locate_roof_camera.py` for the one roof camera) → `cameras_calibrated.yaml`.
-5. `make aruco 2 ARGS="cameras_file:=... corner_grow_px:=..."`. Repeat step 4 whenever a camera is touched.
-6. In the mocap lab, for the accuracy test: section 4 (`make record NAME=calib`, `make mocap_extrinsics RUN=...`) → `cameras_mocap.yaml`.
-
-## Tests
-
-```bash
-cd calibration && python3 -I -m pytest -q tests          # 14 tests, ~60 s; also run inside the Foxy image (OpenCV 4.2)
-```
-
-They render the generated boards through a lens with distortion, blur, noise and JPEG (`tests/synth.py`) and check that the
-intrinsics are recovered (focal length 0.4 %, principal point 3 px), that the board-to-world convention matches a
-first-principles derivation, that two cameras 4 m up are placed within 1 cm and 0.25° from three stations, that a board entered
-with the wrong heading is flagged, and that the corner-bias measurement behaves. They do not replace a run with the real cameras.
+| Symptom | Cause | Fix |
+|---|---|---|
+| camera height about 1.4x too big (or small), drone markers at 14 to 20 px | the **print is not 100 %** (A1 file printed on A2) | measure a square; `make calibration_ext SQUARE=<mm>` (the markers inside follow); reprint at 100 % |
+| every placement `not flat`, RMS 10 px or more | raised boards were answered as `floor` | answer `raised`; recapture, or fix `station.yaml` (`free: false`, `raised: true`) and `SOLVE=1` |
+| RMS above 0.5 px | one bad placement (shadow, bent board, person), or the lens file of another camera / focus | find it in the `stations:` line, move its folder away, `SOLVE=1`; check the lens file |
+| z of a marker on the floor off by 5 to 10 cm | the marker's real size is not `drone_marker_cm` | measure it, set `drone_marker_cm` (1.4), restart `./swarm_up.sh` |
+| `session ... already holds placements` | a new capture would overwrite a session | use another `SESSION=`, or `SOLVE=1` |
+| `a camera container is running` | something holds the camera / UDP port 5600 | `make stop` |
+| `corner_grow_px` outside 0..1.5, markers not found | dark print, glare, whole sheet not in view, markers cut off | matt black, steady light, keep the sheet in the picture |
+| `one placement only` / `N extra placement(s)` warning | too few floor placements | add floor placements near the picture corners (3 or more) |
+| `no raised placement` warning | the size scale cannot be separated from the corner bias | add raised placements at about 0.5 / 1.0 / 1.5 m |
+| typed heights "not used" | they disagree by more than 40 mm, or fewer than 3 floor placements besides p1 | read the reason in the table; check the tape and `SQUARE=` |

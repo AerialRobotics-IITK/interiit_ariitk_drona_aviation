@@ -305,7 +305,7 @@ make camera_test                              # only camera + detector + picture
 ./swarm_up.sh real_camera 1,3 RUN_NAME=cam_1  # then terminals 2 and 3 as in the simulation
 ./analyze.sh real_camera cam_1
 """))
-    add(p("Steps: <font face='Courier'>calibration/SETUP.md</font>. A camera flight with the mocap only watching: "
+    add(p("Steps: <font face='Courier'>calibration/README.md</font>. A camera flight with the mocap only watching: "
           "<font face='Courier'>docs/CAMERA_TEST_GUIDE.pdf</font>. The marker of a drone must stay in view; the camera covers about "
           "±1.4 m by ±0.8 m at 1 m height."))
     add(PageBreak())
@@ -411,7 +411,7 @@ make mocap_check                                # is droneK "ok" with a position
         "moc": (0.37, 78, 0.26, 42, "Mocap", ["recorded only"], ORANGE),
     }, [("cam", "ctl", "odom"), ("ctl", "an", "recording"), ("moc", "an", "pose")]))
     add(table([["Needed file (camera where it stands now)", "Used for"],
-               ["calibration/output/cameras_calibrated.yaml (calibration/SETUP.md)", "the EKF flies with it"],
+               ["calibration/output/cameras_calibrated.yaml (calibration/README.md)", "the EKF flies with it"],
                ["calibration/output/cameras_mocap.yaml (make mocap_extrinsics)", "graphs only: the mocap is drawn relative to the camera"]], [0.62, 0.38]))
     add(code("""
 ./swarm_up.sh real_mocap_camera 1,2 RUN_NAME=check_1   # starts only if camera files and mocap are there

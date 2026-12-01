@@ -22,7 +22,7 @@ and 5 to 7 degrees in roll and pitch that were not flight errors).
 | `calibration/calib_common.py` | `UdpCapture`: a minimal `cv2.VideoCapture` over the PCAM UDP frames, using the receiver of `camera_driver` (`udp_frames.py`). `open_camera("udp[:port[:host]]")` returns it; focus, exposure and gain are the Jetson's and are not touched. |
 | `calibration/calibrate_environment.py` | `INTRINSICS_FILE` selects the lens file name (`cam%d_c920.yaml` by default). |
 | `calibration/locate_roof_camera.py` | `--jetson`: device `udp:5600` and the lens file `cam%d_pole.yaml`; also for `--solve-only`. |
-| `tmp/mocap_align_from_flights.py` | Fits the camera pose in the mocap frame from flights and writes `calibration/output/cameras_mocap.yaml`. |
+| `tmp/mocap_align_from_flights.py` | Fitted the camera pose in the mocap frame from flights and wrote `calibration/output/cameras_mocap.yaml`. **Removed later** (see below). |
 
 ## How to use
 Camera pose, with the board as the world (stop `make camera` first: one receiver per UDP port 5600):
@@ -31,14 +31,8 @@ docker run -it --rm --network host --user $(id -u):$(id -g) -e HOME=/tmp \
   -v $PWD:$PWD -v $HOME/.magis:/tmp/.magis -w $PWD/calibration magis-sim:foxy \
   python3 -I locate_roof_camera.py --jetson --board-is-world --board boards/charuco_8x6_85mm_A1.yaml --square-mm <measured>
 ```
-Mocap alignment from flights (dry run without `--write`):
-```bash
-docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp -v $PWD:$PWD -w $PWD magis-sim:foxy bash -c \
-  "source /opt/ros/foxy/setup.bash && source install/setup.bash && python3 tmp/mocap_align_from_flights.py [--write]"
-```
-The fit works in the camera's world W and the mocap frame M, which are both gravity aligned, so `p_M = Rz(psi) p_W + t`. It fits `psi`, `tx`, `ty`
-on the drone's xy track while it is in the air (mocap z above 0.35 m). `tz` is not fitted: the 10 cm z difference is the mocap body origin
-against the point the EKF reports, which a flying drone cannot separate from a floor offset. Runs with fewer than 1000 airborne samples are left out.
+The flight-fit mocap alignment (`tmp/mocap_align_from_flights.py`) has been removed since; it is in the git history. Use
+`make mocap_extrinsics` or `make board_mocap_calib` for `cameras_mocap.yaml`.
 
 ## Verification
 * Live stream: 1920 x 1080 greyscale frames received through `UdpCapture`, mean grey 55/255 at the dimmed exposure.
