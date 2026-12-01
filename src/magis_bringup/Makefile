@@ -374,7 +374,7 @@ test: ws-check
 		(cd $(WS)/src/magisros/magisros && python3 -m pytest -q -p no:cacheprovider test); MAGISROS=$$?; \
 		build/ekf_fusion/ekf_fusion_tests; FUSION=$$?; \
 		build/magis_swarm_control/camera_view_test && build/magis_swarm_control/yaw_lock_test && \
-		build/magis_swarm_control/fault_hold_test && build/magis_swarm_control/start_spread_test && build/magis_swarm_control/view_fit_test; SWARM=$$?; \
+		build/magis_swarm_control/fault_hold_test && build/magis_swarm_control/start_spread_test && build/magis_swarm_control/view_fit_test && build/magis_swarm_control/formation_settle_test; SWARM=$$?; \
 		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$MAGISROS -eq 0 && test $$FUSION -eq 0 && test $$SWARM -eq 0'
 
 dev: ws-check

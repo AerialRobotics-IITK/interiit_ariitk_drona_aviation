@@ -37,9 +37,17 @@ void LowLevelController::activate(const DroneState& state, double now) {
   last_status_stamp_ = -1.0;
   holding_ = false;
   last_state_ = state;
-  locked_yaw_ = std::isfinite(state.yaw) ? wrapPi(state.yaw) : 0.0;   // yaw_lock: keep the heading it has right now
-  if (p_.yaw_lock)
-    pending_messages_.push_back(state.name + ": yaw locked at " + std::to_string(static_cast<int>(std::lround(locked_yaw_ * RAD2DEG))) + " deg");
+  // yaw_lock: every drone holds the SAME world heading, yaw_lock_heading_deg (0 = nose along +x), not the one it happens to have now;
+  // a drone put down at another heading turns there at max_yaw_rate after the hand-off
+  locked_yaw_ = wrapPi(p_.yaw_lock_heading_deg / RAD2DEG);
+  if (p_.yaw_lock) {
+    std::string msg = state.name + ": yaw locked at " + std::to_string(static_cast<int>(std::lround(locked_yaw_ * RAD2DEG))) + " deg" +
+                      (std::fabs(locked_yaw_) < 1e-9 ? " (nose along +x)" : "");
+    if (std::isfinite(state.yaw))
+      msg += ", now at " + std::to_string(static_cast<int>(std::lround(wrapPi(state.yaw) * RAD2DEG))) + " deg" +
+             (std::fabs(wrapPi(locked_yaw_ - state.yaw)) > 10.0 / RAD2DEG ? ": it turns there (put it down facing that way)" : "");
+    pending_messages_.push_back(msg);
+  }
   else
     pending_messages_.push_back(state.name + ": yaw unlocked: no yaw control, yaw stick centred");
 }
@@ -143,7 +151,7 @@ LowLevelController::Output LowLevelController::update(const DroneState& state, c
   zUpdate(state, now, out);
 
   const VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt, vel_override);
-  // yaw_lock true: steer to the heading of activate() (the high level's ref.yaw is not used); false: no yaw control
+  // yaw_lock true: steer to yaw_lock_heading_deg (the high level's ref.yaw is not used); false: no yaw control
   const double yaw_sp = p_.yaw_lock ? locked_yaw_ : state.yaw;
   const Attitude::Output att = attitude_.update(vl.accel_sp, state.yaw, yaw_sp, p_.yaw_lock);
 

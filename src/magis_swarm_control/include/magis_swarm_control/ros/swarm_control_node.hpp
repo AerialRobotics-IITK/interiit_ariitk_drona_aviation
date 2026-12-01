@@ -10,9 +10,7 @@
 #include "magis_swarm_control/low_level_controller/low_level_controller.hpp"
 #include "magis_swarm_control/mission/mission_decision.hpp"
 #include "magis_swarm_control/safety/safety_monitor.hpp"
-#include "magis_swarm_control/safety/camera_cone.hpp"
 #include "magis_swarm_control/safety/camera_view.hpp"
-#include "magis_swarm_control/safety/geofence_limit.hpp"
 #include "magis_swarm_control/safety/collision_filter.hpp"
 #include "magis_swarm_control/safety/separation_checker.hpp"
 #include "magis_swarm_control/ros/params.hpp"
@@ -40,14 +38,10 @@ class SwarmControlNode : public rclcpp::Node {
   std::unique_ptr<HighLevelController> high_level_;
   std::unique_ptr<MissionDecision> mission_;
   std::unique_ptr<CollisionFilter> collision_;
-  std::unique_ptr<CameraCone> cone_;
-  std::unique_ptr<GeofenceLimit> geo_limit_;
   std::unique_ptr<CameraView> view_;                 // the force field at the edge of the camera's picture (safety.camera_view)
   std::vector<CameraViewGuard> view_guard_;          // per drone: the force field, the outside timer and the return to the origin
   std::vector<bool> prev_view_limited_;              // to log only when the wall of the view starts to act on a drone
   std::vector<double> last_view_log_;                // s, last such line per drone
-  std::vector<double> last_cone_log_;                // s, last boundary-limit log line per drone (at most one every 5 s)
-  std::vector<bool> prev_cone_limited_;              // to log only when the cone starts limiting a drone
   std::vector<LowLevelController> low_level_;        // one per drone
   std::vector<double> blocked_since_;                // s, when the filter started braking a drone without a break (-1 none)
   std::vector<bool> prev_blocked_;                   // to log only when the filter starts braking a drone

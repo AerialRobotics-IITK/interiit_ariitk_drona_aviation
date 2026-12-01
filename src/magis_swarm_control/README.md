@@ -70,7 +70,7 @@ Commands (the reply prints in **T2**, not in T3):
 | `cmd STOP` | stop a running formation (drones hold where they are) or a wave (it ends smoothly), then HOVER | during a formation or wave |
 
 A formation typed while another one runs is queued and runs after HOVER. Shapes: `circle`, `line` only.
-`cmd LAND` lands all drones (only from HOVER). `cmd "KILL 2"` disarms drone 2 at once, `cmd KILL` disarms all (works in any state).
+`cmd LAND` lands all drones in any flying state (take-off, hover, formation, wave: a running formation or wave is stopped first). `cmd "KILL 2"` disarms drone 2 at once, `cmd KILL` disarms all (works in any state).
 
 Wave tests: `cmd "FORMATION 4 line"`, wait for `HOVER`, then `cmd WAVE` (linear wave); `cmd "FORMATION 4 circle"`, wait for `HOVER`, then `cmd WAVE` (circular wave). `cmd WAVE` with no formation made yet is refused: `no existing formation`.
 
@@ -119,17 +119,18 @@ Change a value in the YAML, then run `make build` (or use `profile:=/path/extra.
 ```yaml
 low_level:
   yaw_lock: true   # true = yaw locked, false = yaw unlocked
+  yaw_lock_heading_deg: 0.0   # the world heading every drone holds when locked (0 = nose along +x)
 ```
 
 | `yaw_lock` | What the controller does with yaw | Log line at take-off |
 |---|---|---|
-| `true` (default) | **Locked.** When the controller takes a drone over (the take-off hand-off, still on the ground) it stores that drone's heading from `/droneK/odom` and holds it for the whole flight: take-off, hover, formations, waves, `GOTO`, landing. The drone never turns; `yaw_kp` / `max_yaw_rate` only correct drift. | `drone2: yaw locked at 90 deg` |
+| `true` (default) | **Locked.** From the take-off hand-off on, EVERY drone holds the same world heading `yaw_lock_heading_deg` (0 = nose along +x) for the whole flight: take-off, hover, formations, waves, `GOTO`, landing. A drone put down at another heading turns there at `max_yaw_rate` right after the hand-off; afterwards `yaw_kp` only corrects drift. | `drone2: yaw locked at 0 deg (nose along +x), now at 3 deg` |
 | `false` | **Unlocked.** No yaw control at all: the yaw stick stays at 1500 and the firmware's own heading hold applies, which drifts. | `drone2: yaw unlocked: no yaw control, yaw stick centred` |
 
 * `formation.yaw` (`high_level_controller.yaml`) is not used in either case.
 * Roll and pitch are always computed in each drone's own heading frame from the measured yaw, so position control works at any heading.
   A wrong yaw in the odometry (e.g. a flipped marker) still spoils x/y control, locked or not.
-* A drone whose controller is released and taken over again in flight locks the heading it has at that moment.
+* A drone whose controller is released and taken over again in flight turns back to `yaw_lock_heading_deg`.
 * In the flight log CSV, `cmd_yaw_deg` is the heading actually held (unlocked: the measured one); `yaw_d` still shows `formation.yaw`.
 * Gazebo check (1 Dec 2026, 3 drones spawned at 0 / 90 / -135 deg, take-off to 1 m, 20 s hover, land): locked, every drone stayed
   within 0.5 deg of its start heading; unlocked, two drones drifted 21 and 23 deg in about 45 s.
@@ -155,7 +156,7 @@ refused the swarm state does not change, and the script stops with an error. A b
 | `WAVE` | runs the wave that fits the existing formation (circle -> circular wave, line -> linear wave; no arguments, the values are in `wave_parameters.yaml`), then back to HOVER. With no existing formation it logs `no existing formation` and does not run | HOVER |
 | `WAVE bob [height] [s/cycle] [cycles]`, `WAVE circle [radius] [s/lap] [laps]` | one drone alone, no formation (section 12) | HOVER, exactly one drone in the air |
 | `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
-| `LAND` | releases the sticks and lands every drone: HOVER -> LANDING -> LANDED  | HOVER only |
+| `LAND` | lands every flying drone (controlled descent from where it is); a running formation or wave is stopped first: -> LANDING -> LANDED | any flying state |
 | `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: one hovering drone flies to the point, or to where drone `b` is. The high level plans a minimum-jerk move from the drone's hold point (duration = the longest of `1.875 L / go_to.speed`, `sqrt(5.7735 L / go_to.accel)` and 1 s; `go_to` in `high_level_controller.yaml`, 0.40 m/s and 0.40 m/s2) and sends position, velocity and acceleration feed-forward every tick; at the end the point is the hold point. A target outside the arena in z is refused, so is a second GOTO while one runs; `STOP` or any new hold point ends it. Every safety limit stays active (use it to test the collision filter and its retreat) | HOVER |
 | `KILL [id]` | emergency stop: disarms drone `id` (the number in its name, e.g. `KILL 2`), or all drones without an id  | any time |
 | `STATUS` | prints the swarm state and a table of all drones; not a state change | any time |
@@ -178,10 +179,12 @@ INIT --(every drone connected)--> PREFLIGHT --(ARM)--> ARMING --(all armed)--> A
                     +--(FORMATION n line)----> FORMATION_MAKING_LINEAR --+
           HOVER <---+--(WAVE)-----------------> WAVE ------------------+  (each returns to HOVER)
             |
-            +--(LAND, HOVER only)--> LANDING --(all disarmed / land_timeout)--> LANDED
+            +--(LAND, any flying state)--> LANDING --(all disarmed / land_timeout)--> LANDED
 ```
 
 Step by step with every key: [docs/PLAN_EXECUTION.md](docs/PLAN_EXECUTION.md). Inside FORMATION_MAKING_*: PLANNING (worker thread) -> for each move group PRECHECK -> FLY_MOVE_GROUP -> SETTLE -> HOLD
+(SETTLE and HOLD pass when, over `hover_hold_time` / `command_hold`, every drone's MEAN distance to its target is within `settle_tol` and
+no sample is farther than `settle_peak_tol`: a drone bobbing a few cm around its slot no longer blocks them; `test/formation_settle_test.cpp`)
 (`command_hold`) -> HOVER. A refused plan or too many replans (`max_replans`) goes straight back to HOVER.
 (with `planner.overlap_enabled` a move group starts while the one before it still flies, as soon as every earlier mover it conflicts with is `planner.release_margin` past the conflict zone, at most `W_max` movers in the air; each group has its own progress; the SETTLE then covers all of them)
 Inside WAVE: CHECK (a line for `linear`, a circle for `circular`; failure logs `not in the expected formation`) ->
