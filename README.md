@@ -226,7 +226,7 @@ mocap position of **the same drone**. Every drone is compared on its own, never 
 
 ### 7.1 Recording
 
-You do not have to do anything to record. **Every test started with `./swarm_up.sh` (or `make start`) records all its topics by itself**
+You do not have to do anything to record. **Every test started with `./swarm_up.sh` records all its topics by itself**
 into the folder `analysis/`. It starts together with the other steps, so the start-up is in the recording too.
 
 ```
@@ -355,23 +355,19 @@ What the controller commands, and how it is drawn:
 
 | Command | What it is for |
 |---|---|
-| `make camera_test` | **Only** the camera and the ArUco detection, nothing else. Opens a window with the topics and the camera picture with the detected markers. Needs no drones and no mocap. |
-| `make start` | The same job as `swarm_up.sh`, but in **one** tmux window with the controller included. Choose the experiment first with `make use real-camera` (or `real-mocap`, `real-mocap-camera`, `gazebo-camera`, `real-vision-test`). Drones: `make start IDS=1,3`. Use either `make start` **or** the three scripts, not both. |
-| `make topics` | List all topics. |
-| `make hz T=/drone1/odom` | How fast is a topic? |
-| `make echo T=/drone1/odom SEC=3` | Print a topic for 3 seconds. |
-| `make view` | Open the camera picture with the detected markers. |
 | `make drones_check` | Are the drones reachable on the WiFi? |
-| `make dev` | A shell inside the Docker container, with ROS ready. |
+| `make dev` | A shell inside the Docker container, with ROS ready: look at topics here (`ros2 topic list`, `ros2 topic hz /drone1/odom`, `ros2 topic echo /drone1/odom`). Use `ROS_DOMAIN_ID=21 make dev` while `swarm_up.sh` runs. |
 | `make help` | The list of all commands. |
 
-Please look at topics with these `make` commands, **not** with plain `ros2 topic ...`: your own laptop does not know our message types.
+Look at topics inside `make dev`, **not** with plain `ros2 topic ...` on your laptop: it does not know our message types. The camera picture: `./swarm_up.sh` opens it by itself, `make cam_check` too.
 
-### Debugging one part (no profile, no `make use`)
+The profile steps (`make use`, `make camera`, `make aruco`, `make drones`, `make ekf_fusion`, `make mocap`, `make controller`) are **not commands**: typed by hand they only tell you to use `./swarm_up.sh`. `make start` and `make camera_test` are gone (the camera alone: `make cam_check`).
+
+### Debugging one part (no experiment needed)
 
 To test **one** part (only the camera, only the mocap, only the drones) you do not need a profile or the whole chain. These commands start
 what they check and show **live** if it works and, if not, **why**. They ignore the chosen profile and change nothing of `swarm_up.sh`,
-`make start` or the profiles (details and all options: `src/magis_bringup/debug/README.md`).
+the profiles (details and all options: `src/magis_bringup/debug/README.md`).
 
 | Command | Starts | What it shows |
 |---|---|---|
@@ -385,7 +381,7 @@ what they check and show **live** if it works and, if not, **why**. They ignore 
 * Drones: `IDS=1,3`. Simulation: `ENV=gazebo`. **Look only, start nothing** (for example while `swarm_up.sh` runs): `CHECK_ONLY=1`.
   One snapshot and exit (for scripts): `ONCE=8`.
 * The domain of `swarm_up.sh` is 21: `ROS_DOMAIN_ID=21 make doctor`.
-* One program per device: stop a running camera before `cam_check`, a running `make drones` before `drones_live`, a running `make mocap` before `mocap_check`
+* One program per device: stop a running `./swarm_up.sh` (`./swarm_up.sh stop`) before `cam_check`, `drones_live` or `mocap_check`
   (or use `CHECK_ONLY=1`).
 
 ```bash
@@ -403,7 +399,7 @@ ROS_DOMAIN_ID=21 make doctor        # the whole stack in one table
 | Only the controller | `./swarm_controller.sh stop` |
 | Only the command panes | `./swarm_commands.sh stop` |
 | Only the comparison panes | `./vision_compare.sh stop` |
-| Everything started by `make start` or `make camera_test` | `make stop` |
+| Every magis container, whatever started it (emergency) | `make stop` |
 | One step | click its pane, press `Ctrl-C` once, wait up to 15 seconds |
 
 Closing the terminal window does **not** stop anything. Always use a stop command.
@@ -416,7 +412,7 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | scroll | mouse wheel (`q` to get back) |
 | make one pane big, and small again | `Ctrl-b z` |
 | leave but keep everything running | `Ctrl-b d` |
-| come back | `tmux attach -t swarm` (other names: `swarmctl`, `swarmcmd`, `visioncmp`, `magis`, `magiscam`) |
+| come back | `tmux attach -t swarm` (other names: `swarmctl`, `swarmcmd`, `visioncmp`) |
 | copy text | hold `Shift`, drag with the mouse, then `Ctrl+Shift+C` |
 
 ## 11. Where are the logs?
@@ -440,7 +436,7 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | `cannot start: missing calibration` | `real_mocap_camera` needs both camera files (section 6). |
 | `droneK never flew: ...` or `no set points in this recording` (`./analyze.sh`) | That drone was not flown; the line says why. Fix that and fly again. Sensor graphs are still made. |
 | EKF check fails | The drone's ArUco marker must be in view of the camera. The checklist shows which marker ids the camera sees. |
-| `ROS domain 21 is ALREADY IN USE` | Someone else on the same network (or a program left running on this computer) uses the same ROS domain. Two simulations on one domain break each other: the drones do not appear and the camera pictures stop. Start with your own number, for example `./swarm_up.sh gazebo_camera 1,2 ROS_DOMAIN_ID=37`, and use that number in every other command (`make topics ROS_DOMAIN_ID=37`). Agree on one number per person. |
+| `ROS domain 21 is ALREADY IN USE` | Someone else on the same network (or a program left running on this computer) uses the same ROS domain. Two simulations on one domain break each other: the drones do not appear and the camera pictures stop. Start with your own number, for example `./swarm_up.sh gazebo_camera 1,2 ROS_DOMAIN_ID=37`, and use that number in every other command (`ROS_DOMAIN_ID=37 make dev`). Agree on one number per person. |
 | `already started` or `container ... is already running` | `./swarm_up.sh stop` (or `make stop`). |
 | `the workspace is not built` | `make build`. |
 | Controller: `... is not running` | Start `./swarm_up.sh` and wait for READY. |

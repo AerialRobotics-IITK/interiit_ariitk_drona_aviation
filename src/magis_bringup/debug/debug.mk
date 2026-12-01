@@ -10,7 +10,7 @@
 #                         something required is missing. Starts nothing: run it next to swarm_up.sh or the steps.
 #   make bag              record ALL topics (profile-free `make record`) into ~/.magis/bags: NAME=<name>, NOIMAGES=1 (no camera pictures),
 #                         T="topic ..." (only those), SET=default (the short list of camera, detections, drones, EKF, mocap)
-#   make view             (existing) the picture with the markers drawn in: make view VIEW_TOPIC=/real/camera/debug_image
+#   (the picture alone: cam_check opens it; ./swarm_up.sh opens it with the internal _view)
 # ONCE=8 = print one snapshot after 8 s and exit (exit code 1 if something required is missing; for scripts).
 # Common options: IDS=1,3 (drones; default: the enabled ones of drones.yaml)  ENV=real|gazebo  CHECK_ONLY=1 (do not start the
 # driver / receiver / drones: only look at what already runs, e.g. under swarm_up.sh)  ROS_DOMAIN_ID=21 (the one of swarm_up.sh)
