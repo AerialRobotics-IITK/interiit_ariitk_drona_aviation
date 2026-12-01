@@ -3,7 +3,7 @@
 This repository flies a small swarm (up to 4) of Pluto drones indoors. The drones find their position in one of two ways:
 from the **mocap** (the lab's motion capture) or from a **camera** on the roof that sees an **ArUco marker** on each drone.
 
-**First time in the lab? Read [LAB_SETUP.md](LAB_SETUP.md): the whole lab setup (lab PC files, camera, calibration, drones, order of the day).**
+**First time in the lab? Read [MOCAP_README.md](MOCAP_README.md): the lab setup and the mocap (lab PC files, mocap, drones, order of the day). The camera (lens and pose): [calibration/README.md](calibration/README.md).**
 
 **New to the team? Read [TEAM_MANUAL.pdf](TEAM_MANUAL.pdf): how to test, record, plot and tune, with flowcharts and the reason for each
 step.** (Edit it in `docs/manual/make_manual.py`, then `python3 docs/manual/make_manual.py`.)
@@ -123,7 +123,7 @@ moving set point. It works in every flying experiment. `ARM`, `TAKEOFF`, wait fo
 
 ### Real camera
 
-Before the first time: calibrate the camera (`calibration/SETUP.md`), write your drones in `drones.yaml`, connect your laptop to the drones' WiFi,
+Before the first time: calibrate the camera (`calibration/README.md`: `make calibrate`, then `make calibration_ext`), write your drones in `drones.yaml`, connect your laptop to the drones' WiFi,
 and check them with `make drones_check`. Then the same three terminals as above, with `./swarm_up.sh real_camera 1,3`.
 
 The calibrated camera pose is read from `calibration/output/cameras_calibrated.yaml`. If that file is missing, the **nominal** pose (roof
@@ -162,8 +162,8 @@ the EKF after the test. It needs **two camera files**, both for the camera where
 
 | File | What | How to make it |
 |---|---|---|
-| `calibration/output/cameras_calibrated.yaml` | the camera pose in the room: the EKF flies with it | `calibration/SETUP.md` |
-| `calibration/output/cameras_mocap.yaml` | the same camera in the mocap frame: only for the graphs | `make mocap_extrinsics` (`calibration/README.md`) |
+| `calibration/output/cameras_calibrated.yaml` | the camera pose in the room: the EKF flies with it | `make calibration_ext` (`calibration/README.md`) |
+| `calibration/output/cameras_mocap.yaml` | the same camera in the mocap frame: only for the graphs | `make mocap_extrinsics` (`MOCAP_README.md` section 7) |
 
 ```bash
 # lab PC: start the mocap sender with drones:=1,2 (see "Real mocap" above), then on this PC
@@ -220,7 +220,7 @@ mocap position of **the same drone**. Every drone is compared on its own, never 
   `truth.body_to_base_m` in `src/localization_eval/config/eval.yaml`.
 * **First time, and every time the camera is moved:** measure the camera's position in the mocap frame. Start the lab sender with
   `marker:=true`, use pane `record` (name it `calib`) and move the marker plate (marker id 1, mocap body `marker_1`) under the camera, then
-  pane `mocap_extrinsics`. Details: `LAB_SETUP.md` section 6.
+  pane `mocap_extrinsics`. Details: `MOCAP_README.md` section 7.
 
 ## 7. Every test is recorded, and `./analyze.sh` draws the graphs
 
@@ -471,10 +471,9 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | `src/localization_eval/` | The vision test: comparison with the mocap, plots, reports. |
 | `analyze.sh`, `analysis/` | The graphs of a recorded test, and the folders where every test is recorded (section 7). The code is `src/magis_bringup/analysis/`. |
 | `src/magis_gazebo/` | The simulation: room, drone model, camera. |
-| `calibration/` | How to calibrate the camera. |
-| `docs/mocap/` | Detailed notes about the mocap part. |
+| `calibration/` | Calibrate the camera: the lens (`make calibrate`) and its pose in the room (`make calibration_ext`). |
 | `TEAM_MANUAL.pdf`, `docs/manual/` | The team manual and the script that makes it. |
-| `LAB_SETUP.md` | The whole lab setup. |
+| `MOCAP_README.md` | The lab setup and the mocap: lab PC, receiver, drones, accuracy test, order of the day. |
 | `CLAUDE.md` | Short notes for the coding assistant. |
 
 More detail about one part: look at the `README.md` inside that folder of `src/`.
