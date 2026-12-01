@@ -1,0 +1,49 @@
+board:
+  kind: charuco
+  cols: 7
+  rows: 5
+  square_mm: 85.0
+  marker_mm: 59.5
+  dictionary: DICT_5X5_250
+paper:
+  name: A1
+  width_mm: 841.0
+  height_mm: 594.0
+  dpi: 254
+origin_on_sheet_mm:
+  x: 123.0
+  y: 84.5
+frame: 'board frame: origin = top-left corner of the square grid, x right, y down
+  the print, z into the sheet'
+note: print at 100 %; measure the grid and pass --square-mm / --marker-mm if they
+  differ
+drone_markers:
+  dictionary: CUSTOM_3X3
+  size_mm: 60.0
+  markers:
+  - id: 5
+    centre_mm:
+    - -59.5
+    - 42.0
+  - id: 6
+    centre_mm:
+    - -59.5
+    - 212.5
+  - id: 7
+    centre_mm:
+    - -59.5
+    - 383.0
+  - id: 8
+    centre_mm:
+    - 654.5
+    - 42.0
+  - id: 9
+    centre_mm:
+    - 654.5
+    - 212.5
+  - id: 10
+    centre_mm:
+    - 654.5
+    - 383.0
+  note: 'real drone markers on the board plane, printed upright: corner_grow_px /
+    size scale / drone x y z error from raised placements (calibrate_environment.py)'
