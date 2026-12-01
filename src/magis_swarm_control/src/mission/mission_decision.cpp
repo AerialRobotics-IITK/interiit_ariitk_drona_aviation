@@ -518,9 +518,18 @@ void MissionDecision::checkProximity(double now, MissionOutput& out) {
         else exempt = true;
         break;
       }
-      if (exempt || d >= s.proximity_land_distance) continue;
+      const auto key = std::make_pair(static_cast<DroneId>(i), static_cast<DroneId>(j));
+      if (exempt || d >= s.proximity_land_distance) {
+        proximity_since_.erase(key);
+        continue;
+      }
+      auto it = proximity_since_.find(key);
+      if (it == proximity_since_.end()) it = proximity_since_.emplace(key, now).first;
+      if (now - it->second < s.proximity_land_persist_time) continue;   // a short dip (noise, a swing) does not land two drones
+      proximity_since_.erase(key);
       out.log_lines.push_back("ERROR [SAFETY] PROXIMITY: " + names_[i] + " and " + names_[j] + " are " + fmt("%.1f", 100.0 * d) +
-                              " cm apart (limit " + fmt("%.0f", 100.0 * s.proximity_land_distance) + " cm): landing");
+                              " cm apart for " + fmt("%.1f", s.proximity_land_persist_time) + " s (limit " +
+                              fmt("%.0f", 100.0 * s.proximity_land_distance) + " cm): landing");
       report_.add("PROXIMITY " + names_[i] + "/" + names_[j] + " " + fmt("%.1f", 100.0 * d) + " cm");
       const std::string why_a = "PROXIMITY: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[j];
       const std::string why_b = "PROXIMITY: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[i];
@@ -1261,8 +1270,9 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
           targets.push_back(i < g->paths.size() && !g->paths[i].empty() ? g->paths[i].back() : slotOf(g->movers[i]));
         }
       }
-      const FormationCheck fc = checker_.check(who, targets, snap_, now);
-      if (fc.in_tolerance && fc.in_tolerance_since >= 0.0 && now - fc.in_tolerance_since >= m.hover_hold_time) {
+      // settled on the MEAN error over hover_hold_time (FormationChecker::checkWindow), not on every sample
+      const FormationCheck fc = checker_.checkWindow(who, targets, snap_, now, m.hover_hold_time);
+      if (fc.settled) {
         active_.clear();   // the cursor already points at the next group (it moved on when a group started)
         if (!enterNextGroup(now, out)) {
           for (DroneId id : participants_) high_.setHold(id, slotOf(id));
@@ -1276,8 +1286,8 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
     case FormationStage::HOLD: {
       std::vector<Vec3> targets;
       for (DroneId id : participants_) targets.push_back(slotOf(id));
-      const FormationCheck fc = checker_.check(participants_, targets, snap_, now);
-      if (fc.in_tolerance && fc.in_tolerance_since >= 0.0 && now - fc.in_tolerance_since >= m.command_hold) {
+      const FormationCheck fc = checker_.checkWindow(participants_, targets, snap_, now, m.command_hold);
+      if (fc.settled) {
         setExistingFormation(request_.shape, participants_);   // before endFormation clears participants_
         out.log_lines.push_back("[FORMATION] existing formation: " + request_.shape + " with " +
                                 std::to_string(participants_.size()) + " drones (WAVE follows it)");
@@ -1592,20 +1602,30 @@ void MissionDecision::firmwareLand(DroneRecord& d, const std::string& why, doubl
   out.log_lines.push_back("WARN " + names_[d.id] + ": firmware LAND (" + why + "): throttle only, x/y are not held");
 }
 
-// a drone LAND can act on right now: hovering, or already in the air during its own take-off (handed off or
-// not: landDrone works either way) -- never waits for the swarm to settle into HOVER first
-bool MissionDecision::landable(FlightState f) { return f == FlightState::HOVER || f == FlightState::TAKING_OFF; }
+// a drone LAND can act on right now: every flying state except LANDING itself -- hovering, mid take-off (handed off or not:
+// landDrone works either way), in a formation or in a wave. 1 Dec 2026: LAND was refused while the swarm sat in a formation's
+// SETTLE stage ("no drone is hovering or taking off"), and the two drones still flying could only be brought down with KILL.
+bool MissionDecision::landable(FlightState f) {
+  return f == FlightState::HOVER || f == FlightState::TAKING_OFF || f == FlightState::FORMATION_MAKING_CIRCLE ||
+         f == FlightState::FORMATION_MAKING_LINEAR || f == FlightState::WAVE;
+}
 
-// LAND command: lands every landable drone at once. Used to be refused unless the whole swarm had already
-// reached HOVER, so a take-off that never settles (altitude oscillating, tolerance never met) could only be
-// stopped with KILL (an uncontrolled disarm) instead of a normal descent. Now it always works while any drone
-// is hovering or mid-take-off.
+// LAND command: lands every flying drone at once, in any state (take-off, hover, formation, wave). A running formation or wave
+// is ended first (its drones hold where they are), then every drone starts its own controlled landing from where it is.
+// LAND never waits for the swarm to settle: a take-off or formation that never settles must not leave KILL as the only way down.
 void MissionDecision::landCommand(double now, MissionOutput& out) {
   bool any = false;
   for (const auto& r : records_) any = any || landable(r.flight);
   if (!any) {
-    warn(std::string("LAND refused: swarm is in ") + toString(state_) + ", no drone is hovering or taking off", out);
+    warn(std::string("LAND refused: swarm is in ") + toString(state_) + ", no drone is in the air (or every one is already landing)", out);
     return;
+  }
+  if (inFormationState()) {
+    out.log_lines.push_back("LAND: the running formation is stopped first, every drone lands from where it is");
+    endFormation("LAND command", now, out);
+  } else if (inWaveState()) {
+    out.log_lines.push_back("LAND: the running wave is stopped first, every drone lands from where it is");
+    endWave("LAND command", now, out);
   }
   clearExistingFormation("LAND started", out);
   changeState(SwarmState::LANDING, "LAND command", now, out);

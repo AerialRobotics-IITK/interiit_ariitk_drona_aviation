@@ -167,6 +167,7 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.initial_settle_drift_tol", p.initial_settle_drift_tol);
   l.get("mission.hover_hold_time", p.hover_hold_time);
   l.get("mission.settle_tol", p.settle_tol);
+  l.get("mission.settle_peak_tol", p.settle_peak_tol);
   l.get("mission.command_hold", p.command_hold);
   l.get("mission.max_replans", p.max_replans);
   l.get("mission.precheck_retry", p.precheck_retry);
@@ -278,6 +279,7 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.signal_loss.enabled", p.signal_loss_enabled);
   l.get("safety.proximity_land.enabled", p.proximity_land_enabled);
   l.get("safety.proximity_land.distance", p.proximity_land_distance);
+  l.get("safety.proximity_land.persist_time", p.proximity_land_persist_time);
   l.get("safety.freeze.too_close.enabled", p.too_close_enabled);
   l.get("safety.freeze.too_close.d_stop", p.d_stop);
   l.get("safety.freeze.too_close.dz_layer", p.dz_layer);
@@ -292,15 +294,6 @@ void load(Loader& l, SafetyParams& p) {
                            {{"land_drone", FaultResponse::LAND_DRONE},
                             {"swarm_hover", FaultResponse::SWARM_HOVER}});
   CollisionFilterParams& c = p.collision;
-  CameraConeParams& cc = p.cone;
-  l.get("safety.camera_cone.enabled", cc.enabled);
-  l.get("safety.camera_cone.base_radius", cc.base_radius);
-  l.get("safety.camera_cone.base_z", cc.base_z);
-  l.get("safety.camera_cone.apex_z", cc.apex_z);
-  l.get("safety.camera_cone.stop_margin", cc.stop_margin);
-  l.get("safety.camera_cone.a_brake", cc.a_brake);
-  l.get("safety.camera_cone.lag", cc.lag);
-  p.camera_cone_enabled = cc.enabled;
   CameraViewParams& cv = p.view;
   l.get("safety.camera_view.enabled", cv.enabled);
   l.get("safety.camera_view.pose_loaded", cv.pose_loaded);   // written by the launch file (cameras_file:=...)
@@ -322,10 +315,6 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.camera_view.origin", cv.origin);
   l.get("safety.camera_view.return_speed", cv.return_speed);
   l.get("safety.camera_view.return_tolerance", cv.return_tolerance);
-  l.get("safety.geofence_limit.enabled", p.geo_limit.enabled);
-  l.get("safety.geofence_limit.stop_margin", p.geo_limit.stop_margin);
-  l.get("safety.geofence_limit.a_brake", p.geo_limit.a_brake);
-  l.get("safety.geofence_limit.lag", p.geo_limit.lag);
   l.get("safety.collision_filter.enabled", c.enabled);
   l.get("safety.collision_filter.target_gap", c.target_gap);
   l.get("safety.collision_filter.stop_margin", c.stop_margin);

@@ -75,6 +75,8 @@ if(BUILD_TESTING AND TARGET magis_swarm_core)
   target_link_libraries(start_spread_test magis_swarm_core)
   ament_add_gtest(view_fit_test test/view_fit_test.cpp)
   target_link_libraries(view_fit_test magis_swarm_core)
+  ament_add_gtest(formation_settle_test test/formation_settle_test.cpp)
+  target_link_libraries(formation_settle_test magis_swarm_core)
 endif()
 
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
