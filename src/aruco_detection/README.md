@@ -24,7 +24,7 @@ PX4-style EKF with the IMU, the ToF and the FC attitude. There is no first-stage
 | **Marker detection**, second terminal, real or Gazebo (the profile decides) | `make aruco` |
 | The drones, then the filter that makes `/droneK/odom` | `make drones`, `make ekf_fusion [TOF=true\|false]` |
 | Camera pose from floor reference markers | `make aruco_extrinsics REFS=refs.yaml` |
-| Camera intrinsics (checkerboard) | `make aruco_calib CAM=1` |
+| Camera intrinsics (checkerboard) | `make calibrate MODE=usb` |
 | Unit tests | `make test` |
 
 Variables: `MARKER_CM` (default: `drone_marker_cm` of `src/magis_bringup/config/markers.yaml`, 5.5), `MARKER_DICT` (`3x3` | `4x4`), `CAM_FPS` (30), `COUNT`, `SPAWN`, `GUI=false`.

@@ -707,7 +707,7 @@ the issue tracker, issue #1).
 | `make camera`, `make aruco`, `make drones`, `make ekf_fusion`, `make mocap`, `make controller` | the steps of the profile (real or Gazebo, same words); `make drones COUNT=N DRIFT=0 HW=... MODEL=...` in the gazebo profile |
 | `make drones_check` | are the drones of `drones.yaml` reachable (laptop on their router) |
 | `make drones FCU=url1,url2,... [MOCAP=false]` | the real Plutos: magisros per drone (+ the mocap odometry in the real-mocap profile) |
-| `make aruco_extrinsics REFS=...`, `make aruco_calib CAM=1` | camera poses, intrinsics |
+| `make aruco_extrinsics REFS=...`, `make calibrate [MODE=usb]` | camera poses, intrinsics |
 | `make test` | unit tests in the container |
 | `make dev` | ROS 2 shell (open as many as you like); `cb` rebuilds your workspace |
 | `make run CMD="..."` | run one command in the container |
