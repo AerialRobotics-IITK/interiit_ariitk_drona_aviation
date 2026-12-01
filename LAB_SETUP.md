@@ -14,7 +14,7 @@ Two computers are involved. Do not mix them up:
  Qualisys cameras -> QTM PC -> lab PC (ROS 1: mocap_qualisys + ros1_udp_sender)
                                    |  UDP :5555 (wired lab LAN, same subnet)
                                    v
- roof camera (USB) -----> our PC (Docker, ROS 2): make mocap / camera / drones / ekf_fusion / controller
+ roof camera (USB) -----> our PC (Docker, ROS 2): ./swarm_up.sh (mocap / camera / drones / ekf_fusion), ./swarm_controller.sh
                                    |  WiFi, MSP over TCP port 23
                                    v
                             Pluto drones (1 to 4)
@@ -132,8 +132,8 @@ More: `docs/mocap/04-lab-pc-setup.md`, `docs/mocap/08-troubleshooting.md`.
 
 1. **Wired LAN to the lab network** (for the mocap UDP) and **WiFi to the drones' router** (`Qualisys` in `drones.yaml`, `192.168.1.0/24`). Check both subnets with `hostname -I`.
 2. The ROS domain: `./swarm_up.sh` uses `ROS_DOMAIN_ID=21`. Every extra terminal needs the same value:
-   `export ROS_DOMAIN_ID=21` (or `ROS_DOMAIN_ID=21 make topics`). A shell on another domain sees no topics.
-3. Look at topics only with `make topics | hz | echo | info | doctor` or `make dev`, **not** with a plain `ros2 topic ...` on the host (the host has Humble
+   `export ROS_DOMAIN_ID=21` (or `ROS_DOMAIN_ID=21 make dev`). A shell on another domain sees no topics.
+3. Look at topics only with `make doctor` or inside `make dev`, **not** with a plain `ros2 topic ...` on the host (the host has Humble
    and does not know our message types).
 
 ---
@@ -159,7 +159,7 @@ python3 -I calibration/check_cameras.py --udev       # prints the rule with your
 sudo cp src/camera_driver/udev/99-c920.rules /etc/udev/rules.d/   # after putting the serial of cam1 in the file
 sudo udevadm control --reload && sudo udevadm trigger
 ```
-`make camera` finds the camera by name by itself (default `C920`, `CAM_MATCH=...`); `CAM_DEVICE=/dev/videoN` overrides it. The `/dev/videoN` number changes
+The camera step (and `make cam_check`) finds the USB camera by name by itself (default `C920`, `CAM_MATCH=...`); `CAM_DEVICE=/dev/videoN` overrides it. The `/dev/videoN` number changes
 when you re-plug the camera, so prefer the name.
 
 ### 4.3 Camera settings
@@ -172,7 +172,7 @@ make cam_check            # starts the camera + the ArUco detector, opens the pi
                           # and shows picture rate, camera_info, which markers are in view   (VIEW=false: no window)
 ```
 Hold a drone (marker up) in view: `markers in view: [1]` must appear. Not working: `src/magis_bringup/debug/README.md`.
-Instead of the USB camera a browser webcam works for tests: `make camera MODE=browser`, open `http://localhost:8080`, press Start.
+Instead of the USB camera a browser webcam works for tests: `make cam_check MODE=browser`, open `http://localhost:8080`, press Start.
 
 ---
 
@@ -231,20 +231,18 @@ Output `output/cameras_calibrated.yaml` and `corner_grow_px` (printed; the detec
 `python3 -I locate_roof_camera.py --session <name> --solve-only` re-solves stored frames.
 
 The profile `real-camera` already reads `calibration/output/cameras_calibrated.yaml`. If the file does not exist yet, the **nominal** pose is used and a warning says so.
-To use `corner_grow_px` pass it once: `make aruco ARGS="cameras_file:=$PWD/calibration/output/cameras_calibrated.yaml corner_grow_px:=<value>"`
+To use `corner_grow_px` set it in the profile (`corner_grow_px:` in `src/magis_bringup/profiles/real-camera.yaml` and `real-mocap-camera.yaml`)
 (read `calibration/README.md` section 3 for how it is used).
 
-**Check B:** put a drone with its marker on the floor on a taped point, `make echo T=/ekf2/drone1/odom SEC=3`: the reading must be that ENU point within about 1 cm.
+**Check B:** put a drone with its marker on the floor on a taped point, `ros2 topic echo /ekf2/drone1/odom` inside `ROS_DOMAIN_ID=21 make dev`: the reading must be that ENU point within about 1 cm.
 
 ### 6.3 C. Camera pose in the mocap frame (for `vision_test`)
 The mocap measures it for you, no tape measure. Needs A, the lab sender running with `marker:=true`, the plate (marker **id 1**, 60 mm, glued flat, 4-5 reflective balls
 in an **asymmetric** layout outside the marker area, 2 to 5 cm from its edge, defined as QTM rigid body `marker_1`).
 ```bash
-make use real-vision-test
-make mocap                    # terminal 1
-make camera                   # terminal 2 (camera + detector)
-make record NAME=calib        # terminal 3: record, then move the plate under the camera for 60 to 120 s, Ctrl-C
-make mocap_extrinsics RUN=latest         # -> calibration/output/cameras_mocap.yaml
+./swarm_up.sh vision_test 1  # terminal 1: mocap, camera + detector, drone, EKF; wait for READY
+./swarm_commands.sh           # terminal 3: pane `record`, name it calib; move the plate under the camera for 60 to 120 s, Ctrl-C
+make mocap_extrinsics RUN=latest         # (or pane `mocap_extrinsics`) -> calibration/output/cameras_mocap.yaml
 ```
 While recording: cover the whole floor area under the camera, several heights (floor to about 1.5 m), tilt +-20 to 30 deg both ways, turn a full yaw circle,
 move slowly (< 0.5 m/s), never hide the balls from the mocap or the marker from the camera.
@@ -270,7 +268,7 @@ Good: sideways residual **below about 8 mm**, rotation residual median a few deg
    | 4 (Pluto_2026_2544) | 192.168.1.142 | 2c:f4:32:11:d8:78 |
 
    Drone 3 is in `+++AT MODE 3` (router + its own hotspot `Pluto_2026_2543`); drones 2 and 4 are in station-only mode on the `Qualisys` router (`+++AT MODE 1`). In that mode the Pluto has no hotspot, so you cannot reach it directly if the router
-   or the IP is wrong: use a DHCP reservation. You choose which drones to fly when you start (`./swarm_up.sh real_camera 1`); the `enabled` flag only matters for `make drones` without a list.
+   or the IP is wrong: use a DHCP reservation. You choose which drones to fly when you start (`./swarm_up.sh real_camera 1`); the `enabled` flag only matters for `make drones_check` / `drones_live` without a list.
 
 ### 7.2 Check them (props off)
 ```bash
@@ -301,7 +299,7 @@ For the mocap test the lab PC sender must run with the same drones (`drones:=1,2
 ## 9. Recommended order on lab day
 
 1. **Network.** Both PCs on the same subnet, `ufw` open. Lab PC: sender running. Our PC: `make mocap_check` (all bodies `ok`, no `EMPTY` for the drones you use).
-2. **Camera.** Mount, udev name, `make cam_check` sees a marker. `make view` shows the debug picture.
+2. **Camera.** Mount, udev name, `make cam_check` sees a marker and shows the debug picture.
 3. **Calibration.** A (lens) -> B (ENU pose) for the camera tests; C (mocap pose) for the vision test.
 4. **Drones, props off.** `make drones_check`, `make drones_live IDS=...`: `connected: true`, `ok_to_arm: true`.
 5. **Whole chain, props off.** `./swarm_up.sh real_camera 1` (or `real_mocap`), then in another terminal `ROS_DOMAIN_ID=21 make doctor`: everything required must be `ok`.
@@ -315,7 +313,7 @@ For the mocap test the lab PC sender must run with the same drones (`drones:=1,2
 
 | Symptom | First thing to try |
 |---|---|
-| `ros2 topic list` empty | wrong `ROS_DOMAIN_ID` (21 for `swarm_up.sh`), or not inside `make dev` / `make topics` |
+| `ros2 topic list` empty | wrong `ROS_DOMAIN_ID` (21 for `swarm_up.sh`), or not inside `make dev` |
 | `make doctor` row `NO PUBLISHER` | the step is not running, or the domain differs |
 | nothing from the mocap | section 2.5 (`make mocap_probe`, `udp_test_send.py`, `ufw`, `target_ip`) |
 | `EMPTY slot` for a drone | the body is not tracked in QTM, or not in `drones:=` on the lab PC |

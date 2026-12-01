@@ -1,18 +1,17 @@
 # Debugging one part at a time (no profile, no tmux)
 
-`make start`, `swarm_up.sh` and the profiles start a whole chain. To test **one part** use these targets. They need **no** `make use`,
+`./swarm_up.sh` and the profiles start a whole chain. To test **one part** use these targets. They need **no** experiment,
 ignore the chosen profile, start what they check (unless `CHECK_ONLY=1`) and show **live** whether it works and, if not, **why**.
-They live in `debug.mk` (included at the end of `src/magis_bringup/Makefile`) and `dbg_check.py`. The profiles, `make start`,
+They live in `debug.mk` (included at the end of `src/magis_bringup/Makefile`) and `dbg_check.py`. The profiles,
 `swarm_up.sh` and every other script are untouched.
 
 | Command | Starts | Checks (live, refreshed every second) |
 |---|---|---|
-| `make cam_check` | camera driver + ArUco detector (the two programs of `make camera`) **and the `rqt_image_view` window** with the detected markers drawn in (`VIEW=false` = no window; needs a display) | picture rate, `camera_info`, detector rate, **markers in view** (ids), raw detection per drone |
+| `make cam_check` | camera driver + ArUco detector (the two programs of the camera step of `swarm_up.sh`) **and the `rqt_image_view` window** with the detected markers drawn in (`VIEW=false` = no window; needs a display) | picture rate, `camera_info`, detector rate, **markers in view** (ids), raw detection per drone |
 | `make mocap_check` | 1. raw UDP probe (4 s), 2. the receiver | every body of `config/real.yaml`: pose + velocity rate, position, **EMPTY slot**, NaN (body lost), stale |
 | `make drones_live` | `drones_check` (reachable?) + `magisros` of the drones | `connected`, `ok_to_arm`, `armed`, mode, battery/crash/signal flags, imu / attitude / altitude / ToF rates |
 | `make doctor` | **nothing** | one snapshot of everything running: camera, mocap, drones, EKF (`/ekf2/droneK/odom`), `/droneK/odom`. Exit code 1 if something required is missing |
 | `make bag` | `ros2 bag record` | profile-free `make record`: `T="/topic ..."`, `NAME=x`, into `~/.magis/bags` |
-| `make view` (existing) | the picture with the markers drawn | `make view VIEW_TOPIC=/real/camera/debug_image` works without a profile |
 
 Every row is `ok` or says why not:
 
@@ -32,7 +31,7 @@ Every row is `ok` or says why not:
 | `ONCE=8` | print **one** snapshot after 8 s and exit (exit code 1 when something required is missing): for scripts and logs |
 | `SEC=6` | `doctor`: sampling time (default 4 s) |
 | `ROS_DOMAIN_ID=21` | the domain of the stack you want to look at |
-| `MODE`, `CAM_DEVICE`, `CAM_MATCH`, `MARKER_CM`, `FCU`, `MOCAP_PORT`, `MOCAP_NAMES` | the same as for `make camera`, `make drones`, `make mocap` |
+| `MODE`, `CAM_DEVICE`, `CAM_MATCH`, `MARKER_CM`, `FCU`, `MOCAP_PORT`, `MOCAP_NAMES` | the same as for the camera, drones and mocap steps of `swarm_up.sh` |
 
 ## Typical uses
 
@@ -47,6 +46,6 @@ make cam_check CHECK_ONLY=1 ENV=gazebo      # only watch a running simulation
 make bag NAME=hover T="/real/camera/markers /drone1/magisros/imu/data"
 ```
 
-Rules of thumb: one program per camera (stop a running `make camera` / `swarm_up.sh` before `cam_check`; or use `CHECK_ONLY=1`), one
-client per drone's port 23 (stop `make drones` before `drones_live`), one receiver per UDP port (stop `make mocap` before `mocap_check`).
+Rules of thumb: one program per camera (stop a running `swarm_up.sh` before `cam_check`; or use `CHECK_ONLY=1`), one
+client per drone's port 23 (stop `swarm_up.sh` before `drones_live`), one receiver per UDP port (stop `swarm_up.sh` before `mocap_check`).
 Container names are `magis-dbg-*`; `make stop` stops them too.

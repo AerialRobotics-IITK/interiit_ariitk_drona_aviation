@@ -201,7 +201,7 @@ def camera_rows(env, ids):
         Row("camera picture", img, min_hz=5, hint="the camera driver is not publishing: is the camera plugged in (make camera, CAM_DEVICE=/dev/videoN), permissions, another program using it?"),
         Row("camera_info", p + "/camera_info", min_hz=1, hint="same container as the picture; check the camera_driver log"),
         Row("aruco detection (markers)", p + "/markers", d_markers, min_hz=2, hint="the detector is not running (it starts with make camera / cam_check) or gets no picture"),
-        Row("detector debug picture", p + "/debug_image", required=False, hint="2 Hz picture with the markers drawn in: make view"),
+        Row("detector debug picture", p + "/debug_image", required=False, hint="2 Hz picture with the markers drawn in: make cam_check opens it"),
     ]
     rows += [Row("raw detection drone%d" % k, "/raw_aruco_detection/drone%d/odom" % k, d_odom, required=False,
                  hint="marker %d is not in view of the camera, or the raw_pose_node is not running" % k) for k in ids]

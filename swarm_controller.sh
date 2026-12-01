@@ -606,7 +606,7 @@ start() { # drones: empty (all that are running) or ids
     confirm "script_enabled: will ARM and FLY real drones. Continue?"
   fi
   controller_transport
-  MAKE_CONTROLLER="make --no-print-directory controller PROFILE=$PROFILE $drones_arg ROS_DOMAIN_ID=$DOMAIN TTY=\"$CONTROLLER_TTY\""
+  MAKE_CONTROLLER="make --no-print-directory _step_controller MAGIS_SCRIPT=1 PROFILE=$PROFILE $drones_arg ROS_DOMAIN_ID=$DOMAIN TTY=\"$CONTROLLER_TTY\""
 
   if [ "$COUNT" -eq 1 ]; then
     running magis-controller && die "controller already running"
@@ -624,7 +624,7 @@ single() { # IDS=k
   ensure_container || die "cannot start container $NAME (docker running?)"
   (
     sleep 3                               # the screen must be listening before the controller speaks
-    exec make --no-print-directory -C "$REPO" controller PROFILE="$PROFILE" "$1" ROS_DOMAIN_ID="$DOMAIN" \
+    exec make --no-print-directory -C "$REPO" _step_controller MAGIS_SCRIPT=1 PROFILE="$PROFILE" "$1" ROS_DOMAIN_ID="$DOMAIN" \
       TTY="${CONTROLLER_TTY#-t }" </dev/null >"$log" 2>&1
   ) &
   trap 'stop_controller_quietly' EXIT
