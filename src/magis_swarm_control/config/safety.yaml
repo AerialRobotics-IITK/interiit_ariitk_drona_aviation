@@ -15,7 +15,8 @@ swarm_control_node:
       # logged in bright red). Formation spacing is at least drone_diameter + min_gap (0.35 m), so this only acts when something went wrong.
       # The take-off of close drones (mission.takeoff_stagger_*) is exempt until the hovering drone has moved away.
       proximity_land:
-        enabled: true
+        enabled: false # OFF since 1 Dec 2026 (operator decision): it landed two drones of a finished line at 29.6 cm. The collision
+                       # filter (below) still brakes drones that come close; distance / persist_time are kept for when it is switched on again
         distance: 0.22 # m, centre to centre (3-D). 0.30 -> 0.22 on 1 Dec 2026: neighbouring line slots are 0.50 m apart, so 0.30 left only
                        # 20 cm of combined hover error and landed drone1 + drone3 of a finished line (29.6 cm, normal +-10 cm swings).
                        # 0.22 is just above drone_diameter 0.20: the props are about to touch.

@@ -24,7 +24,8 @@ swarm_control_node:
       # are not close to any other fly in the first group). Group 1 takes off and hovers (settled for hover_hold_time); then group 2 takes
       # off while each hovering drone that stands close to a drone of group 2 moves away from it on a minimum-jerk move (go_to speed and accel)
       # to clear_distance from it (and so on for the next groups). d <= d_min: TAKEOFF is refused (the props overlap).
-      takeoff_stagger_enabled: true
+      takeoff_stagger_enabled: false # OFF since 1 Dec 2026 (operator decision after the 05:12 flight): all drones take off together, as
+                                     # before PR #52, and no TAKEOFF is refused for drones standing close; d_min / d_max / clear_distance unused
       takeoff_stagger_d_min: 0.30 # m, closer than or equal to this: TAKEOFF refused
       takeoff_stagger_d_max: 0.50 # m, farther than this: not close, takes off together (= drone_diameter 0.20 + min_gap 0.15)
       takeoff_stagger_clear_distance: 0.60 # m, centre distance a hovering drone moves to from the drone that takes off next to it
