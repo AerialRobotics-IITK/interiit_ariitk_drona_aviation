@@ -15,6 +15,7 @@
 #include "magis_swarm_control/high_level_controller/high_level_controller.hpp"
 #include "magis_swarm_control/safety/camera_view.hpp"
 #include "magis_swarm_control/safety/separation_checker.hpp"
+#include "magis_swarm_control/safety/takeoff_stagger.hpp"
 #include "magis_swarm_control/utils/mission_types.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
 
@@ -83,9 +84,12 @@ class MissionDecision {
   void startTakeoff(const OperatorCommand& cmd, double now, MissionOutput& out);
   void updateTakeoff(double now, MissionOutput& out);
   void finishTakeoff(const char* caller, double now, MissionOutput& out);
-  // staggered take-off (mission.takeoff_stagger_*): groups of drones that are not close to each other, one group after the other
-  bool planTakeoffGroups(std::string& refusal);                          // fills takeoff_groups_; false = too close, refusal says why
-  void launchTakeoffGroup(size_t group, double now, MissionOutput& out); // take_off for the drones of the group, move-away of their hovering neighbours
+  // take-off stagger (safety.takeoff_stagger, safety/takeoff_stagger.hpp): waves of drones that are not close to each other, one after the other
+  void planTakeoffGroups(MissionOutput& out);                            // fills takeoff_groups_ (the waves); never refuses
+  // take_off for the drones of wave `group`: wave 1 straight up (hold points that hide no floor drone), a later wave on the path built
+  // for it right now from the live positions (a hovering drone may first move to make room: the launch then waits for it)
+  void launchTakeoffGroup(size_t group, double now, MissionOutput& out);
+  StaggerScene staggerScene(const std::vector<DroneId>& exclude) const;   // the live world of the take-off stagger
   void checkProximity(double now, MissionOutput& out);                   // two airborne drones closer than proximity_land.distance both land
   bool takeoffGroupsPending() const { return takeoff_group_ + 1 < takeoff_groups_.size(); }
   // formation states (S7/S8)
@@ -175,6 +179,10 @@ class MissionDecision {
   size_t takeoff_group_ = 0;               // index of the group that is taking off now
   std::map<std::pair<DroneId, DroneId>, double> proximity_since_;   // pair (i < j) -> first tick closer than proximity_land.distance
   std::vector<std::pair<DroneId, DroneId>> takeoff_close_pairs_;   // (hovering, taking off) close pairs: exempt from proximity_land until they are apart
+  std::vector<std::vector<Vec3>> stagger_path_;   // per drone: the take-off path of a later wave (empty: straight up to takeoff_target)
+  std::vector<char> stagger_hold_;                // per drone: takeoff_target was set by the stagger (wave 1), use it at the hand-off
+  std::vector<DroneId> room_movers_;              // hovering drones moving to make room; the wave takeoff_group_ waits for them
+  bool room_tried_ = false;                       // make room is tried once per wave
 
   // formation state
   FormationStage stage_ = FormationStage::PLANNING;

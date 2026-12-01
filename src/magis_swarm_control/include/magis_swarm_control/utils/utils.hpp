@@ -19,6 +19,7 @@ using Path = std::vector<Vec3>; // polyline of straight segments, world frame
 struct ArenaBounds {  // mission.yaml: the flight arena box
   Vec3 min;           // m
   Vec3 max;           // m
+  bool enabled = true;   // swarm.arena_enabled: false = the box is not used (params.cpp opens it to +-1e6 m)
 };
 
 struct FcuStatus {  // copy of magisros_msgs/State
@@ -128,12 +129,9 @@ enum class LandMode { CONTROLLED, FIRMWARE };
 struct MissionParams {  // mission.yaml
   double control_rate;      // Hz
   double takeoff_height;    // m, h
+  double takeoff_min_height;   // m, TAKEOFF below it is always refused
   bool takeoff_together;
   double takeoff_timeout;   // s
-  bool takeoff_stagger_enabled;          // close drones take off one group after the other
-  double takeoff_stagger_d_min;          // m, centre distance at or below which TAKEOFF is refused
-  double takeoff_stagger_d_max;          // m, centre distance above which two drones are not close
-  double takeoff_stagger_clear_distance; // m, a hovering drone moves to this distance from the drone that takes off next to it
   double arm_timeout;       // s, ARM error -> logged -> back to PREFLIGHT
   double initial_settle_pos_tol;     // m, take-off: |z - h|
   double initial_settle_drift_tol;   // m, take-off: xy drift from the start point
@@ -301,6 +299,27 @@ struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in t
   double return_tolerance; // m, the return ends this close to the origin (and inside the force field zone)
 };
 
+// safety.yaml takeoff_stagger: drones standing closer than min_gap_xy never take off in the same wave (safety/takeoff_stagger.hpp)
+struct TakeoffStaggerParams {
+  bool enabled;               // false: every drone takes off together, straight up
+  double min_gap_xy;          // m, XY centre distance: closer pairs never take off in the same wave; also the gap every chosen point keeps
+  int exact_max_drones;       // up to this many drones the fewest-waves split is exact, above it DSATUR
+  bool outer_first;           // in a close pair the drone farther from the point under the camera flies first (its shadow falls away)
+  double side_height;         // m above the floor: height of the sideways move of a later-wave drone
+  double side_height_min;     // m above the floor: the side height is never lower than this (ground effect)
+  double vertical_clearance;  // m, the side height stays at least this below the take-off height
+  double downwash_radius;     // m, XY distance the sideways move keeps from every airborne drone (never flies under one)
+  bool occlusion_check;       // the camera must see the drone on its whole path (needs the camera pose)
+  double occlusion_radius;    // m, drone radius + marker half size: what one drone covers of the camera's sight
+  double occlusion_margin;    // m, extra clearance around every shadow (wobble, EKF error)
+  double ray_step_deg;        // deg, angle step of the ray casting
+  double search_step;         // m, step along a ray
+  double search_max_radius;   // m, farthest a later-wave drone may be placed from its spot
+  bool two_leg_enabled;       // a path with one bend when no straight one exists
+  bool make_room_enabled;     // the hovering drones move to make room when no path exists at all
+  double make_room_max_move;  // m, farthest a hovering drone is moved to make room
+};
+
 struct SafetyParams {  // safety.yaml: every measure has its own section with `enabled`
   // faults (F1): each one can be switched off on its own
   bool odom_lost_enabled;     // ODOM_LOST
@@ -328,6 +347,7 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   FaultResponse fault_response;
   CollisionFilterParams collision;
   CameraViewParams view;
+  TakeoffStaggerParams stagger;
 };
 
 struct LowLevelParams {  // low_level_controller.yaml

@@ -35,7 +35,7 @@ std::vector<std::string> validate(const SwarmParams& p) {
   if (p.namespace_format.find("%d") == std::string::npos)
     o.push_back("namespace_format must contain %d");
   for (int i = 0; i < 3; ++i)
-    if (!(p.arena.min[i] < p.arena.max[i])) o.push_back("arena min must be < max on every axis");
+    if (p.arena.enabled && !(p.arena.min[i] < p.arena.max[i])) o.push_back("arena min must be < max on every axis");
   return o;
 }
 
@@ -44,11 +44,9 @@ std::vector<std::string> validate(const MissionParams& p) {
   Problems o;
   positive(o, "control_rate", p.control_rate);
   positive(o, "takeoff_height", p.takeoff_height);
+  positive(o, "takeoff_min_height", p.takeoff_min_height);
+  if (p.takeoff_height < p.takeoff_min_height) o.push_back("takeoff_height must be at least takeoff_min_height");
   positive(o, "takeoff_timeout", p.takeoff_timeout);
-  positive(o, "takeoff_stagger_d_min", p.takeoff_stagger_d_min);
-  if (p.takeoff_stagger_d_max <= p.takeoff_stagger_d_min) o.push_back("takeoff_stagger_d_max must be larger than takeoff_stagger_d_min");
-  if (p.takeoff_stagger_clear_distance <= p.takeoff_stagger_d_max)
-    o.push_back("takeoff_stagger_clear_distance must be larger than takeoff_stagger_d_max (the drone must end up not close any more)");
   positive(o, "arm_timeout", p.arm_timeout);
   positive(o, "initial_settle_pos_tol", p.initial_settle_pos_tol);
   positive(o, "initial_settle_drift_tol", p.initial_settle_drift_tol);
@@ -162,6 +160,20 @@ std::vector<std::string> validate(const SafetyParams& p) {
   if (v.origin.size() != 2) o.push_back("camera_view.origin must be 2 numbers (x y)");
   if (v.R_wc.size() != 9) o.push_back("camera_view.R_wc must be 9 numbers (row-major rotation)");
   if (v.enabled && v.pose_loaded && v.field_width < v.stop_margin) o.push_back("camera_view.field_width must be at least camera_view.stop_margin");
+  const TakeoffStaggerParams& ts = p.stagger;
+  positive(o, "takeoff_stagger.min_gap_xy", ts.min_gap_xy);
+  if (ts.exact_max_drones < 1 || ts.exact_max_drones > 20) o.push_back("takeoff_stagger.exact_max_drones must be 1 .. 20");
+  positive(o, "takeoff_stagger.side_height", ts.side_height);
+  positive(o, "takeoff_stagger.side_height_min", ts.side_height_min);
+  if (ts.side_height_min > ts.side_height) o.push_back("takeoff_stagger.side_height_min must not be above side_height");
+  nonNegative(o, "takeoff_stagger.vertical_clearance", ts.vertical_clearance);
+  nonNegative(o, "takeoff_stagger.downwash_radius", ts.downwash_radius);
+  nonNegative(o, "takeoff_stagger.occlusion_radius", ts.occlusion_radius);
+  nonNegative(o, "takeoff_stagger.occlusion_margin", ts.occlusion_margin);
+  if (ts.ray_step_deg <= 0.0 || ts.ray_step_deg > 45.0) o.push_back("takeoff_stagger.ray_step_deg must be in (0, 45]");
+  positive(o, "takeoff_stagger.search_step", ts.search_step);
+  positive(o, "takeoff_stagger.search_max_radius", ts.search_max_radius);
+  nonNegative(o, "takeoff_stagger.make_room_max_move", ts.make_room_max_move);
   const CollisionFilterParams& c = p.collision;
   nonNegative(o, "collision_filter.target_gap", c.target_gap);
   nonNegative(o, "collision_filter.stop_margin", c.stop_margin);
@@ -242,6 +254,10 @@ std::vector<std::string> validate(const SwarmControlParams& p) {
   append(o, "safety: ", validate(p.safety));
   append(o, "low_level: ", validate(p.low_level));
   append(o, "debug: ", validate(p.debug));
+  const TakeoffStaggerParams& ts = p.safety.stagger;
+  if (ts.enabled && p.mission.takeoff_min_height < ts.side_height_min + ts.vertical_clearance - 1e-9)
+    o.push_back("mission.takeoff_min_height must be at least takeoff_stagger side_height_min + vertical_clearance (the sideways move of a "
+                "later take-off wave keeps vertical_clearance under the hovering drones)");
   if (p.high_level.planner.z_max > p.swarm.arena.max.z())
     o.push_back("planner.z_max is above the arena ceiling");
   const PlannerParams& pl = p.high_level.planner;

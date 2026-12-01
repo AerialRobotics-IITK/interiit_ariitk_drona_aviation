@@ -20,23 +20,19 @@ make build
 ## 2. Start the simulation (T1)
 
 ```bash
-make stop
-make use gazebo-camera
-make camera                # Gazebo + room + simulated camera
-make aruco                 # detector (own terminal)
-make drones COUNT=4        # 4 drones (own terminal)
-make ekf_fusion COUNT=4    # camera odometry /droneK/odom (own terminal)
+./swarm_up.sh gazebo_camera 1,2,3,4     # Gazebo + room + camera + detector, the drones, ekf_fusion; wait for the green READY bar
 ```
 
-Wait until Gazebo shows 4 drones and `/drone1/odom` is published. Leave these terminals alone. Odometry comes from the camera + ekf_fusion, never from Gazebo ground truth.
+Odometry comes from the camera + ekf_fusion, never from Gazebo ground truth. The single steps (`make camera`, `make drones`, ...) are not
+commands any more: only `./swarm_up.sh` starts them.
 
 ## 3. Start the controller (T2)
 
 ```bash
-make controller COUNT=4      # = ros2 launch magis_swarm_control swarm_control.launch.py count:=4 use_sim_time:=true
+./swarm_controller.sh
 ```
 
-Expect `INIT -> PREFLIGHT` and all drones `READY_DISARMED`. Restart this command after every `make build`.
+Expect `INIT -> PREFLIGHT` and all drones `READY_DISARMED`. Restart it after every `make build`.
 Do not press Ctrl-C here until the test is over: it stops the controller.
 
 ## 4. Send commands (T3)
@@ -203,7 +199,7 @@ Controller per drone: `IDLE` (magisros holds the sticks) or `ACTIVE` (this node 
 sends one all-zero `rpty`. Faults :
 - **Camera cone** (`safety.camera_cone`): the overhead camera sees a cone with its base circle (`base_radius` 4 m at `base_z`) on the floor and its vertex (radius 0) at `apex_z` (3 m) over the centre of the arena. A drone's velocity setpoint is limited so it can always stop `stop_margin` inside the surface; outside the cone it is a CAMERA_CONE fault (F1).
 - **Camera view geofence** (`safety.camera_view` in `config/safety.yaml`, full description in `docs/GEOFENCE.md`; on by default): the real field of view of the camera the EKF flies with, as a rectangle at the
-  drone's own height (the picture shrunk by `margin_px`; `make controller` hands the profile's `cameras_file` to the launch file, which writes the
+  drone's own height (the picture shrunk by `margin_px`; the controller step (`./swarm_controller.sh`) hands the profile's `cameras_file` to the launch file, which writes the
   pose and intrinsics into the node's parameters; no camera file = the measure is OFF and the node says so). It acts on the velocity setpoint of every
   ACTIVE drone in every state (HOVER, formation, wave, GOTO), so the mission simply carries on while a drone is held inside:
   (1) a **backward force field** pushes the setpoint back in, from `field_width` inside the edge, up to `push_speed` at the edge; (2) a **hard wall**
