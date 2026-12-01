@@ -119,17 +119,18 @@ Change a value in the YAML, then run `make build` (or use `profile:=/path/extra.
 ```yaml
 low_level:
   yaw_lock: true   # true = yaw locked, false = yaw unlocked
+  yaw_lock_heading_deg: 0.0   # the world heading every drone holds when locked (0 = nose along +x)
 ```
 
 | `yaw_lock` | What the controller does with yaw | Log line at take-off |
 |---|---|---|
-| `true` (default) | **Locked.** When the controller takes a drone over (the take-off hand-off, still on the ground) it stores that drone's heading from `/droneK/odom` and holds it for the whole flight: take-off, hover, formations, waves, `GOTO`, landing. The drone never turns; `yaw_kp` / `max_yaw_rate` only correct drift. | `drone2: yaw locked at 90 deg` |
+| `true` (default) | **Locked.** From the take-off hand-off on, EVERY drone holds the same world heading `yaw_lock_heading_deg` (0 = nose along +x) for the whole flight: take-off, hover, formations, waves, `GOTO`, landing. A drone put down at another heading turns there at `max_yaw_rate` right after the hand-off; afterwards `yaw_kp` only corrects drift. | `drone2: yaw locked at 0 deg (nose along +x), now at 3 deg` |
 | `false` | **Unlocked.** No yaw control at all: the yaw stick stays at 1500 and the firmware's own heading hold applies, which drifts. | `drone2: yaw unlocked: no yaw control, yaw stick centred` |
 
 * `formation.yaw` (`high_level_controller.yaml`) is not used in either case.
 * Roll and pitch are always computed in each drone's own heading frame from the measured yaw, so position control works at any heading.
   A wrong yaw in the odometry (e.g. a flipped marker) still spoils x/y control, locked or not.
-* A drone whose controller is released and taken over again in flight locks the heading it has at that moment.
+* A drone whose controller is released and taken over again in flight turns back to `yaw_lock_heading_deg`.
 * In the flight log CSV, `cmd_yaw_deg` is the heading actually held (unlocked: the measured one); `yaw_d` still shows `formation.yaw`.
 * Gazebo check (1 Dec 2026, 3 drones spawned at 0 / 90 / -135 deg, take-off to 1 m, 20 s hover, land): locked, every drone stayed
   within 0.5 deg of its start heading; unlocked, two drones drifted 21 and 23 deg in about 45 s.
