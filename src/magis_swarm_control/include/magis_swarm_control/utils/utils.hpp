@@ -140,6 +140,7 @@ struct MissionParams {  // mission.yaml
   double hover_hold_time;            // s, a take-off or a move group counts as settled after this long in tolerance
   double settle_tol;        // m, formation in tolerance
   double settle_peak_tol;   // m, SETTLE / HOLD: no drone farther than this from its target during the hold window
+  double takeoff_max_view_pull;   // m, TAKEOFF refused when a drone's hold point would be pulled into the clear camera view by more
   double command_hold;      // s, hold after a command, then HOVER
   int max_replans;          // more -> plan rejected -> HOVER
   double precheck_retry;    // s

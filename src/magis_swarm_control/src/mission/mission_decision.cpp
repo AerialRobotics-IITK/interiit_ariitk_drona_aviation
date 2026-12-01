@@ -4,6 +4,7 @@
 #include "magis_swarm_control/safety/view_fit.hpp"
 #include "magis_swarm_control/low_level_controller/thrust.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -369,6 +370,21 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
       ok = false;
     }
   }
+  // a drone standing far outside the clear camera view: its hold point would be pulled in by more than takeoff_max_view_pull,
+  // a sideways dash just off the floor. 1 Dec 2026: drone4 took off from (-0.70, -1.42) (pulled 85 cm, facing -145 deg) and the
+  // flight controller flagged a crash 1.1 s later. Also catches a pose that flipped at the edge of the picture.
+  for (size_t i = 0; i < records_.size() && i < snap_.drones.size(); ++i) {
+    const Vec3& p = snap_.drones[i].position;
+    const Vec3 above(p.x(), p.y(), h);
+    const double pull = (pullIntoView(view_, above, params_.safety.view.field_width) - above).norm();
+    if (pull > params_.mission.takeoff_max_view_pull) {
+      warn("TAKEOFF refused: " + names_[i] + " at (" + fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ") is " + fmt("%.0f", 100.0 * pull) +
+               " cm outside the clear camera view at h (limit " + fmt("%.0f", 100.0 * params_.mission.takeoff_max_view_pull) +
+               " cm): put it down further inside",
+           out);
+      ok = false;
+    }
+  }
   if (!ok) return;
   if (!params_.mission.takeoff_together)
     out.log_lines.push_back("WARN takeoff_together is false, but only take-off together is implemented: taking off together");
@@ -724,7 +740,19 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
         warn("GOTO refused: " + names_[a] + " not hovering", out);
         return;
       }
-      const Vec3 p = cmd.has_point ? cmd.point : snap_.drones[b].position;
+      const Vec3 asked = cmd.has_point ? cmd.point : snap_.drones[b].position;
+      // the target is kept where the drone can fly and be seen: height inside the planner's z_min..z_max, then x/y pulled into the
+      // clear camera view at that height. 1 Dec 2026: GOTO 10 10 2 drove drone4 into the view edge, its link and marker were lost there
+      // and it came down outside the area the camera sees in flight.
+      const auto& pl = params_.high_level.planner;
+      Vec3 p = asked;
+      p.z() = std::min(std::max(p.z(), pl.z_min), pl.z_max);
+      p = pullIntoView(view_, p, params_.safety.view.field_width);
+      if ((p - asked).norm() > 0.005)
+        out.log_lines.push_back("[GOTO] " + names_[a] + ": target (" + fmt("%.2f", asked.x()) + ", " + fmt("%.2f", asked.y()) + ", " +
+                                fmt("%.2f", asked.z()) + ") limited to (" + fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " +
+                                fmt("%.2f", p.z()) + "): height " + fmt("%.2f", pl.z_min) + " to " + fmt("%.2f", pl.z_max) +
+                                " m, x/y field_width inside the camera view");
       std::string note;
       const std::string refusal = high_.startGoto(a, p, snap_, note);   // the high level plans the move (minimum jerk)
       if (!refusal.empty()) {
