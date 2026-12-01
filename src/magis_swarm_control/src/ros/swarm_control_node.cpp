@@ -47,6 +47,12 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                 on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.crash_enabled),
                 on(s.fcu_disarmed_enabled), on(s.low_battery_enabled), on(s.signal_loss_enabled), on(s.too_close_enabled),
                 on(s.off_path_enabled), on(s.lagging_enabled), on(s.collision.enabled));
+    const TakeoffStaggerParams& t = s.stagger;
+    RCLCPP_INFO(get_logger(),
+                "take-off stagger %s: pairs closer than %.0f cm (XY) take off in different waves (the fewest), later waves fly climb -> "
+                "sideways at %.2f m -> climb, %.0f cm from every drone, never under one (%.0f cm), seen by the camera %s; arena box %s",
+                on(t.enabled), 100.0 * t.min_gap_xy, t.side_height, 100.0 * t.min_gap_xy, 100.0 * t.downwash_radius,
+                t.occlusion_check ? "(shadows checked)" : "(shadows NOT checked)", params_.swarm.arena.enabled ? "on" : "OFF (the camera view is the geofence)");
   }
   {
     const CameraViewParams& v = params_.safety.view;

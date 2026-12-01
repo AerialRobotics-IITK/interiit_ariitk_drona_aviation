@@ -8,27 +8,23 @@ swarm_control_node:
       swarm_ids: [1, 2, 3, 4] # drone id for comms
       id_offset: 0 # if comms id is different due to other cluster being run together
       namespace_format: "/drone%d"
-      # arena = the 3 x 3 x 3 m room (origin: floor centre) with a margin: 0.2 m to the walls, 0.5 m to the ceiling
-      # arena_min and arena_max are used to see position and disallow arming when drone outside arena
-      # origin is at center of floor
-      arena_min: [-10, -10, 0]   # m
-      arena_max: [10, 10, 4]     # m
+      # arena = a box (origin: floor centre) checked at ARM (a drone outside is not ready), TAKEOFF (height), FORMATION / WAVE / GOTO
+      # (targets and paths) and by the start spread and the take-off stagger (no point outside it).
+      # arena_enabled: false = the box is not used at all (the node opens it to +-1e6 m); the geofence is then the camera view only
+      # (safety.yaml camera_view). OFF since 1 Dec 2026 (operator decision: the camera view is the geofence for now).
+      arena_enabled: false
+      arena_min: [-10, -10, 0]   # m, used only with arena_enabled: true
+      arena_max: [10, 10, 4]     # m, used only with arena_enabled: true
 
     mission:
       control_rate: 50.0 # Hz
       takeoff_height: 1.0 # m
+      takeoff_min_height: 0.60 # m, TAKEOFF below this is ALWAYS refused (also `TAKEOFF h` typed by hand). 0.60 = takeoff_stagger
+                               # side_height_min 0.30 + vertical_clearance 0.30 (safety.yaml): below it the sideways move of a later
+                               # take-off wave would pass closer than vertical_clearance under the hovering drones (operator choice 1 Dec 2026)
       takeoff_together: true
-      takeoff_timeout: 30.0 # s, longest time taken to take off after command given (counted again for every take-off group, see takeoff_stagger)
-      # takeoff_stagger: drones standing close together on the ground take off ONE GROUP AFTER THE OTHER. Two drones are "close" when their
-      # horizontal centre distance d is d_min < d <= d_max. The groups are made so that no two close drones are in the same group (drones that
-      # are not close to any other fly in the first group). Group 1 takes off and hovers (settled for hover_hold_time); then group 2 takes
-      # off while each hovering drone that stands close to a drone of group 2 moves away from it on a minimum-jerk move (go_to speed and accel)
-      # to clear_distance from it (and so on for the next groups). d <= d_min: TAKEOFF is refused (the props overlap).
-      takeoff_stagger_enabled: false # OFF since 1 Dec 2026 (operator decision after the 05:12 flight): all drones take off together, as
-                                     # before PR #52, and no TAKEOFF is refused for drones standing close; d_min / d_max / clear_distance unused
-      takeoff_stagger_d_min: 0.30 # m, closer than or equal to this: TAKEOFF refused
-      takeoff_stagger_d_max: 0.50 # m, farther than this: not close, takes off together (= drone_diameter 0.20 + min_gap 0.15)
-      takeoff_stagger_clear_distance: 0.60 # m, centre distance a hovering drone moves to from the drone that takes off next to it
+      takeoff_timeout: 30.0 # s, longest time taken to take off after command given (counted again for every take-off wave, see
+                            # safety.yaml takeoff_stagger)
       arm_timeout: 5.0 # s, time to communicate if drone has armed
       initial_settle_pos_tol: 0.10 # m, the maximum error in z from commanded when switching from takeoff state to hover state.
                                    # 28 Nov: 0.05 -> 0.10 (= settle_tol). The real hover band is ~+-0.08 m: with 0.05 the drones were

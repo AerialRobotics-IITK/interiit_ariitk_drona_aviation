@@ -148,20 +148,22 @@ void load(Loader& l, SwarmParams& p) {
   l.get("swarm.swarm_ids", p.swarm_ids);
   l.get("swarm.id_offset", p.id_offset);
   l.get("swarm.namespace_format", p.namespace_format);
+  l.get("swarm.arena_enabled", p.arena.enabled);
   l.get("swarm.arena_min", p.arena.min);
   l.get("swarm.arena_max", p.arena.max);
+  if (!p.arena.enabled) {   // arena switched off: the box is opened so wide that no check (ARM, TAKEOFF, FORMATION, WAVE, GOTO) ever acts
+    p.arena.min = Vec3(-1e6, -1e6, -1e6);
+    p.arena.max = Vec3(1e6, 1e6, 1e6);
+  }
 }
 
 // mission.* keys: rate, take-off height, timeouts, settle tolerances, holds, scripted steps
 void load(Loader& l, MissionParams& p) {
   l.get("mission.control_rate", p.control_rate);
   l.get("mission.takeoff_height", p.takeoff_height);
+  l.get("mission.takeoff_min_height", p.takeoff_min_height);
   l.get("mission.takeoff_together", p.takeoff_together);
   l.get("mission.takeoff_timeout", p.takeoff_timeout);
-  l.get("mission.takeoff_stagger_enabled", p.takeoff_stagger_enabled);
-  l.get("mission.takeoff_stagger_d_min", p.takeoff_stagger_d_min);
-  l.get("mission.takeoff_stagger_d_max", p.takeoff_stagger_d_max);
-  l.get("mission.takeoff_stagger_clear_distance", p.takeoff_stagger_clear_distance);
   l.get("mission.arm_timeout", p.arm_timeout);
   l.get("mission.initial_settle_pos_tol", p.initial_settle_pos_tol);
   l.get("mission.initial_settle_drift_tol", p.initial_settle_drift_tol);
@@ -316,6 +318,24 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.camera_view.origin", cv.origin);
   l.get("safety.camera_view.return_speed", cv.return_speed);
   l.get("safety.camera_view.return_tolerance", cv.return_tolerance);
+  TakeoffStaggerParams& ts = p.stagger;
+  l.get("safety.takeoff_stagger.enabled", ts.enabled);
+  l.get("safety.takeoff_stagger.min_gap_xy", ts.min_gap_xy);
+  l.get("safety.takeoff_stagger.exact_max_drones", ts.exact_max_drones);
+  l.get("safety.takeoff_stagger.outer_first", ts.outer_first);
+  l.get("safety.takeoff_stagger.side_height", ts.side_height);
+  l.get("safety.takeoff_stagger.side_height_min", ts.side_height_min);
+  l.get("safety.takeoff_stagger.vertical_clearance", ts.vertical_clearance);
+  l.get("safety.takeoff_stagger.downwash_radius", ts.downwash_radius);
+  l.get("safety.takeoff_stagger.occlusion_check", ts.occlusion_check);
+  l.get("safety.takeoff_stagger.occlusion_radius", ts.occlusion_radius);
+  l.get("safety.takeoff_stagger.occlusion_margin", ts.occlusion_margin);
+  l.get("safety.takeoff_stagger.ray_step_deg", ts.ray_step_deg);
+  l.get("safety.takeoff_stagger.search_step", ts.search_step);
+  l.get("safety.takeoff_stagger.search_max_radius", ts.search_max_radius);
+  l.get("safety.takeoff_stagger.two_leg_enabled", ts.two_leg_enabled);
+  l.get("safety.takeoff_stagger.make_room_enabled", ts.make_room_enabled);
+  l.get("safety.takeoff_stagger.make_room_max_move", ts.make_room_max_move);
   l.get("safety.collision_filter.enabled", c.enabled);
   l.get("safety.collision_filter.target_gap", c.target_gap);
   l.get("safety.collision_filter.stop_margin", c.stop_margin);

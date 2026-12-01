@@ -15,5 +15,7 @@ count: 1                    # number of drones: make drones places them, make co
 gui: true                   # the Gazebo window (false: headless)
 world: aruco_room           # world of magis_gazebo/worlds (3 x 3 x 3 m room, one camera on the roof)
 tof: false                  # false | true: the simulated drone HAS a downward ToF sensor (/droneK/magisros/tof); true makes ekf_fusion use it (make ekf_fusion TOF=true for one run)
+cameras_file: src/aruco_detection/config/cameras_sim.yaml   # the simulated roof camera (the one Gazebo renders): given to the controller
+                            # only, for the camera-view geofence and the take-off stagger's camera shadows (as on the real setup)
 truth: false                # true: the drones publish /droneK/gz/odom (only for make eval, the dry run of the evaluation)
 use_sim_time: true
