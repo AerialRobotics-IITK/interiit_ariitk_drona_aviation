@@ -39,6 +39,12 @@ class HighLevelController {
   // Until the measured z is takeoff.floor_height above `from`.z the reference x/y is the target's x/y (no velocity, no acceleration) and
   // DesiredState::on_floor is set: the low level then pulls the drone back to it with an exponentially growing force (low_level.floor_hold).
   std::string startTakeoffClimb(DroneId drone, const Vec3& from, const Vec3& target);
+  // TAKE-OFF PATH of a later take-off wave (safety.takeoff_stagger): straight lines through `waypoints` from `from`. The first one (the
+  // climb at the spot to the side height) lifts off like wave 1: the side height is the hold point AT ONCE (a full climb request, so the
+  // drone is through the low zone of the spin-up kick fast); when the measured z is within path_reach_tol of it, the next lines follow as
+  // minimum-jerk moves with the take-off speed caps. At the end the last waypoint is the hold point. setHold / clearHold / setLanding /
+  // a new path end it. Returns what is flown (for the log).
+  std::string startTakeoffPath(DroneId drone, const Vec3& from, const std::vector<Vec3>& waypoints);
   bool gotoActive(DroneId drone) const;
   // from the collision filter (last tick): a mover with blocked[id] true freezes the move group like a TOO_CLOSE;
   // distance is the centre-to-centre distance of the closest pair, only for the log line
@@ -142,6 +148,10 @@ class HighLevelController {
   std::vector<HoldReference> holds_;
   std::vector<LandingReference> landings_;   // controlled landing, one per drone
   std::vector<GotoReference> gotos_;         // GOTO move, one per drone
+  std::vector<std::vector<Vec3>> paths_;     // the waypoints still to fly after the current take-off segment (takeoff_stagger)
+  std::vector<char> path_lift_;              // the drone holds its first waypoint (the lift-off) and waits to reach it
+  static constexpr double kPathReachTol = 0.05;   // m, the lift-off counts as done this close to the side height (z)
+  void startTakeoffSegment(DroneId drone, const Vec3& from, const Vec3& target, bool climb);   // one line of a take-off path
   std::vector<HoldReference> last_ref_;      // the last valid reference position of every drone (lastReference)
 
   std::future<FormationPlan> plan_;

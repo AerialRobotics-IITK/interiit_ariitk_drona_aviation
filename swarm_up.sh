@@ -7,7 +7,7 @@
 #   ./swarm_up.sh gazebo_camera  1,3      simulation (any of drones 1 to 4), the same checks as real_camera
 #   ./swarm_up.sh real_mocap_camera 1,2   camera + EKF fly the drones, the mocap only watches (for the graphs): checks of both
 #   ./swarm_up.sh vision_test    1,2      accuracy test, no flight: mocap (camera + these drones), camera, magisros, EKF; each drone compared separately
-#   ./swarm_up.sh                         the saved use case (make use)
+#   ./swarm_up.sh                         the saved use case (the last one started)
 #   ./swarm_up.sh stop                    stop everything (also the controller and the command panes)
 #
 # The list = the drones of THIS experiment (1 to 4, drone K carries ArUco id K): 1,2,3  or  1 2 3  or  drone1,drone2. Their addresses come from their
@@ -479,7 +479,7 @@ orchestrate() { # logdir env checklist_pane step=pane...  [-- make settings...]
     pane=${pair#*=}
     alive || exit 1
     n=$((n + 1))
-    cmd="make $step$common"
+    cmd="make _step_$step MAGIS_SCRIPT=1$common"
     if [ "$env" = gazebo ]; then
       [ "$step" = camera ] && cmd+=" GUI=$GUI"
       [ "$step" = drones ] && [[ " $common" != *" ARGS="* ]] && cmd+=" ARGS=\"spacing:=$SPACING\""
@@ -497,7 +497,7 @@ orchestrate() { # logdir env checklist_pane step=pane...  [-- make settings...]
       exit 1
     fi
     if [ "$step" = camera ]; then   # the camera picture with the detected markers: its own window, minimise it and open it when wanted
-      (cd "$REPO" && setsid $make view "${settings[@]}" </dev/null >"$logdir/view.log" 2>&1 &)
+      (cd "$REPO" && setsid $make _view "${settings[@]}" </dev/null >"$logdir/view.log" 2>&1 &)
     fi
   done
 
@@ -609,7 +609,7 @@ print(g.missing_files(sys.argv[2], g.load_profile(sys.argv[2], sys.argv[3])))' "
   [ -z "$missing" ] || die "cannot start: $missing"
 
   check_domain_free
-  (cd "$REPO" && make --no-print-directory use "$profile")
+  (cd "$REPO" && make --no-print-directory _use "$profile" MAGIS_SCRIPT=1)
   clean_shared_memory
   local logdir="$HOME/.magis/logs/${profile}_$(date +%Y%m%d_%H%M%S)"
   # every test is recorded by itself: analysis/<case>/<time>[_<name>]/bag (all topics) + run.txt; ./analyze.sh <case> makes the graphs
@@ -632,7 +632,7 @@ print(g.missing_files(sys.argv[2], g.load_profile(sys.argv[2], sys.argv[3])))' "
   # one pane per step plus the topic checklist, tiled in start order
   local cols lines p_last p_topics i
   local -a names=() panes=()
-  for step in "${pipeline[@]}"; do names+=("make $step"); done
+  for step in "${pipeline[@]}"; do names+=("$step"); done
   names+=("topic checklist (live)")
   cols=$(tput cols 2>/dev/null || echo 220)
   lines=$(tput lines 2>/dev/null || echo 55)

@@ -15,9 +15,12 @@ Flying experiments (real_mocap = controller tuning, real_camera, gazebo_camera),
 Vision test (no flight), per drone: EKF against the drone's own mocap body, 3 x 3 graphs (position, velocity, roll pitch yaw):
   drone<K>_ekf_vs_mocap_room.png     in the room (mocap) axes
   drone<K>_ekf_vs_mocap_camera.png   in the camera axes (both moved into the camera frame with the saved camera pose)
-Every graph has two curves on ONE continuous time axis (0 = ARM). The coloured bands are the phases of THAT drone (ARMED, TAKEOFF, HOVER,
-FORMATION, WAVE, LANDING), read from the controller's log; each band shows the rms difference of that phase (red = the worst phase), dotted
-lines are the commands. drone<K>_phase_errors.png: a table of the difference of every quantity in every phase, the worst one framed.
+Every graph has two curves on ONE continuous time axis (0 = ARM). The coloured bands (names on top) are the phases of the WHOLE SWARM
+(ARMED, TAKEOFF, HOVER, FORMATION, WAVE, LANDING: "[FSM] OLD -> NEW" of the controller's log); each band shows the rms difference of that
+phase (red = the worst phase). The vertical dashed purple lines (names at the bottom) are THIS drone's own phase changes ("[FSM] droneK: ..."),
+e.g. when a later take-off wave really lifted off. Commanded curves are DOTTED: green dots = HIGH level (set point x y z, velocity, reference
+yaw), magenta dash-dot = LOW level (roll / pitch / yaw-rate sticks, throttle = climb rate); measured curves solid.
+drone<K>_phase_errors.png: a table of the difference of every quantity in every swarm phase, the worst one framed.
 Also summary.txt in the same folder (plots/): the numbers of every graph.
 Every experiment, per drone, its own sensors against the reference (mocap, or the EKF, or both): droneK_imu.png (accelerometer and gyro; the
 accelerometer expected from the reference motion), droneK_attitude_altitude.png (flight controller roll / pitch / yaw, barometer altitude and
@@ -54,6 +57,21 @@ HIGH_LEVEL_YAML = os.path.join(WS, "src", "magis_swarm_control", "config", "high
 RAD2DEG = 180.0 / math.pi
 COL_CMD = "#2e9e44"                                       # the commanded curve added to graphs that have no command of their own (dashed)
 COL_A, COL_B, COL_C = "#111111", "#1f6fd1", "#e8710a"   # first curve (set point / mocap), second (what the drone did / EKF), third (mocap, real_mocap_camera)
+# the COMMANDED curves are dotted, one style per source: what the HIGH level controller asked (set point x y z, velocity, reference yaw)
+# and what the LOW level controller sent (roll / pitch / yaw-rate sticks, throttle = climb rate). Measured curves stay solid.
+STYLE_HIGH = dict(color="#2e7d32", ls=(0, (1, 1.2)), lw=2.0)          # dense dots, green
+STYLE_LOW = dict(color="#c2185b", ls=(0, (3, 1.5, 1, 1.5)), lw=1.8)   # dash-dot, magenta
+COL_DRONE_MARK = "#6a1b9a"                                            # vertical lines: this drone's own phase changes
+
+
+def command_style(label):
+    """The dotted style of a commanded curve from its label (None: not a command, a measured curve)."""
+    lab = (label or "").lower()
+    if "high level" in lab:
+        return STYLE_HIGH
+    if "low level" in lab or "command" in lab:
+        return STYLE_LOW
+    return None
 
 
 # ------------------------------------------------------------------------------------------------ maths (no ROS, tested)
@@ -171,9 +189,10 @@ def error_pair(p):
 
 
 PHASE_NAMES = {"DISCONNECTED": "disconnected", "NOT_READY": "not ready", "READY_DISARMED": "ready", "READY_ARMED": "ARMED",
+               "INIT": "init", "PREFLIGHT": "preflight", "ARMING": "arming", "ARMED": "ARMED",
                "TAKING_OFF": "TAKEOFF", "HOVER": "HOVER", "FORMATION_MAKING_CIRCLE": "FORMATION circle",
                "FORMATION_MAKING_LINEAR": "FORMATION line", "WAVE": "WAVE", "LANDING": "LANDING", "LANDED": "landed"}
-PHASE_COLOURS = {"READY_ARMED": "#bdbdbd", "TAKING_OFF": "#ff9800", "HOVER": "#4caf50", "FORMATION_MAKING_CIRCLE": "#9c27b0",
+PHASE_COLOURS = {"READY_ARMED": "#bdbdbd", "ARMED": "#bdbdbd", "TAKING_OFF": "#ff9800", "HOVER": "#4caf50", "FORMATION_MAKING_CIRCLE": "#9c27b0",
                  "FORMATION_MAKING_LINEAR": "#9c27b0", "WAVE": "#00bcd4", "LANDING": "#f44336"}
 FLYING = ("TAKING_OFF", "HOVER", "FORMATION_MAKING_CIRCLE", "FORMATION_MAKING_LINEAR", "WAVE", "LANDING")
 
@@ -258,9 +277,11 @@ def _gaps(t, y, gap=0.5):
     return np.insert(t, j, t[j - 1] + 1e-3), np.insert(y, j, np.nan)
 
 
-def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time [s]"):
-    """One continuous time axis for the whole flight: every graph is a full-width row, the drone's phases are coloured bands with their
-    names on top, and in each band the rms difference of that phase (the worst phase of a graph in red)."""
+def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time [s]", marks=None):
+    """One continuous time axis for the whole flight: every graph is a full-width row, the phases (of the whole SWARM) are coloured bands
+    with their names on top, and in each band the rms difference of that phase (the worst phase of a graph in red).
+    marks = [(t, label)]: THIS drone's own phase changes, drawn as vertical dashed lines (their names in the last graph); events (the swarm
+    commands) are drawn only when no marks are given. Commanded curves are dotted: high level and low level in their own style."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -282,13 +303,14 @@ def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time 
                 continue
             ax.axvspan(ph["start"], ph["end"], color=PHASE_COLOURS.get(ph["state"], "#ffffff"), alpha=0.13, lw=0)
             ax.axvline(ph["start"], color="#777777", lw=0.7)
-        ax.plot(*_gaps(ta, ya), "-", color=COL_A, lw=1.3, label=la)
-        ax.plot(*_gaps(tb, yb), "-", color=COL_B, lw=1.0, label=lb)
+        sa = command_style(la)                                  # the set point / command: dotted (high level or low level style)
+        ax.plot(*_gaps(ta, ya), **(dict(sa, zorder=3) if sa else dict(ls="-", color=COL_A, lw=1.3)), label=la)
+        sb = command_style(lb)
+        ax.plot(*_gaps(tb, yb), **(dict(sb, zorder=3) if sb else dict(ls="-", color=COL_B, lw=1.0)), label=lb)
         if third is not None:
             ax.plot(*_gaps(third[1], third[2]), "-", color=COL_C, lw=1.0, label=third[0])
-        if pn.get("cmd") is not None and len(pn["cmd"][1]):     # the commanded curve: dashed, display only (no error is computed from it)
-            ax.plot(*_gaps(pn["cmd"][1], pn["cmd"][2]), "-", color=COL_CMD, lw=3.4, alpha=0.5, label=pn["cmd"][0], zorder=1,
-                    solid_capstyle="butt")           # a wide translucent ribbon under the thin actual curves: what was asked, clearly
+        if pn.get("cmd") is not None and len(pn["cmd"][1]):     # the commanded curve of a graph without one: display only (no error from it)
+            ax.plot(*_gaps(pn["cmd"][1], pn["cmd"][2]), **dict(command_style(pn["cmd"][0]) or STYLE_LOW, zorder=3), label=pn["cmd"][0])
         (_, te, ye), (_, tf, yf) = error_pair(pn)
         diff = difference(ye, resample(tf, yf, te), pn["angle"]) if len(te) and len(tf) else None
         text = pn["title"] + (" [%s]" % pn["unit"] if pn["unit"] else "")
@@ -319,11 +341,21 @@ def draw(path, suptitle, panels, events, phases=None, window=None, xlabel="time 
         ax.margins(y=0.18)
         ax.set_xlim(*window)
         ax.legend(loc="center left", bbox_to_anchor=(1.003, 0.5), fontsize=7.5, frameon=False)
-        for t, label in events:
-            ax.axvline(t, color="#222222", lw=0.6, ls=":")
-    for t, label in events:                      # the commands that were sent (dotted lines), their names in the first graph
-        if window[0] <= t <= window[1]:
-            axes[0].text(t, 0.03, " " + label, transform=axes[0].get_xaxis_transform(), fontsize=6.5, rotation=90, va="bottom", color="#222222")
+        if marks is not None:
+            for t, label in marks:
+                ax.axvline(t, color=COL_DRONE_MARK, lw=0.9, ls="--", alpha=0.8)
+        else:
+            for t, label in events:
+                ax.axvline(t, color="#222222", lw=0.6, ls=":")
+    if marks is not None:                        # this drone's own phase changes, their names at the bottom of the last graph
+        for t, label in marks:
+            if window[0] <= t <= window[1]:
+                axes[-1].text(t, 0.03, " " + label, transform=axes[-1].get_xaxis_transform(), fontsize=6.5, rotation=90, va="bottom",
+                              color=COL_DRONE_MARK, fontweight="bold")
+    else:
+        for t, label in events:                  # the commands that were sent (dotted lines), their names in the first graph
+            if window[0] <= t <= window[1]:
+                axes[0].text(t, 0.03, " " + label, transform=axes[0].get_xaxis_transform(), fontsize=6.5, rotation=90, va="bottom", color="#222222")
     level = 0
     for ph in phases:                            # phase names above the first graph, alternating height so short phases stay readable
         lo, hi = max(ph["start"], window[0]), min(ph["end"], window[1])
@@ -2217,6 +2249,10 @@ def main(argv=None):
             p["start"] -= zero
             p["end"] -= zero
     xlabel = "time since ARM [s]" if starts else "time since the recording started [s]"
+    swarm = swarm_phases(texts, t_end)                          # the phases of the WHOLE swarm: the bands of every drone's graphs
+    for p in swarm:
+        p["start"] -= zero
+        p["end"] -= zero
     out_dir = os.path.join(run, "plots")
     os.makedirs(out_dir, exist_ok=True)
     cam = None
@@ -2260,6 +2296,8 @@ def main(argv=None):
             window = flight_window(phases[k])
         if case != "vision_test" and not phases[k]:
             print("drone%d: no phases in this recording (was the controller running?): the graphs have no phase bands" % k)
+        bands = swarm or phases[k]                              # swarm phases as bands (the drone's own if the swarm logged none)
+        marks = [(p["start"], "drone%d %s" % (k, p["name"])) for p in phases[k]] if swarm else None   # this drone's own changes
         # the drone's own sensors against the reference(s) of this experiment
         if case == "real_mocap_camera":
             room = mocap_to_room(data, k, mocap_cam, room_cam, offset)
@@ -2284,7 +2322,7 @@ def main(argv=None):
                     os.remove(os.path.join(out_dir, name))
             tables = [t for t in tables or [] if "estimation" in t[0]]
         for name, title, panels in figs + sensors:
-            lines = draw(os.path.join(out_dir, name), title, panels, events, phases=phases[k], window=window, xlabel=xlabel)
+            lines = draw(os.path.join(out_dir, name), title, panels, events, phases=bands, window=window, xlabel=xlabel, marks=marks)
             summary.append("== %s\n%s\n" % (name, "\n".join(lines)))
             print("wrote %s" % os.path.join(out_dir, name))
         dname = os.path.join(out_dir, "drone%d_detection.png" % k)     # when did the camera lose the marker?
@@ -2299,15 +2337,15 @@ def main(argv=None):
         if tables is None:
             tables = [("drone%d_phase_errors.png" % k, "drone%d (%s)" % (k, case), [p for _, _, ps in figs for p in ps])]
         for table_name, table_title, panels in tables:
-            table = draw_phase_table(os.path.join(out_dir, table_name), table_title, panels, phases[k])
+            table = draw_phase_table(os.path.join(out_dir, table_name), table_title + "  (phases of the whole swarm)", panels, bands)
             if table:
                 print("wrote %s" % os.path.join(out_dir, table_name))
                 summary.append("== %s: %s   (phases: %s)\n%s\n" % (table_name, table_title, ", ".join(
-                    "%s %.1f-%.1f s" % (p["name"], p["start"], p["end"]) for p in phases[k] if p["state"] in FLYING), "\n".join(table)))
+                    "%s %.1f-%.1f s" % (p["name"], p["start"], p["end"]) for p in bands if p["state"] in FLYING), "\n".join(table)))
         sensor_panels = sensors[0][2] + sensors[1][2]
         sensor_name = "drone%d_sensor_phase_errors.png" % k
         table = draw_phase_table(os.path.join(out_dir, sensor_name), "drone%d: SENSOR difference, drone sensor - %s" % (k, refs[-1][0]),
-                                 sensor_panels, phases[k])
+                                 sensor_panels, bands)
         if table:
             print("wrote %s" % os.path.join(out_dir, sensor_name))
             summary.append("== %s: drone sensor - %s\n%s\n" % (sensor_name, refs[-1][0], "\n".join(table)))
@@ -2344,10 +2382,6 @@ def main(argv=None):
             else:
                 sep_window = None
             name = "swarm_separation.png"
-            swarm = swarm_phases(texts, t_end)
-            for p in swarm:
-                p["start"] -= zero
-                p["end"] -= zero
             lines = separation_figure(os.path.join(out_dir, name), ids, phases, swarm, tracks, events, run, window=sep_window, xlabel=xlabel)
             if lines:
                 print("wrote %s" % os.path.join(out_dir, name))

@@ -13,7 +13,7 @@ swarm_control_node:
         timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
       # proximity_land: two airborne drones whose centre-to-centre distance (3-D) is below `distance` both LAND at once (a controlled landing;
       # logged in bright red). Formation spacing is at least drone_diameter + min_gap (0.35 m), so this only acts when something went wrong.
-      # The take-off of close drones (mission.takeoff_stagger_*) is exempt until the hovering drone has moved away.
+      # A drone of a later take-off wave and its hovering neighbour (takeoff_stagger below) are exempt until they are apart.
       proximity_land:
         enabled: false # OFF since 1 Dec 2026 (operator decision): it landed two drones of a finished line at 29.6 cm. The collision
                        # filter (below) still brakes drones that come close; distance / persist_time are kept for when it is switched on again
@@ -85,6 +85,51 @@ swarm_control_node:
         cy: 540.0
         width: 1920.0 # px, picture size
         height: 1080.0
+
+      # ---- take-off stagger: drones standing close together on the floor never take off at the same time (safety/takeoff_stagger.hpp)
+      # TAKEOFF is never refused for it. How it works:
+      #   1. waves: two drones closer than min_gap_xy (XY centre distance, height ignored) never fly in the same wave. The drones are split
+      #      into the FEWEST waves possible, then the most drones as early as possible (largest wave 1, then wave 2, ...), then the outer
+      #      drone of a close pair first (outer_first), then the lower drone number.
+      #   2. wave 1 climbs straight up above its spots (pulled into the clear camera view). A hold point that would hide a drone still on
+      #      the floor from the camera is moved the shortest way to one that does not.
+      #   3. every later wave starts when the wave before it is steady in hover. RIGHT BEFORE it lifts off, its points are computed from the
+      #      live positions: each drone climbs at its spot to the side height, flies sideways in a straight line to (f, side height), and
+      #      climbs at f to the take-off height. f and the line are built by ray casting from the spot (every ray_step_deg, every
+      #      search_step): the line never passes under an airborne drone (downwash_radius), the camera sees the drone on the whole line and
+      #      the whole climb (no airborne drone's shadow, occlusion_*), it hides no drone on the floor, it stays inside the camera view and
+      #      the arena, and f is min_gap_xy from every drone (in the air, on the floor, of the same wave). The shortest such move wins.
+      #      No straight line: one with one bend (two_leg_enabled). Still none: a hovering drone moves to make room (make_room_*). The only
+      #      case left on the floor: more drones than fit in the camera view with min_gap_xy (logged as an ERROR, the others fly on).
+      # The shadow model needs the camera pose (cameras_file, as for camera_view); with the mocap there are no shadows and no view: only
+      # the gaps (and the arena, when it is on) are kept.
+      takeoff_stagger:
+        enabled: true # false: every drone takes off together, straight up above its spot (no waves, nothing moved)
+        # ---- waves
+        min_gap_xy: 0.40 # m, XY centre-to-centre distance: two drones closer than this on the floor never take off in the same wave; every
+                         # point chosen for a later-wave drone also keeps this distance from every other drone (0.40 = drone 0.20 + 0.20
+                         # between the propeller tips; operator choice 1 Dec 2026, was 0.50)
+        exact_max_drones: 16 # up to this many drones the fewest-waves split is exact (all splits tried, milliseconds for 10 drones);
+                             # more: the DSATUR heuristic (nearly always the fewest too). At most 20.
+        outer_first: true # in a close pair the drone farther from the point under the camera flies first: its camera shadow falls outward,
+                          # away from the drone left on the floor (never adds a wave). Needs the camera pose.
+        # ---- the path of a later-wave drone: climb at its spot -> sideways in a straight line -> climb at its new point
+        side_height: 0.40 # m above the floor: height of the sideways move, well below the drones already hovering
+        side_height_min: 0.30 # m above the floor: the side height is never lower than this (ground effect; operator choice 1 Dec 2026, was 0.25)
+        vertical_clearance: 0.30 # m, the side height is kept at least this below the take-off height (TAKEOFF 0.6 -> side height 0.30 m)
+        downwash_radius: 0.40 # m, XY distance the sideways line keeps from every airborne drone: it never flies under one (downwash).
+                              # A drone that stands closer than this to a hovering one may only move away from it.
+        # ---- the camera must see the drone the whole way (an airborne drone hides what is below it, shifted outward from the camera)
+        occlusion_check: true # false: shadows are not considered (gaps, view and arena still are)
+        occlusion_radius: 0.13 # m, drone radius 0.10 + marker half size 0.03: how much of the camera's sight one drone covers
+        occlusion_margin: 0.05 # m, extra clearance around every shadow (hover wobble, EKF error)
+        # ---- the search (ray casting from the spot)
+        ray_step_deg: 2.0 # deg, angle between two rays
+        search_step: 0.01 # m, step along a ray
+        search_max_radius: 1.50 # m, farthest a later-wave drone may end up from its spot
+        two_leg_enabled: true # no straight line exists: a path with one bend (two straight lines)
+        make_room_enabled: true # no path at all: the nearest hovering drones are moved (at the hover height) to make room, shortest move first
+        make_room_max_move: 0.60 # m, farthest a hovering drone is moved to make room
 
       # ---- collision filter
       # drone-to-drone brake of ONE drone per pair: the one approaching faster has its closing speed brought to zero (the other drone is

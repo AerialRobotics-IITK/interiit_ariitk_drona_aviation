@@ -5,10 +5,10 @@
 #
 #   make docker       build the image (ROS 2 Foxy + Gazebo 11)    make build   build the workspace
 #   make dev          ROS 2 Foxy shell (workspace built and sourced), in Docker
-#   make use <profile>   choose the test once: real-camera | real-mocap | gazebo-camera (make use shows the current one)
-#   then the same commands in separate terminals, in the order of the profile:
-#   make camera / aruco / drones / ekf_fusion / mocap / controller   (every step prints `profile: ...`)
-#   (or start the pieces yourself from your own swarm manager: README section 4)
+#   EXPERIMENTS are started ONLY by the scripts: ./swarm_up.sh real_mocap|real_camera|gazebo_camera|vision_test|real_mocap_camera <drones>,
+#   then ./swarm_controller.sh and ./swarm_commands.sh (root README.md). The profile steps (_use, _step_camera, _step_aruco, _step_drones,
+#   _step_ekf_fusion, _step_mocap, _step_controller) are internal: they run only with MAGIS_SCRIPT=1, which the scripts pass.
+#   One part alone: make cam_check | mocap_check | drones_live | doctor | bag | drones_check | mocap_probe
 #   make fw           hardware firmware .hex          make flash   flash it
 #   make help         everything else
 ###############################################################################
@@ -60,23 +60,9 @@ SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
 COLCON_PATHS := src/localization_eval src/magis_gazebo src/magisros src/magis_swarm_control src/aruco_detection_msgs src/camera_driver src/aruco_detection src/ekf_fusion src/magis_mocap_udp src/magis_bringup src/pluto_ros2_package
 
-# "make sim-lite 3": a trailing number is the drone count
-COUNT_GOALS := sim-lite
-ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
-  N := $(word 2,$(MAKECMDGOALS))
-  ifneq ($(N),)
-    $(eval $(N):;@:)
-  endif
-endif
 REAL_CONFIG ?= $(WS)/src/magis_bringup/config/real.yaml
 # one value of config/real.yaml (default when the file or key is missing)
 RC = $(or $(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py $(1) $(REAL_CONFIG) 2>/dev/null),$(2))
-N := $(if $(N),$(N),1)
-ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
-  ifneq ($(shell echo '$(N)' | grep -Eqx '[0-9]+' && [ $(N) -ge 1 ] && [ $(N) -le $(MAX_DRONES) ] && echo ok),ok)
-    $(error drone count must be 1..$(MAX_DRONES), got '$(N)'  (e.g.  make $(firstword $(MAKECMDGOALS)) 4))
-  endif
-endif
 
 ifeq ($(GPU),auto)
   GPU := $(if $(shell docker --context $(CONTEXT) info 2>/dev/null | grep -i 'runtimes:.*nvidia'),1,0)
@@ -99,66 +85,42 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(VISION_DIR):/home/magis/.magis/vision_tests -e MAGIS_VISION_TESTS=/home/magis/.magis/vision_tests \
 	-w $(WS)
 
-.PHONY: start camera_test view _gate _monitor topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics calibrate aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib calibration_ext _calib_cam_free
+.PHONY: view _view _gate _monitor _use _step_camera _step_aruco _step_drones _step_ekf_fusion _step_mocap _step_controller topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use start camera_test run help fw flash st-flash fw-clean sitl-test docker build dev shell stop clean clean-ws ws-check aruco_extrinsics calibrate calibration_ext _calib_cam_free aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
 	@echo ""
-	@echo "Hardware (host, ARM toolchain)"
-	@echo "  make fw [BOARD=$(BOARD)]     build firmware .hex"
-	@echo "  make flash                   flash over serial ($(SERIAL_DEVICE))"
-	@echo "  make st-flash                flash with ST-Link"
+	@echo "EXPERIMENTS (only through the scripts, root README.md)"
+	@echo "  ./swarm_up.sh real_mocap <drones>          real drones, the lab mocap gives the position"
+	@echo "  ./swarm_up.sh real_camera <drones>         real drones, the roof camera + ArUco + EKF give the position"
+	@echo "  ./swarm_up.sh gazebo_camera <drones>       simulation, the simulated camera gives the position"
+	@echo "  ./swarm_up.sh vision_test <drones>         no flight: camera/EKF position compared with the mocap"
+	@echo "  ./swarm_up.sh real_mocap_camera <drones>   the camera flies, the mocap only records"
+	@echo "  then ./swarm_controller.sh (or ./vision_compare.sh) and ./swarm_commands.sh;  ./swarm_up.sh stop;  ./analyze.sh <experiment>"
+	@echo "  <drones> = 1 to 4, e.g. 1,3.  Vision test tools: make eval | record | runs | report | replay | mocap_extrinsics"
 	@echo ""
-	@echo "SITL on the host (no Docker)"
-	@echo "  make sitl                    build Build/SITL/magis_sitl"
-	@echo "  make sitl-test               closed-loop flight test (built-in physics)"
-	@echo "  make sim-lite [N]            N SITLs + built-in physics, no Gazebo (MSP 5761, 5771, ...)"
-	@echo ""
-	@echo "ROS 2 Foxy + Gazebo 11 (Docker image $(IMAGE))"
-	@echo "  make docker                  build the image"
-	@echo "  make docker_app              standalone image from ./Dockerfile: docker run -p 8080:8080 $(APP_IMAGE)"
-	@echo "  make build                   colcon build + container SITL build"
-	@echo "  make dev                     shell with the workspace sourced (open as many as you like)"
-	@echo "  make test                    unit tests (aruco_detection) in the container"
-	@echo ""
-	@echo "Profiles: ONE choice, then short commands (src/magis_bringup/profiles/<name>.yaml)"
-	@echo "  make use real-camera         real drone, the camera gives the position:  camera, aruco, drones, ekf_fusion, controller"
-	@echo "  make use real-mocap          real drone, the lab mocap gives it:         mocap, drones, controller"
-	@echo "  make use gazebo-camera       simulation, simulated camera (no ground truth anywhere): camera, aruco, drones, ekf_fusion, controller"
-	@echo "                               (gazebo: make camera starts Gazebo + room + camera, make drones places COUNT=N or IDS=1,3 drones into it)"
-	@echo "  make use                     show the current profile"
-	@echo ""
-	@echo "Real drones (MSP over WiFi / serial, same ROS topics as sim)"
-	@echo "  drone numbers = ArUco ids of the markers: aruco_id in drones.yaml, or IDS=1,3,4 (make drones, ekf_fusion, controller follow it)"
-	@echo "  make drones_check            check the drones of drones.yaml (reachable, IP moved)"
-	@echo "  steps (see make use): make camera [MODE=auto|udp|usb|jetson_http|browser], make aruco, make drones [FCU=...], make ekf_fusion [TOF=true|false],"
-	@echo "                               make mocap, make controller; settings: config/real.yaml, camera_driver.yaml, ekf_fusion/config/real.yaml"
-	@echo "  DEBUG, no profile needed (src/magis_bringup/debug/README.md): each one starts what it checks and shows live if it works"
-	@echo "  make cam_check | mocap_check | drones_live     camera+ArUco | mocap bodies | drones (magisros); CHECK_ONLY=1 = look only, start nothing"
-	@echo "  make doctor [ENV=gazebo] [IDS=1,2]             one snapshot of camera, mocap, drones, EKF, odom: what is missing and why"
-	@echo "  make bag [T=\"/topic ...\"] [NAME=x]             record topics without a profile (into ~/.magis/bags)"
-	@echo "  make calibrate [MODE=usb]     lens calibration (intrinsics) with a checkerboard: Jetson camera, or the USB one"
-	@echo "  make aruco_extrinsics REFS=refs.yaml      camera poses from floor reference markers"
-	@echo "  make calibration_ext [SESSION=..] [CAM_DEVICE=/dev/videoN] [SQUARE=85.0] [MARKER=59.5] [SOLVE=1] [CALIB_BOARD=old]"
-	@echo "                               roof camera pose from the ChArUco board on the floor (locate_roof_camera.py --board-is-world,"
-	@echo "                               host python, camera found like make camera: Jetson UDP, else USB) -> calibration/output/cameras_calibrated.yaml"
-	@echo ""
-	@echo "Mocap ground truth (lab ROS 1 mocap over UDP, MOCAP_README.md)"
-	@echo "  make mocap                           receiver (terminal A): /real/mocap/<body>/pose + /velocity for the bodies of config/real.yaml"
-	@echo "  make mocap_extrinsics BAG=...        camera pose in the mocap frame -> calibration/output/cameras_mocap.yaml"
-	@echo "  make board_mocap_calib BAG=... H=..  the same from the ChArUco board session (board body charuco, host python)"
-	@echo "  make mocap_probe                     raw UDP check: does anything arrive from the lab PC, which format?"
-	@echo "                                       options live in config/real.yaml; one run: MOCAP_PORT=.. MOCAP_NAMES=.. MOCAP_STAMP=.. MOCAP_YUP=.. MOCAP_WORLD=.. MOCAP_WORLD_YAW=.."
-	@echo "  make preview [MODEL=$(MODEL)]   render a model to $(RUN_DIR)/preview/ (iso, top, side)"
-	@echo "  make run CMD=\"...\"           one command in a workspace container"
-	@echo "  make camera_test               only the camera + ArUco detector: topics and the picture with the markers (no use case)"
-	@echo "  make start                     the whole chosen profile in one tmux session (steps one by one, each checked; make stop closes it)"
-	@echo "  make topics | hz T=/topic | echo T=/topic [SEC=3] [FIELD=..] | info T=/topic     look at topics (in the container: knows our message types)"
+	@echo "Set up"
+	@echo "  make docker                  build the image $(IMAGE)"
+	@echo "  make build                   colcon build + container SITL build (again after every git pull)"
+	@echo "  make test                    unit tests in the container"
+	@echo "  make dev                     shell with the workspace sourced (look at topics here: ros2 topic list | hz | echo | info);  make run CMD=\"...\" one command"
 	@echo "  make stop                    stop all magis containers"
-	@echo "  make clean-ws                remove colcon build/install/log"
 	@echo ""
-	@echo "Examples:  make use gazebo-camera, then make camera / aruco / drones / ekf_fusion / controller, one terminal each"
-	@echo "Your own swarm manager can start the same pieces itself: README section 4."
+	@echo "ONE PART ALONE (no experiment needed, src/magis_bringup/debug/README.md)"
+	@echo "  make cam_check               camera + ArUco detector, live: picture rate, markers in view (VIEW=false: no window)"
+	@echo "  make mocap_check             mocap UDP probe + receiver, live table per body (empty, NaN, stale)"
+	@echo "  make drones_live [IDS=1,3]   drones reachable + magisros, live state / imu / attitude"
+	@echo "  make doctor [ENV=gazebo]     one snapshot of everything running, what is missing and why"
+	@echo "  make bag [NAME=x] [T=..]     record topics into ~/.magis/bags"
+	@echo "  make drones_check            are the drones of drones.yaml reachable, did an IP move?"
+	@echo "  make mocap_probe             does anything arrive from the lab PC, which packet format?"
+	@echo "  options: CHECK_ONLY=1 (start nothing), ONCE=N (one snapshot), ROS_DOMAIN_ID=21 (the domain of swarm_up.sh)"
+	@echo ""
+	@echo "Calibration"
+	@echo "  make calibrate [MODE=usb] (lens) | calibration_ext [SQUARE=.. SOLVE=1 ..] (camera pose in the room, calibration/README.md) | aruco_extrinsics REFS=.. | mocap_extrinsics RUN=.. | board_mocap_calib BAG=.. H=.."
+	@echo ""
+	@echo "Firmware / SITL (host)"
+	@echo "  make fw [BOARD=$(BOARD)] | flash | st-flash | fw-clean | sitl-test | clean-ws"
 
 # ---- hardware --------------------------------------------------------------
 fw:
@@ -173,15 +135,10 @@ st-flash:
 fw-clean:
 	$(MAKE) -C $(FW) TARGET=$(BOARD) clean
 
-# ---- host SITL ---------------------------------------------------------------
-sitl:
+# ---- host SITL: the firmware alone, closed-loop flight test (builds Build/SITL/magis_sitl on the host first) ----------------
+sitl-test:
 	$(MAKE) -C $(FW) TARGET=SITL -j$$(nproc)
-
-sitl-test: sitl
 	python3 -I $(FW)/tools/sitl_flight_test.py
-
-sim-lite: sitl
-	python3 -I $(FW)/tools/sim_magis.py --no-build -n $(N) --run-dir $(RUN_DIR)-lite
 
 # ---- Docker / ROS 2 -------------------------------------------------------------
 ws-check:
@@ -380,7 +337,7 @@ test: ws-check
 		(cd $(WS)/src/magisros/magisros && python3 -m pytest -q -p no:cacheprovider test); MAGISROS=$$?; \
 		build/ekf_fusion/ekf_fusion_tests; FUSION=$$?; \
 		build/magis_swarm_control/camera_view_test && build/magis_swarm_control/yaw_lock_test && \
-		build/magis_swarm_control/fault_hold_test && build/magis_swarm_control/start_spread_test && build/magis_swarm_control/view_fit_test && build/magis_swarm_control/formation_settle_test && build/magis_swarm_control/retreat_test; SWARM=$$?; \
+		build/magis_swarm_control/fault_hold_test && build/magis_swarm_control/start_spread_test && build/magis_swarm_control/view_fit_test && build/magis_swarm_control/formation_settle_test && build/magis_swarm_control/retreat_test && build/magis_swarm_control/takeoff_stagger_test; SWARM=$$?; \
 		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$MAGISROS -eq 0 && test $$FUSION -eq 0 && test $$SWARM -eq 0'
 
 dev: ws-check
@@ -393,11 +350,6 @@ dev: ws-check
 		  PS1=\"(magis-foxy) \\w\\$$ \"; echo \"ROS 2 Foxy dev shell. cb = colcon build + source.\"")'
 
 shell: dev
-
-# render the drone model from three cameras (worlds/model_preview.world), headless
-preview: ws-check
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
-		ros2 run magis_gazebo preview_model.sh /home/magis/.magis/sitl/preview $(MODEL)'
 
 # ---- Mocap ground truth: the lab's ROS 1 mocap over UDP (MOCAP_README.md) -----------------------------
 # lab PC:  src/magis_mocap_udp/lab_pc/ (debug kit + senders, see its README.txt)
@@ -481,9 +433,11 @@ calibration_ext: _calib_cam_free
 		--session $(or $(SESSION),$(CALIB_SESSION)) $(if $(SQUARE),--square-mm $(SQUARE)) \
 		$(if $(MARKER),--charuco-marker-mm $(MARKER)) $(if $(TEST_MARKER),--marker-mm $(TEST_MARKER)) $(if $(SOLVE),--solve-only) $(ARGS)
 
-# ---- profiles: choose the test ONCE, then the same short commands in every terminal -------------------------------------------
-#   make use real-camera | real-mocap | real-vision-test | gazebo-camera   (remembered in .magis_profile, shared by all terminals; `make use` shows it)
-#   make camera | aruco | drones | ekf_fusion | mocap | controller | eval | record   (the steps of the profile; every one prints `profile: ...`)
+# ---- profiles: started ONLY by ./swarm_up.sh (and ./swarm_controller.sh for the controller) -----------------------------------------
+#   _use <profile>   (internal) remember the profile in .magis_profile; swarm_up.sh calls it with the experiment you start
+#   _step_camera | _step_aruco | _step_drones | _step_ekf_fusion | _step_mocap | _step_controller   (internal, need MAGIS_SCRIPT=1: typed into the
+#   tmux panes by swarm_up.sh / swarm_controller.sh); make eval | record (vision test) stay public and use the profile swarm_up.sh saved.
+#   Typed by hand, make use / camera / aruco / drones / ekf_fusion / mocap / controller only say to use ./swarm_up.sh.
 # A profile (src/magis_bringup/profiles/<name>.yaml) names the environment (real | gazebo), the steps and the values that were typed
 # before (camera mode, TOF, drone count, ...). The settings of each step stay in the config file of its package.
 comma := ,
@@ -497,30 +451,40 @@ PCFG         = $(or $(shell python3 $(WS)/src/magis_bringup/scripts/real_config.
 STEP_ENV     := $(call PCFG,env,)
 STEP_TEST    := $(call PCFG,test,)
 STEPS        := $(subst $(comma),$(space),$(call PCFG,steps,))
-ifeq ($(firstword $(MAKECMDGOALS)),use)
+ifneq ($(filter use _use,$(firstword $(MAKECMDGOALS))),)
   USE_NAME := $(word 2,$(MAKECMDGOALS))
   ifneq ($(USE_NAME),)
     $(eval $(USE_NAME):;@:)
   endif
 endif
-use:
+SCRIPT_ONLY = @test "$(MAGIS_SCRIPT)" = 1 || { echo "make $@ is not a command: experiments are started only by the scripts:"; \
+	echo "  ./swarm_up.sh real_mocap|real_camera|gazebo_camera|vision_test|real_mocap_camera <drones>   then ./swarm_controller.sh, ./swarm_commands.sh"; \
+	echo "One part alone: make cam_check | mocap_check | drones_live | doctor | bag | drones_check | mocap_probe   (make help)"; exit 1; }
+# typed by hand: refused with the message above (the scripts use the internal names below)
+use camera aruco drones ekf_fusion mocap controller:
+	$(SCRIPT_ONLY)
+_use:
+	$(SCRIPT_ONLY)
 	@if [ -z "$(USE_NAME)" ]; then \
-		echo "profile now: $(or $(PROFILE),none)"; echo "profiles: $(PROFILES)"; echo "choose one:  make use <profile>"; \
+		echo "profile now: $(or $(PROFILE),none)"; echo "profiles: $(PROFILES)"; \
 	elif ! echo " $(PROFILES) " | grep -q " $(USE_NAME) "; then \
 		echo "unknown profile '$(USE_NAME)'; profiles: $(PROFILES)"; exit 1; \
 	else \
 		echo "$(USE_NAME)" > $(PROFILE_FILE); echo "profile: $(USE_NAME)"; \
-		echo "steps, one terminal each, in this order: $$(python3 $(WS)/src/magis_bringup/scripts/real_config.py steps $(PROFILE_DIR)/$(USE_NAME).yaml | tr ',' ' ')"; \
+		echo "steps, started in this order by swarm_up.sh: $$(python3 $(WS)/src/magis_bringup/scripts/real_config.py steps $(PROFILE_DIR)/$(USE_NAME).yaml | tr ',' ' ')"; \
 	fi
 
+# STEP step target: the dispatcher of one profile step (target = _step_<step> for the script-only steps, the step itself for eval / record)
 define STEP
-$(1):
-	@test -n "$(PROFILE)" || { echo "no profile chosen yet. Choose one:  make use <$(subst $(space),|,$(PROFILES))>"; exit 1; }
+$(2):
+	$(if $(filter eval record,$(1)),,$$(SCRIPT_ONLY))
+	@test -n "$(PROFILE)" || { echo "no experiment started yet: ./swarm_up.sh <real_mocap|real_camera|gazebo_camera|vision_test|real_mocap_camera> <drones>"; exit 1; }
 	@echo "profile: $(PROFILE)   step: $(1)"
 	@echo " $(STEPS) " | grep -q " $(1) " || { echo "make $(1) is not a step of the profile $(PROFILE) (its steps: $(STEPS))"; exit 1; }
 	@$$(MAKE) --no-print-directory _$(STEP_ENV)_$(1) $(if $(filter drones,$(1)),$(if $(filter real,$(STEP_ENV)),REAL_MODE=$(STEP_TEST)))
 endef
-$(foreach s,camera aruco drones ekf_fusion mocap controller eval record,$(eval $(call STEP,$(s))))
+$(foreach s,camera aruco drones ekf_fusion mocap controller,$(eval $(call STEP,$(s),_step_$(s))))
+$(foreach s,eval record,$(eval $(call STEP,$(s),$(s))))
 
 # ---- the controller (all profiles): the number of drones and use_sim_time come from the profile ------------------------------
 # the simulated drones: IDS=1,3 given on the command line, else 1..COUNT (drone K = namespace /droneK, ArUco marker K)
@@ -647,59 +611,33 @@ PLOT_DRONE_REPLAY = $(if $(filter true 1 yes,$(PLOT)),$(or $(DRONE_PLOT),1),0)
 run: ws-check
 	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && $(CMD)'
 
-# ---- look at the topics without opening a shell -------------------------------------------------------------------------------
-# Always use these (or make dev), NOT a plain terminal: the container knows every message type of this workspace (aruco_detection_msgs,
-# magisros_msgs, ...); a normal terminal of your laptop (ROS 2 Humble, workspace not loaded) answers "The message type ... is invalid".
-#   make topics                           every topic and its type
-#   make hz   T=/real/camera/markers [SEC=10]   the rate of a topic (also best-effort ones: the camera, the detector), SEC: stop after
-#   make echo T=/raw_aruco_detection/drone1/odom [SEC=3] [FIELD=pose.pose.position]    print it (SEC: stop after that many seconds)
-#   make info T=/real/camera/markers      publishers, subscribers and QoS
-topics: ws-check
-	@$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && ros2 topic list -t'
-
-hz: ws-check
-	@test -n "$(T)" || { echo "usage: make hz T=/topic"; exit 1; }
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && python3 $(WS)/src/magis_bringup/scripts/topic_hz.py $(T) $(SEC)'
-
-echo: ws-check
-	@test -n "$(T)" || { echo "usage: make echo T=/topic [SEC=3] [FIELD=pose.pose.position]"; exit 1; }
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && $(if $(SEC),timeout $(SEC)) ros2 topic echo --qos-reliability best_effort $(if $(FIELD),--field $(FIELD)) $(T)'
-
-info: ws-check
-	@test -n "$(T)" || { echo "usage: make info T=/topic"; exit 1; }
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && ros2 topic info -v $(T)'
+# make topics | hz | echo | info and a hand-typed make view are gone: look at topics in make dev (ros2 topic list / hz / echo / info there:
+# the container knows our message types), the camera picture with make cam_check
+topics hz echo info view:
+	@echo "make $@ is gone: look at topics inside  make dev  (ros2 topic list | hz | echo | info), the camera picture with  make cam_check"; exit 1
 
 stop:
 	-@tmux kill-session -t magis 2>/dev/null
 	-@tmux kill-session -t magiscam 2>/dev/null
 	-@docker --context $(CONTEXT) ps -q --filter name=magis- | xargs -r docker --context $(CONTEXT) stop
 
-# ---- make start: the whole profile in one tmux session, the steps one by one, each after the previous one proved itself ----------
-#   make start [COUNT=2] [IDS=1,3] [GATE_TIMEOUT=90]     panes: steps of the profile, live topic checklist, controller (see scripts/start.py)
-# The gate of a step = its topics flow (scripts/start_gates.py); a gate that fails stops the chain and turns the status line red.
+# ---- the gates and the topic checklist of ./swarm_up.sh: the gate of a step = its topics flow (scripts/start_gates.py) --------------
 BODIES        = $(call RC,mocap.receiver.body_names,)
 GATE_TIMEOUT ?= 0
-START_COMMON  = --profile $(PROFILE) --ws $(WS) --ids $(CTRL_IDS) --bodies "$(BODIES)" $(if $(CAMERA_TEST),--env $(CAMERA_ENV))
-start:
-	@test -n "$(PROFILE)" || { echo "no profile chosen yet. Choose one:  make use <$(subst $(space),|,$(PROFILES))>"; exit 1; }
-	@python3 $(WS)/src/magis_bringup/scripts/start.py $(START_COMMON) --timeout $(GATE_TIMEOUT) --overrides "$(MAKEOVERRIDES)"
+START_COMMON  = --profile $(PROFILE) --ws $(WS) --ids $(CTRL_IDS) --bodies "$(BODIES)"
+# make start and make camera_test are gone: ./swarm_up.sh starts every experiment, make cam_check tests the camera alone
+start camera_test:
+	@echo "make $@ is gone: start an experiment with ./swarm_up.sh <experiment> <drones>; the camera alone: make cam_check"; exit 1
 
-# make camera_test: ONLY the camera and the ArUco detector, no use case, no drones: a tmux window with the camera + detector, the topics
-# (camera, detection, ids in view) and the picture with the detected markers (rqt_image_view) opens by itself.   make stop closes it.
-#   make camera_test [MODE=auto|udp|usb|jetson_http|browser] [CAM_DEVICE=/dev/videoN] [MARKER_CM=6]      (a USB camera is found by name)
-CAMERA_ENV ?= real
-camera_test:
-	@python3 $(WS)/src/magis_bringup/scripts/start.py --camera-test --env $(CAMERA_ENV) --profile camera-test --ws $(WS) --ids 1 --timeout $(GATE_TIMEOUT) --overrides "$(MAKEOVERRIDES)"
-
-# make view: the camera picture with the detected markers drawn in (rqt_image_view on the detector's debug image, topic given: nothing to
-# select). make start opens it by itself after the camera step, as its own window. The detector publishes it at debug_image_hz (2 Hz).
+# _view (internal): the camera picture with the detected markers drawn in (rqt_image_view on the detector's debug image, topic given: nothing to
+# select). ./swarm_up.sh opens it by itself after the camera step, as its own window (make cam_check opens its own). The detector publishes it at debug_image_hz (2 Hz).
 VIEW_TOPIC = $(if $(filter gazebo,$(STEP_ENV)),/gazebo/camera/debug_image,/real/camera/debug_image)
-view: ws-check
+_view: ws-check
 	@test -n "$(DISPLAY)" || { echo "no display (DISPLAY is empty): run it from the desktop session"; exit 1; }
-	@echo "image view: $(VIEW_TOPIC) (the camera with the detected markers); close the window or make stop to end it"
+	@echo "image view: $(VIEW_TOPIC) (the camera with the detected markers); close the window or ./swarm_up.sh stop to end it"
 	@$(DOCKER_RUN) --name magis-view $(IMAGE) bash -c 'source install/setup.bash && ros2 run rqt_image_view rqt_image_view $(VIEW_TOPIC)'
 
-# used by start (one container each)
+# used by ./swarm_up.sh (one container each)
 _gate: ws-check
 	@$(DOCKER_RUN) --name magis-gate-$$$$ $(IMAGE) bash -c 'source install/setup.bash && python3 $(WS)/src/magis_bringup/scripts/start_ros.py gate $(GATE_STEP) $(START_COMMON) --timeout $(GATE_TIMEOUT)'
 

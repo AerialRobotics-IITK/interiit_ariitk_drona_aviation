@@ -320,7 +320,7 @@ instead of `quaternion`.
 
 Because the protocol is ArduPilot's, any JSON backend can stand in for Gazebo.
 `tools/json_physics.py` is one: a pure-Python quad model for tests without Gazebo
-(`make sitl-test`, `make sim-lite N`).
+(`make sitl-test`).
 
 ## 8. magisros
 
@@ -405,7 +405,6 @@ make aruco / ekf_fusion / mocap / controller → one container each ("magis-aruc
 make dev      → container "magis-dev-<pid>": interactive shell, workspace sourced, USB serial
                 devices passed through (start Gazebo, SITLs, magisros, your nodes here)
 make run      → one command in a container
-make preview  → renders a model headless (model_preview.world)
 ```
 
 Every container gets:
@@ -423,7 +422,6 @@ from the host's.
 | Test | Checks |
 |---|---|
 | `make sitl-test` | firmware + `json_physics.py`: arm, climb, alt hold, attitude truth |
-| `make preview` | renders the model from three cameras to check the meshes and frames |
 | `make test` | unit tests: `aruco_detection` (geometry, detection on rendered images) and `ekf_fusion` |
 
 What the flight tests found is a good guide to what can go wrong in a SITL. None of these
