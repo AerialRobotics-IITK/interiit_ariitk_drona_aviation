@@ -56,6 +56,7 @@ std::vector<std::string> validate(const MissionParams& p) {
   nonNegative(o, "hover_hold_time", p.hover_hold_time);
   positive(o, "settle_tol", p.settle_tol);
   positive(o, "settle_peak_tol", p.settle_peak_tol);
+  nonNegative(o, "takeoff_max_view_pull", p.takeoff_max_view_pull);
   if (p.settle_peak_tol < p.settle_tol) o.push_back("settle_peak_tol must be at least settle_tol");
   nonNegative(o, "command_hold", p.command_hold);
   if (p.max_replans < 0) o.push_back("max_replans must be >= 0");

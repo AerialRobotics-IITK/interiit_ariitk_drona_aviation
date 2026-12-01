@@ -168,6 +168,7 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.hover_hold_time", p.hover_hold_time);
   l.get("mission.settle_tol", p.settle_tol);
   l.get("mission.settle_peak_tol", p.settle_peak_tol);
+  l.get("mission.takeoff_max_view_pull", p.takeoff_max_view_pull);
   l.get("mission.command_hold", p.command_hold);
   l.get("mission.max_replans", p.max_replans);
   l.get("mission.precheck_retry", p.precheck_retry);
