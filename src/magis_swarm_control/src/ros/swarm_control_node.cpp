@@ -1,4 +1,5 @@
 #include "magis_swarm_control/ros/swarm_control_node.hpp"
+#include "magis_swarm_control/safety/retreat.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -242,22 +243,21 @@ void SwarmControlNode::controlTick() {
     const int j = filtered[i].nearest;
     if (!cf.retreat_enabled || j < 0 || now - blocked_since_[i] < cf.retreat_after) continue;
     const Vec3 pi = snap.drones[i].position, pj = snap.drones[j].position;
+    // the retreat target (safety/retreat.hpp): only when closer than retreat_distance, at the drone's own reference height, only ever
+    // away from the neighbour, inside the planner height range and the clear camera view
+    Vec3 reference = pi;
+    high_level_->lastReference(static_cast<DroneId>(i), &reference);
+    RetreatLimits lim;
+    lim.distance = cf.retreat_distance;
+    lim.z_min = params_.high_level.planner.z_min;
+    lim.z_max = params_.high_level.planner.z_max;
+    lim.view_inside = params_.safety.view.field_width;
     Vec3 target = pi;
-    const Vec3 r = pi - pj;
-    const double hd = std::hypot(r.x(), r.y());
-    if (hd >= std::abs(r.z())) {   // horizontal line: back along it to retreat_distance centre to centre
-      const double ux = hd > 1e-6 ? r.x() / hd : 1.0, uy = hd > 1e-6 ? r.y() / hd : 0.0;
-      const double dz = r.z();
-      const double hneed = std::sqrt(std::max(0.0, cf.retreat_distance * cf.retreat_distance - dz * dz));
-      target.x() = pj.x() + ux * hneed;
-      target.y() = pj.y() + uy * hneed;
-    } else {                       // vertical line
-      const double up = r.z() >= 0.0 ? 1.0 : -1.0;
-      target.z() = pj.z() + up * cf.retreat_distance;
+    if (!retreatTarget(pi, reference, pj, lim, *view_, &target)) {
+      blocked_since_[i] = -1.0;   // braked at range: not stuck, start counting again
+      continue;
     }
-    const Vec3& lo = params_.swarm.arena.min;
-    const Vec3& hi = params_.swarm.arena.max;
-    for (int k = 0; k < 3; ++k) target[k] = std::min(std::max(target[k], lo[k]), hi[k]);
+    const Vec3 r = pi - pj;
     high_level_->setHold(static_cast<DroneId>(i), target);
     char buf[400];
     std::snprintf(buf, sizeof(buf),
@@ -276,7 +276,12 @@ void SwarmControlNode::controlTick() {
     const bool is_active = controller[i] == ControllerState::ACTIVE;
     if (is_active) {
       const Vec3* override_velocity = use_override ? &vel_out[i] : nullptr;
-      LowLevelController::Output o = low_level_[i].update(snap.drones[i], desired[i], now, dt, override_velocity);
+      // yaw lock: no turn while taking off and still below yaw_lock_start_height above the start spot (near the floor a turn
+      // adds to the spin-up kick; 1 Dec 2026 a take-off with drones put down at 137-143 deg timed out)
+      DesiredState d = desired[i];
+      d.yaw_hold = records[i].flight == FlightState::TAKING_OFF &&
+                   snap.drones[i].position.z() - records[i].start_position.z() < params_.low_level.yaw_lock_start_height;
+      LowLevelController::Output o = low_level_[i].update(snap.drones[i], d, now, dt, override_velocity);
       sticks[i] = o.command;
       debug[i] = o.debug;
       reportLimits(i, o.debug.limits, now, out);
