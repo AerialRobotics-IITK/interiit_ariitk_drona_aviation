@@ -67,9 +67,8 @@ magis_ws/                          the repo = a colcon workspace
     │   ├── models/magis_x2/       Pluto 1.2 model (model.sdf.xacro, meshes/,
     │   │                          hardware.yaml = airframe + drift profile to edit)
     │   ├── models/c920_camera/    Gazebo camera model of the Logitech C920x (ArUco simulation)
-    │   ├── worlds/                mocap_arena, magis_empty, model_preview, aruco_room (5 x 5 x 4 m, cameras)
+    │   ├── worlds/                mocap_arena, magis_empty, aruco_room (5 x 5 x 4 m, cameras)
     │   ├── scripts/render_model.py    one drone's SDF from a model + hardware profile
-    │   ├── scripts/preview_model.sh   make preview
     │   └── docs/PHYSICS.md        the physics and sensor maths
     ├── magisros/
     │   ├── magisros/              ROS 2 ⇄ MSP bridge (Python package)
@@ -690,7 +689,6 @@ Rx_ESP mode (see section 12).
 
 ```bash
 make sitl-test             # firmware + built-in physics: arm, climb, alt hold; no Docker or Gazebo
-make preview [MODEL=...]   # render a drone model to ~/.magis/sitl/preview/{iso,top,side}.jpg
 make test                  # unit tests (aruco_detection), in the container
 ```
 
@@ -713,9 +711,8 @@ the issue tracker, issue #1).
 | `make run CMD="..."` | run one command in the container |
 | `make stop` | stop all magis containers |
 | `make docker`, `make build`, `make clean-ws` | image, build, clean build |
-| `make preview [MODEL=magis_x2]` | render a model (visual check) |
 | `make fw [BOARD=PRIMUS_X2_v1]`, `make flash`, `make st-flash` | build and flash the real firmware |
-| `make sitl`, `make sitl-test`, `make sim-lite [N]` | firmware simulation on the host, no Docker |
+| `make sitl-test` | firmware simulation on the host, no Docker (`make sitl`, `sim-lite` and `preview` are removed) |
 
 Variables: `ROS_DOMAIN_ID` (default 0), `GPU=0|1`, `GUI=true|false`, `WORLD`, `MAX_DRONES` (10),
 `DRIFT=0|1` (default 1), `HW` (hardware profile YAML), `MODEL` (model folder, default magis_x2),

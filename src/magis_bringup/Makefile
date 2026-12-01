@@ -60,23 +60,9 @@ SITL_FOXY_BIN := $(FW_FOXY_BUILD)/SITL/magis_sitl
 # colcon only sees these (src/MagisV2 is the firmware, not a ROS package)
 COLCON_PATHS := src/localization_eval src/magis_gazebo src/magisros src/magis_swarm_control src/aruco_detection_msgs src/camera_driver src/aruco_detection src/ekf_fusion src/magis_mocap_udp src/magis_bringup src/pluto_ros2_package
 
-# "make sim-lite 3": a trailing number is the drone count
-COUNT_GOALS := sim-lite
-ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
-  N := $(word 2,$(MAKECMDGOALS))
-  ifneq ($(N),)
-    $(eval $(N):;@:)
-  endif
-endif
 REAL_CONFIG ?= $(WS)/src/magis_bringup/config/real.yaml
 # one value of config/real.yaml (default when the file or key is missing)
 RC = $(or $(shell python3 $(WS)/src/magis_bringup/scripts/real_config.py $(1) $(REAL_CONFIG) 2>/dev/null),$(2))
-N := $(if $(N),$(N),1)
-ifneq ($(filter $(COUNT_GOALS),$(firstword $(MAKECMDGOALS))),)
-  ifneq ($(shell echo '$(N)' | grep -Eqx '[0-9]+' && [ $(N) -ge 1 ] && [ $(N) -le $(MAX_DRONES) ] && echo ok),ok)
-    $(error drone count must be 1..$(MAX_DRONES), got '$(N)'  (e.g.  make $(firstword $(MAKECMDGOALS)) 4))
-  endif
-endif
 
 ifeq ($(GPU),auto)
   GPU := $(if $(shell docker --context $(CONTEXT) info 2>/dev/null | grep -i 'runtimes:.*nvidia'),1,0)
@@ -99,7 +85,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	-v $(VISION_DIR):/home/magis/.magis/vision_tests -e MAGIS_VISION_TESTS=/home/magis/.magis/vision_tests \
 	-w $(WS)
 
-.PHONY: view _view _gate _monitor _use _step_camera _step_aruco _step_drones _step_ekf_fusion _step_mocap _step_controller topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use start camera_test preview run help fw flash st-flash fw-clean sitl sitl-test sim-lite docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib calibrate aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib
+.PHONY: view _view _gate _monitor _use _step_camera _step_aruco _step_drones _step_ekf_fusion _step_mocap _step_controller topics hz echo info runs report replay _real_eval _gazebo_eval _real_record _gazebo_record _real_drones _real_camera _real_ekf_fusion _real_mocap _real_controller _gazebo_controller _gazebo_camera _gazebo_drones _gazebo_ekf_fusion docker_app drones_check camera aruco drones ekf_fusion mocap controller use start camera_test run help fw flash st-flash fw-clean sitl-test docker build dev shell stop clean clean-ws ws-check aruco_extrinsics aruco_calib calibrate aruco_textures test mocap mocap_extrinsics mocap_probe board_mocap_calib
 
 help:
 	@echo "MagisV2 workspace ($(WS))"
@@ -134,7 +120,7 @@ help:
 	@echo "  make aruco_calib | calibrate | aruco_extrinsics REFS=.. | mocap_extrinsics RUN=.. | board_mocap_calib BAG=.. H=.."
 	@echo ""
 	@echo "Firmware / SITL (host)"
-	@echo "  make fw [BOARD=$(BOARD)] | flash | st-flash | sitl | sitl-test | sim-lite [N] | preview [MODEL=$(MODEL)] | clean-ws"
+	@echo "  make fw [BOARD=$(BOARD)] | flash | st-flash | fw-clean | sitl-test | clean-ws"
 
 # ---- hardware --------------------------------------------------------------
 fw:
@@ -149,15 +135,10 @@ st-flash:
 fw-clean:
 	$(MAKE) -C $(FW) TARGET=$(BOARD) clean
 
-# ---- host SITL ---------------------------------------------------------------
-sitl:
+# ---- host SITL: the firmware alone, closed-loop flight test (builds Build/SITL/magis_sitl on the host first) ----------------
+sitl-test:
 	$(MAKE) -C $(FW) TARGET=SITL -j$$(nproc)
-
-sitl-test: sitl
 	python3 -I $(FW)/tools/sitl_flight_test.py
-
-sim-lite: sitl
-	python3 -I $(FW)/tools/sim_magis.py --no-build -n $(N) --run-dir $(RUN_DIR)-lite
 
 # ---- Docker / ROS 2 -------------------------------------------------------------
 ws-check:
@@ -366,11 +347,6 @@ dev: ws-check
 		  PS1=\"(magis-foxy) \\w\\$$ \"; echo \"ROS 2 Foxy dev shell. cb = colcon build + source.\"")'
 
 shell: dev
-
-# render the drone model from three cameras (worlds/model_preview.world), headless
-preview: ws-check
-	$(DOCKER_RUN) --name magis-run-$$$$ $(IMAGE) bash -c 'source install/setup.bash && \
-		ros2 run magis_gazebo preview_model.sh /home/magis/.magis/sitl/preview $(MODEL)'
 
 # ---- Mocap ground truth: the lab's ROS 1 mocap over UDP (docs/mocap/README.md) -----------------------------
 # lab PC:  src/magis_mocap_udp/lab_pc/ (debug kit + senders, see its README.txt)
