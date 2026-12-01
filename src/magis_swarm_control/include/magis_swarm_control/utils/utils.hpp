@@ -138,6 +138,7 @@ struct MissionParams {  // mission.yaml
   double initial_settle_drift_tol;   // m, take-off: xy drift from the start point
   double hover_hold_time;            // s, a take-off or a move group counts as settled after this long in tolerance
   double settle_tol;        // m, formation in tolerance
+  double settle_peak_tol;   // m, SETTLE / HOLD: no drone farther than this from its target during the hold window
   double command_hold;      // s, hold after a command, then HOVER
   int max_replans;          // more -> plan rejected -> HOVER
   double precheck_retry;    // s
@@ -279,23 +280,6 @@ struct CollisionFilterParams {  // safety.yaml: collision_filter (drone-to-drone
   double block_min_change;  // m/s, a setpoint change smaller than this does not count as braking (does not freeze a move group)
 };
 
-struct GeofenceLimitParams {  // safety.yaml: geofence_limit (speed limit toward the arena walls, horizontal)
-  bool enabled;          // false: no limit (the GEOFENCE fault itself is geofence.enabled)
-  double stop_margin;    // m, the drone is stopped this far inside a wall
-  double a_brake;        // m/s^2, deceleration the stop is planned with
-  double lag;            // s, delay of the velocity loop before the deceleration starts
-};
-
-struct CameraConeParams {  // safety.yaml: camera_cone (the drone must stay inside the cone the overhead camera sees)
-  bool enabled;          // false: no limit and no fault
-  double base_radius;    // m, radius of the cone at base_z
-  double base_z;         // m, height of the base circle
-  double apex_z;         // m, height of the vertex (radius 0 there), over the centre of the arena
-  double stop_margin;    // m, the drone is stopped this far inside the cone surface
-  double a_brake;        // m/s^2, deceleration used to stop it
-  double lag;            // s, lag of the velocity loop (dead time + time constant)
-};
-
 struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in the field of view of the camera the EKF flies with)
   bool enabled;            // false: nothing happens
   bool pose_loaded;        // set by the launch file when it could read the camera pose below from the cameras file (false: the measure is off)
@@ -327,6 +311,7 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   bool signal_loss_enabled;   // SIGNAL_LOSS
   bool proximity_land_enabled;   // two airborne drones closer than proximity_land_distance both land
   double proximity_land_distance;   // m, centre to centre (3-D)
+  double proximity_land_persist_time;   // s, the pair must stay closer than that this long before both land
   // freeze of a move group
   bool too_close_enabled;     // TOO_CLOSE (live pair distance)
   double d_stop;              // m, live pair gap -> freeze
@@ -340,9 +325,7 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   double fault_return_max_xy = 0.30;  // m, F1 cleared: x/y go back to the pre-fault reference within this (z always)
   FaultResponse fault_response;
   CollisionFilterParams collision;
-  CameraConeParams cone;
   CameraViewParams view;
-  GeofenceLimitParams geo_limit;
 };
 
 struct LowLevelParams {  // low_level_controller.yaml
@@ -357,7 +340,8 @@ struct LowLevelParams {  // low_level_controller.yaml
   double max_tilt_deg, stick_per_deg;
   std::vector<double> tilt_map_deg;
   std::vector<double> tilt_map_us;
-  bool yaw_lock = true;   // true: hold the heading of activate(); false: no yaw control, yaw stick centred
+  bool yaw_lock = true;   // true: hold yaw_lock_heading_deg (world); false: no yaw control, yaw stick centred
+  double yaw_lock_heading_deg = 0.0;   // deg, world heading every drone holds when yaw_lock is true (0 = nose along +x)
   double yaw_kp, max_yaw_rate, stick_per_rad_s;
   // thrust: althold
   double stick_per_mps_z, throttle_deadband;
@@ -468,6 +452,8 @@ struct FormationCheck {  // desired vs actual, every tick
   double max_error = 0.0;          // m, largest |target - position|
   DroneId worst = -1;              // drone with max_error
   double in_tolerance_since = -1.0;  // s, for hover_hold_time / command_hold
+  bool settled = false;            // checkWindow: every drone's MEAN error over the window <= settle_tol and its peak <= settle_peak_tol
+  double worst_mean = 0.0;         // m, checkWindow: the largest mean error over the window
 };
 
 // ---------------------------------------------------------------- waves
