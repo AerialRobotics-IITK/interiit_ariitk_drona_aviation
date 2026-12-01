@@ -15,5 +15,8 @@ steps: [camera, drones, ekf_fusion, controller]
 tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof (magisros has no ToF publisher yet)
 cameras_file: calibration/output/cameras_calibrated.yaml   # the camera pose given to aruco (raw detection) AND ekf_fusion; missing = the nominal pose + a warning
 # marker size: src/magis_bringup/config/markers.yaml (drone_marker_cm), the same for every profile
-corner_grow_px: 1.0         # px, 6 cm 3x3 drone markers on the Jetson camera: fitted 30 Nov (grow 0 read 2..16 cm low, error ~ d^2 -> ~1.0 px; 5.5 cm markers had fitted ~0). Recheck: tmp/z_offset_fit.py --corner-grow 1.0
+corner_grow_px: from_cameras_file   # px = marker.corner_grow_px of cameras_file (written by make calibration_ext); CORNER_GROW=<px> wins.
+                                    # Before (fitted 30 Nov on the 6 cm drone markers, Jetson camera): 1.0 (grow 0 read 2..16 cm low)
+marker_size_scale: from_cameras_file   # drone marker size used = drone_marker_cm x marker.size_scale of cameras_file (make
+                                       # calibration_ext, drone markers on the board); missing = 1. MARKER_CM= / MARKER_SCALE= win.
 use_sim_time: false

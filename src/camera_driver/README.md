@@ -114,7 +114,7 @@ instead of editing the file: `make camera MODE=usb CAM_DEVICE=/dev/video0`, `mak
 | `mode` | auto | auto, udp (= jetson), jetson_http, usb or browser: **which camera is used** |
 | `auto.order`, `auto.udp_wait_s` | `[udp, usb]`, 3.0 | priority of mode auto, and how long to wait for UDP frames |
 | `topic_prefix` | /real/camera | the topics are `<prefix>/image_raw/compressed`, `<prefix>/camera_info`, `<prefix>/image_raw` |
-| `intrinsics_file` | ~/.magis/cameras/cam1_c920.yaml | camera_calibration output (`make aruco_calib`); missing = nominal values from `hfov_deg` with a warning |
+| `intrinsics_file` | ~/.magis/cameras/cam1_c920.yaml | camera_calibration output (`make calibrate MODE=usb`); missing = nominal values from `hfov_deg` with a warning |
 | `width`, `height`, `fps` | 1920, 1080, 30 | the camera mode (the intrinsics file must be for this size) |
 | `latency_s`, `exposure_s` | 0.100, 0.005 | every frame is stamped `grab time - latency_s + exposure_s / 2`: measure `latency_s` |
 | `strict` | true | refuse to start on a wrong mode, a control that did not stick, or a frame size that does not match the calibration |
@@ -126,7 +126,7 @@ instead of editing the file: `make camera MODE=usb CAM_DEVICE=/dev/video0`, `mak
 
 1. **Stable name:** edit the serial number in [`udev/99-c920.rules`](udev/99-c920.rules), copy it to `/etc/udev/rules.d/`, reload
    (instructions inside), so the camera is `/dev/cam1`.
-2. **Intrinsics** with the focus locked: `make aruco_calib` (a checkerboard 9x6, 25 mm squares) writes
+2. **Intrinsics** with the focus locked: `make calibrate MODE=usb` (a checkerboard 9x6, 25 mm squares) writes
    `~/.magis/cameras/cam1_c920.yaml`. See also [`calibration/README.md`](../../calibration/README.md).
 3. **Camera controls** (focus, manual exposure, gain, 50 Hz) are applied by `mode usb` at start-up; if the driver does not accept
    one it refuses to start. Tune them in the config (or `strict: false`). Use flicker-free lighting and a matte marker.

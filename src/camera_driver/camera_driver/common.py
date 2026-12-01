@@ -50,7 +50,7 @@ def make_camera_info(idx, width, height, path, hfov, log):
     else:
         fx = fy = fx_from_hfov(width, hfov)
         cx, cy = width / 2.0, height / 2.0
-        log.warn("no intrinsics_file: nominal fx %.1f (HFOV %.1f deg), calibrate: make aruco_calib" % (fx, hfov))
+        log.warn("no intrinsics_file: nominal fx %.1f (HFOV %.1f deg), calibrate: make calibrate MODE=usb" % (fx, hfov))
     info.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
     info.p = [fx, 0.0, cx, 0.0, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0]
     info.r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
