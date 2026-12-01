@@ -276,7 +276,12 @@ void SwarmControlNode::controlTick() {
     const bool is_active = controller[i] == ControllerState::ACTIVE;
     if (is_active) {
       const Vec3* override_velocity = use_override ? &vel_out[i] : nullptr;
-      LowLevelController::Output o = low_level_[i].update(snap.drones[i], desired[i], now, dt, override_velocity);
+      // yaw lock: no turn while taking off and still below yaw_lock_start_height above the start spot (near the floor a turn
+      // adds to the spin-up kick; 1 Dec 2026 a take-off with drones put down at 137-143 deg timed out)
+      DesiredState d = desired[i];
+      d.yaw_hold = records[i].flight == FlightState::TAKING_OFF &&
+                   snap.drones[i].position.z() - records[i].start_position.z() < params_.low_level.yaw_lock_start_height;
+      LowLevelController::Output o = low_level_[i].update(snap.drones[i], d, now, dt, override_velocity);
       sticks[i] = o.command;
       debug[i] = o.debug;
       reportLimits(i, o.debug.limits, now, out);

@@ -45,7 +45,10 @@ void LowLevelController::activate(const DroneState& state, double now) {
                       (std::fabs(locked_yaw_) < 1e-9 ? " (nose along +x)" : "");
     if (std::isfinite(state.yaw))
       msg += ", now at " + std::to_string(static_cast<int>(std::lround(wrapPi(state.yaw) * RAD2DEG))) + " deg" +
-             (std::fabs(wrapPi(locked_yaw_ - state.yaw)) > 10.0 / RAD2DEG ? ": it turns there (put it down facing that way)" : "");
+             (std::fabs(wrapPi(locked_yaw_ - state.yaw)) > 10.0 / RAD2DEG
+                  ? ": it turns there once " + std::to_string(static_cast<int>(std::lround(100.0 * p_.yaw_lock_start_height))) +
+                        " cm above its take-off spot (put it down facing that way)"
+                  : "");
     pending_messages_.push_back(msg);
   }
   else
@@ -151,9 +154,11 @@ LowLevelController::Output LowLevelController::update(const DroneState& state, c
   zUpdate(state, now, out);
 
   const VelocityLoop::Output vl = velocity_loop_.update(state, ref, dt, vel_override);
-  // yaw_lock true: steer to yaw_lock_heading_deg (the high level's ref.yaw is not used); false: no yaw control
-  const double yaw_sp = p_.yaw_lock ? locked_yaw_ : state.yaw;
-  const Attitude::Output att = attitude_.update(vl.accel_sp, state.yaw, yaw_sp, p_.yaw_lock);
+  // yaw_lock true: steer to yaw_lock_heading_deg (the high level's ref.yaw is not used), but not yet during the first
+  // yaw_lock_start_height of a take-off (desired.yaw_hold); false: no yaw control
+  const bool steer_yaw = p_.yaw_lock && !desired.yaw_hold;
+  const double yaw_sp = steer_yaw ? locked_yaw_ : state.yaw;
+  const Attitude::Output att = attitude_.update(vl.accel_sp, state.yaw, yaw_sp, steer_yaw);
 
   int throttle;
   if (z_.mode == ZMode::SWITCHING) throttle = STICK_CENTRE;  // bridge: 1500 is "hold" in ALTHOLD and ~hover in manual
