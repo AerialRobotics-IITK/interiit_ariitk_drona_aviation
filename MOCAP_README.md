@@ -15,7 +15,7 @@ Two computers are involved. Do not mix them up:
  Qualisys cameras -> QTM PC -> lab PC (ROS 1: mocap_qualisys + ros1_udp_sender)
                                    |  UDP :5555 (wired lab LAN, same subnet)
                                    v
- roof camera -----------> our PC (Docker, ROS 2): make mocap / camera / aruco / drones / ekf_fusion / controller
+ roof camera -----------> our PC (Docker, ROS 2): ./swarm_up.sh (mocap / camera / drones / ekf_fusion), ./swarm_controller.sh
                                    |  WiFi, MSP over TCP port 23
                                    v
                             Pluto drones (1 to 4)
@@ -125,8 +125,8 @@ rostopic echo -n 1 /qualisys/drone1/velocity                 # move the drone al
 
 1. **Wired LAN to the lab network** (mocap UDP) and **WiFi to the drones' router** (`Qualisys`, `192.168.1.0/24`). Check both subnets with `hostname -I`.
 2. `sudo ufw allow 5555/udp` if ufw is active.
-3. The ROS domain: `./swarm_up.sh` uses `ROS_DOMAIN_ID=21`; every extra terminal needs the same (`ROS_DOMAIN_ID=21 make topics`). A shell on another domain sees no topics.
-4. Look at topics with `make topics | hz | echo | info | doctor` or `make dev`, **not** with a plain `ros2 topic ...` on the host (it has Humble and does not know our message types).
+3. The ROS domain: `./swarm_up.sh` uses `ROS_DOMAIN_ID=21`; every extra terminal needs the same (`ROS_DOMAIN_ID=21 make dev`). A shell on another domain sees no topics.
+4. Look at topics with `make doctor` or inside `make dev` (`ros2 topic list | hz | echo | info`), **not** with a plain `ros2 topic ...` on the host (it has Humble and does not know our message types).
 
 ### 4.2 Step 1: raw UDP, no ROS
 
@@ -151,10 +151,10 @@ The probe, the receiver and the recorder share the UDP port: only one at a time 
 ### 4.3 Step 2: the ROS 2 receiver
 
 ```bash
-make mocap                                                   # logs every 5 s
-make mocap_check                                             # a live table of every body (debug kit, README in src/magis_bringup/debug/)
-make run CMD="ros2 topic echo /real/mocap/drone1/pose"       # lift the drone: z must INCREASE
+make mocap_check                                  # starts the receiver and shows a live table of every body (debug kit: src/magis_bringup/debug/README.md)
+ROS_DOMAIN_ID=21 make dev                         # with an experiment running: ros2 topic echo /real/mocap/drone1/pose  (lift the drone: z must INCREASE)
 ```
+The receiver is the `mocap` step of `./swarm_up.sh real_mocap | vision_test | real_mocap_camera`; its log (every 5 s) is in the pane of that step and in `~/.magis/logs/<experiment>_<time>/`.
 
 Healthy log: two **different** positions (a drone where you hold it, the camera near the ceiling):
 ```
@@ -164,7 +164,7 @@ lab 2-body from 192.168.1.73 | camera = body 1: 100 Hz at (0.040, 0.050, 2.930) 
 
 ### 4.4 Topics
 
-Node `mocap_udp_receiver` (`magis_mocap_udp/udp_receiver_node.py`), started by `make mocap` with the options of `mocap.receiver` in `src/magis_bringup/config/real.yaml`.
+Node `mocap_udp_receiver` (`magis_mocap_udp/udp_receiver_node.py`), started as the `mocap` step of the experiments (`./swarm_up.sh`, or `make mocap_check`) with the options of `mocap.receiver` in `src/magis_bringup/config/real.yaml`.
 It publishes **only** `/real/mocap/<name>/pose` (`PoseStamped`) and `/real/mocap/<name>/velocity` (`TwistStamped`), both in the inertial frame, per named slot:
 
 | Topic | Packet body | What |
@@ -191,7 +191,7 @@ Pose and velocity are published independently, each only when its stamp is new; 
 | `world_offset`, `world_yaw_deg` | 0, 0 | `MOCAP_WORLD`, `MOCAP_WORLD_YAW` | mocap frame -> room frame |
 | `drift_ppm` | 100 | | clock drift allowance of `auto` |
 
-Options live in `config/real.yaml`; the make variables override one run.
+Options live in `config/real.yaml`; the make variables override one run and go to every step: `./swarm_up.sh real_mocap 1,2 MOCAP_YUP=true`.
 
 | `stamp` | Behaviour |
 |---|---|
@@ -229,14 +229,12 @@ name, seq, bodies = decode(datagram)      # bodies = [dict(stamp,p,q,vel_stamp,v
 
 ---
 
-## 6. Flying on the mocap (profile `real-mocap`)
+## 6. Flying on the mocap (experiment `real_mocap`)
 
 ```bash
-make use real-mocap       # once: steps mocap, drones, controller
-make mocap                # terminal A: the UDP receiver
-make drones               # terminal B: the drones (config/drones.yaml or FCU=...) + drone_odom_publisher
-make controller           # terminal C: the swarm controller on /droneK/odom
-make dev                  # a shell to look at topics
+./swarm_up.sh real_mocap 1,2,3     # terminal 1: mocap receiver, the drones (+ drone_odom_publisher); wait for the green READY bar
+./swarm_controller.sh              # terminal 2: the swarm controller on /droneK/odom
+./swarm_commands.sh                # terminal 3: ARM, TAKEOFF, ...
 ```
 
 `drone_odom_publisher` (`magisros`) turns any pose source into the same output, so the controllers do not care where it comes from: `/<name>/odom` (`nav_msgs/Odometry`, `frame_id` `world`,
@@ -250,7 +248,7 @@ make dev                  # a shell to look at topics
 
 * `pose_velocity` combines the newest velocity with each pose. If no velocity arrived for `velocity_timeout` (0.2 s) nothing is published, so the controller's odometry timeout lands the drone instead of flying on a stale velocity.
   Only the `droneK` bodies are read; `camera` and `charuco` are left for analysis.
-* With the camera instead of a mocap, `make ekf_fusion` runs it with `source:=odom`, so `/ekf2/droneK/odom` becomes `/droneK/odom`.
+* With the camera instead of a mocap, the `ekf_fusion` step runs it with `source:=odom`, so `/ekf2/droneK/odom` becomes `/droneK/odom`.
 * Parameters: `count`/`drones`, `source`, `input_topic`, `velocity_topic` (`{name}` is replaced), `world_frame` (`world`), `publish_tf`, `velocity_lpf_hz` 15, `timeout` 0.5 s. Run by hand:
   `ros2 run magisros drone_odom_publisher --ros-args -p drones:="[drone1, drone2]" -p source:=pose_velocity`.
 * **Rigid-body rules:** name the bodies `drone1`, `drone2`, ...; axes x forward, y left, z up, origin at the drone centre; the mocap world must be z-up (`drone_odom_publisher` does not convert axes);
@@ -264,22 +262,19 @@ For the accuracy test (section 8) the camera pose must be in the **mocap frame**
 Result: `calibration/output/cameras_mocap.yaml`. (The camera pose in the room, `cameras_calibrated.yaml`, is a different thing: [calibration/README.md](calibration/README.md) section 3.)
 
 **Idea.** Move **drone 1** (marker id 1 on it, mocap body `drone1`) under the camera. The tool always uses marker 1 and exactly two topics: `/real/mocap/drone1/pose` and the raw detection
-`/raw_aruco_detection/drone1/odom` (its pose part only). A plate with balls works too: `ARGS="--mocap-topic /real/mocap/charuco/pose"`. The detection pose is in the world frame of the camera file `make aruco` used,
+`/raw_aruco_detection/drone1/odom` (its pose part only). A plate with balls works too: `ARGS="--mocap-topic /real/mocap/charuco/pose"`. The detection pose is in the world frame of the camera file the detector used,
 so the tool converts it back with that same file (the run's `cameras_runtime.yaml`, else the nominal one). From the two streams it solves where the camera is in the mocap frame, where the marker sits on the mocap body (`T_BM`)
 and the time offset between the two clocks.
 
-**Prepare once:** lens calibrated ([calibration/README.md](calibration/README.md) section 2); `make build`; the marker's black square measured with calipers (60 mm; `MARKER_CM` for `make aruco`); a plate needs 4 to 5 reflective balls in an
+**Prepare once:** lens calibrated ([calibration/README.md](calibration/README.md) section 2); `make build`; the marker's black square measured with calipers (60 mm; `MARKER_CM` for the detector); a plate needs 4 to 5 reflective balls in an
 **asymmetric** layout outside the marker area, 2 to 5 cm from its edge, glued flat, defined as a rigid body (pivot on the marker centre if you can: not required). If balls glint in the camera picture, use smaller ones.
 
-**Record and solve** (one terminal each):
+**Record and solve:**
 
 ```bash
-make use real-vision-test
-make mocap                    # the UDP receiver
-make camera                   # the camera driver
-make aruco                    # the detector + raw_pose_node (MARKER_CM, default drone_marker_cm)
-make record NAME=calib        # a bag of the inputs: now move the drone for 60 to 120 s, then Ctrl-C
-make mocap_extrinsics RUN=latest       # or RUN=calib_<date>_<time>; `make runs` lists them
+./swarm_up.sh vision_test 1       # terminal 1: mocap, camera + detector, drone link, EKF; wait for READY
+./swarm_commands.sh               # terminal 2: pane `record`, name it calib: now move the drone for 60 to 120 s, then Ctrl-C
+make mocap_extrinsics RUN=latest  # or the pane `mocap_extrinsics`; RUN=calib_<date>_<time>, `make runs` lists them
 ```
 
 While recording: cover the whole floor area under the camera (at 1 m below it about +-0.7 x +-0.4 m), several heights (floor to about 1.5 m), tilt +-20 to 30 deg both ways and turn a full yaw circle
@@ -316,7 +311,7 @@ Levenberg-Marquardt with Huber weights, the position residual weighed **per came
 max(12 deg, 2.5 x median) off) are dropped and the fit repeated up to 4 times. `test_extrinsics.py` checks it on synthetic data, also with a fifth of the frames flipped (camera within 12 mm, dt within 6 ms).
 
 **The same from a board.** If the plate carrying the mocap body is the ChArUco board of a `make calibration_ext` session, `make board_mocap_calib BAG=~/.magis/bags/board_calib_<time> H=<height of the body origin above the print, m>`
-(`calibration/mocap_board_align.py`, host python) fits the mocap frame from the board's placements: give every placement a **different heading** and record the mocap (`make mocap` + `make bag NAME=board_calib NOIMAGES=1`) during the whole session.
+(`calibration/mocap_board_align.py`, host python) fits the mocap frame from the board's placements: give every placement a **different heading** and record the mocap (an experiment with the mocap step running, and `make bag NAME=board_calib NOIMAGES=1`) during the whole session.
 
 **Redo it** whenever the camera or the mocap frame changes. A `cameras_mocap.yaml` made for an older room origin no longer matches a new `cameras_calibrated.yaml`.
 Notes: the camera's own body (`/real/mocap/camera/pose`) is recorded too, a sanity check (a fixed offset of a few cm and degrees is normal: the balls are not at the optical centre); mocap IR strobes can flicker in the camera picture.
@@ -329,10 +324,11 @@ Package [`src/localization_eval`](src/localization_eval/README.md). In one frame
 the **EKF** (`/ekf2/droneK/odom`) and the **mocap truth** (`/eval/truth/droneK/odom`: the drone's own body `droneK`, each drone compared with its own body, moved to `base_link`). No flight.
 
 ```bash
-make use real-vision-test
-make mocap ; make camera ; make aruco ; make drones ; make ekf_fusion     # one terminal each, each checked (or: make start)
-make eval NAME=static_01 NOTE="drone on the floor"   # the live window: position, velocity, orientation, three curves each; a CSV is saved
-make record NAME=static_01                           # optional: a bag of the inputs, to replay later
+./swarm_up.sh vision_test 1        # terminal 1: mocap, camera + detector, drone link, EKF; wait for the green READY bar
+./vision_compare.sh                # terminal 2: live numbers, EKF - mocap, one pane per drone
+./swarm_commands.sh                # terminal 3: panes eval, record, runs, report, replay, mocap_extrinsics
+make eval NAME=static_01 NOTE="drone on the floor"   # (= the pane eval) the live window: position, velocity, orientation, three curves each; a CSV is saved
+make record NAME=static_01                           # (= the pane record) optional: a bag of the inputs, to replay later
 ```
 
 Afterwards (no profile needed):
@@ -344,7 +340,7 @@ make replay RUN=static_01 SET="camera.pos_noise_xy=0.003"    # the same recorded
 ```
 
 The report (`~/.magis/vision_tests/<run>/report/`) has `summary.md` (per axis and 3D: rmse, mean, p95, max of position, velocity and the three angles, for the EKF and the raw detection, the best time shift),
-`overview_droneK.png` and `errors_droneK.png`. **Needs section 7 first** (without `cameras_mocap.yaml` the steps warn and use the nominal camera pose). A large mean error usually means `make aruco` / `make ekf_fusion` ran with another
+`overview_droneK.png` and `errors_droneK.png`. **Needs section 7 first** (without `cameras_mocap.yaml` the steps warn and use the nominal camera pose). A large mean error usually means the detector / `ekf_fusion` steps ran with another
 cameras file than the extrinsics (the profile gives both the same one). Suggested runs: static at about 9 grid points and 3 heights, 10 s each; slow hand sweeps; yaw turns; fast moves (lag); covering the marker for a moment (dropouts).
 Settings: `src/localization_eval/config/eval.yaml`.
 
@@ -368,7 +364,7 @@ Settings: `src/localization_eval/config/eval.yaml`.
    | 4 (Pluto_2026_2544) | 192.168.1.142 | 2c:f4:32:11:d8:78 |
 
    Drone 3 is in `+++AT MODE 3` (router + its own hotspot `Pluto_2026_2543`); drones 2 and 4 are station-only on the `Qualisys` router (`+++AT MODE 1`): no hotspot, so you cannot reach them directly if the
-   router or the IP is wrong: use a DHCP reservation. You choose which drones to fly at start (`./swarm_up.sh real_camera 1`); the `enabled` flag only matters for `make drones` without a list.
+   router or the IP is wrong: use a DHCP reservation. You choose which drones to fly at start (`./swarm_up.sh real_camera 1`); the `enabled` flag only matters for `make drones_check` / `drones_live` without a list.
 
 ### 9.2 Check them (props off)
 
@@ -421,7 +417,7 @@ Stop everything: `./swarm_up.sh stop` (**land and disarm the real drones first**
 | `NaN position` | the mocap lost the body | balls hidden, body not labelled |
 | receiver `PROBLEM: ... IDENTICAL` | two slots carry the same body, or two senders | check `bodies` in the launch file; `ps aux \| grep udp_sender` |
 | the drone is the body near the ceiling | bodies swapped | `MOCAP_NAMES=camera,drone1,drone2,drone3,drone4,charuco` |
-| z does not increase when lifted | the mocap world is Y-up | `MOCAP_YUP=true` on **every** `make mocap*` command |
+| z does not increase when lifted | the mocap world is Y-up | `MOCAP_YUP=true` on the experiment start (`./swarm_up.sh ... MOCAP_YUP=true`) and on `make mocap_check` |
 | `cannot listen on udp port 5555` | probe, receiver or recorder holds the port | `make stop` |
 | `packets stopped N s ago` | sender stopped or network down | restart the sender; check the LAN |
 | jittery timing / lag in the comparison | `stamp:=receive`, or `sender` without NTP | use `auto` |
@@ -431,14 +427,14 @@ Stop everything: `./swarm_up.sh stop` (**land and disarm the real drones first**
 | `/droneK/odom` missing | `drone_odom_publisher` has no input | `ros2 topic hz /real/mocap/drone1/pose`; the log shows `"drone1: no pose input"` |
 | `/droneK/odom` flaps between `READY_DISARMED` and `NOT_READY` | mocap link gaps (a stale velocity lands the drone) | `make mocap_check` for STALE / SLOW rows |
 | odometry very noisy / rotated | velocity from differencing (`pose` source) / body axes not FLU or world not z-up | lower `velocity_lpf_hz`; redefine the body in QTM |
-| `ros2 topic list` empty | wrong `ROS_DOMAIN_ID` (21 for `swarm_up.sh`) | `ROS_DOMAIN_ID=21 make topics`, or `make dev` |
+| `ros2 topic list` empty | wrong `ROS_DOMAIN_ID` (21 for `swarm_up.sh`) | `ROS_DOMAIN_ID=21 make dev` |
 | `make doctor` row `NO PUBLISHER` | the step is not running, or the domain differs | |
 | marker not detected | print size / dictionary (`drone_marker_cm`, `3x3`), no white margin, light, outside the footprint, focus changed | [calibration/README.md](calibration/README.md) |
 | EKF position off by a constant | the camera pose file is wrong or old | redo the pose ([calibration/README.md](calibration/README.md)) and check the profile reads the right file |
 | drone not reachable | our PC not on the router WiFi, IP moved (compare MAC), another client holds port 23 | `make drones_check` |
 | red bar of `swarm_up.sh` | it names the drone and the missing topics | logs in `~/.magis/logs/<time>/` |
 
-Quick isolation order: `udp_test_send.py` (network + format) -> `make mocap_probe` (our sender's packets) -> `make mocap` (the ROS 2 receiver) -> `rqt_plot`.
+Quick isolation order: `udp_test_send.py` (network + format) -> `make mocap_probe` (our sender's packets) -> `make mocap_check` (the ROS 2 receiver) -> `rqt_plot` inside `make dev`.
 More: `src/magis_bringup/debug/README.md`, `README.md` section 12.
 
 ---
@@ -449,8 +445,8 @@ More: `src/magis_bringup/debug/README.md`, `README.md` section 12.
 
 | Command | What |
 |---|---|
-| `make mocap` | the UDP receiver (options: `config/real.yaml`), live only |
-| `make use real-mocap`, then `make drones`, `make controller` | fly on the mocap (section 6); `make drones FCU=... [MOCAP=false]` |
+| `./swarm_up.sh real_mocap\|vision_test\|real_mocap_camera <drones>` | start the experiment (the `mocap` step is the UDP receiver; options in `config/real.yaml`) |
+| `./swarm_up.sh real_mocap 1,2,3`, `./swarm_controller.sh`, `./swarm_commands.sh` | fly on the mocap (section 6) |
 | `make mocap_probe` | raw UDP check, no ROS |
 | `make mocap_check` | probe + receiver + a live table per body (debug kit) |
 | `make record NAME=x [IMAGES=1]` | (profile real-vision-test) a bag of the inputs into `~/.magis/vision_tests/x_<date>_<time>` |

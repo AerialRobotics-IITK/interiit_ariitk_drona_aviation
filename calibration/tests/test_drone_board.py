@@ -249,6 +249,7 @@ def test_floor_only_session_keeps_the_scale_and_warns(session, tmp_path):
 # the Makefile reads the values (made-up ones) from the cameras file
 # ---------------------------------------------------------------------------------------------------
 def _make_n(target, **kv):
+    target = {"camera": "_real_camera", "ekf_fusion": "_real_ekf_fusion"}.get(target, target)   # the steps are internal since upstream made experiments script-only
     args = ["make", "-n", "-C", REPO, target, "PROFILE=real-camera", "MODE=udp"] + ["%s=%s" % kv_ for kv_ in kv.items()]
     r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
     assert r.returncode == 0, r.stdout

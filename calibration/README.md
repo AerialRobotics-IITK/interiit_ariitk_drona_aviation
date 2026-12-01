@@ -10,7 +10,7 @@ Two things are calibrated, in this order. Everything else in this folder helps w
 
 ```
  chessboard ──► make calibrate ──► cam1_pole.yaml ─┐
-                                                   ├─► make calibration_ext ──► cameras_calibrated.yaml ──► make camera / make ekf_fusion
+                                                   ├─► make calibration_ext ──► cameras_calibrated.yaml ──► camera + EKF steps of ./swarm_up.sh
  ChArUco + drone-marker board on the floor ────────┘        (also corner_grow_px and the marker size scale)
 ```
 
@@ -28,7 +28,7 @@ All tools are plain Python + OpenCV, no ROS, no Docker; `make` runs them on the 
 | **Jetson pole camera** (the one in use) | flat against the roof, lens straight down, in the room centre. Greyscale 1080p JPEG over **Ethernet UDP** (Jetson `192.168.10.2` -> this PC `192.168.10.1`, port 5600). One time on this PC: Ethernet port `192.168.10.1/24`, `net.core.rmem_max=26214400`, `sudo ufw allow 5600/udp` (commands: [src/camera_driver/README.md](../src/camera_driver/README.md)) | power the Jetson, wait about 40 s, `ping 192.168.10.2`, `make cam_check` |
 | **USB C920x** | the same; use an **active** USB cable | `python3 -I check_cameras.py` lists it; `--udev` prints the rule for the fixed name `/dev/cam1`: `sudo cp src/camera_driver/udev/99-c920.rules /etc/udev/rules.d/` (serial inserted), `sudo udevadm control --reload && sudo udevadm trigger` |
 
-`make camera` / `make calibration_ext` find the camera by themselves: Jetson frames on UDP 5600 if they arrive, else the USB camera (`MODE=udp|usb` or
+The camera step of `./swarm_up.sh` and `make calibration_ext` find the camera by themselves: Jetson frames on UDP 5600 if they arrive, else the USB camera (`MODE=udp|usb` or
 `CAM_DEVICE=/dev/videoN` pins it). **Only one program may receive the Jetson stream**: `make stop` before calibrating.
 Camera settings (1920x1080, focus locked, manual exposure 5 ms) are in `src/camera_driver/config/camera_driver.yaml`. **Never change the focus after the intrinsics.**
 
@@ -76,7 +76,7 @@ make calibrate SIZE=9x6 SQUARE=0.025    # inner corners of the board, square sid
 1. It starts the camera driver, opens the ROS `camera_calibration` window (run it from the desktop session, not over ssh).
 2. Hold the chessboard **0.3 to 1 m** from the lens, flat. Move it until all four bars (X, Y, Size, Skew) are green: corners and centre, near and far, **tilted up to 45°** (a board facing the camera head-on cannot give the focal length).
 3. Press **CALIBRATE** (about a minute), then **SAVE**, then close the window. Closing without SAVE writes nothing.
-4. The result is copied to `~/.magis/cameras/`; the old file is kept as `<file>.bak`. Restart `make camera`: the "no intrinsics_file" warning is gone.
+4. The result is copied to `~/.magis/cameras/`; the old file is kept as `<file>.bak`. Restart the experiment (`./swarm_up.sh stop`, then start it again): the "no intrinsics_file" warning is gone.
 
 **Good:** reprojection error below about 0.5 px, and fx close to the previous value (Jetson pole camera: **1137.6 px**; more than 4 % different = another lens, crop or mode).
 The committed copies `calibration/cam1_pole.yaml` and `cam1_c920.yaml` are for a **new PC**: `mkdir -p ~/.magis/cameras && cp calibration/cam1_*.yaml ~/.magis/cameras/`.
@@ -170,16 +170,16 @@ The "after" error is measured on the same pictures as the fit, so it is a consis
 
 | Section | Contents | Read by |
 |---|---|---|
-| `cameras:` | `position`, `R_wc` (optical frame -> world), intrinsics, distortion | `make aruco`, `make ekf_fusion`, `raw_pose_node` |
-| `marker:` | `corner_grow_px`, `size_scale`, fit quality, error before / after per height | profiles `real-camera`, `real-mocap-camera` (`from_cameras_file`): `make camera` and `make ekf_fusion` apply them by themselves; the start lines print the values and where they came from |
+| `cameras:` | `position`, `R_wc` (optical frame -> world), intrinsics, distortion | the detector, `ekf_fusion`, `raw_pose_node` (the camera and EKF steps) |
+| `marker:` | `corner_grow_px`, `size_scale`, fit quality, error before / after per height | profiles `real-camera`, `real-mocap-camera` (`from_cameras_file`): the camera and EKF steps of `./swarm_up.sh` apply them by themselves; the start lines print the values and where they came from |
 | `calibration:` | session, board, reprojection RMS, position sigma | you |
 | `placements:` | every board's solved pose, typed / estimated height | `mocap_board_align.py` |
 
-The marker size used in flight = `drone_marker_cm` x `size_scale`. Override for one run: `make camera MARKER_CM=5.9` (no scale then), `CORNER_GROW=0.8`.
+The marker size used in flight = `drone_marker_cm` x `size_scale`. Override for one run: `./swarm_up.sh real_camera 1 MARKER_CM=5.9` (no scale then), `CORNER_GROW=0.8`.
 
 ### 3.6 Check it on a real drone
 
-Put a drone (or just its marker) flat on the floor on a taped point, `make use real-camera; make camera; make ekf_fusion`, then `make echo T=/raw_aruco_detection/drone1/odom SEC=3`.
+Put a drone (or just its marker) flat on the floor on a taped point, `./swarm_up.sh real_camera 1` (wait for READY), then in `ROS_DOMAIN_ID=21 make dev`: `ros2 topic echo /raw_aruco_detection/drone1/odom`.
 The topic reports the drone's **body centre**, which is 32 mm below its marker: a marker on the floor must read **z = -0.032**, a marker 0.75 m up reads 0.718.
 Do it at the floor and at one height. x and y should be within about 1 to 2 cm. A single reading from 3 m scatters by 2 to 3 cm in z (20 px marker: 0.1 px = 17 mm).
 A constant z error of several cm means the **marker's real size differs from `drone_marker_cm`**: measure it (section 1.4).
@@ -228,7 +228,7 @@ Sessions are large (about 170 MB each): delete old ones in `output/sessions/` wh
 | camera height about 1.4x too big (or small), drone markers at 14 to 20 px | the **print is not 100 %** (A1 file printed on A2) | measure a square; `make calibration_ext SQUARE=<mm>` (the markers inside follow); reprint at 100 % |
 | every placement `not flat`, RMS 10 px or more | raised boards were answered as `floor` | answer `raised`; recapture, or fix `station.yaml` (`free: false`, `raised: true`) and `SOLVE=1` |
 | RMS above 0.5 px | one bad placement (shadow, bent board, person), or the lens file of another camera / focus | find it in the `stations:` line, move its folder away, `SOLVE=1`; check the lens file |
-| z of a marker on the floor off by 5 to 10 cm | the marker's real size is not `drone_marker_cm` | measure it, set `drone_marker_cm` (1.4), restart `make camera` and `make ekf_fusion` |
+| z of a marker on the floor off by 5 to 10 cm | the marker's real size is not `drone_marker_cm` | measure it, set `drone_marker_cm` (1.4), restart `./swarm_up.sh` |
 | `session ... already holds placements` | a new capture would overwrite a session | use another `SESSION=`, or `SOLVE=1` |
 | `a camera container is running` | something holds the camera / UDP port 5600 | `make stop` |
 | `corner_grow_px` outside 0..1.5, markers not found | dark print, glare, whole sheet not in view, markers cut off | matt black, steady light, keep the sheet in the picture |
