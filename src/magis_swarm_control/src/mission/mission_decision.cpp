@@ -4,6 +4,7 @@
 #include "magis_swarm_control/safety/view_fit.hpp"
 #include "magis_swarm_control/low_level_controller/thrust.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -369,6 +370,21 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
       ok = false;
     }
   }
+  // a drone standing far outside the clear camera view: its hold point would be pulled in by more than takeoff_max_view_pull,
+  // a sideways dash just off the floor. 1 Dec 2026: drone4 took off from (-0.70, -1.42) (pulled 85 cm, facing -145 deg) and the
+  // flight controller flagged a crash 1.1 s later. Also catches a pose that flipped at the edge of the picture.
+  for (size_t i = 0; i < records_.size() && i < snap_.drones.size(); ++i) {
+    const Vec3& p = snap_.drones[i].position;
+    const Vec3 above(p.x(), p.y(), h);
+    const double pull = (pullIntoView(view_, above, params_.safety.view.field_width) - above).norm();
+    if (pull > params_.mission.takeoff_max_view_pull) {
+      warn("TAKEOFF refused: " + names_[i] + " at (" + fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ") is " + fmt("%.0f", 100.0 * pull) +
+               " cm outside the clear camera view at h (limit " + fmt("%.0f", 100.0 * params_.mission.takeoff_max_view_pull) +
+               " cm): put it down further inside",
+           out);
+      ok = false;
+    }
+  }
   if (!ok) return;
   if (!params_.mission.takeoff_together)
     out.log_lines.push_back("WARN takeoff_together is false, but only take-off together is implemented: taking off together");
@@ -518,9 +534,18 @@ void MissionDecision::checkProximity(double now, MissionOutput& out) {
         else exempt = true;
         break;
       }
-      if (exempt || d >= s.proximity_land_distance) continue;
+      const auto key = std::make_pair(static_cast<DroneId>(i), static_cast<DroneId>(j));
+      if (exempt || d >= s.proximity_land_distance) {
+        proximity_since_.erase(key);
+        continue;
+      }
+      auto it = proximity_since_.find(key);
+      if (it == proximity_since_.end()) it = proximity_since_.emplace(key, now).first;
+      if (now - it->second < s.proximity_land_persist_time) continue;   // a short dip (noise, a swing) does not land two drones
+      proximity_since_.erase(key);
       out.log_lines.push_back("ERROR [SAFETY] PROXIMITY: " + names_[i] + " and " + names_[j] + " are " + fmt("%.1f", 100.0 * d) +
-                              " cm apart (limit " + fmt("%.0f", 100.0 * s.proximity_land_distance) + " cm): landing");
+                              " cm apart for " + fmt("%.1f", s.proximity_land_persist_time) + " s (limit " +
+                              fmt("%.0f", 100.0 * s.proximity_land_distance) + " cm): landing");
       report_.add("PROXIMITY " + names_[i] + "/" + names_[j] + " " + fmt("%.1f", 100.0 * d) + " cm");
       const std::string why_a = "PROXIMITY: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[j];
       const std::string why_b = "PROXIMITY: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[i];
@@ -715,7 +740,19 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
         warn("GOTO refused: " + names_[a] + " not hovering", out);
         return;
       }
-      const Vec3 p = cmd.has_point ? cmd.point : snap_.drones[b].position;
+      const Vec3 asked = cmd.has_point ? cmd.point : snap_.drones[b].position;
+      // the target is kept where the drone can fly and be seen: height inside the planner's z_min..z_max, then x/y pulled into the
+      // clear camera view at that height. 1 Dec 2026: GOTO 10 10 2 drove drone4 into the view edge, its link and marker were lost there
+      // and it came down outside the area the camera sees in flight.
+      const auto& pl = params_.high_level.planner;
+      Vec3 p = asked;
+      p.z() = std::min(std::max(p.z(), pl.z_min), pl.z_max);
+      p = pullIntoView(view_, p, params_.safety.view.field_width);
+      if ((p - asked).norm() > 0.005)
+        out.log_lines.push_back("[GOTO] " + names_[a] + ": target (" + fmt("%.2f", asked.x()) + ", " + fmt("%.2f", asked.y()) + ", " +
+                                fmt("%.2f", asked.z()) + ") limited to (" + fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " +
+                                fmt("%.2f", p.z()) + "): height " + fmt("%.2f", pl.z_min) + " to " + fmt("%.2f", pl.z_max) +
+                                " m, x/y field_width inside the camera view");
       std::string note;
       const std::string refusal = high_.startGoto(a, p, snap_, note);   // the high level plans the move (minimum jerk)
       if (!refusal.empty()) {
@@ -1261,8 +1298,9 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
           targets.push_back(i < g->paths.size() && !g->paths[i].empty() ? g->paths[i].back() : slotOf(g->movers[i]));
         }
       }
-      const FormationCheck fc = checker_.check(who, targets, snap_, now);
-      if (fc.in_tolerance && fc.in_tolerance_since >= 0.0 && now - fc.in_tolerance_since >= m.hover_hold_time) {
+      // settled on the MEAN error over hover_hold_time (FormationChecker::checkWindow), not on every sample
+      const FormationCheck fc = checker_.checkWindow(who, targets, snap_, now, m.hover_hold_time);
+      if (fc.settled) {
         active_.clear();   // the cursor already points at the next group (it moved on when a group started)
         if (!enterNextGroup(now, out)) {
           for (DroneId id : participants_) high_.setHold(id, slotOf(id));
@@ -1276,8 +1314,8 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
     case FormationStage::HOLD: {
       std::vector<Vec3> targets;
       for (DroneId id : participants_) targets.push_back(slotOf(id));
-      const FormationCheck fc = checker_.check(participants_, targets, snap_, now);
-      if (fc.in_tolerance && fc.in_tolerance_since >= 0.0 && now - fc.in_tolerance_since >= m.command_hold) {
+      const FormationCheck fc = checker_.checkWindow(participants_, targets, snap_, now, m.command_hold);
+      if (fc.settled) {
         setExistingFormation(request_.shape, participants_);   // before endFormation clears participants_
         out.log_lines.push_back("[FORMATION] existing formation: " + request_.shape + " with " +
                                 std::to_string(participants_.size()) + " drones (WAVE follows it)");
@@ -1592,20 +1630,30 @@ void MissionDecision::firmwareLand(DroneRecord& d, const std::string& why, doubl
   out.log_lines.push_back("WARN " + names_[d.id] + ": firmware LAND (" + why + "): throttle only, x/y are not held");
 }
 
-// a drone LAND can act on right now: hovering, or already in the air during its own take-off (handed off or
-// not: landDrone works either way) -- never waits for the swarm to settle into HOVER first
-bool MissionDecision::landable(FlightState f) { return f == FlightState::HOVER || f == FlightState::TAKING_OFF; }
+// a drone LAND can act on right now: every flying state except LANDING itself -- hovering, mid take-off (handed off or not:
+// landDrone works either way), in a formation or in a wave. 1 Dec 2026: LAND was refused while the swarm sat in a formation's
+// SETTLE stage ("no drone is hovering or taking off"), and the two drones still flying could only be brought down with KILL.
+bool MissionDecision::landable(FlightState f) {
+  return f == FlightState::HOVER || f == FlightState::TAKING_OFF || f == FlightState::FORMATION_MAKING_CIRCLE ||
+         f == FlightState::FORMATION_MAKING_LINEAR || f == FlightState::WAVE;
+}
 
-// LAND command: lands every landable drone at once. Used to be refused unless the whole swarm had already
-// reached HOVER, so a take-off that never settles (altitude oscillating, tolerance never met) could only be
-// stopped with KILL (an uncontrolled disarm) instead of a normal descent. Now it always works while any drone
-// is hovering or mid-take-off.
+// LAND command: lands every flying drone at once, in any state (take-off, hover, formation, wave). A running formation or wave
+// is ended first (its drones hold where they are), then every drone starts its own controlled landing from where it is.
+// LAND never waits for the swarm to settle: a take-off or formation that never settles must not leave KILL as the only way down.
 void MissionDecision::landCommand(double now, MissionOutput& out) {
   bool any = false;
   for (const auto& r : records_) any = any || landable(r.flight);
   if (!any) {
-    warn(std::string("LAND refused: swarm is in ") + toString(state_) + ", no drone is hovering or taking off", out);
+    warn(std::string("LAND refused: swarm is in ") + toString(state_) + ", no drone is in the air (or every one is already landing)", out);
     return;
+  }
+  if (inFormationState()) {
+    out.log_lines.push_back("LAND: the running formation is stopped first, every drone lands from where it is");
+    endFormation("LAND command", now, out);
+  } else if (inWaveState()) {
+    out.log_lines.push_back("LAND: the running wave is stopped first, every drone lands from where it is");
+    endWave("LAND command", now, out);
   }
   clearExistingFormation("LAND started", out);
   changeState(SwarmState::LANDING, "LAND command", now, out);
@@ -1719,12 +1767,21 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_cause = ev.code;
   d.fault_since = ev.stamp > 0.0 ? ev.stamp : now;
   d.previous = d.flight;
-  d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
-  d.fault_hold_valid = high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
-  high_.clearHold(d.id);
-  out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
-                          "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
-                              " s (fault_persist_time), or returns to HOVER if it clears first");
+  // LOW_BATTERY: the drone is still tracked (odometry and link are fine), so it is NOT released: it lands at once under this
+  // controller (controlled descent, x/y held). 1 Dec 2026: released for fault_persist_time (4 s), drones drifted 1.2-1.7 m with
+  // nobody holding x/y, out of the camera view, and two came down on the firmware alone.
+  const bool land_now = ev.code == FaultCode::LOW_BATTERY;
+  if (land_now) {
+    out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: controlled landing at once from where it is (the drone is still tracked: the "
+                            "controller is not released)");
+  } else {
+    d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
+    d.fault_hold_valid = high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
+    high_.clearHold(d.id);
+    out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
+                            "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
+                                " s (fault_persist_time), or returns to HOVER if it clears first");
+  }
   report_.add("FAULT " + what);
 
   if (inFormationState() && participant) {   // the plan cannot continue without this drone
@@ -1742,7 +1799,8 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
       endWave("fault: swarm_hover", now, out);
     }
   }
-  if (circular_wave) landDrone(d, "fault in a circular wave: descends first", now, out);
+  if (land_now) landDrone(d, "low battery: controlled landing at once", now, out);
+  else if (circular_wave) landDrone(d, "fault in a circular wave: descends first", now, out);
 }
 
 // the cause went away in time: the drone holds where it is, controller ACTIVE again, back to HOVER

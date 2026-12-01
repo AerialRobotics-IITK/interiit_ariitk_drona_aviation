@@ -55,6 +55,9 @@ std::vector<std::string> validate(const MissionParams& p) {
   nonNegative(o, "script_arm_wait", p.script_arm_wait);
   nonNegative(o, "hover_hold_time", p.hover_hold_time);
   positive(o, "settle_tol", p.settle_tol);
+  positive(o, "settle_peak_tol", p.settle_peak_tol);
+  nonNegative(o, "takeoff_max_view_pull", p.takeoff_max_view_pull);
+  if (p.settle_peak_tol < p.settle_tol) o.push_back("settle_peak_tol must be at least settle_tol");
   nonNegative(o, "command_hold", p.command_hold);
   if (p.max_replans < 0) o.push_back("max_replans must be >= 0");
   nonNegative(o, "precheck_retry", p.precheck_retry);
@@ -144,14 +147,8 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
   nonNegative(o, "fault_return_max_xy", p.fault_return_max_xy);
-  nonNegative(o, "geofence_limit.stop_margin", p.geo_limit.stop_margin);
-  positive(o, "geofence_limit.a_brake", p.geo_limit.a_brake);
-  nonNegative(o, "geofence_limit.lag", p.geo_limit.lag);
-  positive(o, "camera_cone.base_radius", p.cone.base_radius);
-  if (p.cone.apex_z <= p.cone.base_z) o.push_back("camera_cone.apex_z must be above camera_cone.base_z");
-  nonNegative(o, "camera_cone.stop_margin", p.cone.stop_margin);
-  positive(o, "camera_cone.a_brake", p.cone.a_brake);
-  nonNegative(o, "camera_cone.lag", p.cone.lag);
+  positive(o, "proximity_land.distance", p.proximity_land_distance);
+  nonNegative(o, "proximity_land.persist_time", p.proximity_land_persist_time);
   const CameraViewParams& v = p.view;
   nonNegative(o, "camera_view.margin_px", v.margin_px);
   nonNegative(o, "camera_view.field_width", v.field_width);
@@ -199,6 +196,8 @@ std::vector<std::string> validate(const LowLevelParams& p) {
   positive(o, "vel_d_lpf_hz", p.vel_d_lpf_hz);
   positive(o, "accel_lpf_hz", p.accel_lpf_hz);
   positive(o, "max_yaw_rate", p.max_yaw_rate);
+  if (!(p.yaw_lock_heading_deg >= -180.0 && p.yaw_lock_heading_deg <= 180.0)) o.push_back("yaw_lock_heading_deg must be in -180..180");
+  nonNegative(o, "yaw_lock_start_height", p.yaw_lock_start_height);
   positive(o, "stick_per_rad_s", p.stick_per_rad_s);
   positive(o, "stick_per_mps_z", p.stick_per_mps_z);
   positive(o, "stick_per_deg", p.stick_per_deg);

@@ -6,7 +6,7 @@
 namespace magis_swarm_control {
 
 namespace {
-constexpr double RESTORE_RATE = 1.0;    // 1/s, speed pushing a drone back in per metre it is closer than stop_margin (like CameraCone)
+constexpr double RESTORE_RATE = 1.0;    // 1/s, speed pushing a drone back in per metre it is closer than stop_margin (the same restoring push the old camera cone used)
 constexpr double RESTORE_MAX = 0.30;    // m/s, largest push-back speed of the hard wall
 constexpr double MIN_NXY = 0.2;         // an edge plane flatter than this (horizontal part of its unit normal) is not used
 }  // namespace

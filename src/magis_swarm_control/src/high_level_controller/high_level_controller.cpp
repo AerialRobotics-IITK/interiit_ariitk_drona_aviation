@@ -16,6 +16,7 @@ HighLevelController::HighLevelController(const SwarmControlParams& params, const
       separation_(separation),
       holds_(static_cast<size_t>(params.swarm.num_drones)),
       landings_(static_cast<size_t>(params.swarm.num_drones)),
+      gotos_(static_cast<size_t>(params.swarm.num_drones)),
       last_ref_(static_cast<size_t>(params.swarm.num_drones)),
       mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)),
       base_period_(params.wave.period),

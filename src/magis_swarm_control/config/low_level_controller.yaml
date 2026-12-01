@@ -40,10 +40,14 @@ swarm_control_node:
       stick_per_deg: 14.0 # us per degree, only if the tilt map is empty
       tilt_map_deg: [0.0, 1.3, 4.2, 7.2, 12.4, 17.6, 22.0] # measured stick to tilt relation
       tilt_map_us: [0.0, 20.0, 60.0, 100.0, 150.0, 200.0, 300.0] # measured tilt to stick relation
-      yaw_lock: False  # toggle. true = yaw LOCKED: each drone keeps the heading it has when this controller takes it over (the
-                     # take-off hand-off, still on the ground) for the whole flight; it never turns, yaw_kp only corrects drift.
-                     # false = yaw UNLOCKED: no yaw control at all, the yaw stick stays centred (1500) and the firmware's own
-                     # gyro heading hold applies (it can drift slowly). formation.yaw is not used in either case.
+      yaw_lock: true  # toggle. true = yaw LOCKED: EVERY drone holds the same world heading yaw_lock_heading_deg (0 = nose along +x) for the
+                      # whole flight, from the take-off hand-off on; a drone put down at another heading turns there (max_yaw_rate) and
+                      # yaw_kp corrects drift. false = yaw UNLOCKED: no yaw control at all, the yaw stick stays centred (1500) and the
+                      # firmware's own gyro heading hold applies (it can drift slowly). formation.yaw is not used in either case.
+      yaw_lock_heading_deg: 0.0 # deg, world heading held with yaw_lock true (0 = +x, 90 = +y). Until 1 Dec 2026 each drone kept the heading
+                                # it had at the hand-off instead.
+      yaw_lock_start_height: 0.5 # m above the take-off start: below it (during TAKING_OFF) there is no yaw control, the yaw stick stays centred;
+                                 # the turn to yaw_lock_heading_deg starts there. A turn near the floor adds to the spin-up kick.
       yaw_kp: 1.5 # 1/s, yaw error -> turn rate
       max_yaw_rate: 1.0 # rad/s
       stick_per_rad_s: 375.0     # us per rad/s of turn rate

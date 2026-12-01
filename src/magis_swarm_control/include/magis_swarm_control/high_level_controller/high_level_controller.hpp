@@ -141,6 +141,7 @@ class HighLevelController {
   const SeparationChecker& separation_;
   std::vector<HoldReference> holds_;
   std::vector<LandingReference> landings_;   // controlled landing, one per drone
+  std::vector<GotoReference> gotos_;         // GOTO move, one per drone
   std::vector<HoldReference> last_ref_;      // the last valid reference position of every drone (lastReference)
 
   std::future<FormationPlan> plan_;

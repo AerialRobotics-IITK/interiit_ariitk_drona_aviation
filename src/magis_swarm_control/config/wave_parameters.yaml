@@ -14,11 +14,14 @@ swarm_control_node:
       phase_step: 0.0 # rad between neighbours; 0 = automatic 2 pi / n (n = drones in the wave: 2 -> pi, 3 -> 2.094, 4 -> pi/2)
       cycles: 3 # full cycles at full amplitude
       ramp_time: 2.0 # s, quarter wave time(from 0 to A)
-      line_tol: 0.10 # m, largest distance drone is from line before the wave is refused due to not being in formation
+      line_tol: 0.20 # m, largest distance drone is from line before the wave is refused due to not being in formation.
+                     # 0.10 -> 0.20 on 1 Dec 2026: = mission.settle_peak_tol, the largest sample error SETTLE / HOLD accept (their MEAN is
+                     # <= settle_tol 0.10). With 0.10 a formation that had just completed was refused at the wave check (one drone 12.6 cm off).
       # circular: the ring turns while the drones bob; both parts run together (needs the xy circle, check circle_tol)
       laps: 1 # whole laps, so the drones end at their start points
       # the ring turns during the whole wave: the lap time is the wave time, 2 * ramp_time + cycles * period (there is no separate lap_time)
-      circle_tol: 0.10 # m, largest distance drone is from circles radius before the wave is refused due to not being in formation
+      circle_tol: 0.20 # m, largest distance drone is from circles radius before the wave is refused due to not being in formation
+                       # (0.10 -> 0.20 on 1 Dec 2026, = mission.settle_peak_tol; see line_tol)
       # how the ring turns:
       #   rotate_once: `laps` laps spread over the whole wave time above (one slow speed-up and slow-down, the original wave;
       #                uses amplitude, period, cycles, phase_step and max_speed like the linear wave)
