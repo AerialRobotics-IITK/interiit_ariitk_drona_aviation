@@ -23,6 +23,8 @@ class CameraView {
 
   // false: switched off, no camera pose, or a picture the margin leaves nothing of. Then every method is a no-op.
   bool valid() const { return valid_; }
+  // the camera centre in the world (for the occlusion geometry of the take-off stagger); meaningful only when valid()
+  const Vec3& centre() const { return c_; }
 
   // horizontal distance (m) to the nearest edge of the usable view at p's height (positive inside); also the horizontal unit vector
   // that points OUT through that edge

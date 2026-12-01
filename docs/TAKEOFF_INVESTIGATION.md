@@ -196,7 +196,7 @@ time, body-frame drift direction, commanded-vs-measured direction after the hand
 
 ### Phase 3 – the test protocol (every real take-off)
 1. Drone level, **nose along +x**, at the arena centre; check `tmp/mocap_yaw.py` reads yaw ~0, z up +1.
-2. `ROS_DOMAIN_ID=<stack domain> make bag NAME=takeoff_<drone>_<n>` before `ARM`; `TAKEOFF 0.5`; hand on `KILL`; net or tether.
+2. `ROS_DOMAIN_ID=<stack domain> make bag NAME=takeoff_<drone>_<n>` before `ARM`; `TAKEOFF 0.6` (the minimum since 1 Dec, `mission.takeoff_min_height`); hand on `KILL`; net or tether.
 3. Afterwards: `make takeoff_metrics BAG=..` and `./analyze.sh <experiment> <test>`; write the row into section 3.
 4. **Accepted take-off:** hand-off in < 1.5 s, drift at the hand-off < 15 cm, peak gyro roll rate < 0.6 rad/s, HOVER reached, max distance from the
    start < 40 cm in the first 5 s.
