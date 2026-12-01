@@ -3,8 +3,10 @@
 rpty (magisros_msgs/Rpty: roll, pitch, throttle, yaw in us) is stored and held until the next
 message, like a drone_command: a timer re-applies it at 20 Hz so it keeps overriding the
 sticks. 0 releases a channel; all four 0 releases the override. Parameter rpty_timeout (s,
-default 0 = hold until the next message) releases it when no message arrives for that long.
-It carries no AUX channels, so it cannot arm: AUX4 follows the arm latch (node.compute_rc).
+default 0.5, 0 = hold until the next message) releases it when no message arrives for that long:
+the sticks are then centred (roll, pitch, yaw 1500) and the throttle is left in altitude hold, so
+the firmware holds level and height. The swarm controller streams rpty at 50 Hz while it flies a
+drone and sends one all-zero rpty (no timeout needed) when it lets go. It carries no AUX channels, so it cannot arm: AUX4 follows the arm latch (node.compute_rc).
 """
 import struct
 import time
@@ -20,7 +22,7 @@ class RcIoPlugin(Plugin):
 
     def __init__(self, node):
         super().__init__(node)
-        node.declare_parameter("rpty_timeout", 0.0)
+        node.declare_parameter("rpty_timeout", 0.5)
         self.pub = node.create_publisher(RCIn, "~/rc/in", 10)
         node.create_subscription(OverrideRCIn, "~/rc/override", self._on_override, 10, callback_group=self.cb_group)
         # relative name: /droneK/rpty (or /rpty without a namespace)
@@ -56,7 +58,7 @@ class RcIoPlugin(Plugin):
         if timeout > 0.0 and time.monotonic() - self.rpty_time > timeout:
             self.rpty = None
             self.node.release_sticks("rpty")
-            self.node.warn_throttled("rpty_timeout", "rpty: no message for %.1f s, override released" % timeout)
+            self.node.warn_throttled("rpty_timeout", "rpty: no message for %.1f s, override released (sticks centred, altitude hold)" % timeout)
             return
         self._apply_rpty()
 

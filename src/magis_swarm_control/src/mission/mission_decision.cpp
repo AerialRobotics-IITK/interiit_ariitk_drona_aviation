@@ -1,4 +1,7 @@
 #include "magis_swarm_control/mission/mission_decision.hpp"
+#include "magis_swarm_control/mission/fault_hold.hpp"
+#include "magis_swarm_control/safety/start_spread.hpp"
+#include "magis_swarm_control/safety/view_fit.hpp"
 #include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <cmath>
@@ -44,6 +47,7 @@ std::string describeFreeze(const FreezeDecision& f, const SafetyParams& s, const
 // name of a formation stage for the log
 const char* toString(FormationStage s) {
   switch (s) {
+    case FormationStage::SPREAD: return "SPREAD";
     case FormationStage::PLANNING: return "PLANNING";
     case FormationStage::PRECHECK: return "PRECHECK";
     case FormationStage::FLY_MOVE_GROUP: return "FLY_MOVE_GROUP";
@@ -94,7 +98,7 @@ std::string MissionDecision::StateReport::text() const {
 // one record per drone, named drone<id>
 MissionDecision::MissionDecision(const SwarmControlParams& params, HighLevelController& high_level,
                                  const SeparationChecker& separation)
-    : params_(params), high_(high_level), separation_(separation), checker_(params.mission) {
+    : params_(params), high_(high_level), separation_(separation), view_(params.safety.view), checker_(params.mission) {
   const int n = params_.swarm.num_drones;
   for (int i = 0; i < n; ++i) {
     const int hardware = i < static_cast<int>(params_.swarm.swarm_ids.size()) ? params_.swarm.swarm_ids[i] : i + 1;
@@ -184,6 +188,7 @@ MissionOutput MissionDecision::step(const SwarmSnapshot& snap, const std::vector
   applyResults(results, now, out);
   updateDrones(snap, now, out);
   updateFaults(now, out);
+  checkProximity(now, out);
   validateExistingFormation(out);
   updateLanding(now, out);
   checkAllDown(now, out);
@@ -367,20 +372,161 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
   if (!ok) return;
   if (!params_.mission.takeoff_together)
     out.log_lines.push_back("WARN takeoff_together is false, but only take-off together is implemented: taking off together");
+  std::string refusal;
+  if (!planTakeoffGroups(refusal)) {
+    warn("TAKEOFF refused: " + refusal, out);
+    return;
+  }
 
   takeoff_height_ = h;
-  takeoff_started_ = now;
   clearExistingFormation("TAKEOFF started", out);
   changeState(SwarmState::TAKING_OFF, "TAKEOFF command", now, out);
+  takeoff_close_pairs_.clear();
   for (auto& r : records_) {
     r.start_position = snap_.drones[r.id].position;   // (x0, y0, z0)
+    r.takeoff_target = Vec3(r.start_position.x(), r.start_position.y(), h);   // pulled into the camera view at the hand-off
     r.controller = ControllerState::IDLE;
+  }
+  if (takeoff_groups_.size() > 1) {
+    std::string text = "[TAKEOFF] close drones (" + fmt("%.0f", 100.0 * params_.mission.takeoff_stagger_d_min) + " to " +
+                       fmt("%.0f", 100.0 * params_.mission.takeoff_stagger_d_max) + " cm apart) take off one group after the other:";
+    for (size_t g = 0; g < takeoff_groups_.size(); ++g) {
+      text += "\n        group " + std::to_string(g + 1) + ":";
+      for (DroneId id : takeoff_groups_[g]) text += " " + names_[id];
+    }
+    out.log_lines.push_back(text);
+  }
+  launchTakeoffGroup(0, now, out);
+}
+
+// the groups of a staggered take-off: drones whose horizontal centre distance d is d_min < d <= d_max must not be in the same group
+// (greedy: every drone goes to the first group without a close drone). false: some pair is at or below d_min, `refusal` says which
+bool MissionDecision::planTakeoffGroups(std::string& refusal) {
+  const auto& m = params_.mission;
+  takeoff_groups_.clear();
+  takeoff_group_ = 0;
+  const size_t n = std::min(records_.size(), snap_.drones.size());
+  auto dist = [&](size_t i, size_t j) { return (snap_.drones[i].position - snap_.drones[j].position).head<2>().norm(); };
+  if (m.takeoff_stagger_enabled) {
+    for (size_t i = 0; i < n; ++i)
+      for (size_t j = i + 1; j < n; ++j)
+        if (dist(i, j) <= m.takeoff_stagger_d_min) {
+          refusal = names_[i] + " and " + names_[j] + " are only " + fmt("%.1f", 100.0 * dist(i, j)) +
+                    " cm apart (centre to centre), they need more than " + fmt("%.0f", 100.0 * m.takeoff_stagger_d_min) + " cm";
+          return false;
+        }
+  }
+  std::vector<int> group(n, 0);
+  for (size_t i = 0; i < n; ++i) {
+    int g = 0;
+    for (;; ++g) {
+      bool conflict = false;
+      if (m.takeoff_stagger_enabled)
+        for (size_t j = 0; j < i && !conflict; ++j) conflict = group[j] == g && dist(i, j) <= m.takeoff_stagger_d_max;
+      if (!conflict) break;
+    }
+    group[i] = g;
+    if (takeoff_groups_.size() <= static_cast<size_t>(g)) takeoff_groups_.resize(g + 1);
+    takeoff_groups_[g].push_back(records_[i].id);
+  }
+  return true;
+}
+
+// take_off for the drones of group `group`. For group 2 and later every hovering drone that stands close to one of them moves away on a
+// minimum-jerk move (the GOTO planner) to takeoff_stagger_clear_distance from it
+void MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput& out) {
+  const auto& m = params_.mission;
+  takeoff_group_ = group;
+  takeoff_started_ = now;
+  const std::vector<DroneId>& launching = takeoff_groups_[group];
+  for (DroneId id : launching) {
+    DroneRecord& r = records_[id];
+    r.start_position = snap_.drones[id].position;
+    r.controller = ControllerState::IDLE;
+    r.condition_since = -1.0;
     ActionRequest req;
     req.drone = r.id;
     req.action = DroneAction::TAKE_OFF;
-    req.value = h - r.start_position.z();             // magisros wants the altitude above the start point
+    req.value = takeoff_height_ - r.start_position.z();   // magisros wants the altitude above the start point
     out.actions.push_back(req);
-    changeFlight(r, FlightState::TAKING_OFF, "TAKEOFF command", now, out);
+    const std::string why = group == 0 ? std::string("TAKEOFF command") : "take-off group " + std::to_string(group + 1);
+    changeFlight(r, FlightState::TAKING_OFF, why.c_str(), now, out);
+  }
+  if (group == 0) return;
+  out.log_lines.push_back("[TAKEOFF] group " + std::to_string(group + 1) + " of " + std::to_string(takeoff_groups_.size()) +
+                          ": the hovering drones next to it move away");
+  for (DroneRecord& i : records_) {
+    if (i.flight != FlightState::HOVER || i.controller != ControllerState::ACTIVE || i.fault != FaultState::NONE) continue;
+    const Vec3 pi = snap_.drones[i.id].position;
+    std::vector<DroneId> near;
+    for (DroneId j : launching)
+      if ((pi - snap_.drones[j].position).head<2>().norm() <= m.takeoff_stagger_d_max) near.push_back(j);
+    if (near.empty()) continue;
+    Eigen::Vector2d away = Eigen::Vector2d::Zero();
+    for (DroneId j : near) {
+      Eigen::Vector2d a = (pi - snap_.drones[j].position).head<2>();
+      if (a.norm() > 1e-6) away += a.normalized();
+    }
+    if (away.norm() < 1e-6) away = Eigen::Vector2d(1.0, 0.0);
+    away.normalize();
+    double s = 0.0;   // along `away`, until every near drone is takeoff_stagger_clear_distance away
+    for (DroneId j : near) {
+      const Eigen::Vector2d a = (pi - snap_.drones[j].position).head<2>();
+      const double b = a.dot(away), c = a.squaredNorm() - m.takeoff_stagger_clear_distance * m.takeoff_stagger_clear_distance;
+      s = std::max(s, -b + std::sqrt(std::max(0.0, b * b - c)));
+    }
+    Vec3 target(pi.x() + s * away.x(), pi.y() + s * away.y(), takeoff_height_);
+    double worst = 1e9;
+    for (DroneId j : near) worst = std::min(worst, (target - snap_.drones[j].position).head<2>().norm());
+    std::string note;
+    const std::string refusal = high_.startGoto(i.id, target, snap_, note);
+    if (!refusal.empty()) {
+      warn(names_[i.id] + " cannot move away from " + names_[near[0]] + ": " + refusal, out);
+      continue;
+    }
+    for (DroneId j : near) takeoff_close_pairs_.push_back({i.id, j});
+    out.log_lines.push_back("[TAKEOFF] " + names_[i.id] + " moves away from " + names_[near[0]] + " to (" + fmt("%.2f", target.x()) + ", " +
+                            fmt("%.2f", target.y()) + "): " + note + ", " + fmt("%.0f", 100.0 * worst) + " cm from it afterwards");
+    if (worst < m.takeoff_stagger_d_max)
+      warn(names_[i.id] + ": the arena edge stops it at " + fmt("%.0f", 100.0 * worst) + " cm from " + names_[near[0]] + ", less than " +
+               fmt("%.0f", 100.0 * m.takeoff_stagger_d_max) + " cm: the take-off of " + names_[near[0]] + " is close to it",
+           out);
+  }
+}
+
+// two airborne drones (3-D centre distance) closer than proximity_land.distance: both land at once
+void MissionDecision::checkProximity(double now, MissionOutput& out) {
+  const auto& s = params_.safety;
+  if (!s.proximity_land_enabled) return;
+  if (state_ != SwarmState::TAKING_OFF) takeoff_close_pairs_.clear();
+  const size_t n = std::min(records_.size(), snap_.drones.size());
+  for (size_t i = 0; i < n; ++i) {
+    for (size_t j = i + 1; j < n; ++j) {
+      DroneRecord& a = records_[i];
+      DroneRecord& b = records_[j];
+      if (!isAirborne(a.flight) || !isAirborne(b.flight)) continue;
+      if (snap_.drones[i].stamp < 0.0 || snap_.drones[j].stamp < 0.0) continue;
+      if (!snap_.drones[i].odom_fresh || !snap_.drones[j].odom_fresh) continue;
+      const bool a_down = a.flight == FlightState::LANDING, b_down = b.flight == FlightState::LANDING;
+      if (a_down && b_down) continue;
+      const double d = (snap_.drones[i].position - snap_.drones[j].position).norm();
+      bool exempt = false;
+      for (size_t k = 0; k < takeoff_close_pairs_.size(); ++k) {
+        const auto& p = takeoff_close_pairs_[k];
+        if (!((p.first == a.id && p.second == b.id) || (p.first == b.id && p.second == a.id))) continue;
+        if (d >= s.proximity_land_distance) takeoff_close_pairs_.erase(takeoff_close_pairs_.begin() + k);   // apart: normal rules from here
+        else exempt = true;
+        break;
+      }
+      if (exempt || d >= s.proximity_land_distance) continue;
+      out.log_lines.push_back("ERROR [SAFETY] PROXIMITY: " + names_[i] + " and " + names_[j] + " are " + fmt("%.1f", 100.0 * d) +
+                              " cm apart (limit " + fmt("%.0f", 100.0 * s.proximity_land_distance) + " cm): landing");
+      report_.add("PROXIMITY " + names_[i] + "/" + names_[j] + " " + fmt("%.1f", 100.0 * d) + " cm");
+      const std::string why_a = "PROXIMITY: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[j];
+      const std::string why_b = "PROXIMITY: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[i];
+      if (!a_down && a.fault != FaultState::F2_EMERGENCY_STOP) landDrone(a, why_a.c_str(), now, out);
+      if (!b_down && b.fault != FaultState::F2_EMERGENCY_STOP) landDrone(b, why_b.c_str(), now, out);
+    }
   }
 }
 
@@ -397,13 +543,23 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
     const DroneState& d = snap_.drones[r.id];
     // magisros lifted off 0.25 m and handed over: from here this node flies the drone to (x0, y0, h)
     if (d.takeoff_handoff && r.controller != ControllerState::ACTIVE) {
-      high_.setHold(r.id, Vec3(r.start_position.x(), r.start_position.y(), takeoff_height_));
+      // (x0, y0, h), pulled into the clear part of the camera view: a point near the edge is never reached (the force field holds
+      // the drone off it) and the take-off would never settle (1 Dec: drone3 started at y 0.77, wall 0.73, 18 cm off all flight)
+      const Vec3 above(r.start_position.x(), r.start_position.y(), takeoff_height_);
+      r.takeoff_target = pullIntoView(view_, above, params_.safety.view.field_width);
+      high_.setHold(r.id, r.takeoff_target);
       r.controller = ControllerState::ACTIVE;
       const Vec3 moved = d.position - r.start_position;   // what the firmware lift-off did (it has no xy position hold)
       out.log_lines.push_back(names_[r.id] + ": take-off hand-off received, controller ACTIVE, hold point (" +
-                              fmt("%.2f", r.start_position.x()) + ", " + fmt("%.2f", r.start_position.y()) + ", " +
+                              fmt("%.2f", r.takeoff_target.x()) + ", " + fmt("%.2f", r.takeoff_target.y()) + ", " +
                               fmt("%.2f", takeoff_height_) + "); during the firmware lift-off it drifted " +
                               fmt("%.1f", 100.0 * moved.head<2>().norm()) + " cm in xy and rose " + fmt("%.1f", 100.0 * moved.z()) + " cm");
+      const double shift = (r.takeoff_target - above).norm();
+      if (shift > 0.005)
+        out.log_lines.push_back("WARN " + names_[r.id] + ": take-off spot (" + fmt("%.2f", above.x()) + ", " + fmt("%.2f", above.y()) +
+                                ") is closer than field_width " + fmt("%.2f", params_.safety.view.field_width) +
+                                " m to the camera view edge at h: hold point moved " + fmt("%.0f", 100.0 * shift) +
+                                " cm inward. Put the drone down further inside next time.");
     }
     if (r.controller != ControllerState::ACTIVE) {
       all_steady = false;
@@ -411,7 +567,7 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
     }
     any_active = true;
     const bool steady = std::abs(d.position.z() - takeoff_height_) <= m.initial_settle_pos_tol &&
-                        (d.position.head<2>() - r.start_position.head<2>()).norm() <= m.initial_settle_drift_tol;
+                        (d.position.head<2>() - r.takeoff_target.head<2>()).norm() <= m.initial_settle_drift_tol;
     if (!steady) {
       r.condition_since = -1.0;
       all_steady = false;
@@ -420,13 +576,30 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
       if (now - r.condition_since < m.hover_hold_time) all_steady = false;
     }
   }
-  if (!any_taking_off) {   // every take_off was refused
-    changeState(SwarmState::ARMED, "no drone took off", now, out);
+  if (!any_taking_off) {   // every take_off of this group was refused (or its drones have landed)
+    if (takeoffGroupsPending()) {
+      launchTakeoffGroup(takeoff_group_ + 1, now, out);
+      return;
+    }
+    bool others_up = false;
+    for (const auto& r : records_) others_up = others_up || isAirborne(r.flight);
+    if (others_up) changeState(SwarmState::HOVER, "take-off finished", now, out);
+    else changeState(SwarmState::ARMED, "no drone took off", now, out);
     return;
   }
   if (!any_flying) return;   // every drone in the air is in F1 (odometry lost): keep TAKING_OFF, they recover or land (fault_persist_time)
+  // a group is done: its drones are in HOVER and the next group (the drones that stood close to them) takes off
+  auto group_done = [&](const char* caller) {
+    for (auto& r : records_) {
+      if (r.flight != FlightState::TAKING_OFF) continue;
+      if (r.controller == ControllerState::ACTIVE) changeFlight(r, FlightState::HOVER, caller, now, out);
+      else changeFlight(r, FlightState::READY_ARMED, "no hand-off, stays on the ground", now, out);
+    }
+    launchTakeoffGroup(takeoff_group_ + 1, now, out);
+  };
   if (all_steady) {
-    finishTakeoff("every drone steady at h", now, out);
+    if (takeoffGroupsPending()) group_done("take-off group steady at h");
+    else finishTakeoff("every drone steady at h", now, out);
   } else if (now - takeoff_started_ > m.takeoff_timeout) {
     const std::string why = "takeoff_timeout (" + fmt("%.1f", m.takeoff_timeout) + " s)";
     out.log_lines.push_back("ERROR take-off failed: " + why);
@@ -434,10 +607,18 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
     if (!any_active) {
       for (auto& r : records_)
         if (r.flight == FlightState::TAKING_OFF) changeFlight(r, FlightState::READY_ARMED, "take-off timeout", now, out);
-      changeState(SwarmState::ARMED, "take-off timeout, no drone airborne", now, out);
+      if (takeoffGroupsPending()) {
+        launchTakeoffGroup(takeoff_group_ + 1, now, out);
+      } else {
+        bool others_up = false;
+        for (const auto& r : records_) others_up = others_up || isAirborne(r.flight);
+        if (others_up) changeState(SwarmState::HOVER, "take-off timeout, the earlier groups are airborne", now, out);
+        else changeState(SwarmState::ARMED, "take-off timeout, no drone airborne", now, out);
+      }
     } else {
       out.log_lines.push_back("WARN take-off timeout: continuing with the drones that handed over; the others stay armed on the ground");
-      finishTakeoff("take-off timeout", now, out);
+      if (takeoffGroupsPending()) group_done("take-off timeout");
+      else finishTakeoff("take-off timeout", now, out);
     }
   }
 }
@@ -535,9 +716,14 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
         return;
       }
       const Vec3 p = cmd.has_point ? cmd.point : snap_.drones[b].position;
-      high_.setHold(a, p);
+      std::string note;
+      const std::string refusal = high_.startGoto(a, p, snap_, note);   // the high level plans the move (minimum jerk)
+      if (!refusal.empty()) {
+        warn("GOTO refused: " + refusal, out);
+        return;
+      }
       out.log_lines.push_back("[GOTO] " + names_[a] + " flies to " + (cmd.has_point ? std::string("the point") : "where " + names_[b] + " is") + " (" +
-                              fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " + fmt("%.2f", p.z()) + ")");
+                              fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " + fmt("%.2f", p.z()) + "): " + note);
       return;
     }
     case OperatorCommandType::TAKEOFF:
@@ -734,6 +920,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   request_.theta = theta;
   request_.spacing = spacing;
   request_.line_axis = f.line_axis;
+  if (!formationSlotsInView(cmd, out)) return;
 
   const bool circle = cmd.shape == "circle";
   const FlightState flight = circle ? FlightState::FORMATION_MAKING_CIRCLE : FlightState::FORMATION_MAKING_LINEAR;
@@ -748,9 +935,113 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   checker_.reset();
   stage_ = FormationStage::PLANNING;
   stage_since_ = now;
+  if (startSpread(now, out)) return;   // SPREAD first: planning follows once the starts are clear
+  if (spread_refused_) return;         // the formation was refused (no way to separate the starts)
   out.log_lines.push_back(std::string("[STAGE] ") + toString(state_) + ": PLANNING (" + std::to_string(cmd.num_drones) +
                           " drones, shape " + cmd.shape + ")");
   high_.requestPlan(request_, snap_);
+}
+
+// The slots of request_ must lie field_width inside the camera's usable view at the formation height: closer, the force field holds the
+// drone off its slot, SETTLE never passes and the formation never ends (1 Dec 2026: the y-axis line put a slot at y +0.75 with the view
+// edge at 0.83 and the hard wall at 0.73). Refused before anything flies, with the line angles / circle radii that would fit.
+bool MissionDecision::formationSlotsInView(const OperatorCommand& cmd, MissionOutput& out) {
+  if (!view_.valid()) return true;   // no camera pose (mocap, or the view check switched off): nothing to check
+  const double inside = params_.safety.view.field_width;
+  const FormationSlots slots = makeShape(request_.shape, request_);
+  const std::vector<int> bad = slotsNearViewEdge(view_, slots.positions, inside);
+  if (bad.empty()) return true;
+  std::string list;
+  for (int i : bad) {
+    const Vec3& s = slots.positions[i];
+    list += "\n      slot " + std::to_string(i) + " at (" + fmt("%.2f", s.x()) + ", " + fmt("%.2f", s.y()) + ", " + fmt("%.2f", s.z()) +
+            "): " + fmt("%.0f", 100.0 * view_.depth(s)) + " cm inside the view edge";
+  }
+  // what would fit: other line angles (same gap), or smaller circle radii
+  std::string hint;
+  const auto& pl = params_.high_level.planner;
+  if (cmd.shape == "line") {
+    std::string angles;
+    for (int a = 0; a < 180; a += 15) {
+      FormationRequest q = request_;
+      q.line_axis = "x_axis";
+      q.theta = a * M_PI / 180.0;
+      if (slotsNearViewEdge(view_, makeShape("line", q).positions, inside).empty()) angles += (angles.empty() ? "" : ", ") + std::to_string(a);
+    }
+    hint = angles.empty() ? "no line angle fits with this gap: try a smaller gap (>= " +
+                                fmt("%.2f", pl.drone_diameter + pl.min_gap + pl.ds) + " m) or fewer drones"
+                          : "fits at " + angles + " deg from +x, e.g. FORMATION " + std::to_string(cmd.num_drones) + " line " +
+                                fmt("%.2f", request_.spacing) + " " + angles.substr(0, angles.find(','));
+  } else if (cmd.shape == "circle") {
+    const double s = std::sin(M_PI / cmd.num_drones);
+    const double r_min = (pl.drone_diameter + pl.min_gap + pl.ds) / (2.0 * s);
+    double r_fit = -1.0;
+    for (double r = request_.spacing / (2.0 * s) - 0.05; r >= r_min - 1e-9; r -= 0.05) {
+      FormationRequest q = request_;
+      q.spacing = 2.0 * r * s;
+      if (slotsNearViewEdge(view_, makeShape("circle", q).positions, inside).empty()) { r_fit = r; break; }
+    }
+    hint = r_fit > 0.0 ? "a smaller ring fits, e.g. FORMATION " + std::to_string(cmd.num_drones) + " circle " + fmt("%.2f", r_fit)
+                       : "no ring of this many drones fits around the formation centre";
+  }
+  warn("FORMATION refused: " + std::to_string(bad.size()) + " slot(s) closer than field_width " + fmt("%.2f", inside) +
+           " m to the camera view edge (the force field would hold the drone off its slot, it never settles); " + hint + list,
+       out);
+  return false;
+}
+
+// the current positions of the participants (same order as participants_)
+std::vector<Vec3> MissionDecision::participantPositions() const {
+  std::vector<Vec3> p;
+  for (DroneId id : participants_)
+    p.push_back(id >= 0 && id < static_cast<int>(snap_.drones.size()) ? snap_.drones[id].position : Vec3::Zero());
+  return p;
+}
+
+// SPREAD: the planner refuses two starts closer than d_safe + ds. Before planning, such drones are pushed apart
+// (computeStartSpread: horizontal first, a vertical step as the fallback), their hold points move there, and
+// PLANNING starts once the starts stay clear for spread_settle_time. Returns true if the SPREAD stage was entered.
+bool MissionDecision::startSpread(double now, MissionOutput& out) {
+  spread_refused_ = false;
+  spread_targets_.clear();
+  spread_clear_since_ = -1.0;
+  const PlannerParams& pl = params_.high_level.planner;
+  if (!pl.spread_enabled) return false;
+  const std::vector<Vec3> starts = participantPositions();
+  const SpreadResult sr = computeStartSpread(starts, pl, params_.swarm.arena, &view_, params_.safety.view.field_width);
+  if (!sr.needed) return false;
+  const std::string pair = names_[participants_[sr.closest_a]] + " - " + names_[participants_[sr.closest_b]];
+  if (!sr.ok) {
+    const std::string why = "cannot separate " + names_[participants_[sr.fail_a]] + " and " + names_[participants_[sr.fail_b]] +
+                            ": " + sr.reason;
+    warn("FORMATION refused before planning: " + why, out);
+    spread_refused_ = true;
+    endFormation("start spread impossible", now, out);
+    return false;
+  }
+  spread_targets_ = sr.targets;
+  std::string moves;
+  for (size_t i = 0; i < participants_.size(); ++i) {
+    if (!sr.moved[i]) continue;
+    high_.setHold(participants_[i], sr.targets[i]);
+    const Vec3 d = sr.targets[i] - starts[i];
+    moves += "\n      " + names_[participants_[i]] + ": (" + fmt("%.2f", starts[i].x()) + ", " + fmt("%.2f", starts[i].y()) + ", " +
+             fmt("%.2f", starts[i].z()) + ") -> (" + fmt("%.2f", sr.targets[i].x()) + ", " + fmt("%.2f", sr.targets[i].y()) + ", " +
+             fmt("%.2f", sr.targets[i].z()) + "), " + fmt("%.3f", d.norm()) + " m";
+  }
+  out.log_lines.push_back("[SPREAD] starts too close for the planner (closest " + pair + ", margin " + fmt("%.3f", sr.closest_margin) +
+                          " m < ds " + fmt("%.3f", pl.ds) + " m): " + sr.reason + moves);
+  out.log_lines.push_back(std::string("[STAGE] ") + toString(state_) + ": SPREAD (" + std::to_string(participants_.size()) +
+                          " drones, shape " + request_.shape + ")");
+  stage_ = FormationStage::SPREAD;
+  stage_since_ = now;
+  return true;
+}
+
+// PLANNING from the current positions
+void MissionDecision::startPlanning(const char* why, double now, MissionOutput& out) {
+  high_.requestPlan(request_, snap_);
+  setStage(FormationStage::PLANNING, why, now, out);
 }
 
 // moves the cursor to the next move group that has movers and goes to PRECHECK; false if there is none left
@@ -774,6 +1065,14 @@ bool MissionDecision::enterNextGroup(double now, MissionOutput& out) {
     cursor_.group = 0;
   }
   return false;
+}
+
+// every airborne drone whose controller is active holds where it is now (also ends GOTO moves)
+void MissionDecision::holdAirborneHere() {
+  for (DroneRecord& r : records_)
+    if (isAirborne(r.flight) && r.controller == ControllerState::ACTIVE && r.fault == FaultState::NONE &&
+        r.id < static_cast<int>(snap_.drones.size()))
+      high_.setHold(r.id, snap_.drones[r.id].position);
 }
 
 // plans again from the current positions; after max_replans the formation is abandoned
@@ -835,6 +1134,21 @@ void MissionDecision::stopCommand(double now, MissionOutput& out) {
 void MissionDecision::updateFormation(double now, MissionOutput& out) {
   const MissionParams& m = params_.mission;
   switch (stage_) {
+    // SPREAD: the pushed drones fly to their targets; PLANNING once every start pair has stayed clear for spread_settle_time
+    // (judged on the measured positions, half of spread_slack kept for the hover wobble), or after spread_timeout anyway
+    case FormationStage::SPREAD: {
+      const PlannerParams& pl = params_.high_level.planner;
+      const bool clear = startsClear(participantPositions(), pl, 0.5 * pl.spread_slack);
+      if (!clear) spread_clear_since_ = -1.0;
+      else if (spread_clear_since_ < 0.0) spread_clear_since_ = now;
+      if (clear && now - spread_clear_since_ >= pl.spread_settle_time) {
+        startPlanning("starts clear", now, out);
+      } else if (now - stage_since_ >= pl.spread_timeout) {
+        warn("[SPREAD] starts not clear after " + fmt("%.1f", pl.spread_timeout) + " s, planning anyway", out);
+        startPlanning("spread timeout", now, out);
+      }
+      break;
+    }
     // PLANNING: waits for the background plan, refuses on level 4, otherwise prints it and enters the first group
     case FormationStage::PLANNING: {
       if (!high_.planReady()) break;
@@ -1406,10 +1720,11 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_since = ev.stamp > 0.0 ? ev.stamp : now;
   d.previous = d.flight;
   d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
+  d.fault_hold_valid = high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
   high_.clearHold(d.id);
   out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
                           "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
-                          " s (fault_persist_time), or returns to HOVER if it clears first");
+                              " s (fault_persist_time), or returns to HOVER if it clears first");
   report_.add("FAULT " + what);
 
   if (inFormationState() && participant) {   // the plan cannot continue without this drone
@@ -1443,14 +1758,32 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_since = -1.0;
   const bool have = ev.drone < static_cast<int>(snap_.drones.size());
   const bool resume_takeoff = d.flight == FlightState::TAKING_OFF && have && snap_.drones[d.id].takeoff_handoff;
+  std::string where = "holding the current position";
   if (have) {
-    Vec3 hold = snap_.drones[d.id].position;
-    if (resume_takeoff) hold.z() = takeoff_height_;   // one take-off: on from where it is (x/y kept), no restart from the ground
+    const Vec3 now_at = snap_.drones[d.id].position;
+    Vec3 hold = now_at;
+    if (resume_takeoff) {
+      hold = d.takeoff_target;      // one take-off: on to its take-off hold point (the steady check is against it), no restart
+    } else {
+      // back to the reference it had when the fault started, not where the firmware let it drift (see fault_hold.hpp)
+      const FaultResume r = resumeHoldAfterFault(now_at, d.fault_hold_valid, d.fault_hold, params_.safety.fault_return_max_xy);
+      hold = r.hold;
+      if (r.restored_xy)
+        where = "back to its pre-fault point (" + fmt("%.2f", hold.x()) + ", " + fmt("%.2f", hold.y()) + ", " + fmt("%.2f", hold.z()) +
+                "), drifted " + fmt("%.0f", 100.0 * (now_at - hold).norm()) + " cm";
+      else if (r.restored_z)
+        where = "back to its pre-fault height " + fmt("%.2f", hold.z()) + " m (dz " + fmt("%+.0f", 100.0 * (now_at.z() - hold.z())) +
+                " cm), x/y kept: drifted " + fmt("%.0f", 100.0 * std::hypot(now_at.x() - d.fault_hold.x(), now_at.y() - d.fault_hold.y())) +
+                " cm > fault_return_max_xy";
+    }
     high_.setHold(d.id, hold);
   }
+  d.fault_hold_valid = false;
   d.controller = ControllerState::ACTIVE;
   out.log_lines.push_back("[SAFETY] " + names_[d.id] + ": cause cleared (" + ev.detail + ")\n        response: " +
-                          (resume_takeoff ? "take-off continues to h from the current position" : "back under control, holding the current position") +
+                          (resume_takeoff ? "take-off continues to its hold point (" + fmt("%.2f", d.takeoff_target.x()) + ", " +
+                                                fmt("%.2f", d.takeoff_target.y()) + ", " + fmt("%.2f", d.takeoff_target.z()) + ")"
+                                          : "back under control, " + where) +
                           ", controller ACTIVE");
   if (d.flight == FlightState::FORMATION_MAKING_CIRCLE || d.flight == FlightState::FORMATION_MAKING_LINEAR ||
       d.flight == FlightState::WAVE)

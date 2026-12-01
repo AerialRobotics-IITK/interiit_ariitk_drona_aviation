@@ -9,7 +9,7 @@
 # After a change: restart make camera and make ekf_fusion (nothing to build). A wrong drone marker size scales the camera distance 1:1:
 # 2 % too small = the drone reads ~6 cm too high at 3.2 m below the camera.
 
-drone_marker_cm: 5.5            # cm, ArUco markers on the drones (custom 3x3 dictionary, ids 1..10; marker K = drone K)
+drone_marker_cm: 6.0           # cm, ArUco markers on the drones (custom 3x3 dictionary, ids 1..10; marker K = drone K)
 
 calibration:                    # the ChArUco board lying on the floor for the roof camera pose (locate_roof_camera.py)
   board: boards/charuco_8x6_85mm_A1.yaml   # board file, relative to calibration/ (must match the print: 8 x 6 squares)
