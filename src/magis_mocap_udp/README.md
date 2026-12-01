@@ -16,9 +16,9 @@ The lab's motion capture (Qualisys) runs on a **ROS 1** PC. This package brings 
 | What | Command | Details |
 |---|---|---|
 | raw UDP check (no ROS) | `make mocap_probe` | MOCAP_README.md 4.2 |
-| the receiver | `make mocap` (options: `src/magis_bringup/config/real.yaml`) | 4.3 to 4.5 |
+| check the receiver | `make mocap_check` (the receiver is the `mocap` step of every experiment; options: `src/magis_bringup/config/real.yaml`) | 4.3 to 4.5 |
 | camera pose in the mocap frame | `make mocap_extrinsics RUN=calib_...` | 7 |
-| fly on the mocap | `make use real-mocap`, `make mocap`, `make drones`, `make controller` | 6 |
+| fly on the mocap | `./swarm_up.sh real_mocap 1,2,3`, `./swarm_controller.sh`, `./swarm_commands.sh` | 6 |
 
 | File | What |
 |---|---|

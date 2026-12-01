@@ -810,7 +810,7 @@ def drone_marker_section(rows, meta, say):
         fit["grow_px"], fit["scale"], fit["resid_px"], fit["n"]))
     if fit["separated"]:
         say("   the drone pipeline reads a %.1f mm marker right with corner_grow_px %.2f and marker size %.2f mm: configure the "
-            "drones' MEASURED marker size x %.4f (make camera / ekf_fusion do it from this file)" % (
+            "drones' MEASURED marker size x %.4f (the camera and EKF steps of ./swarm_up.sh do it from this file)" % (
                 1e3 * size_nom, fit["grow_px"], 1e3 * size_nom * fit["scale"], fit["scale"]))
     else:
         say("   [WARN] the marker sizes in the picture hardly differ (all placements at about the same height): only "
@@ -1169,7 +1169,7 @@ def finish(args, results, marker_rows, stations, board, test, log, drone_rows=No
     os.makedirs(args.out, exist_ok=True)
     path = os.path.join(args.out, "cameras_calibrated.yaml")
     with open(path, "w") as f:
-        f.write("# written by calibration/calibrate_environment.py - use with: make aruco ARGS=\"cameras_file:=%s\"\n"
+        f.write("# written by calibration/calibrate_environment.py - read by the camera and EKF steps of ./swarm_up.sh (profiles real-camera, real-mocap-camera): %s\n"
                 % path)
         yaml.safe_dump(out, f, sort_keys=False)
     with open(os.path.join(args.out, "environment_report.txt"), "w") as f:
@@ -1187,8 +1187,9 @@ def finish(args, results, marker_rows, stations, board, test, log, drone_rows=No
     say("wrote %s" % path)
     say("report: %s    check images: %s" % (os.path.join(args.out, "environment_report.txt"),
                                            os.path.join(args.out, "check_cam*_*.jpg (green = detected, red = reprojected)")))
-    say("use it:  make aruco 2 ARGS=\"cameras_file:=%s%s\"" % (
-        path, " corner_grow_px:=%.2f" % cal_marker["corner_grow_px"] if cal_marker else ""))
+    say("use it:  ./swarm_up.sh real_camera <drones>  reads %s%s" % (
+        path, " (corner_grow_px %.2f, marker size scale %.4f from it)" % (
+            cal_marker["corner_grow_px"], cal_marker.get("size_scale", 1.0)) if cal_marker else ""))
     return dict(results=results, marker_rows=marker_rows, marker=cal_marker, path=path)
 
 

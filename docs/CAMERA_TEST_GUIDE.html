@@ -60,10 +60,10 @@ watch the output the first time. Details of each tool: <code>calibration/README.
 <p>The drone <b>flies on the camera</b>: its position <code>/drone1/odom</code> comes only from the roof camera through the ArUco detector and the
 EKF. The lab <b>mocap only watches</b>: it is the reference for the graphs and never goes into the controller (experiment <code>real_mocap_camera</code>).
 Before flying, the same camera is checked against the mocap without flying (experiment <code>vision_test</code>).</p>
-<div class="flow">Jetson pole camera -> make camera (driver + ArUco detector) -> /real/camera/markers
+<div class="flow">Jetson pole camera -> camera step (driver + ArUco detector) -> /real/camera/markers
    -> ekf_fusion (+ drone IMU, attitude) -> /ekf2/drone1/odom -> /drone1/odom -> CONTROLLER (flies)
 
-Lab mocap (QTM) -> lab PC sender (UDP) -> make mocap -> /real/mocap/drone1/{pose,velocity}
+Lab mocap (QTM) -> lab PC sender (UDP) -> mocap step -> /real/mocap/drone1/{pose,velocity}
    -> recorded, drawn next to the EKF afterwards ONLY (never used for flying)</div>
 <p>Two camera files, both for the camera where it stands now (<code>real_mocap_camera</code> refuses to start without them):</p>
 <table>
@@ -89,10 +89,10 @@ prints "docker: command not found" and then "stopped", but stops <b>nothing</b>.
 <td>The vision test has its own <code>corner_grow_px</code> in <code>profiles/real-vision-test.yaml</code>; the flights take it from <code>cameras_calibrated.yaml</code>.
 Look at both numbers (the start lines print them) when you compare results. <code>CORNER_GROW=&lt;px&gt;</code> on the command line overrides one run.</td></tr>
 <tr><td>One program per device.</td>
-<td>Only one program may receive the Jetson stream (UDP port 5600), and only one may hold a drone's port 23. Stop <code>cam_check</code> before <code>make camera</code>;
+<td>Only one program may receive the Jetson stream (UDP port 5600), and only one may hold a drone's port 23. Stop <code>cam_check</code> before starting an experiment;
 <code>make stop</code> clears leftovers (a stale <code>magis-dbg-drones</code> blocks the drone).</td></tr>
 <tr><td>The scripts run on ROS domain <b>21</b>; hand-started <code>make</code> commands default to <b>0</b>.</td>
-<td>Add <code>ROS_DOMAIN_ID=21</code> to every <code>make echo / hz / eval / record / bag / doctor</code> that must see a <code>swarm_up.sh</code> stack.</td></tr>
+<td>Add <code>ROS_DOMAIN_ID=21</code> to every <code>make dev / eval / record / bag / doctor</code> that must see a <code>swarm_up.sh</code> stack.</td></tr>
 <tr><td>Stop with the stop commands, never by closing windows.</td>
 <td>Closing a terminal leaves containers running. Land and disarm before <code>./swarm_up.sh stop</code> (it cuts the drone link).</td></tr>
 </table>
@@ -123,7 +123,7 @@ Look at both numbers (the start lines print them) when you compare results. <cod
 make calibrate                          <span class="c"># Jetson pole camera -> ~/.magis/cameras/cam1_pole.yaml   (MODE=usb: the USB camera)</span></pre>
 <p>Hold the 10 x 7 chessboard (A4, glued flat) 0.3 to 1 m from the lens, move it until all four bars are green (corners, centre, near, far, tilted up to 45 deg),
 press CALIBRATE, then <b>SAVE</b>, close the window. Good: reprojection error below about 0.5 px and fx near 1137.6 px. <code>SIZE=9x6 SQUARE=0.025</code> are the defaults
-(inner corners, square side in <b>metres</b>). Restart <code>make camera</code> afterwards.</p>
+(inner corners, square side in <b>metres</b>). Restart the experiment afterwards.</p>
 
 <h3>4.2 Camera pose in the room (ChArUco + drone-marker board on the floor)</h3>
 <p>Print <code>calibration/boards/charuco_7x5_85mm_drone_A1.pdf</code> at <b>100 %</b>, glue it flat on a rigid board and <b>measure one printed square (85 mm)</b>. Tape a cross and a +y arrow
@@ -147,19 +147,17 @@ Answer by what you did: a raised board answered as <code>floor</code> is forced 
 <tr><td><code>corner_grow_px</code>, <code>marker size scale</code></td><td>0 to 1.5 px (about 0.7 to 1.0 here); 0.97 to 1.03</td></tr>
 <tr><td>x / y / z error "before -> after"</td><td>x, y within about 5 mm, z within about 10 mm above 0.6 m</td></tr>
 </table>
-<p><b>Check on a drone</b> (props off): marker flat on the floor on a taped point, <code>make use real-camera; make camera; make ekf_fusion</code>, then
-<code>ROS_DOMAIN_ID=21 make echo T=/raw_aruco_detection/drone1/odom SEC=3</code>. The topic is the drone's body centre, 32 mm below its marker: a marker on the floor must read
+<p><b>Check on a drone</b> (props off): marker flat on the floor on a taped point, <code>./swarm_up.sh real_camera 1</code> (wait for READY), then in <code>ROS_DOMAIN_ID=21 make dev</code>:
+<code>ros2 topic echo /raw_aruco_detection/drone1/odom</code>. The topic is the drone's body centre, 32 mm below its marker: a marker on the floor must read
 <b>z = -0.032</b>, x and y within 1 to 2 cm. A constant z error of several cm = the marker's real size differs from <code>drone_marker_cm</code>.</p>
 
 <h3>4.3 Camera pose in the mocap frame (once per camera position, props OFF)</h3>
 <p><b>Why:</b> the mocap's frame differs from the room frame; this file lets the analysis put the mocap next to the camera's numbers. Drone 1 itself is the plate: it carries
 ArUco marker 1 and is the mocap body <code>drone1</code>.</p>
-<pre>make use real-vision-test
-make mocap                                         <span class="c"># terminal 1: mocap receiver -> /real/mocap/drone1/pose</span>
-make camera                                        <span class="c"># terminal 2: camera driver + ArUco detector (+ raw detection /raw_aruco_detection/drone1/odom)</span>
-make record NAME=calib IDS=1                       <span class="c"># terminal 3: start recording</span></pre>
+<pre>./swarm_up.sh vision_test 1                        <span class="c"># terminal 1: mocap, camera + detector, drone link, EKF. Wait for the green READY bar</span>
+./swarm_commands.sh                                <span class="c"># terminal 2: pane record: type calib, Enter, then move the drone (below); Ctrl-C ends it</span></pre>
 <p><b>While recording, 60 to 120 s:</b> carry drone 1 slowly (under 0.5 m/s) under the camera: cover the whole picture area, heights from the floor to about 1.5 m,
-tilt +-20 to 30 deg both ways, turn a full circle. Never hide the marker from the camera or the balls from the mocap. Then Ctrl-C in terminal 3 and:</p>
+tilt +-20 to 30 deg both ways, turn a full circle. Never hide the marker from the camera or the balls from the mocap. Then Ctrl-C in the pane <code>record</code> and:</p>
 <pre>make mocap_extrinsics RUN=latest                   <span class="c"># drone 1 is the default body; a plate: ARGS="--mocap-topic /real/mocap/charuco/pose"</span></pre>
 <table>
 <tr><th style="width:30%">Output</th><th>Good result</th></tr>
@@ -167,7 +165,7 @@ tilt +-20 to 30 deg both ways, turn a full circle. Never hide the marker from th
 <td>sideways residual ("residual in the camera axes") below about 8 mm; rotation residual median a few degrees; <b>no WARNING lines</b>
 (a warning names what was missing: more area, more height, more rotation; record again)</td></tr>
 </table>
-<p>Stop: Ctrl-C in terminals 1 and 2 (or <code>make stop</code>).</p>
+<p>Stop: <code>./swarm_commands.sh stop</code> and <code>./swarm_up.sh stop</code>.</p>
 
 <!-- ============================================================ -->
 <h2>5. Phase 2: accuracy check with live graphs (no flight)</h2>
@@ -206,7 +204,7 @@ Stop: <code>./vision_compare.sh stop</code> and <code>./swarm_up.sh stop</code>.
 <tr><td>3</td><td><code>./swarm_commands.sh</code></td><td>the command panes (ARM, TAKEOFF, LAND, KILL, STOP, STATUS, ...)</td></tr>
 </table>
 <div class="box warn"><b class="t">Before ARM (propellers off)</b>
-<code>ROS_DOMAIN_ID=21 make doctor</code>: everything required is <code>ok</code>. <code>ROS_DOMAIN_ID=21 make echo T=/ekf2/drone1/odom SEC=3</code> with the drone on the floor, nose along +x (the controller's yaw reference):
+<code>ROS_DOMAIN_ID=21 make doctor</code>: everything required is <code>ok</code>. in <code>ROS_DOMAIN_ID=21 make dev</code>: <code>ros2 topic echo /ekf2/drone1/odom</code>, with the drone on the floor, nose along +x (the controller's yaw reference):
 x, y about the floor point, <b>z about 0</b> (the earlier failed take-off read -0.10 m) and yaw about 0 (it read -98 deg). The drone should be near the middle of the camera view; fresh camera data at 25 to 30 fps.
 Take off soon after arming.</div>
 <table>
@@ -247,7 +245,7 @@ The clock delay between camera and mocap is not removed: during fast motion a fe
 <h3>8.1 No camera picture (Jetson pole camera)</h3>
 <p>The Jetson sends greyscale 1080p JPEG frames over Ethernet UDP (<code>192.168.10.2</code> to <code>192.168.10.1</code>, port 5600; exposure is set on the Jetson).
 Check, in order: <code>ping 192.168.10.2</code> (Jetson up, about 40 s after power-on); the Ethernet port has <code>192.168.10.1/24</code>; <code>sudo ufw allow 5600/udp</code>;
-<b>only one program receives the stream</b> (<code>make stop</code>; not together with <code>pole_viewer.py</code>); <code>make cam_check</code>. USB camera instead: <code>make camera MODE=usb</code>
+<b>only one program receives the stream</b> (<code>make stop</code>; not together with <code>pole_viewer.py</code>); <code>make cam_check</code>. USB camera instead: <code>./swarm_up.sh real_camera 1 MODE=usb</code>
 (its exposure is applied again once the stream runs; picture too dark: raise <code>exposure_time_absolute</code> in <code>src/camera_driver/config/camera_driver.yaml</code>, not the gain).</p>
 
 <h3>8.2 Calibration: board not found, or a bad result</h3>
@@ -256,18 +254,16 @@ raised boards were answered as <code>floor</code>. Camera height 1.4 times too b
 One odd placement (shadow, person): move its folder out of <code>calibration/output/sessions/&lt;name&gt;/</code>, then <code>make calibration_ext SOLVE=1</code>. More: <code>calibration/README.md</code> section 6.
 The old 8 x 6 board: <code>make calibration_ext CALIB_BOARD=old</code>.</p>
 
-<h3>8.3 "A new program receives nothing" (make echo / bag / hz show no messages)</h3>
-<p><b>Cause:</b> leftover shared-memory files of killed programs. <code>Error 124</code> from <code>make echo ... SEC=3</code> only means "3 s passed with nothing printed". Fixes, in order:</p>
+<h3>8.3 "A new program receives nothing" (a ros2 command in make dev or make bag shows no messages)</h3>
+<p><b>Cause:</b> leftover shared-memory files of killed programs. Fixes, in order:</p>
 <ol>
 <li><code>./swarm_up.sh stop</code> when nothing runs: it also deletes the leftover files (<code>ls /dev/shm | grep fastrtps</code> = none).</li>
-<li>Tell the new program to use UDP:
-<pre>ROS_DOMAIN_ID=21 make echo T=/drone1/odom SEC=5 TTY="-t -e FASTRTPS_DEFAULT_PROFILES_FILE=/home/magis/.magis/sitl/udp_only.xml"
-<span class="c"># the same TTY="..." works for make bag / make hz. In the (magis-foxy) shell of make dev:</span>
-export FASTRTPS_DEFAULT_PROFILES_FILE=/home/magis/.magis/sitl/udp_only.xml; ros2 daemon stop
+<li>Tell the new program to use UDP (in the <code>(magis-foxy)</code> shell of <code>make dev</code>):
+<pre>export FASTRTPS_DEFAULT_PROFILES_FILE=/home/magis/.magis/sitl/udp_only.xml; ros2 daemon stop
 ros2 topic echo --qos-reliability best_effort /drone1/odom</pre></li>
 </ol>
-<p class="small">Do not judge with plain <code>ros2 topic hz</code> (Foxy cannot read best-effort sensor topics with it): use <code>make hz T=...</code>.
-The host's own ROS (Humble) does not know our messages: use <code>make echo / hz / topics</code> or <code>make dev</code>.</p>
+<p class="small">Do not judge with plain <code>ros2 topic hz</code> (Foxy cannot read best-effort sensor topics with it): use <code>ros2 topic echo --qos-reliability best_effort</code> or <code>make doctor</code>.
+The host's own ROS (Humble) does not know our messages: use <code>make dev</code> or <code>make doctor</code>.</p>
 
 <h3>8.4 "./swarm_up.sh stop" says "docker: command not found"</h3>
 <p>It was typed in the <code>(magis-foxy)</code> shell. Type <code>exit</code>, run it in a normal terminal. Nothing was stopped.</p>
