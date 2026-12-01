@@ -82,9 +82,7 @@ The firmware has one mixer, so a model for MagisV2 must be a quad X with this ch
   The motors, props and guards follow `arm`, but the Pluto body mesh's arms are fixed at
   46 mm. With a different arm length, scale the body mesh (`<scale>` of the `body` visual)
   or use your own, or the motors float past the arm ends. This is visual only.
-  Mesh `<scale>` converts the mesh's units to metres. Check every change with
-  `make preview MODEL=my_quad` (images in `~/.magis/sitl/preview/`: iso, top, side, next to
-  RGB axes and a 160 mm square; rendered without drift). Front props red and rear blue make the heading visible.
+  Mesh `<scale>` converts the mesh's units to metres. Check every change in Gazebo (`./swarm_up.sh gazebo_camera 1`). Front props red and rear blue make the heading visible.
 
 ### 4. Numbers: `hardware.yaml`
 
@@ -112,7 +110,6 @@ The firmware has one mixer, so a model for MagisV2 must be a quad X with this ch
 ```bash
 cd ~/magis_ws
 make build                          # installs the new folder (models are installed by colcon)
-make preview MODEL=my_quad          # looks right? axes: red +X (front), green +Y, blue +Z
 ```
 
 Then fly it: `make drones MODEL=my_quad DRIFT=0` (profile gazebo-camera). Your own swarm manager uses
