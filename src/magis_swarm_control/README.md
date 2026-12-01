@@ -131,6 +131,7 @@ low_level:
 * Roll and pitch are always computed in each drone's own heading frame from the measured yaw, so position control works at any heading.
   A wrong yaw in the odometry (e.g. a flipped marker) still spoils x/y control, locked or not.
 * A drone whose controller is released and taken over again in flight turns back to `yaw_lock_heading_deg`.
+* During take-off the turn starts only `yaw_lock_start_height` (0.5 m) above the take-off spot; below it the yaw stick stays centred.
 * In the flight log CSV, `cmd_yaw_deg` is the heading actually held (unlocked: the measured one); `yaw_d` still shows `formation.yaw`.
 * Gazebo check (1 Dec 2026, 3 drones spawned at 0 / 90 / -135 deg, take-off to 1 m, 20 s hover, land): locked, every drone stayed
   within 0.5 deg of its start heading; unlocked, two drones drifted 21 and 23 deg in about 45 s.

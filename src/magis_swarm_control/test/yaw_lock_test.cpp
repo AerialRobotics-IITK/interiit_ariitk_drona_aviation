@@ -93,3 +93,17 @@ TEST(YawLock, UnlockedKeepsRollPitchInTheHeadingFrame) {
   EXPECT_EQ(steer.pitch_us, free.pitch_us);
   EXPECT_EQ(free.yaw_us, STICK_CENTRE);
 }
+
+// take-off below low_level.yaw_lock_start_height (DesiredState::yaw_hold, set by the node): no turn yet, the yaw stick stays centred
+TEST(YawLock, NoTurnWhileTheTakeOffIsBelowTheStartHeight) {
+  LowLevelController c(params(true));
+  c.activate(drone(1.2), 0.0);                                    // 69 deg from +x
+  DesiredState d = hover(0.0);
+  d.yaw_hold = true;
+  const auto held = c.update(drone(1.2), d, 0.0, 0.02);
+  EXPECT_EQ(held.command.yaw_us, STICK_CENTRE);
+  EXPECT_EQ(held.debug.yaw_rate_deg_s, 0.0);
+  d.yaw_hold = false;                                             // above the start height: the turn to +x begins
+  const auto turning = c.update(drone(1.2), d, 0.02, 0.02);
+  EXPECT_GT(turning.command.yaw_us, STICK_CENTRE);
+}

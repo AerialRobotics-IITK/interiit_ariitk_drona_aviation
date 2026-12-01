@@ -25,7 +25,8 @@ swarm_control_node:
         enabled: true
       fcu_disarmed: # the FCU reports disarmed while the drone is airborne
         enabled: true
-      low_battery: # the FCU low-battery flag
+      low_battery: # the FCU low-battery flag. Response: a controlled landing AT ONCE, the controller is not released (the drone is still
+                   # tracked); every other fault releases it for fault_persist_time first. Since 1 Dec 2026 (it used to drift 1-1.7 m first).
         enabled: true
       signal_loss: # the FCU signal-loss flag
         enabled: true

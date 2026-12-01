@@ -1739,12 +1739,21 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_cause = ev.code;
   d.fault_since = ev.stamp > 0.0 ? ev.stamp : now;
   d.previous = d.flight;
-  d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
-  d.fault_hold_valid = high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
-  high_.clearHold(d.id);
-  out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
-                          "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
-                              " s (fault_persist_time), or returns to HOVER if it clears first");
+  // LOW_BATTERY: the drone is still tracked (odometry and link are fine), so it is NOT released: it lands at once under this
+  // controller (controlled descent, x/y held). 1 Dec 2026: released for fault_persist_time (4 s), drones drifted 1.2-1.7 m with
+  // nobody holding x/y, out of the camera view, and two came down on the firmware alone.
+  const bool land_now = ev.code == FaultCode::LOW_BATTERY;
+  if (land_now) {
+    out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: controlled landing at once from where it is (the drone is still tracked: the "
+                            "controller is not released)");
+  } else {
+    d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
+    d.fault_hold_valid = high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
+    high_.clearHold(d.id);
+    out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
+                            "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
+                                " s (fault_persist_time), or returns to HOVER if it clears first");
+  }
   report_.add("FAULT " + what);
 
   if (inFormationState() && participant) {   // the plan cannot continue without this drone
@@ -1762,7 +1771,8 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
       endWave("fault: swarm_hover", now, out);
     }
   }
-  if (circular_wave) landDrone(d, "fault in a circular wave: descends first", now, out);
+  if (land_now) landDrone(d, "low battery: controlled landing at once", now, out);
+  else if (circular_wave) landDrone(d, "fault in a circular wave: descends first", now, out);
 }
 
 // the cause went away in time: the drone holds where it is, controller ACTIVE again, back to HOVER
