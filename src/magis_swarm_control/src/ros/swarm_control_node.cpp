@@ -45,11 +45,11 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
     const SafetyParams& s = params_.safety;
     auto on = [](bool b) { return b ? "on" : "OFF"; };
     RCLCPP_INFO(get_logger(),
-                "safety measures: ODOM_LOST %s | LINK_LOST %s | GEOFENCE %s | CRASH %s | FCU_DISARMED %s | LOW_BATTERY %s | SIGNAL_LOSS %s | "
-                "freeze TOO_CLOSE %s, OFF_PATH %s, LAGGING %s | camera cone %s | collision filter %s",
-                on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.geofence_enabled), on(s.crash_enabled),
+                "safety measures: ODOM_LOST %s | LINK_LOST %s | CRASH %s | FCU_DISARMED %s | LOW_BATTERY %s | SIGNAL_LOSS %s | "
+                "freeze TOO_CLOSE %s, OFF_PATH %s, LAGGING %s | collision filter %s",
+                on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.crash_enabled),
                 on(s.fcu_disarmed_enabled), on(s.low_battery_enabled), on(s.signal_loss_enabled), on(s.too_close_enabled),
-                on(s.off_path_enabled), on(s.lagging_enabled), on(s.cone.enabled), on(s.collision.enabled));
+                on(s.off_path_enabled), on(s.lagging_enabled), on(s.collision.enabled));
   }
   if (params_.safety.cone.enabled)
     RCLCPP_INFO(get_logger(), "camera cone: radius %.2f m at z = %.2f m, vertex (radius 0) at (%.2f, %.2f, %.2f) m; drones are stopped %.0f cm inside it",
@@ -66,7 +66,7 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                   std::min({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), std::max({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), v.margin_px,
                   100.0 * v.field_width, v.push_speed, 100.0 * v.stop_margin, v.outside_return_after, v.origin[0], v.origin[1], v.return_speed);
     } else if (v.enabled) {
-      RCLCPP_WARN(get_logger(), "camera view force field OFF: enabled in config/geofence.yaml, but no camera pose was loaded (swarm_control.launch.py cameras_file:=...), "
+      RCLCPP_WARN(get_logger(), "camera view force field OFF: enabled in config/safety.yaml, but no camera pose was loaded (swarm_control.launch.py cameras_file:=...), "
                                 "so the edge of the camera's picture is not known: drones are NOT held inside the view");
     }
   }
@@ -166,9 +166,6 @@ void SwarmControlNode::controlTick() {
   }
   const std::vector<CollisionResult> filtered = collision_->apply(agents);
   const bool use_filter = params_.safety.collision.enabled;
-  // the boundary: the arena walls (horizontal) and the camera cone are limited TOGETHER. A drone's outward speed through each of them is cut
-  // so it can always stop inside, and the two limits are applied in turn until neither changes the velocity any more (a corner of the arena
-  // near the cone surface: cutting one must not give the other back), at most 3 sweeps.
   std::vector<Vec3> vel_out(n);
   for (size_t i = 0; i < n; ++i) {
     vel_out[i] = filtered[i].velocity;

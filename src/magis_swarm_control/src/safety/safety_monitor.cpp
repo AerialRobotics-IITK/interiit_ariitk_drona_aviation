@@ -25,14 +25,14 @@ std::string fmt(const char* format, double a, double b) {
 
 // stores the arena, the timeouts and the last cause of every drone
 SafetyMonitor::SafetyMonitor(const SwarmControlParams& params)
-    : swarm_(params.swarm), safety_(params.safety), cone_(params.safety.cone, params.swarm.arena),
+    : swarm_(params.swarm), safety_(params.safety),
       last_(static_cast<size_t>(params.swarm.num_drones), FaultCode::NONE) {}
 
 // finds the one cause that applies to a drone, in this order
-// LINK_LOST > ODOM_LOST > CRASH > FCU_DISARMED > GEOFENCE > LOW_BATTERY > SIGNAL_LOSS
+// LINK_LOST > ODOM_LOST > CRASH > FCU_DISARMED > LOW_BATTERY > SIGNAL_LOSS
 // One cause per drone, by priority:
-// LINK_LOST > ODOM_LOST > CRASH > FCU_DISARMED > GEOFENCE > LOW_BATTERY > SIGNAL_LOSS
-SafetyMonitor::Found SafetyMonitor::evaluate(const DroneState& d, FlightState flight, double now) const {
+// LINK_LOST > ODOM_LOST > CRASH > FCU_DISARMED > LOW_BATTERY > SIGNAL_LOSS
+SafetyMonitor::Found SafetyMonitor::evaluate(const DroneState& d, double now) const {
   const FcuStatus& f = d.fcu;
   const bool status_age_known = f.stamp >= 0.0;
   const double status_age = status_age_known ? now - f.stamp : 0.0;
@@ -51,38 +51,6 @@ SafetyMonitor::Found SafetyMonitor::evaluate(const DroneState& d, FlightState fl
   if (safety_.crash_enabled && f.crash) return {FaultCode::CRASH, "detected by the magisros state message: crash == true (the FCU crash flag)"};
   if (safety_.fcu_disarmed_enabled && !f.armed) return {FaultCode::FCU_DISARMED, "detected by the magisros state message: armed == false while the drone is airborne"};
 
-  const Vec3& p = d.position;
-  const Vec3& lo = swarm_.arena.min;
-  const Vec3& hi = swarm_.arena.max;
-  // the lower z limit does not apply while climbing out from the ground
-  const bool check_floor = flight != FlightState::TAKING_OFF;
-  if (safety_.geofence_enabled && (p.x() < lo.x() || p.x() > hi.x() || p.y() < lo.y() || p.y() > hi.y() || p.z() > hi.z() ||
-      (check_floor && p.z() < lo.z()))) {
-    // says which axis crossed which arena limit (the odometry position is compared with swarm.arena_min / arena_max)
-    std::string axes;
-    auto add = [&axes](const char* name, double v, double limit, bool above) {
-      char buf[96];
-      std::snprintf(buf, sizeof(buf), "%s%s = %.2f m %s arena %s %.2f m", axes.empty() ? "" : ", ", name, v, above ? ">" : "<",
-                    above ? "max" : "min", limit);
-      axes += buf;
-    };
-    if (p.x() < lo.x()) add("x", p.x(), lo.x(), false);
-    if (p.x() > hi.x()) add("x", p.x(), hi.x(), true);
-    if (p.y() < lo.y()) add("y", p.y(), lo.y(), false);
-    if (p.y() > hi.y()) add("y", p.y(), hi.y(), true);
-    if (p.z() > hi.z()) add("z", p.z(), hi.z(), true);
-    if (check_floor && p.z() < lo.z()) add("z", p.z(), lo.z(), false);
-    return {FaultCode::GEOFENCE, "detected by the odometry position: " + axes};
-  }
-  if (safety_.camera_cone_enabled) {   // outside the cone the overhead camera sees: the drone cannot be tracked
-    const double depth = cone_.depth(p);
-    if (depth < 0.0) {
-      char buf[200];
-      std::snprintf(buf, sizeof(buf), "detected by the odometry position: (%.2f, %.2f, %.2f) m is %.2f m outside the camera cone (radius %.2f m at this height)",
-                    p.x(), p.y(), p.z(), -depth, cone_.radiusAt(p.z()));
-      return {FaultCode::CAMERA_CONE, buf};
-    }
-  }
   if (safety_.low_battery_enabled && f.low_battery)
     return {FaultCode::LOW_BATTERY, "detected by the magisros state message: low_battery == true (check_battery is on)"};
   if (safety_.signal_loss_enabled && f.signal_loss) return {FaultCode::SIGNAL_LOSS, "detected by the magisros state message: signal_loss == true (the FCU signal-loss flag)"};
@@ -101,7 +69,7 @@ std::vector<FaultEvent> SafetyMonitor::check(const SwarmSnapshot& snap, const st
     if (r.fault == FaultState::F2_EMERGENCY_STOP) continue;   // killed: nothing more to monitor
 
     Found found;
-    if (isAirborne(r.flight)) found = evaluate(snap.drones[i], r.flight, now);
+    if (isAirborne(r.flight)) found = evaluate(snap.drones[i], now);
     if (found.code == last_[i]) continue;                      // no change: no event
 
     FaultEvent e;

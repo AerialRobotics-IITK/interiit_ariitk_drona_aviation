@@ -27,6 +27,10 @@ authority. The controller maths itself is correct (replayed exactly, below).
 x/y" below no longer applies; there is no hand-off delay to describe. Kept as-is for the historical record of what every
 finding in section 4 was diagnosing.
 
+*Controller phase after the hand-off (30 Nov):* the hold point is no longer stepped to `(x0, y0, h)`; `HighLevelController::startTakeoffClimb` flies a
+minimum-jerk climb from the measured position (`takeoff` in `high_level_controller.yaml`: speed_z / speed_xy 0.5 m/s, accel_z 1.0, accel_xy 0.5;
+about 3.4 s for 1 m, speed caps travel in the reference). The althold stick clamp (about +0.30 m/s requested) can still limit the real climb rate.
+
 ```
 TAKEOFF -> swarm_control_node (mission_decision.cpp: TAKING_OFF, controller IDLE) -> service take_off(h - z0)
         -> magisros request_takeoff (node.py): checks armed / ALTHOLD / fresh odom, records hold (x0, y0, z0+h, yaw0)

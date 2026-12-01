@@ -12,6 +12,7 @@
 
 #include "magis_swarm_control/high_level_controller/formation_transition/formation_check.hpp"
 #include "magis_swarm_control/high_level_controller/high_level_controller.hpp"
+#include "magis_swarm_control/safety/camera_view.hpp"
 #include "magis_swarm_control/safety/separation_checker.hpp"
 #include "magis_swarm_control/utils/mission_types.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
@@ -19,6 +20,7 @@
 namespace magis_swarm_control {
 
 enum class FormationStage {   // inside FORMATION_MAKING_CIRCLE / FORMATION_MAKING_LINEAR
+  SPREAD,          // starts too close for the planner: pushed apart (or one steps up/down), fly, settle, then PLANNING
   PLANNING,        // worker thread: slots + assignment + paths
   PRECHECK,        // next move group vs everyone's real position
   FLY_MOVE_GROUP,  // min-jerk, shared duration, freeze ramp
@@ -80,12 +82,22 @@ class MissionDecision {
   void startTakeoff(const OperatorCommand& cmd, double now, MissionOutput& out);
   void updateTakeoff(double now, MissionOutput& out);
   void finishTakeoff(const char* caller, double now, MissionOutput& out);
+  // staggered take-off (mission.takeoff_stagger_*): groups of drones that are not close to each other, one group after the other
+  bool planTakeoffGroups(std::string& refusal);                          // fills takeoff_groups_; false = too close, refusal says why
+  void launchTakeoffGroup(size_t group, double now, MissionOutput& out); // take_off for the drones of the group, move-away of their hovering neighbours
+  void checkProximity(double now, MissionOutput& out);                   // two airborne drones closer than proximity_land.distance both land
+  bool takeoffGroupsPending() const { return takeoff_group_ + 1 < takeoff_groups_.size(); }
   // formation states (S7/S8)
   void startFormation(const OperatorCommand& cmd, double now, MissionOutput& out);
+  bool formationSlotsInView(const OperatorCommand& cmd, MissionOutput& out);   // false: a slot is too near the camera view edge (refused)
   void updateFormation(double now, MissionOutput& out);
   void setStage(FormationStage stage, const char* why, double now, MissionOutput& out);
+  bool startSpread(double now, MissionOutput& out);             // false: starts already clear (or spread off / impossible -> refused)
+  void startPlanning(const char* why, double now, MissionOutput& out);
+  std::vector<Vec3> participantPositions() const;
   bool enterNextGroup(double now, MissionOutput& out);          // false: no group left -> HOLD
   void replan(const std::string& why, double now, MissionOutput& out);
+  void holdAirborneHere();                                             // every airborne drone with an active controller holds its position
   void endFormation(const char* caller, double now, MissionOutput& out);
   void stopCommand(double now, MissionOutput& out);
   const MoveGroup* currentGroup() const;
@@ -136,6 +148,8 @@ class MissionDecision {
   SwarmControlParams params_;
   HighLevelController& high_;
   const SeparationChecker& separation_;
+  CameraView view_;   // the camera's usable view (safety.camera_view): take-off points, SPREAD targets and formation slots are kept
+                      // field_width inside it, where the force field does not push (invalid = no camera pose: nothing checked)
   FormationChecker checker_;
   std::vector<std::string> names_;
   std::vector<DroneRecord> records_;
@@ -155,7 +169,10 @@ class MissionDecision {
   bool arm_failed_ = false;
   std::string arm_failure_;
   double takeoff_height_ = 0.0;            // h of the running take-off, m
-  double takeoff_started_ = -1.0;          // clock at the TAKEOFF command (takeoff_timeout)
+  double takeoff_started_ = -1.0;          // clock at the TAKEOFF command, or at the start of the latest take-off group (takeoff_timeout)
+  std::vector<std::vector<DroneId>> takeoff_groups_;   // staggered take-off: the drones of each group (one group when nobody is close)
+  size_t takeoff_group_ = 0;               // index of the group that is taking off now
+  std::vector<std::pair<DroneId, DroneId>> takeoff_close_pairs_;   // (hovering, taking off) close pairs: exempt from proximity_land until they are apart
 
   // formation state
   FormationStage stage_ = FormationStage::PLANNING;
@@ -165,6 +182,9 @@ class MissionDecision {
   FormationPlan plan_;
   std::vector<DroneId> participants_;
   double stage_since_ = 0.0;
+  std::vector<Vec3> spread_targets_;       // SPREAD: the target of every participant (same order as participants_)
+  double spread_clear_since_ = -1.0;       // SPREAD: first tick since which the starts are clear, -1 if not
+  bool spread_refused_ = false;            // the spread could not separate the starts: the formation was refused
   double precheck_blocked_since_ = -1.0;   // first tick of the current precheck block, -1 if clear
   bool freeze_reported_ = false;           // the current freeze was already listed as an issue
   std::string existing_shape_;             // "" (no existing formation) | "circle" | "line"

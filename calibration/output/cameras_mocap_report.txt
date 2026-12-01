@@ -1,0 +1,23 @@
+board body /real/mocap/charuco/pose: 16642 poses in the bag; camera session roof_20261129_011443, 5 placement(s)
+  p1   ref  heading    +0.0 at (+0.000, +0.000): 459 poses, std 0.16 mm
+  p2        heading   -48.1 at (+1.022, -0.270): 424 poses, std 0.18 mm
+  p3        heading  -154.8 at (+1.319, +0.448): 410 poses, std 0.20 mm
+  p4        heading   -87.5 at (-0.700, -0.197): 427 poses, std 0.10 mm
+  p5        heading   -57.2 at (-0.644, +0.520): 430 poses, std 0.10 mm
+
+=== mocap frame in the world (p_world = R p_mocap + t) ===
+  t   (-0.0284, -3.0044, -0.0150) m      1 sigma (5.4, 2.1, 8.3) mm
+  rpy (-0.354, -0.302, +88.790) deg   1 sigma (0.123, 0.194, 0.099) deg   (roll/pitch = tilt of the mocap's z against the floor)
+  grid on the board body: the body origin is at (-0.3, +0.2, +14.0) mm in the grid frame, axes 89.0 deg apart
+
+  per placement residual (world - mocap):
+    p1     0.4 mm   0.70 deg   <- large
+    p2     3.2 mm   0.92 deg   <- large
+    p3     1.7 mm   0.28 deg
+    p4     3.2 mm   0.31 deg
+    p5     2.2 mm   0.24 deg
+  rms 2.4 mm, 0.56 deg
+
+=== camera (optical frame) in the mocap frame -> /home/vaibhav/interiit_ariitk_drona_aviation/calibration/output/cameras_mocap.yaml ===
+  position (+2.5920, -0.1274, +3.1323) m
+  camera mocap body /real/mocap/camera/pose: at (+2.5826, -0.1832, +3.0036) m in the mocap frame (std 0.22 mm), 140.6 mm from the optical centre

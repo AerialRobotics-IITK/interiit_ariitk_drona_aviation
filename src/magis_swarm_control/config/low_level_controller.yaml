@@ -25,13 +25,22 @@ swarm_control_node:
       vel_i_max: 3.0 # m/s^2, integrator clamp
       max_accel_xy: 4.0 # m/s^2, also limited by max_tilt_deg
       max_accel_slew: 20.0 # m/s^3, jerk limit on the horizontal acceleration
+      # floor_hold: during take-off, until the drone is off the floor (takeoff.floor_height), the x/y loops are replaced by a pull back to the
+      # start point (x0, y0) whose size grows EXPONENTIALLY with the distance r from it: a = a0 * (exp(r / r0) - 1) towards (x0, y0), minus
+      # damping * velocity, cut to the acceleration the tilt limit allows. Near the start point it is almost zero (the spin-up kick is not
+      # chased), farther away it rises steeply. a0 0.3 m/s^2, r0 0.15 m: 0.5 m/s^2 at 15 cm, 1.9 at 30 cm, the tilt limit from about 40 cm.
+      # The velocity integrator stays cleared. ROUGH values, not tuned in flight.
+      floor_hold:
+        a0: 0.3 # m/s^2, acceleration scale
+        r0: 0.15 # m, distance in which the pull grows by a factor e
+        damping: 0.8 # 1/s, brake on the horizontal velocity (stops the pull from oscillating)
       drag_ff_xy: 0.85 # 1/s, acceleration feed-forward = drag_ff_xy * velocity setpoint
       # attitude
       max_tilt_deg: 20.0 # firmware limit is 20 deg, ~22 measured
       stick_per_deg: 14.0 # us per degree, only if the tilt map is empty
       tilt_map_deg: [0.0, 1.3, 4.2, 7.2, 12.4, 17.6, 22.0] # measured stick to tilt relation
       tilt_map_us: [0.0, 20.0, 60.0, 100.0, 150.0, 200.0, 300.0] # measured tilt to stick relation
-      yaw_lock: true # toggle. true = yaw LOCKED: each drone keeps the heading it has when this controller takes it over (the
+      yaw_lock: False  # toggle. true = yaw LOCKED: each drone keeps the heading it has when this controller takes it over (the
                      # take-off hand-off, still on the ground) for the whole flight; it never turns, yaw_kp only corrects drift.
                      # false = yaw UNLOCKED: no yaw control at all, the yaw stick stays centred (1500) and the firmware's own
                      # gyro heading hold applies (it can drift slowly). formation.yaw is not used in either case.
