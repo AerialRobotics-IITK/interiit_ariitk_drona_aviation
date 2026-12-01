@@ -195,6 +195,7 @@ std::vector<std::string> validate(const LowLevelParams& p) {
   positive(o, "vel_d_lpf_hz", p.vel_d_lpf_hz);
   positive(o, "accel_lpf_hz", p.accel_lpf_hz);
   positive(o, "max_yaw_rate", p.max_yaw_rate);
+  if (!(p.yaw_lock_heading_deg >= -180.0 && p.yaw_lock_heading_deg <= 180.0)) o.push_back("yaw_lock_heading_deg must be in -180..180");
   positive(o, "stick_per_rad_s", p.stick_per_rad_s);
   positive(o, "stick_per_mps_z", p.stick_per_mps_z);
   positive(o, "stick_per_deg", p.stick_per_deg);
