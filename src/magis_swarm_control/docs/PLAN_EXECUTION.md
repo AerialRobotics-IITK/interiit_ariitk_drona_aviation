@@ -34,8 +34,8 @@ every 50 Hz tick; the low level and the safety layers act on that reference (see
 1. **Slots.** `makeShape()`: circle (radius `spacing / (2 sin(pi/n))`) or line (along `formation.line_axis`), rotated by `formation.theta`,
    centred on `formation.centre` [high_level_controller.yaml]. Any other shape is refused.
 2. **Validation.** Slots must be at least `drone_diameter + min_gap` apart; **two drones that start closer than that plus the sampling buffer
-   `ds` are refused**: `two starts closer than d_safe (+ sampling buffer)` (0.40 m with the shipped values). The collision filter
-   retreat exists so a drone the filter stopped next to another can be moved back to 0.45 m and planned from.
+   `ds` are refused**: `two starts closer than d_safe (+ sampling buffer)` (0.45 m with the shipped values: min_gap 0.20 since
+   2 Dec 2026). The separation guard's move apart (`separation_guard.separate.to_xy` 0.42 m) leaves two drones just above its 0.40 m brake line.
 3. **Who goes where.** Cost of drone i to slot j is the squared distance. `hungarian()` gives the cheapest one-to-one assignment (O(n^3));
    Murty's algorithm lists the next cheapest ones (up to `planner.K_max`, none costing more than `1 + planner.alpha` times the best).
 4. **Ladder of plans, first that works wins** (candidates tried in cost order):
@@ -93,10 +93,13 @@ Then `[OVERLAP] move group p.g: droneA, droneB starts while N earlier group(s) s
 
 ## 7. What acts on the reference on its way to the motors
 
-Per tick, in `ros/swarm_control_node.cpp`: references of all drones (`high_level_controller.step`) -> the **nominal velocity** each drone's low level wants ->
-**collision filter** (one drone of a close pair is braked along the joining line; the 4 cm stop; its `blocked` flag freezes a move group) ->
-**boundary limits** (arena walls and the camera cone together: outward speed cut so the drone can stop inside) -> velocity loop, attitude, thrust -> `/droneK/rpty`.
-In `HOVER`, a drone the filter has braked for `retreat_after` is moved back to `retreat_distance`.
+Per tick, in `ros/swarm_control_node.cpp`: references of all drones (`high_level_controller.step`) -> the **nominal velocity** each drone's low level wants
+(a drone the guard has stopped coasts: only its speed toward the neighbour is left, for the brake to take off) -> **collision filter** (OFF since 3 Dec 2026) ->
+**separation guard** (`safety/separation_guard.cpp`: every same-layer pair (heights within 0.10 m) closing in faster than 0.06 m/s has its closing speed
+braked to 0, starting at `min_xy` 0.40 m XY or earlier for fast drones so the stop ends by 0.28 m; the braked drone's task ends there; at `pause_xy` 0.35 m
+or closer a formation pauses (`GUARD_PAUSE`, at rest -> re-plan) and a wave holds (`GUARD_HOLD` at the base height -> the circle formation made again, then the wave)) ->
+**boundary limits** (camera view, ceiling) -> velocity loop, attitude, thrust -> `/droneK/rpty`.
+Two drones at rest inside `min_xy` for `separate.after` (0.5 s) fly apart to `separate.to_xy` (0.42 m), each at its own reference height.
 
 ## 8. What you see in the log
 
@@ -128,7 +131,8 @@ Problems show as `WARN plan refused: ...`, `precheck blocked (...)`, `[SAFETY] m
 | `planner.park_spots`, `park_layer_dz`, `z_min`, `z_max` | same | L3 parking and the layer limits |
 | `transition.speed`, `accel`, `freeze_ramp` | same | how fast groups move, how fast a frozen group stops |
 | `freeze.t_freeze_max`, `too_close`, `off_path`, `lagging` | safety.yaml | when a group is frozen, when it is dropped |
-| `collision_filter.*`, `retreat_*` | safety.yaml | the 4 cm stop and the retreat |
+| `separation_guard.*` | safety.yaml | the 0.40 m XY brake, the push apart, pause / restart, the 0.25 m emergency landing |
+| `collision_filter.*` | safety.yaml | the last-line stop at 8 cm surface gap (retreat off) |
 | `mission.settle_tol`, `hover_hold_time`, `command_hold`, `precheck_retry`, `max_replans` | mission.yaml | settling, holding, retrying |
 
 ## 10. Where to read the code

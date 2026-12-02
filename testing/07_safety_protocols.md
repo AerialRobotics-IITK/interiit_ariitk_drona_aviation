@@ -34,9 +34,14 @@ For each: note the time from the cause to the log line (detection time), the res
 ## Drone-to-drone
 | Measure | How to trigger | Expect |
 |---|---|---|
-| `collision_filter` | two hovering drones, `GOTO 2 1` (drone 2 flies to where drone 1 is) | `[SAFETY] collision filter braking droneK ...`; only the faster approacher is braked; stops at a 4 cm surface gap or more; the other is untouched |
-| filter retreat (`retreat_*`) | leave the stopped drone against its neighbour in HOVER | after `retreat_after` (1.0 s) `[SAFETY] collision retreat ...`: the drone backs off to 0.45 m centre distance |
-| `freeze.too_close` (0.28 m / 0.30 m) | a mover that gets closer than that to a neighbour during a formation move | `[SAFETY] move group frozen: too close`, resumes when it clears, replan after `t_freeze_max` (5 s) |
+| `separation_guard` brake (starts at `min_xy` 0.40 m XY centre to centre for slow drones, earlier for fast ones so the stop ends by `stop_xy` 0.28; pairs within 10 cm in height; dead band 0.06 m/s) | two hovering drones, `GOTO 2 1` | `[GUARD] drone2 braking for drone1: 4x cm apart`, the GOTO is cancelled, `[GUARD] drone2 stopped (braked .. s, closest .. cm)`; Gazebo 3 Dec, cross-pack GOTO at 0.40 m/s: brake at 41 cm, closest 29 cm, no landing |
+| `separation_guard` move apart (`separate.to_xy` 0.42 m) | the same drones at rest inside 0.40 m | after 0.5 s `[GUARD] moving apart drone1 and drone2: 30.1 cm -> 42 cm` |
+| `separation_guard` formation pause (`resume.pause_xy` 0.35) | a mover braked to 0.35 m or closer (forced in Gazebo with a stricter temporary line, e.g. `min_xy` 0.50, `pause_xy` 0.47) | above 0.35: only the brake, the formation goes on; at 0.35 or closer: `[GUARD] formation paused`, move apart, `[GUARD] formation resumed: re-planning 1 of 5`; after `max_replans` dropped |
+| `separation_guard` wave hold | a wave drone braked to `pause_xy` or closer (forced: `min_xy` 0.50, circle radius 0.305) | `[GUARD] wave held ... all at the wave's base height 1.00 m`, at rest -> `[GUARD] wave restart 1 of 1: the circle formation is made again`, `running queued command: FORMATION ..`, then `running queued command: WAVE`; a second hold ends the wave (Gazebo 3 Dec: seen, the remade formation without any brake) |
+| `separation_guard` GOTO refusal | `GOTO 1 x y z` with the point closer than 0.45 m (XY) to another drone at that height | `GOTO refused: the target is 18 cm from drone2` |
+| `separation_guard.emergency` (< 0.20 m XY and still closing > 0.10 m/s) | not triggered on purpose | `ERROR [GUARD] TOO CLOSE: droneA and droneB are .. cm apart ...: both land` |
+| `collision_filter` | OFF since 3 Dec 2026 (`enabled: false`): the guard is the only drone-to-drone avoidance | |
+| `freeze.too_close` | OFF since 2 Dec 2026 (the guard pauses a formation) | |
 | `freeze.off_path` (0.30 m) | disturb a mover (push) during a move | frozen, `off path` |
 | `freeze.lagging` (0.40 m) | hold a mover back (push against its motion) | frozen, `lagging` |
 

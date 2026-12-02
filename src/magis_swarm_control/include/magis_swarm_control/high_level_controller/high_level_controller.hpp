@@ -46,6 +46,11 @@ class HighLevelController {
   // a new path end it. Returns what is flown (for the log).
   std::string startTakeoffPath(DroneId drone, const Vec3& from, const std::vector<Vec3>& waypoints);
   bool gotoActive(DroneId drone) const;
+  bool gotoTarget(DroneId drone, Vec3* target) const;   // the target of a running GOTO / move (false: none)
+  // the same minimum-jerk move as GOTO with its own peak speed / acceleration; from_measured: it starts at the measured position
+  // (not the hold point). Used by the separation guard to move two drones apart, arriving at rest.
+  std::string startMove(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, double speed, double accel, bool from_measured,
+                        std::string& note);
   // from the collision filter (last tick): a mover with blocked[id] true freezes the move group like a TOO_CLOSE;
   // distance is the centre-to-centre distance of the closest pair, only for the log line
   void setCollisionBlocked(const std::vector<bool>& blocked, double distance);
@@ -81,6 +86,9 @@ class HighLevelController {
   std::string checkWave(WaveKind kind, const std::vector<DroneId>& drones, const SwarmSnapshot& snap);
   // startWave: "" = started, otherwise the refusal text (e.g. the peak speed would exceed wave.max_speed).
   std::string startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& snap, double now);
+  // a copy of snap where every drone with a reference has its REFERENCE height instead of the measured one: the waves check and start
+  // from it (the althold hover bobs 5-15 cm; the measured z put that bob into the start points and refused waves near z_max)
+  SwarmSnapshot referenceHeights(const SwarmSnapshot& snap) const;
   // ONE drone alone, no formation: shape "bob" (the linear sine: size = height m, time = s per cycle, count = cycles) or
   // "circle" (size = radius m, time = s per lap, count = laps). Checks speed, limits and that the whole path stays in the
   // arena, then starts it. "" = started (note = what is flown, for the log), otherwise the refusal.
@@ -102,6 +110,9 @@ class HighLevelController {
   double ringOmegaFollowable(double k, int n) const;              // rad/s, z_track_speed / (A k n/2) (infinite when A is 0)
   bool waveActive() const { return wave_started_; }
   void finishWave();               // setHold at every wave drone's start point, drop the wave
+  // separation guard: the wave is dropped AT ONCE without any hold point (the mission then holds every drone where it is);
+  // returns each wave drone's start point, for the restart
+  std::vector<std::pair<DroneId, Vec3>> abortWave();
   void dropWaveDrone(DroneId drone);   // a faulty / killed drone leaves the running wave: no reference for it any more;
                                        // the wave keeps running for the others (finishWave does not hold it either)
 

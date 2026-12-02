@@ -6,12 +6,14 @@ swarm_control_node:
       line_axis: y_axis # y_axis | x_axis: the direction a line formation is made along (theta then rotates it); not plain y/n: the ROS parameter parser reads those as booleans
       centre: [0.0, 0.0, 1.0] # m, z = formation height (0, 0: under the Gazebo camera; the lab arena used -2, 2)
       theta: 0.0 # rad, rotation about z
-      spacing: 0.50 # m between neighbours (>= d_safe 0.35 + ds 0.05 with slack; 0.40 sat exactly on the limit)
+      spacing: 0.50 # m between neighbours (>= d_safe 0.40 + ds 0.05 = 0.45, the least the planner takes; d_safe = drone_diameter + min_gap)
       yaw: 0.0 # rad, every drone's heading
 
     planner:
       drone_diameter: 0.20 # m, drone diameter (prop tip to prop tip)
-      min_gap: 0.15 # m, required body gap - minimum distance between circumference of drones
+      min_gap: 0.20 # m, required body gap - minimum distance between circumference of drones. 0.15 -> 0.20 on 2 Dec 2026: centre to
+                    # centre drone_diameter + min_gap = 0.40 = safety separation_guard.min_xy, and planned paths keep 0.45 with ds, so a
+                    # planned move never touches the guard's brake line
       e_z: 0.05 # m, noise assumed for each drone while planning
       dz_safe: 0.20 # m, minimum vertical distance between the circumferences of drones
       z_min: 0.5 # m, minimum height layer in z

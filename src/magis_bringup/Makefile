@@ -79,6 +79,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	$(if $(filter 1,$(GPU)),-e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia,) \
 	--user $$(id -u):$$(id -g) -e HOME=/home/magis \
 	-e ROS_DOMAIN_ID=$(ROS_DOMAIN_ID) \
+	$(if $(ROS_LOCALHOST_ONLY),-e ROS_LOCALHOST_ONLY=$(ROS_LOCALHOST_ONLY) -e GAZEBO_IP=127.0.0.1 -e GAZEBO_MASTER_URI=http://127.0.0.1:11345,) \
 	-e MAGIS_WS=$(WS) -e MAGIS_FW=$(FW) -e MAGIS_SITL_BIN=$(SITL_FOXY_BIN) \
 	-v $(WS):$(WS) -v $(FW):$(FW) -v $(RUN_DIR):/home/magis/.magis/sitl \
 	-v $(CAM_DIR):/home/magis/.magis/cameras -v $(EVAL_DIR):/home/magis/.magis/aruco_eval \

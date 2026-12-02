@@ -147,8 +147,36 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
   nonNegative(o, "fault_return_max_xy", p.fault_return_max_xy);
-  positive(o, "proximity_land.distance", p.proximity_land_distance);
-  nonNegative(o, "proximity_land.persist_time", p.proximity_land_persist_time);
+  {
+    const SeparationGuardParams& g = p.guard;
+    positive(o, "separation_guard.min_xy", g.min_xy);
+    positive(o, "separation_guard.same_layer_dz", g.same_layer_dz);
+    if (g.release_dz < g.same_layer_dz) o.push_back("separation_guard.release_dz must be at least same_layer_dz");
+    if (!(g.emergency_xy < g.firm_xy && g.firm_xy <= g.min_xy)) o.push_back("separation_guard: emergency.land_xy < firm_xy <= min_xy is required");
+    if (g.separate_to_xy <= g.min_xy) o.push_back("separation_guard.separate.to_xy must be above min_xy (the drones must end outside the brake line)");
+    if (g.clear_xy < g.min_xy) o.push_back("separation_guard.clear_xy must be at least min_xy");
+    positive(o, "separation_guard.brake.a_gentle", g.a_gentle);
+    positive(o, "separation_guard.brake.a_firm", g.a_firm);
+    if (!(g.a_max >= g.a_firm && g.a_firm >= g.a_gentle)) o.push_back("separation_guard: brake.a_gentle <= a_firm <= a_max is required");
+    if (!(g.emergency_xy < g.stop_xy && g.stop_xy < g.firm_xy)) o.push_back("separation_guard: emergency.land_xy < brake.stop_xy < firm_xy is required");
+    positive(o, "separation_guard.brake.max_jerk", g.max_jerk);
+    nonNegative(o, "separation_guard.brake.lag", g.lag);
+    nonNegative(o, "separation_guard.brake.on_speed", g.on_speed);
+    nonNegative(o, "separation_guard.brake.speed_filter", g.speed_filter);
+    nonNegative(o, "separation_guard.brake.stale_speed", g.stale_speed);
+    positive(o, "separation_guard.separate.speed", g.separate_speed);
+    positive(o, "separation_guard.separate.accel", g.separate_accel);
+    nonNegative(o, "separation_guard.separate.after", g.separate_after);
+    positive(o, "separation_guard.resume.rest_speed", g.rest_speed);
+    nonNegative(o, "separation_guard.resume.settle_time", g.settle_time);
+    positive(o, "separation_guard.resume.pause_timeout", g.pause_timeout);
+    if (!(g.emergency_xy < g.pause_xy && g.pause_xy <= g.min_xy))
+      o.push_back("separation_guard: emergency.land_xy < resume.pause_xy <= min_xy is required");
+    if (g.wave_restarts < 0 || g.goto_resumes < 0) o.push_back("separation_guard.resume.wave_restarts / goto_resumes must be 0 or more");
+    positive(o, "separation_guard.emergency.land_xy", g.emergency_xy);
+    nonNegative(o, "separation_guard.emergency.closing_speed", g.emergency_speed);
+    nonNegative(o, "separation_guard.emergency.persist_time", g.emergency_persist);
+  }
   const CameraViewParams& v = p.view;
   nonNegative(o, "camera_view.margin_px", v.margin_px);
   nonNegative(o, "camera_view.field_width", v.field_width);

@@ -1,6 +1,7 @@
 #pragma once
 // The node: builds every module and runs the 50 Hz control tick for the whole swarm.
 #include <array>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "magis_swarm_control/safety/camera_view.hpp"
 #include "magis_swarm_control/safety/collision_filter.hpp"
 #include "magis_swarm_control/safety/separation_checker.hpp"
+#include "magis_swarm_control/safety/separation_guard.hpp"
 #include "magis_swarm_control/ros/params.hpp"
 #include "magis_swarm_control/ros/publisher.hpp"
 #include "magis_swarm_control/ros/subscriber.hpp"
@@ -38,6 +40,12 @@ class SwarmControlNode : public rclcpp::Node {
   std::unique_ptr<HighLevelController> high_level_;
   std::unique_ptr<MissionDecision> mission_;
   std::unique_ptr<CollisionFilter> collision_;
+  std::unique_ptr<SeparationGuard> guard_;           // XY separation guard (safety.separation_guard)
+  std::vector<bool> prev_guard_brake_;               // to log only when the guard starts / stops braking a drone
+  std::vector<double> guard_brake_since_;            // s, start of the current guard brake (-1 none)
+  std::vector<double> guard_brake_min_;              // m, smallest XY distance during it
+  std::vector<int> guard_brake_for_;                 // the neighbour it braked for
+  std::map<std::pair<int, int>, double> push_since_; // pair (a < b) inside min_xy at rest since (push apart after push_apart.after)
   std::unique_ptr<CameraView> view_;                 // the force field at the edge of the camera's picture (safety.camera_view)
   std::vector<CameraViewGuard> view_guard_;          // per drone: the force field, the outside timer and the return to the origin
   std::vector<bool> prev_view_limited_;              // to log only when the wall of the view starts to act on a drone

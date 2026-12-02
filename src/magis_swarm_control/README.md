@@ -154,7 +154,7 @@ refused the swarm state does not change, and the script stops with an error. A b
 | `WAVE bob [height] [s/cycle] [cycles]`, `WAVE circle [radius] [s/lap] [laps]` | one drone alone, no formation (section 12) | HOVER, exactly one drone in the air |
 | `STOP` | formation: the movers hold where they are. Wave: it stops smoothly (the amplitude ramps down). Then HOVER. Shown as `STOPPED by operator`, not as an error | FORMATION_MAKING_* , WAVE |
 | `LAND` | lands every flying drone (controlled descent from where it is); a running formation or wave is stopped first: -> LANDING -> LANDED | any flying state |
-| `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: one hovering drone flies to the point, or to where drone `b` is. The high level plans a minimum-jerk move from the drone's hold point (duration = the longest of `1.875 L / go_to.speed`, `sqrt(5.7735 L / go_to.accel)` and 1 s; `go_to` in `high_level_controller.yaml`, 0.40 m/s and 0.40 m/s2) and sends position, velocity and acceleration feed-forward every tick; at the end the point is the hold point. A target outside the arena in z is refused, so is a second GOTO while one runs; `STOP` or any new hold point ends it. Every safety limit stays active (use it to test the collision filter and its retreat) | HOVER |
+| `GOTO <drone> <x> <y> <z>` or `GOTO <a> <b>` | test command: one hovering drone flies to the point, or to where drone `b` is. The high level plans a minimum-jerk move from the drone's hold point (duration = the longest of `1.875 L / go_to.speed`, `sqrt(5.7735 L / go_to.accel)` and 1 s; `go_to` in `high_level_controller.yaml`, 0.40 m/s and 0.40 m/s2) and sends position, velocity and acceleration feed-forward every tick; at the end the point is the hold point. A target outside the arena in z is refused, so is a second GOTO while one runs; `STOP` or any new hold point ends it. Every safety limit stays active (use `GOTO a b` to test the separation guard: it stops the GOTO at 0.40 m; a point closer than `separation_guard.clear_xy` 0.45 m to another drone at that height is refused) | HOVER |
 | `KILL [id]` | emergency stop: disarms drone `id` (the number in its name, e.g. `KILL 2`), or all drones without an id  | any time |
 | `STATUS` | prints the swarm state and a table of all drones; not a state change | any time |
 
@@ -315,7 +315,7 @@ src/magis_swarm_control/
 |   |   +-- formation_transition/ planning (shapes, Hungarian + Murty, L1-L4 paths), trajectory (min-jerk), formation_check
 |   |   +-- wave/                 linear_wave, circular_wave
 |   +-- low_level_controller/     low_level_controller, velocity_loop, attitude, thrust (the old Cascade)
-|   +-- safety/                   safety_monitor (faults), separation_checker (pair margin, precheck, freeze)
+|   +-- safety/                   safety_monitor (faults), separation_checker (pair margin, precheck, freeze), separation_guard (XY brake from 0.40 m, move apart, formation / wave pause), collision_filter
 |   +-- ros/                      swarm_control_node (50 Hz controlTick), params, subscriber, publisher
 +-- src/main.cpp                  node entry point (2-thread executor)
 +-- docs/results/                 tuning plots of the low-level controller

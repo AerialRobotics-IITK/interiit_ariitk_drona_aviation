@@ -268,6 +268,7 @@ struct CollisionFilterParams {  // safety.yaml: collision_filter (drone-to-drone
   bool enabled;          // false: the filter is not run
   double target_gap;     // m, the closing speed along the joining line is zero at the latest at this surface-to-surface gap
   double stop_margin;    // m, extra gap planned for odometry error: the stop is planned at target_gap + stop_margin (horizontal channel)
+  bool vertical_enabled = false;   // the vertical (z) brake channel; false = the filter brakes horizontally only (2 Dec 2026)
   double z_stop_margin;  // m, the same for the vertical channel (z hover error is larger)
   double z_tau;          // s, response time constant of the vertical velocity loop
   double z_t_delay;      // s, dead time of the vertical velocity loop
@@ -283,6 +284,40 @@ struct CollisionFilterParams {  // safety.yaml: collision_filter (drone-to-drone
   double retreat_after;     // s
   double retreat_distance;  // m, centre to centre
   double block_min_change;  // m/s, a setpoint change smaller than this does not count as braking (does not freeze a move group)
+};
+
+struct SeparationGuardParams {  // safety.yaml: separation_guard (XY centre distance of every same-layer pair, always on, horizontal only)
+  bool enabled;            // false: no brake, no separation, no swarm reaction, no emergency landing
+  double min_xy;           // m, the brake line: inside it a drone closing in is braked; outside nothing happens
+  double firm_xy;          // m, below this the brake uses a_firm instead of a_gentle
+  double clear_xy;         // m, a GOTO target closer than this to another drone is refused / not resumed
+  double separate_to_xy;   // m, after a stop the two drones move apart to this distance, arriving at rest
+  double same_layer_dz;    // m, a brake STARTS only for two drones whose heights are within this
+  double release_dz;       // m, a running brake lets go only when the heights are more than this apart (hysteresis, >= same_layer_dz)
+  double a_gentle;         // m/s^2, deceleration between min_xy and firm_xy
+  double a_firm;           // m/s^2, deceleration below firm_xy
+  double a_max;            // m/s^2, the brake may go up to this when a_gentle / a_firm would not stop the drone by stop_xy
+  double stop_xy;          // m, XY centre to centre: the brake aims to have the drone stopped by here at the latest
+  double max_jerk;         // m/s^3, how fast the deceleration may change (the S-curve)
+  double lag;              // s, the drone's reaction delay (only for the stopping distances printed at start)
+  double on_speed;         // m/s, a brake starts only when the drone closes in faster than this (smoothed): smaller = ignored
+  double speed_filter;     // s, time constant of the smoothing of the measured closing speed
+  double stale_speed;      // m/s, a neighbour with stale odometry is assumed to fly at the other drone this fast
+  double separate_speed;   // m/s, peak speed of the move apart
+  double separate_accel;   // m/s^2, peak acceleration of the move apart
+  double separate_after;   // s, at rest inside min_xy this long -> move apart
+  double rest_speed;       // m/s, XY speed: below = at rest
+  double settle_time;      // s, every drone at rest and every pair >= min_xy this long -> what was running resumes
+  double pause_timeout;    // s, a hold that never settles: the formation is dropped / the wave ends / the GOTO is cancelled
+  int wave_restarts;       // a wave held by the guard is started again this often
+  double pause_xy;   // m, formation making / a wave stops (pause + re-plan) only when a braked drone gets this close (XY centre to centre)
+  int goto_resumes;
+  bool wave_hold_base = true;      // wave stopped by the guard: true = all hover at the wave's base height, false = each where it stopped
+  bool wave_restart_here = false;  // wave restart: true = from where the drones stopped (if still a clean line / circle), false = start points        // a GOTO stopped by the guard is started again this often (only if its target is clear_xy from every drone)
+  bool emergency_enabled;  // the landing below emergency_xy
+  double emergency_xy;     // m, XY centre to centre (same layer): closer than this ...
+  double emergency_speed;  // m/s, ... and still closing in faster than this (the two drones' relative speed) ...
+  double emergency_persist;   // s, ... this long -> both land
 };
 
 struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in the field of view of the camera the EKF flies with)
@@ -348,9 +383,6 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   bool signal_loss_enabled;   // SIGNAL_LOSS
   bool above_ceiling_enabled = false;   // ABOVE_CEILING: above the camera view's ceiling for above_ceiling_persist s -> lands at once
   double above_ceiling_persist = 1.0;   // s
-  bool proximity_land_enabled;   // two airborne drones closer than proximity_land_distance both land
-  double proximity_land_distance;   // m, centre to centre (3-D)
-  double proximity_land_persist_time;   // s, the pair must stay closer than that this long before both land
   // freeze of a move group
   bool too_close_enabled;     // TOO_CLOSE (live pair distance)
   double d_stop;              // m, live pair gap -> freeze
@@ -364,6 +396,7 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   double fault_return_max_xy = 0.30;  // m, F1 cleared: x/y go back to the pre-fault reference within this (z always)
   FaultResponse fault_response;
   CollisionFilterParams collision;
+  SeparationGuardParams guard;
   CameraViewParams view;
   TakeoffStaggerParams stagger;
 };

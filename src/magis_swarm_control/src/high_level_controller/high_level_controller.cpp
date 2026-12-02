@@ -153,9 +153,24 @@ std::string HighLevelController::startTakeoffPath(DroneId drone, const Vec3& fro
 
 // plans one minimum-jerk move from the drone's current reference (its hold point) to the target
 std::string HighLevelController::startGoto(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, std::string& note) {
+  const GoToParams& g = params_.high_level.go_to;
+  return startMove(drone, target, snap, g.speed, g.accel, false, note);
+}
+
+bool HighLevelController::gotoTarget(DroneId drone, Vec3* target) const {
+  if (!gotoActive(drone)) return false;
+  *target = gotos_[drone].target;
+  return true;
+}
+
+std::string HighLevelController::startMove(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, double speed, double accel,
+                                           bool from_measured, std::string& note) {
   if (drone < 0 || drone >= static_cast<int>(gotos_.size()) || drone >= static_cast<int>(snap.drones.size())) return "no such drone";
   if (gotos_[drone].valid) return "a GOTO is already running for this drone (STOP, or wait for it to arrive)";
-  const Vec3 start = holds_[drone].valid ? holds_[drone].point : snap.drones[drone].position;
+  Vec3 start = (!from_measured && holds_[drone].valid) ? holds_[drone].point : snap.drones[drone].position;
+  // from the measured position: x/y only; the height stays the reference height (the althold hover bobs 5-15 cm, taking the measured
+  // z made the drones creep upward with every guard move, Gazebo 3 Dec 2026)
+  if (from_measured && drone < static_cast<int>(last_ref_.size()) && last_ref_[drone].valid) start.z() = last_ref_[drone].point.z();
   // the target must lie inside the arena in z
   const ArenaBounds& a = params_.swarm.arena;
   if (target.z() < a.min.z() || target.z() > a.max.z()) {
@@ -165,11 +180,10 @@ std::string HighLevelController::startGoto(DroneId drone, const Vec3& target, co
   }
   const double L = (target - start).norm();
   if (L < 1e-3) return "the drone is already there";
-  const GoToParams& g = params_.high_level.go_to;
   GotoReference& r = gotos_[drone];
   r.start = start;
   r.target = target;
-  r.T = duration(L, g.speed, g.accel);
+  r.T = duration(L, speed, accel);
   r.t0 = -1.0;   // the clock starts with the first tick that samples it
   r.cap_xy = 0.0;
   r.cap_z = 0.0;
@@ -359,7 +373,15 @@ void HighLevelController::dropWave() {
 }
 
 // checks that the drones really are on a line (linear) or a circle (circular); returns the reason if not, empty text if ok
-std::string HighLevelController::checkWave(WaveKind kind, const std::vector<DroneId>& drones, const SwarmSnapshot& snap) {
+SwarmSnapshot HighLevelController::referenceHeights(const SwarmSnapshot& snap) const {
+  SwarmSnapshot s = snap;
+  for (size_t i = 0; i < s.drones.size() && i < last_ref_.size(); ++i)
+    if (last_ref_[i].valid) s.drones[i].position.z() = last_ref_[i].point.z();
+  return s;
+}
+
+std::string HighLevelController::checkWave(WaveKind kind, const std::vector<DroneId>& drones, const SwarmSnapshot& measured) {
+  const SwarmSnapshot snap = referenceHeights(measured);
   dropWave();
   wave_kind_ = kind;
   if (kind == WaveKind::LINEAR) {
@@ -388,8 +410,9 @@ std::string HighLevelController::checkWave(WaveKind kind, const std::vector<Dron
 }
 
 // refuses if the wave would be faster than max_speed, otherwise remembers every drone's start point and starts the wave
-std::string HighLevelController::startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& snap, double now) {
+std::string HighLevelController::startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& measured, double now) {
   if (!linear_ && !circular_) return "no wave was checked";
+  const SwarmSnapshot snap = referenceHeights(measured);
   // refuse to start when the wave would be faster than wave.max_speed
   std::string refusal = linear_ ? linear_->startRefusal() : CircularWave::startRefusal(params_.wave, wave_radius_, static_cast<int>(wave_order_.size()));
   // continuous circular wave: the climb rate must be one the low level can ask for, and the bobbing must stay in the
@@ -535,6 +558,14 @@ WavePhase HighLevelController::wavePhase() const {
 void HighLevelController::finishWave() {
   for (size_t i = 0; i < wave_drones_.size() && i < wave_start_.size(); ++i) setHold(wave_drones_[i], wave_start_[i]);
   dropWave();
+}
+
+// drops the wave without holding the start points (the separation guard holds the drones where they are); returns the start points
+std::vector<std::pair<DroneId, Vec3>> HighLevelController::abortWave() {
+  std::vector<std::pair<DroneId, Vec3>> starts;
+  for (size_t i = 0; i < wave_drones_.size() && i < wave_start_.size(); ++i) starts.emplace_back(wave_drones_[i], wave_start_[i]);
+  dropWave();
+  return starts;
 }
 
 // takes a faulty drone out of the wave, the others carry on

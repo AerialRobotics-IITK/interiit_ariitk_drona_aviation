@@ -122,7 +122,7 @@ std::vector<CollisionResult> CollisionFilter::apply(const std::vector<CollisionA
   for (size_t i = 0; i < n; ++i)
     for (size_t j = i + 1; j < n; ++j) {
       channel(pairs_h_[i * n + j], i, j, false, agents, limits, results);
-      channel(pairs_v_[i * n + j], i, j, true, agents, limits, results);
+      if (p_.vertical_enabled) channel(pairs_v_[i * n + j], i, j, true, agents, limits, results);   // z channel: off = horizontal only
     }
 
   for (size_t b = 0; b < n; ++b) {
