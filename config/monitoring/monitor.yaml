@@ -1,0 +1,14 @@
+# The drone panes of ./swarm_controller.sh: when a line turns yellow / red and when an event line is printed.
+# Display only: nothing here changes how the drones are flown (the controller's own limits are in config/swarm, config/safety, config/control).
+monitor:
+  refresh_s: 1.0          # s, the screen is redrawn this often (slow on purpose: readable, no flicker)
+  hold_red_s: 3.0         # s, a red line stays red at least this long, so a short dropout is still seen
+  odom_gap_s: 0.15        # s, no /droneK/odom for longer than this = "ODOM gap" (the controller's ODOM LOST is at 0.30 s)
+  odom_jump_m: 0.10       # m, position step between two odometry messages = "ODOM jump" (camera re-lock, EKF reset)
+  camera_warn_s: 0.20     # s, marker not seen this long: yellow (the EKF coasts on the IMU, coast_warn)
+  camera_lost_s: 0.50     # s, marker not seen this long: red "marker lost" (the EKF goes LOST and stops /droneK/odom, coast_time)
+  radio_slow_s: 0.50      # s, magisros state older than this: yellow "radio slow" (the controller's LINK LOST is at 1.0 s)
+  battery_warn_v: 3.55    # V, early battery warning (before the flight board's own low-battery flag)
+  off_target_m: 0.25      # m, position error above this ...
+  off_target_s: 0.5       # s, ... for this long = "off target"
+  limit_min_s: 0.5        # s, a low-level limit is shown only when held this long (the althold throttle pulses are 0.1 s)

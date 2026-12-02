@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Date | 2026-11-30 |
-| Area | `src/magis_bringup/analysis/analyze.py` (`./analyze.sh real_mocap_camera`) |
+| Area | `monitoring/analysis/analyze.py` (`./docker/scripts/analyze.sh real_mocap_camera`) |
 | Type | feature (analysis only, no flight code) |
 | Status | run on recorded flights `20261130_014338`, `20261130_025741` and others; no number of the existing graphs changed |
 
@@ -31,7 +31,7 @@ candidate again after 1.0 s (`REACQ_S`); a loss is a gap of more than 0.15 s (`D
 
 ## How to use
 ```bash
-./analyze.sh real_mocap_camera [run]        # the figures are in analysis/real_mocap_camera/<run>/plots/
+./docker/scripts/analyze.sh real_mocap_camera [run]        # the figures are in analysis/real_mocap_camera/<run>/plots/
 ```
 The detection figure needs the topic `/raw_aruco_detection/droneK/odom` in the bag; the pixel positions need the camera pose saved with the run (`params/ekf_*/camera_pose_used.yaml`).
 

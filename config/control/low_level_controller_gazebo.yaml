@@ -1,0 +1,10 @@
+# Low level settings that differ in the SIMULATION (profile gazebo-camera). Laid over low_level_controller.yaml by `make controller`
+# (launch argument profile:=); a real flight never reads this file. Only the keys that differ are here.
+swarm_control_node:
+  ros__parameters:
+    low_level:
+      # The firmware altitude hold asks for (stick - 1500) / 400 m/s. The REAL drones climb only 0.1-0.4 of that, so low_level_controller.yaml
+      # uses 1100 us per m/s. The simulated drone climbs 0.87 of it (2 Dec 2026, take-off at the 1980 us clamp: 1.04 m/s of the 1.2 m/s
+      # asked): with 1100 the z loop gain is about 2.4 instead of 1, vz rings at +-0.5 m/s around the hover, the throttle stick sits at its
+      # end and the take-off never settles (25 s, 30 s timeout). 500 puts the loop gain back to about 1.
+      stick_per_mps_z: 500.0

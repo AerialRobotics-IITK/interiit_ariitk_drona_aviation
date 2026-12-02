@@ -51,9 +51,9 @@ mocap only watches. Drona / ARIITK MagisV2 swarm. Updated 2 Dec 2026 to the curr
 </table>
 
 <div class="box info"><b class="t">How far this guide has been run</b>
-The calibration steps (4.1 and 4.2) were run on 1 Dec 2026 with the Jetson pole camera. Phases 2 to 4 follow <code>README.md</code> and the profiles
+The calibration steps (4.1 and 4.2) were run on 1 Dec 2026 with the Jetson pole camera. Phases 2 to 4 follow <code>docs/SCRIPTS_USAGE.md</code> and the profiles
 (<code>real-vision-test</code>, <code>real-mocap-camera</code>); they have not been run in exactly this form with the new calibration yet:
-watch the output the first time. Details of each tool: <code>calibration/README.md</code> (camera) and <code>MOCAP_README.md</code> (lab, mocap).</div>
+watch the output the first time. Details of each tool: <code>localization/calibration/README.md</code> (camera) and <code>docs/MOCAP_README.md</code> (lab, mocap).</div>
 
 <!-- ============================================================ -->
 <h2>1. What this test does</h2>
@@ -68,8 +68,8 @@ Lab mocap (QTM) -> lab PC sender (UDP) -> mocap step -> /real/mocap/drone1/{pose
 <p>Two camera files, both for the camera where it stands now (<code>real_mocap_camera</code> refuses to start without them):</p>
 <table>
 <tr><th style="width:40%">File</th><th style="width:30%">Frame</th><th>Used for</th></tr>
-<tr><td><code>calibration/output/cameras_calibrated.yaml</code></td><td>the room (ENU, origin where placement 1 of the board lay)</td><td>the EKF and the controller fly with it; also the detector's <code>corner_grow_px</code> and marker size scale</td></tr>
-<tr><td><code>calibration/output/cameras_mocap.yaml</code></td><td>the mocap's frame</td><td>the accuracy test, and to draw the mocap relative to the camera in the graphs</td></tr>
+<tr><td><code>config/localization/calibration/cameras_calibrated.yaml</code></td><td>the room (ENU, origin where placement 1 of the board lay)</td><td>the EKF and the controller fly with it; also the detector's <code>corner_grow_px</code> and marker size scale</td></tr>
+<tr><td><code>config/localization/calibration/cameras_mocap.yaml</code></td><td>the mocap's frame</td><td>the accuracy test, and to draw the mocap relative to the camera in the graphs</td></tr>
 </table>
 <p>The mocap is drawn <b>relative to the camera</b> (the drone's position seen from the camera in the mocap frame, then placed with the calibrated
 pose), so the two frames need not match. The lens file (<code>~/.magis/cameras/cam1_pole.yaml</code>) is the third calibration.</p>
@@ -79,11 +79,11 @@ pose), so the two frames need not match. The lens file (<code>~/.magis/cameras/c
 <table>
 <tr><th style="width:34%">Rule</th><th>Why</th></tr>
 <tr><td>Run every command in a <b>normal terminal</b> in the repository folder. Never in the <code>(magis-foxy)</code> shell of <code>make dev</code>.</td>
-<td>The <code>(magis-foxy)</code> shell is itself a Docker container with no <code>docker</code> command: <code>./swarm_up.sh stop</code> there
+<td>The <code>(magis-foxy)</code> shell is itself a Docker container with no <code>docker</code> command: <code>./docker/scripts/swarm_up.sh stop</code> there
 prints "docker: command not found" and then "stopped", but stops <b>nothing</b>. Use that shell only for <code>ros2 ...</code> commands.</td></tr>
 <tr><td>Never touch the camera's focus; never bump the camera.</td>
 <td>The lens calibration holds only at the locked focus; any move of the camera invalidates both pose files (redo 4.2 and 4.3).</td></tr>
-<tr><td>Measure the drone's marker (black square, calipers) and keep <code>drone_marker_cm</code> in <code>src/magis_bringup/config/markers.yaml</code> equal to it.</td>
+<tr><td>Measure the drone's marker (black square, calipers) and keep <code>drone_marker_cm</code> in <code>config/markers.yaml</code> equal to it.</td>
 <td>At 3.4 m a marker 2 mm smaller than configured reads about 10 cm too low in z. The calibration adds only a small correction on top.</td></tr>
 <tr><td>Record the mocap calibration (4.3) and run the vision test with the <b>same marker settings</b>.</td>
 <td>The vision test has its own <code>corner_grow_px</code> in <code>profiles/real-vision-test.yaml</code>; the flights take it from <code>cameras_calibrated.yaml</code>.
@@ -94,29 +94,29 @@ Look at both numbers (the start lines print them) when you compare results. <cod
 <tr><td>The scripts run on ROS domain <b>21</b>; hand-started <code>make</code> commands default to <b>0</b>.</td>
 <td>Add <code>ROS_DOMAIN_ID=21</code> to every <code>make dev / eval / record / bag / doctor</code> that must see a <code>swarm_up.sh</code> stack.</td></tr>
 <tr><td>Stop with the stop commands, never by closing windows.</td>
-<td>Closing a terminal leaves containers running. Land and disarm before <code>./swarm_up.sh stop</code> (it cuts the drone link).</td></tr>
+<td>Closing a terminal leaves containers running. Land and disarm before <code>./docker/scripts/swarm_up.sh stop</code> (it cuts the drone link).</td></tr>
 </table>
 
 <!-- ============================================================ -->
 <h2>3. Phase 0: setup checks (every lab day)</h2>
 <table>
 <tr><th style="width:4%">#</th><th style="width:12%">Where</th><th style="width:47%">Command / action</th><th>Good result</th></tr>
-<tr><td>0.1</td><td>Lab PC</td><td><code>roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=&lt;QTM PC IP&gt; udp_port:=-1 target_ip:=&lt;THIS PC IP&gt; drones:=1</code></td>
+<tr><td>0.1</td><td>Lab PC</td><td><code>roslaunch mocap_qualisys localization/magis_mocap_udp/lab_pc/rishabh_inter_iit.launch server_address:=&lt;QTM PC IP&gt; udp_port:=-1 target_ip:=&lt;THIS PC IP&gt; drones:=1</code></td>
 <td>Starts without errors. This PC's IP: <code>hostname -I</code> (wired lab network for the mocap).</td></tr>
-<tr><td>0.2</td><td>QTM</td><td>Bodies <code>cam</code> and <code>drone1</code> defined level, nose along +x</td><td>yaw about 0, z up (check with <code>tmp/mocap_yaw.py</code>)</td></tr>
+<tr><td>0.2</td><td>QTM</td><td>Bodies <code>cam</code> and <code>drone1</code> defined level, nose along +x</td><td>yaw about 0, z up (check with <code>localization/tools/mocap_yaw.py</code>)</td></tr>
 <tr><td>0.3</td><td>This PC</td><td><code>make stop</code></td><td>no old <code>magis-*</code> containers (<code>docker ps</code>)</td></tr>
 <tr><td>0.4</td><td>This PC</td><td><code>make mocap_check</code> (Ctrl-C to end)</td><td>rows <code>camera</code> and <code>drone1</code> = ok; lifting the drone raises z</td></tr>
 <tr><td>0.5</td><td>This PC</td><td><code>make drones_check</code></td><td>drone 1 reachable, port 23 open (MAC 2c:f4:32:51:af:3b)</td></tr>
 <tr><td>0.6</td><td>This PC</td><td><code>make cam_check</code> (Ctrl-C to end)</td><td>about 30 fps, <code>markers in view: [1]</code> with the drone in view; picture not white</td></tr>
-<tr><td>0.7</td><td>This PC</td><td><code>ls calibration/output/cameras_calibrated.yaml calibration/output/cameras_mocap.yaml ~/.magis/cameras/cam1_pole.yaml</code></td>
+<tr><td>0.7</td><td>This PC</td><td><code>ls config/localization/calibration/cameras_calibrated.yaml config/localization/calibration/cameras_mocap.yaml ~/.magis/cameras/cam1_pole.yaml</code></td>
 <td>all three exist (else do Phase 1)</td></tr>
 </table>
-<p class="small">Jetson camera: power it, wait about 40 s, <code>ping 192.168.10.2</code>. Details of the network set-up: <code>calibration/README.md</code> section 1.1.</p>
+<p class="small">Jetson camera: power it, wait about 40 s, <code>ping 192.168.10.2</code>. Details of the network set-up: <code>localization/calibration/README.md</code> section 1.1.</p>
 
 <!-- ============================================================ -->
 <h2>4. Phase 1: calibration</h2>
 <p>Three things, in this order. Redo each one only when it changed (4.1: lens, focus or resolution; 4.2 and 4.3: the camera moved). Full text:
-<code>calibration/README.md</code> (4.1, 4.2) and <code>MOCAP_README.md</code> section 7 (4.3).</p>
+<code>localization/calibration/README.md</code> (4.1, 4.2) and <code>docs/MOCAP_README.md</code> section 7 (4.3).</p>
 
 <h3>4.1 Lens (intrinsics), only if the lens, focus or resolution changed</h3>
 <pre>make stop
@@ -126,7 +126,7 @@ press CALIBRATE, then <b>SAVE</b>, close the window. Good: reprojection error be
 (inner corners, square side in <b>metres</b>). Restart the experiment afterwards.</p>
 
 <h3>4.2 Camera pose in the room (ChArUco + drone-marker board on the floor)</h3>
-<p>Print <code>calibration/boards/charuco_7x5_85mm_drone_A1.pdf</code> at <b>100 %</b>, glue it flat on a rigid board and <b>measure one printed square (85 mm)</b>. Tape a cross and a +y arrow
+<p>Print <code>localization/calibration/boards/charuco_7x5_85mm_drone_A1.pdf</code> at <b>100 %</b>, glue it flat on a rigid board and <b>measure one printed square (85 mm)</b>. Tape a cross and a +y arrow
 on the floor where the origin should be. Then:</p>
 <pre>make stop
 make calibration_ext                    <span class="c"># add SQUARE=&lt;measured mm&gt; if your print is not 85.0 mm</span></pre>
@@ -147,33 +147,33 @@ Answer by what you did: a raised board answered as <code>floor</code> is forced 
 <tr><td><code>corner_grow_px</code>, <code>marker size scale</code></td><td>0 to 1.5 px (about 0.7 to 1.0 here); 0.97 to 1.03</td></tr>
 <tr><td>x / y / z error "before -> after"</td><td>x, y within about 5 mm, z within about 10 mm above 0.6 m</td></tr>
 </table>
-<p><b>Check on a drone</b> (props off): marker flat on the floor on a taped point, <code>./swarm_up.sh real_camera 1</code> (wait for READY), then in <code>ROS_DOMAIN_ID=21 make dev</code>:
+<p><b>Check on a drone</b> (props off): marker flat on the floor on a taped point, <code>./docker/scripts/swarm_up.sh real_camera 1</code> (wait for READY), then in <code>ROS_DOMAIN_ID=21 make dev</code>:
 <code>ros2 topic echo /raw_aruco_detection/drone1/odom</code>. The topic is the drone's body centre, 32 mm below its marker: a marker on the floor must read
 <b>z = -0.032</b>, x and y within 1 to 2 cm. A constant z error of several cm = the marker's real size differs from <code>drone_marker_cm</code>.</p>
 
 <h3>4.3 Camera pose in the mocap frame (once per camera position, props OFF)</h3>
 <p><b>Why:</b> the mocap's frame differs from the room frame; this file lets the analysis put the mocap next to the camera's numbers. Drone 1 itself is the plate: it carries
 ArUco marker 1 and is the mocap body <code>drone1</code>.</p>
-<pre>./swarm_up.sh vision_test 1                        <span class="c"># terminal 1: mocap, camera + detector, drone link, EKF. Wait for the green READY bar</span>
-./swarm_commands.sh                                <span class="c"># terminal 2: pane record: type calib, Enter, then move the drone (below); Ctrl-C ends it</span></pre>
+<pre>./docker/scripts/swarm_up.sh vision_test 1                        <span class="c"># terminal 1: mocap, camera + detector, drone link, EKF. Wait for the green READY bar</span>
+./docker/scripts/swarm_commands.sh                                <span class="c"># terminal 2: pane record: type calib, Enter, then move the drone (below); Ctrl-C ends it</span></pre>
 <p><b>While recording, 60 to 120 s:</b> carry drone 1 slowly (under 0.5 m/s) under the camera: cover the whole picture area, heights from the floor to about 1.5 m,
 tilt +-20 to 30 deg both ways, turn a full circle. Never hide the marker from the camera or the balls from the mocap. Then Ctrl-C in the pane <code>record</code> and:</p>
 <pre>make mocap_extrinsics RUN=latest                   <span class="c"># drone 1 is the default body; a plate: ARGS="--mocap-topic /real/mocap/charuco/pose"</span></pre>
 <table>
 <tr><th style="width:30%">Output</th><th>Good result</th></tr>
-<tr><td><code>calibration/output/cameras_mocap.yaml</code> (+ <code>cameras_mocap_report.txt</code>, <code>cameras_mocap_residuals.png</code>)</td>
+<tr><td><code>config/localization/calibration/cameras_mocap.yaml</code> (+ <code>cameras_mocap_report.txt</code>, <code>cameras_mocap_residuals.png</code>)</td>
 <td>sideways residual ("residual in the camera axes") below about 8 mm; rotation residual median a few degrees; <b>no WARNING lines</b>
 (a warning names what was missing: more area, more height, more rotation; record again)</td></tr>
 </table>
-<p>Stop: <code>./swarm_commands.sh stop</code> and <code>./swarm_up.sh stop</code>.</p>
+<p>Stop: <code>./docker/scripts/swarm_commands.sh stop</code> and <code>./docker/scripts/swarm_up.sh stop</code>.</p>
 
 <!-- ============================================================ -->
 <h2>5. Phase 2: accuracy check with live graphs (no flight)</h2>
-<pre>./swarm_up.sh vision_test 1                        <span class="c"># terminal 1: mocap, camera, drone link, EKF. Wait for the green READY bar</span>
-./vision_compare.sh                                <span class="c"># terminal 2: live numbers, EKF - mocap, one pane per drone</span>
-./swarm_commands.sh                                <span class="c"># terminal 3: panes eval, record, runs, report, replay, mocap_extrinsics</span></pre>
+<pre>./docker/scripts/swarm_up.sh vision_test 1                        <span class="c"># terminal 1: mocap, camera, drone link, EKF. Wait for the green READY bar</span>
+./docker/scripts/vision_compare.sh                                <span class="c"># terminal 2: live numbers, EKF - mocap, one pane per drone</span>
+./docker/scripts/swarm_commands.sh                                <span class="c"># terminal 3: panes eval, record, runs, report, replay, mocap_extrinsics</span></pre>
 <p>In the pane <code>eval</code> type a name (for example <code>static_01</code>) and press Enter; in <code>record</code> the same name to keep a recording for <code>report</code> and <code>replay</code>.
-The experiment itself is also recorded by itself into <code>analysis/vision_test/</code>.</p>
+The experiment itself is also recorded by itself into <code>logs/hardware/vision_test/</code>.</p>
 <div class="box info"><b class="t">The live windows of eval</b>
 Per drone two windows. <b>Position window:</b> the last 30 s of position x y z, velocity x y z and roll pitch yaw with three sources: <b>mocap</b>, <b>raw ArUco detection</b> (one picture) and <b>EKF</b>,
 a top view, and an error table (<b>mean</b> = constant offset, <b>rmse</b> = size of the error). <b>IMU window:</b> the drone's accelerometer and gyro against what the mocap motion says they should read.
@@ -189,19 +189,19 @@ a top view, and an error table (<b>mean</b> = constant offset, <b>rmse</b> = siz
 <li><b>z off by a constant amount:</b> first the marker size (rule 3 of section 2), then <code>corner_grow_px</code> (try <code>CORNER_GROW=0.8</code>), then repeat 4.3 with the same value.</li>
 <li><b>Big constant offsets in x, y:</b> <code>cameras_mocap.yaml</code> is from another camera position: redo 4.3.</li>
 </ul>
-<p>Afterwards: <code>make runs</code>, <code>make report RUN=latest</code> (writes <code>summary.md</code>, <code>overview_droneK.png</code>, <code>errors_droneK.png</code> in <code>~/.magis/vision_tests/&lt;run&gt;/report/</code>),
-<code>make replay RUN=static_01 SET="camera.pos_noise_xy=0.003"</code> to try other settings on the same recording, and <code>./analyze.sh vision_test</code>.
-Stop: <code>./vision_compare.sh stop</code> and <code>./swarm_up.sh stop</code>.</p>
+<p>Afterwards: <code>make runs</code>, <code>make report RUN=latest</code> (writes <code>summary.md</code>, <code>overview_droneK.png</code>, <code>errors_droneK.png</code> in <code>logs/hardware/vision_tests/&lt;run&gt;/report/</code>),
+<code>make replay RUN=static_01 SET="camera.pos_noise_xy=0.003"</code> to try other settings on the same recording, and <code>./docker/scripts/analyze.sh vision_test</code>.
+Stop: <code>./docker/scripts/vision_compare.sh stop</code> and <code>./docker/scripts/swarm_up.sh stop</code>.</p>
 
 <!-- ============================================================ -->
 <h2>6. Phase 3: fly on the camera, mocap only watching</h2>
-<p>Needs both camera files (section 1) and the mocap sender running with <code>drones:=1</code>. Everything is recorded by itself into <code>analysis/real_mocap_camera/&lt;time&gt;_&lt;RUN_NAME&gt;/</code>.</p>
+<p>Needs both camera files (section 1) and the mocap sender running with <code>drones:=1</code>. Everything is recorded by itself into <code>logs/hardware/real_mocap_camera/&lt;time&gt;_&lt;RUN_NAME&gt;/</code>.</p>
 <table>
 <tr><th style="width:6%">Term.</th><th style="width:48%">Command</th><th>Purpose / wait for</th></tr>
-<tr><td>1</td><td><code>./swarm_up.sh real_mocap_camera 1 RUN_NAME=flight_01</code></td>
+<tr><td>1</td><td><code>./docker/scripts/swarm_up.sh real_mocap_camera 1 RUN_NAME=flight_01</code></td>
 <td>mocap, camera + detector, drone link, EKF; <code>/drone1/odom</code> comes from the camera. Wait for the green READY bar.</td></tr>
-<tr><td>2</td><td><code>./swarm_controller.sh</code></td><td>the controller and the drone's screen; wait for <code>READY_DISARMED</code></td></tr>
-<tr><td>3</td><td><code>./swarm_commands.sh</code></td><td>the command panes (ARM, TAKEOFF, LAND, KILL, STOP, STATUS, ...)</td></tr>
+<tr><td>2</td><td><code>./docker/scripts/swarm_controller.sh</code></td><td>the controller and the drone's screen; wait for <code>READY_DISARMED</code></td></tr>
+<tr><td>3</td><td><code>./docker/scripts/swarm_commands.sh</code></td><td>the command panes (ARM, TAKEOFF, LAND, KILL, STOP, STATUS, ...)</td></tr>
 </table>
 <div class="box warn"><b class="t">Before ARM (propellers off)</b>
 <code>ROS_DOMAIN_ID=21 make doctor</code>: everything required is <code>ok</code>. in <code>ROS_DOMAIN_ID=21 make dev</code>: <code>ros2 topic echo /ekf2/drone1/odom</code>, with the drone on the floor, nose along +x (the controller's yaw reference):
@@ -222,12 +222,12 @@ controller does not see (seen on drone 2).</p>
 
 <!-- ============================================================ -->
 <h2>7. Phase 4: stop and compare</h2>
-<p><b>Stop, in this order, in normal terminals:</b> <code>./swarm_commands.sh stop</code>, <code>./swarm_controller.sh stop</code>, then <code>./swarm_up.sh stop</code> (only when the drone is landed and disarmed).
+<p><b>Stop, in this order, in normal terminals:</b> <code>./docker/scripts/swarm_commands.sh stop</code>, <code>./docker/scripts/swarm_controller.sh stop</code>, then <code>./docker/scripts/swarm_up.sh stop</code> (only when the drone is landed and disarmed).
 Then draw the graphs of the recorded test:</p>
-<pre>./analyze.sh list                                  <span class="c"># the recorded tests</span>
-./analyze.sh real_mocap_camera flight_01           <span class="c"># T=10:40 limits the time window, drones=1 one drone</span></pre>
+<pre>./docker/scripts/analyze.sh list                                  <span class="c"># the recorded tests</span>
+./docker/scripts/analyze.sh real_mocap_camera flight_01           <span class="c"># T=10:40 limits the time window, drones=1 one drone</span></pre>
 <table>
-<tr><th style="width:44%">File in <code>analysis/real_mocap_camera/&lt;test&gt;/plots/</code></th><th>What it shows</th></tr>
+<tr><th style="width:44%">File in <code>logs/hardware/real_mocap_camera/&lt;test&gt;/plots/</code></th><th>What it shows</th></tr>
 <tr><td><code>droneK_ekf_vs_mocap_room.png</code>, <code>_camera.png</code></td><td>EKF against the drone's own mocap body: x y z, velocity, roll pitch yaw, in room axes and in camera axes</td></tr>
 <tr><td><code>droneK_setpoint_vs_ekf_vs_mocap_room.png</code>, <code>_camera.png</code></td><td>set point, EKF and mocap in one graph</td></tr>
 <tr><td><code>droneK_attitude_command_vs_ekf_vs_mocap.png</code></td><td>attitude command, EKF and mocap</td></tr>
@@ -236,7 +236,7 @@ Then draw the graphs of the recorded test:</p>
 <tr><td><code>droneK_imu</code>, <code>_attitude_altitude</code>, <code>_battery</code></td><td>the drone's own sensors</td></tr>
 <tr><td><code>summary.txt</code></td><td>the numbers (also set point - EKF, the error the controller saw)</td></tr>
 </table>
-<p class="small">Time axis: 0 = ARM; coloured bands = the phases (ARMED, TAKEOFF, HOVER, LAND, ...); a big z error in TAKEOFF is expected. The controller also writes its own CSV and figures to <code>flight_logs/&lt;time&gt;/</code>.
+<p class="small">Time axis: 0 = ARM; coloured bands = the phases (ARMED, TAKEOFF, HOVER, LAND, ...); a big z error in TAKEOFF is expected. The controller also writes its own CSV and figures to <code>logs/hardware/flight/&lt;time&gt;/</code>.
 The clock delay between camera and mocap is not removed: during fast motion a few cm of the EKF - mocap difference can be timing.</p>
 
 <!-- ============================================================ -->
@@ -245,19 +245,19 @@ The clock delay between camera and mocap is not removed: during fast motion a fe
 <h3>8.1 No camera picture (Jetson pole camera)</h3>
 <p>The Jetson sends greyscale 1080p JPEG frames over Ethernet UDP (<code>192.168.10.2</code> to <code>192.168.10.1</code>, port 5600; exposure is set on the Jetson).
 Check, in order: <code>ping 192.168.10.2</code> (Jetson up, about 40 s after power-on); the Ethernet port has <code>192.168.10.1/24</code>; <code>sudo ufw allow 5600/udp</code>;
-<b>only one program receives the stream</b> (<code>make stop</code>; not together with <code>pole_viewer.py</code>); <code>make cam_check</code>. USB camera instead: <code>./swarm_up.sh real_camera 1 MODE=usb</code>
-(its exposure is applied again once the stream runs; picture too dark: raise <code>exposure_time_absolute</code> in <code>src/camera_driver/config/camera_driver.yaml</code>, not the gain).</p>
+<b>only one program receives the stream</b> (<code>make stop</code>; not together with <code>pole_viewer.py</code>); <code>make cam_check</code>. USB camera instead: <code>./docker/scripts/swarm_up.sh real_camera 1 MODE=usb</code>
+(its exposure is applied again once the stream runs; picture too dark: raise <code>exposure_time_absolute</code> in <code>config/localization/camera_driver/camera_driver.yaml</code>, not the gain).</p>
 
 <h3>8.2 Calibration: board not found, or a bad result</h3>
 <p>Board hardly seen: the command says so and saves nothing; move the whole sheet into the picture and the placement is asked again. A large RMS (10 px or more) and every placement "not flat":
 raised boards were answered as <code>floor</code>. Camera height 1.4 times too big: the print is not 100 % (A1 printed on A2): measure a square and use <code>SQUARE=&lt;mm&gt;</code>.
-One odd placement (shadow, person): move its folder out of <code>calibration/output/sessions/&lt;name&gt;/</code>, then <code>make calibration_ext SOLVE=1</code>. More: <code>calibration/README.md</code> section 6.
+One odd placement (shadow, person): move its folder out of <code>localization/calibration/output/sessions/&lt;name&gt;/</code>, then <code>make calibration_ext SOLVE=1</code>. More: <code>localization/calibration/README.md</code> section 6.
 The old 8 x 6 board: <code>make calibration_ext CALIB_BOARD=old</code>.</p>
 
 <h3>8.3 "A new program receives nothing" (a ros2 command in make dev or make bag shows no messages)</h3>
 <p><b>Cause:</b> leftover shared-memory files of killed programs. Fixes, in order:</p>
 <ol>
-<li><code>./swarm_up.sh stop</code> when nothing runs: it also deletes the leftover files (<code>ls /dev/shm | grep fastrtps</code> = none).</li>
+<li><code>./docker/scripts/swarm_up.sh stop</code> when nothing runs: it also deletes the leftover files (<code>ls /dev/shm | grep fastrtps</code> = none).</li>
 <li>Tell the new program to use UDP (in the <code>(magis-foxy)</code> shell of <code>make dev</code>):
 <pre>export FASTRTPS_DEFAULT_PROFILES_FILE=/home/magis/.magis/sitl/udp_only.xml; ros2 daemon stop
 ros2 topic echo --qos-reliability best_effort /drone1/odom</pre></li>
@@ -265,7 +265,7 @@ ros2 topic echo --qos-reliability best_effort /drone1/odom</pre></li>
 <p class="small">Do not judge with plain <code>ros2 topic hz</code> (Foxy cannot read best-effort sensor topics with it): use <code>ros2 topic echo --qos-reliability best_effort</code> or <code>make doctor</code>.
 The host's own ROS (Humble) does not know our messages: use <code>make dev</code> or <code>make doctor</code>.</p>
 
-<h3>8.4 "./swarm_up.sh stop" says "docker: command not found"</h3>
+<h3>8.4 "./docker/scripts/swarm_up.sh stop" says "docker: command not found"</h3>
 <p>It was typed in the <code>(magis-foxy)</code> shell. Type <code>exit</code>, run it in a normal terminal. Nothing was stopped.</p>
 
 <h3>8.5 Take-off disarmed at once (27 Nov)</h3>
@@ -279,24 +279,24 @@ nmap -Pn -n -p 23 192.168.1.173 192.168.1.77 192.168.1.55 192.168.1.142   <span 
 Then <code>make drones_live IDS=1</code> (propellers off) for connected / imu / attitude / battery. Our PC must be on the router WiFi, not the drone's hotspot.</p>
 
 <h3>8.7 Lens file or pose file missing</h3>
-<p>No <code>~/.magis/cameras/cam1_pole.yaml</code>: copy <code>calibration/cam1_pole.yaml</code> there (<code>mkdir -p ~/.magis/cameras</code> first) or run <code>make calibrate</code>; without it the driver warns
+<p>No <code>~/.magis/cameras/cam1_pole.yaml</code>: copy <code>config/localization/calibration/lens/cam1_pole.yaml</code> there (<code>mkdir -p ~/.magis/cameras</code> first) or run <code>make calibrate</code>; without it the driver warns
 "no intrinsics_file: nominal". No <code>cameras_calibrated.yaml</code>: the nominal pose is used and a warning says so (the positions are then not accurate); <code>real_mocap_camera</code> refuses to start without both pose files.</p>
 
 <!-- ============================================================ -->
 <h2>9. Where the results are</h2>
 <table>
 <tr><th style="width:42%">What</th><th>Where</th></tr>
-<tr><td>Camera pose, room frame / mocap frame</td><td><code>calibration/output/cameras_calibrated.yaml</code> / <code>cameras_mocap.yaml</code> (+ <code>environment_report.txt</code>, <code>cameras_mocap_report.txt</code>)</td></tr>
-<tr><td>Lens</td><td><code>~/.magis/cameras/cam1_pole.yaml</code> (copy in <code>calibration/</code>)</td></tr>
-<tr><td>Calibration captures (one folder per session)</td><td><code>calibration/output/sessions/</code></td></tr>
-<tr><td>Every experiment, recorded by itself: bag, settings, graphs</td><td><code>analysis/&lt;experiment&gt;/&lt;time&gt;_&lt;name&gt;/{bag,params,plots}</code></td></tr>
-<tr><td>Vision-test runs and reports</td><td><code>~/.magis/vision_tests/</code></td></tr>
-<tr><td>Rosbags of <code>make bag</code></td><td><code>~/.magis/bags/&lt;NAME&gt;_&lt;UTC time&gt;/</code></td></tr>
-<tr><td>Controller flight CSV and figures</td><td><code>flight_logs/&lt;time&gt;/</code></td></tr>
-<tr><td>Output of every start-up step / controller</td><td><code>~/.magis/logs/&lt;experiment&gt;_&lt;time&gt;/</code></td></tr>
+<tr><td>Camera pose, room frame / mocap frame</td><td><code>config/localization/calibration/cameras_calibrated.yaml</code> / <code>cameras_mocap.yaml</code> (+ <code>environment_report.txt</code>, <code>cameras_mocap_report.txt</code>)</td></tr>
+<tr><td>Lens</td><td><code>~/.magis/cameras/cam1_pole.yaml</code> (copy in <code>localization/calibration/</code>)</td></tr>
+<tr><td>Calibration captures (one folder per session)</td><td><code>localization/calibration/output/sessions/</code></td></tr>
+<tr><td>Every experiment, recorded by itself: bag, settings, graphs</td><td><code>logs/&lt;simulation|hardware&gt;/&lt;experiment&gt;/&lt;time&gt;_&lt;name&gt;/{bag,params,plots}</code></td></tr>
+<tr><td>Vision-test runs and reports</td><td><code>logs/hardware/vision_tests/</code></td></tr>
+<tr><td>Rosbags of <code>make bag</code></td><td><code>logs/hardware/bags/&lt;NAME&gt;_&lt;UTC time&gt;/</code></td></tr>
+<tr><td>Controller flight CSV and figures</td><td><code>logs/hardware/flight/&lt;time&gt;/</code></td></tr>
+<tr><td>Output of every start-up step / controller</td><td><code>logs/system/&lt;experiment&gt;_&lt;time&gt;/</code></td></tr>
 </table>
-<p class="small">More detail: <code>README.md</code> (the scripts), <code>MOCAP_README.md</code> (the lab day and the mocap), <code>calibration/README.md</code> (calibration),
-<code>src/localization_eval/README.md</code> (the accuracy test), <code>src/ekf_fusion/README.md</code> (the EKF), <code>docs/TAKEOFF_INVESTIGATION.md</code> (take-off).</p>
+<p class="small">More detail: <code>docs/SCRIPTS_USAGE.md</code> (the scripts), <code>docs/MOCAP_README.md</code> (the lab day and the mocap), <code>localization/calibration/README.md</code> (calibration),
+<code>localization/localization_eval/README.md</code> (the accuracy test), <code>localization/ekf_fusion/README.md</code> (the EKF), <code>docs/TAKEOFF_INVESTIGATION.md</code> (take-off).</p>
 
 </body>
 </html>

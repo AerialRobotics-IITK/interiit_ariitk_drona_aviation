@@ -1,0 +1,392 @@
+# written by localization/calibration/calibrate_environment.py - read by the camera and EKF steps of ./docker/scripts/swarm_up.sh (profiles real-camera, real-mocap-camera): config/localization/calibration/cameras_calibrated.yaml
+intrinsics:
+  width: 1920
+  height: 1080
+cameras:
+- index: 1
+  name: cam1
+  position:
+  - 0.10645280776246197
+  - -0.5170664826606483
+  - 3.365848951210114
+  R_wc:
+  - 0.99901265025428
+  - 0.04435920971220084
+  - -0.0024464557281139473
+  - 0.0444208481266319
+  - -0.9964794926115521
+  - 0.07110139981979373
+  - 0.000716158942789656
+  - -0.07113987150910837
+  - -0.9974660925555495
+  intrinsics:
+    fx: 1137.57221
+    fy: 1137.775149
+    cx: 957.856265
+    cy: 601.086591
+    width: 1920
+    height: 1080
+    distortion:
+    - 0.018864
+    - -0.03675
+    - 7.5e-05
+    - 0.000871
+    - 0.0
+calibration:
+  tool: localization/calibration/calibrate_environment.py
+  date: '2026-12-01 23:03:56'
+  session: roof_20261201_2253
+  stations:
+  - p1
+  - p10
+  - p11
+  - p12
+  - p13
+  - p14
+  - p15
+  - p2
+  - p3
+  - p4
+  - p5
+  - p6
+  - p7
+  - p8
+  - p9
+  board: ChArUco 7x5 squares, square 85.0 mm, marker 59.5 mm, DICT_5X5_250
+  reprojection_rms_px:
+    cam1: 0.2961
+  position_sigma_mm:
+    cam1:
+    - 2.44
+    - 3.09
+    - 1.01
+marker:
+  corner_grow_px: 0.974
+  size_scale: 1.00503
+  source: drone markers on the board
+  nominal_size_m: 0.06
+  scale_separated: true
+  samples: 88
+  fit_rms_px: 0.162
+  range_m:
+  - 2.211
+  - 3.689
+  heights_m:
+  - -0.005
+  - 1.322
+  range_offset_mm: -5.4
+  error_after_mm:
+    mean:
+    - 0.9
+    - 0.4
+    - 5.1
+    sd:
+    - 5.7
+    - 4.9
+    - 24.4
+  error_before_mm:
+    mean:
+    - 0.9
+    - 19.9
+    - -110.8
+    sd:
+    - 23.1
+    - 14.5
+    - 43.4
+  by_height:
+  - band: floor (< 0.2 m)
+    n: 34
+    mean_mm:
+    - 2.8
+    - 1.9
+    - 13.9
+    sd_mm:
+    - 8.1
+    - 3.5
+    - 30.9
+  - band: 0.2 - 0.6 m
+    n: 30
+    mean_mm:
+    - -0.7
+    - 2.0
+    - -5.2
+    sd_mm:
+    - 2.5
+    - 4.2
+    - 20.0
+  - band: 0.6 - 1.0 m
+    n: 12
+    mean_mm:
+    - -0.8
+    - -0.0
+    - -1.3
+    sd_mm:
+    - 1.0
+    - 2.1
+    - 4.7
+  - band: above 1.0 m
+    n: 12
+    mean_mm:
+    - 1.1
+    - -7.2
+    - 12.3
+    sd_mm:
+    - 3.3
+    - 4.6
+    - 8.2
+placements:
+- name: p1
+  board_xy:
+  - 0.0
+  - 0.0
+  board_z: 0.01
+  board_yaw_deg: 0.0
+  reference: true
+  free: false
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  own_tilt_deg: 0.0
+  capture_time:
+  - 1796145888.6275618
+  - 1796145890.905479
+- name: p10
+  board_xy:
+  - 0.0400319036442906
+  - 0.021584780623684574
+  board_z: 0.5388851477455848
+  board_yaw_deg: -174.33898645281982
+  reference: false
+  free: false
+  raised: true
+  sigma_mm_mm_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  own_tilt_deg: 2.35528045792912
+  capture_time:
+  - 1796146221.8084779
+  - 1796146223.896342
+- name: p11
+  board_xy:
+  - 0.04039340603406676
+  - 0.019670021384025117
+  board_z: 0.55
+  board_yaw_deg: 5.788932282658237
+  reference: false
+  free: true
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.4162881562264785
+  - 0.542893925706712
+  - 0.05998351397890354
+  own_tilt_deg: 2.367321463513008
+  capture_time:
+  - 1796146233.308417
+  - 1796146235.42213
+- name: p12
+  board_xy:
+  - -0.11948327284707366
+  - 0.39198401828920304
+  board_z: 0.9698675176322121
+  board_yaw_deg: -172.9871526505956
+  reference: false
+  free: false
+  raised: true
+  sigma_mm_mm_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  own_tilt_deg: 1.6382720675186024
+  capture_time:
+  - 1796146310.3661451
+  - 1796146312.4617724
+- name: p13
+  board_xy:
+  - -0.11899720202978234
+  - 0.3901401040597954
+  board_z: 0.975
+  board_yaw_deg: 7.123225330708493
+  reference: false
+  free: true
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.739563549978227
+  - 0.8726333360039074
+  - 0.05746283419451447
+  own_tilt_deg: 1.6478342607963148
+  capture_time:
+  - 1796146319.3307323
+  - 1796146321.3761518
+- name: p14
+  board_xy:
+  - -0.11132278233532
+  - 0.4482866189384329
+  board_z: 1.314644047956824
+  board_yaw_deg: -171.8141024600623
+  reference: false
+  free: false
+  raised: true
+  sigma_mm_mm_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  own_tilt_deg: 1.148809785239682
+  capture_time:
+  - 1796146365.7291315
+  - 1796146367.8632765
+- name: p15
+  board_xy:
+  - -0.1110544910369574
+  - 0.44343176884148544
+  board_z: 1.31
+  board_yaw_deg: 3.526610752846125
+  reference: false
+  free: true
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.9610818113381606
+  - 1.1573122941765246
+  - 0.055542834847275686
+  own_tilt_deg: 0.9057602606397418
+  capture_time:
+  - 1796146390.5435455
+  - 1796146392.5984817
+- name: p2
+  board_xy:
+  - -1.1565072341958036
+  - -0.3132083475192596
+  board_z: 0.01
+  board_yaw_deg: -110.99183140485636
+  reference: false
+  free: true
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.5342530709055036
+  - 0.9904179005351356
+  - 0.06570136132469455
+  own_tilt_deg: 0.552214185719351
+  capture_time:
+  - 1796145906.2721915
+  - 1796145908.3644686
+- name: p3
+  board_xy:
+  - 1.27004697093936
+  - -0.5366688393204304
+  board_z: 0.01
+  board_yaw_deg: -34.37173021328107
+  reference: false
+  free: true
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.6520287254421405
+  - 1.0620958127024798
+  - 0.06457061589605491
+  own_tilt_deg: 0.3981230178040767
+  capture_time:
+  - 1796145959.9807737
+  - 1796145962.111288
+- name: p4
+  board_xy:
+  - 1.030176106515179
+  - 0.1403020465232239
+  board_z: 0.01
+  board_yaw_deg: 32.93897929965246
+  reference: false
+  free: true
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.3621201890683684
+  - 0.8618955253746835
+  - 0.0646194355467558
+  own_tilt_deg: 1.3369167831897544
+  capture_time:
+  - 1796145967.9194715
+  - 1796145969.9815934
+- name: p5
+  board_xy:
+  - -0.14404808973362798
+  - -0.6152338074232665
+  board_z: 0.01
+  board_yaw_deg: 0.7466963144069041
+  reference: false
+  free: true
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.5367457727440773
+  - 0.26812542948604084
+  - 0.06401291208958211
+  own_tilt_deg: 2.065553814629566
+  capture_time:
+  - 1796145987.3171396
+  - 1796145989.3832157
+- name: p6
+  board_xy:
+  - -0.14371244666001481
+  - -0.6149554838069716
+  board_z: 0.01794946958602882
+  board_yaw_deg: -179.23076646692658
+  reference: false
+  free: false
+  raised: true
+  sigma_mm_mm_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  own_tilt_deg: 2.0099384493014147
+  capture_time:
+  - 1796146006.1948857
+  - 1796146008.2782657
+- name: p7
+  board_xy:
+  - 0.08877975819034001
+  - 0.14657360811474493
+  board_z: 0.2550043022505608
+  board_yaw_deg: -175.60205294862592
+  reference: false
+  free: false
+  raised: true
+  sigma_mm_mm_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  own_tilt_deg: 1.8614047037211272
+  capture_time:
+  - 1796146066.560277
+  - 1796146068.657188
+- name: p8
+  board_xy:
+  - 0.08868961674243858
+  - 0.1474490844432971
+  board_z: 0.25
+  board_yaw_deg: 4.225974897584081
+  reference: false
+  free: true
+  raised: false
+  sigma_mm_mm_deg:
+  - 0.27548112093085875
+  - 0.2929465783769965
+  - 0.0625573781173027
+  own_tilt_deg: 1.8265726108669404
+  capture_time:
+  - 1796146152.3241878
+  - 1796146154.427923
+- name: p9
+  board_xy:
+  - 0.0888008140532463
+  - 0.14649590423086423
+  board_z: 0.25506855305322385
+  board_yaw_deg: -175.5970641715065
+  reference: false
+  free: false
+  raised: true
+  sigma_mm_mm_deg:
+  - 0.0
+  - 0.0
+  - 0.0
+  own_tilt_deg: 1.8643545524248308
+  capture_time:
+  - 1796146158.8004699
+  - 1796146160.9988384

@@ -1,0 +1,319 @@
+/* Drona Aviation Console: SHARED styles. Fonts, colour tokens, base, the components every screen uses (panels,
+   headings, buttons, Abort, tags, segmented controls, legend, header, dialog), the attitude indicator, the camera
+   picture and the 3D look. The layout of each screen is in its own file: preflight.css, flight.css, report.css.
+   Layout, type and the dark colours follow the design reference; the light theme keeps its own colours.
+   js/draw.js has the same colours for what is drawn from JavaScript: keep both in step. */
+
+/* ---------------------------------------------------------------- fonts: Roboto for letters, JetBrains Mono for digits */
+@font-face { font-family: 'JBNum'; font-weight: 400; font-display: swap; src: url('../assets/fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2'); unicode-range: U+0030-0039; }
+@font-face { font-family: 'JBNum'; font-weight: 500; font-display: swap; src: url('../assets/fonts/jetbrains-mono-latin-500-normal.woff2') format('woff2'); unicode-range: U+0030-0039; }
+@font-face { font-family: 'JBNum'; font-weight: 600; font-display: swap; src: url('../assets/fonts/jetbrains-mono-latin-600-normal.woff2') format('woff2'); unicode-range: U+0030-0039; }
+@font-face { font-family: 'JBNum'; font-weight: 700; font-display: swap; src: url('../assets/fonts/jetbrains-mono-latin-700-normal.woff2') format('woff2'); unicode-range: U+0030-0039; }
+@font-face { font-family: 'Roboto'; font-weight: 400; font-display: swap; src: url('../assets/fonts/roboto-400.woff2') format('woff2'); }
+@font-face { font-family: 'Roboto'; font-weight: 500; font-display: swap; src: url('../assets/fonts/roboto-500.woff2') format('woff2'); }
+@font-face { font-family: 'Roboto'; font-weight: 700; font-display: swap; src: url('../assets/fonts/roboto-700.woff2') format('woff2'); }
+
+/* ---------------------------------------------------------------- tokens */
+:root {   /* shape, spacing, type: both themes */
+  --r: 6px; --r-sm: 4px; --gap: 24px;
+  --font: 'JBNum', 'Roboto', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+:root {   /* light theme */
+  --bg: #F9FAFB; --s1: #FFFFFF; --s2: #F9FAFB; --s3: #F3F4F6; --line: #E5E7EB; --line2: #D1D5DB;
+  --hair: rgba(0, 0, 0, 0.05); --div: rgba(0, 0, 0, 0.08);
+  --tx-hero: #111827; --tx-num: #111827; --tx-val: #111827; --tx-strong: #111827; --tx-head: #111827; --text: #111827;
+  --mute: #6B7280; --dim: #9CA3AF; --tx-view: #111827;
+  --g: #3B82F6; --g2: #2563EB; --g3: #BFDBFE; --g-ink: #FFFFFF; --g-soft: rgba(59, 130, 246, 0.1); --g-line: rgba(59, 130, 246, 0.38);
+  --g-hover: #2563EB; --tj: #16A34A;
+  --amber: #D97706; --amber-soft: rgba(217, 119, 6, 0.08); --amber-line: rgba(217, 119, 6, 0.45);
+  --red: #DC2626; --red-soft: #FEF2F2; --red-line: rgba(220, 38, 38, 0.45); --red-ink: #B91C1C;
+  --ax: #D9705A; --ay: #8FBF7A; --az: #6F9FD8;
+  --view-bg: #FFFFFF; --toast-bg: #FEF2F2; --toast-ink: #B91C1C;
+  --backdrop: rgba(17, 24, 39, 0.45); --shadow: rgba(0, 0, 0, 0.18);
+  --adi-rim: #F9FAFB; --adi-sky: #DBEAFE; --adi-gnd: #9CA3AF; --adi-line: #374151; --adi-tick: #6B7280;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {   /* default */
+  /* surfaces, darkest to lightest */
+  --bg: #08090a; --s1: #101213; --s2: #16191b; --s3: #1e2225; --line: #262b2e; --line2: #353b3f;
+  --hair: rgba(255, 255, 255, 0.045); --div: rgba(255, 255, 255, 0.09);
+  /* text, brightest to faintest: page titles, KPI values, card values, brand and status line, panel headings, body,
+     labels, meta; --tx-view is for labels drawn inside map, camera and 3D views */
+  --tx-hero: #ffffff; --tx-num: #d6dad8; --tx-val: #c4c9c6; --tx-strong: #bcc2bf; --tx-head: #b0b6b3; --text: #a9b0ad;
+  --mute: #8f9693; --dim: #7a817e; --tx-view: rgba(233, 237, 235, 0.8);
+  /* status */
+  --g: #1e7b3a; --g2: #14602d; --g3: #0e2c18; --g-ink: #dfe6e1; --g-soft: rgba(30, 123, 58, 0.10); --g-line: rgba(30, 123, 58, 0.38);
+  --g-hover: #337b4a; --tj: #3fd070;
+  --amber: #ce8e1a; --amber-soft: rgba(206, 142, 26, 0.10); --amber-line: rgba(206, 142, 26, 0.45);
+  --red: #e64141; --red-soft: rgba(230, 65, 65, 0.12); --red-line: rgba(230, 65, 65, 0.45); --red-ink: #ffffff;
+  /* axes: X red, Y green, Z blue */
+  --ax: rgba(217, 112, 90, 0.4); --ay: rgba(86, 114, 74, 0.4); --az: rgba(111, 159, 216, 0.4);
+  --view-bg: #0c0e0d; --toast-bg: #2a0f0f; --toast-ink: #ffffff;
+  --backdrop: rgba(0, 0, 0, 0.62); --shadow: rgba(0, 0, 0, 0.6);
+  --adi-rim: #0c0e0d; --adi-sky: #353c41; --adi-gnd: #16191b; --adi-line: #cfd6d2; --adi-tick: #8d9692;
+  color-scheme: dark;
+}
+
+/* ---------------------------------------------------------------- base */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html, body { background: var(--bg); }
+body { font: 13px/1.4 var(--font); letter-spacing: 0.02em; color: var(--text); -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; letter-spacing: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--g); outline-offset: 2px; }
+h1, h2, h3 { font-size: inherit; }
+i, em { font-style: normal; }
+svg text { font-family: var(--font); }
+.grow { flex: 1; min-width: 0; }
+.sep { color: var(--dim); margin: 0 0.55em; font-weight: 400; }
+.good { color: var(--g); }
+.bad { color: var(--red); }
+.dim { color: var(--dim); }
+
+/* a screen is #preflight, #flight or #report; its .wrap holds the header (.top) and the body */
+.screen { min-width: 0; }
+.wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); max-width: 1920px; margin: 0 auto; padding: 24px; }
+
+/* ---------------------------------------------------------------- panel and headings */
+.panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 14px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r); }
+.ph-h { display: flex; align-items: center; gap: 10px; min-height: 22px; margin-bottom: 10px; }
+.ph-h h2, .sec { font: 600 13px/1 var(--font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--tx-head); white-space: nowrap; }
+.ph-h .meta { margin-left: auto; font: 400 11px var(--font); color: var(--dim); white-space: nowrap; }
+.lbl { font: 500 10.5px/1.2 var(--font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--mute); white-space: nowrap; }
+.sub2 { margin-top: 5px; font: 400 12px/1.4 var(--font); color: var(--dim); }
+.pbody { position: relative; flex: 1; min-height: 0; container-type: size; }
+.pbody > svg, .plot > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.plot { position: relative; flex: 1; min-height: 0; align-self: stretch; }
+.plot > svg { touch-action: none; }
+
+/* ---------------------------------------------------------------- buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 16px; background: var(--s2);
+  border: 1px solid var(--line2); border-radius: var(--r); font: 500 12px/1.4 var(--font); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--text); white-space: nowrap; cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--g-line); color: var(--g); }
+.btn:disabled { opacity: 0.35; }
+.btn.pri { background: var(--g); border-color: var(--g); color: var(--g-ink); font-weight: 600; }
+.btn.pri:hover:not(:disabled) { background: var(--g-hover); color: var(--g-ink); }
+.btn.pri:disabled { opacity: 1; background: var(--s3); border-color: var(--line2); color: var(--dim); }
+.btn.danger { background: var(--red); border-color: var(--red); color: #ffffff; font-weight: 600; }
+.btn.danger:hover:not(:disabled) { color: #ffffff; border-color: var(--red); }
+.btn.sm { padding: 5px 10px; font-size: 11px; }
+.btn svg { width: 12px; height: 12px; flex: none; fill: currentColor; }
+
+/* ---------------------------------------------------------------- header: brand (home), Abort with the drone selector */
+.top { display: grid; gap: var(--gap); align-items: stretch; }
+.panel.brand { flex-direction: row; align-items: center; gap: 10px; padding: 10px 14px; text-align: left; cursor: pointer; }
+.brand:hover { border-color: var(--g-line); }
+.brand:hover h1 { color: var(--g); }
+.brand .mk { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border: 1.5px solid var(--g); color: var(--g); }
+.brand h1 { font: 700 14px/1.05 var(--font); letter-spacing: 0.01em; white-space: nowrap; color: var(--tx-strong); }
+.tl { display: grid; gap: 6px; align-content: stretch; }
+.panel.kill { display: grid; align-content: space-between; gap: 8px; padding: 10px; }
+.sel { display: flex; gap: 4px; }
+.sb { flex: 1; padding: 5px 0; background: var(--s2); border: 1px solid var(--line2); border-radius: var(--r-sm); font: 600 11px var(--font); color: var(--mute); }
+.sb.on { background: var(--red-soft); border-color: var(--red); color: var(--red-ink); }
+.abort { min-height: 38px; padding: 0 22px; background: var(--red-soft); border: 1.5px solid var(--red); border-radius: var(--r);
+  font: 600 14px/1 var(--font); letter-spacing: 0.14em; text-transform: uppercase; color: var(--red-ink); }
+.abort:hover, .abort.ing { background: var(--red); color: #ffffff; }
+
+/* ---------------------------------------------------------------- status tag, drone ID */
+.tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 7px; border: 1px solid var(--line2); border-radius: var(--r-sm);
+  font: 500 10.5px/1 var(--font); letter-spacing: 0.1em; text-transform: uppercase; color: var(--mute); white-space: nowrap; }
+.tag i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+.tag:empty { display: none; }
+.tag.ok { color: var(--g); border-color: var(--g-line); }
+.tag.warn { color: var(--amber); border-color: var(--amber-line); }
+.tag.bad { color: var(--red); border-color: var(--red-line); }
+.tag.run { color: var(--text); }
+.idtag { flex: none; font: 600 12px/20px var(--font); color: var(--tx-head); }
+
+/* ---------------------------------------------------------------- segmented control (round, drone, view, zoom) */
+.segc { display: inline-flex; flex: none; background: var(--s2); border: 1px solid var(--line2); border-radius: var(--r-sm); overflow: hidden; }
+.segc button { padding: 6px 11px; border: 0; background: transparent; font: 600 11px var(--font); letter-spacing: 0.06em; color: var(--mute); white-space: nowrap; }
+.segc > * + * { border-left: 1px solid var(--div); }
+.segc button:hover:not(:disabled) { color: var(--text); }
+.segc button.w, .segc button.caution { color: var(--amber); }
+.segc button.critical { color: var(--red); }
+.segc button.on, .segc button[aria-pressed="true"] { background: var(--g); color: var(--g-ink); }
+.segc button:disabled { opacity: 0.35; }
+.segc span { align-self: center; min-width: 44px; padding: 0 8px; text-align: center; font: 400 10.5px var(--font); color: var(--mute); }
+
+/* ---------------------------------------------------------------- legend: <span><i class="sw [dsh|dot|block|dm]"></i>text</span> */
+.lgd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font: 400 10.5px/1.3 var(--font); color: var(--mute); }
+.lgd span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.lgd span.sep { margin: 0; }
+.lgd b { font-weight: 400; }
+.lgd .sw { flex: none; width: 16px; height: 0; border-top: 2px solid var(--c, var(--g)); }
+.lgd .sw.dsh { --c: var(--mute); border-top-style: dashed; }
+.lgd .sw.dot { border-top-style: dotted; }
+.lgd .sw.block { width: 12px; height: 8px; border: 0; background: var(--c, var(--g-soft)); }
+.lgd .sw.dm { width: 7px; height: 7px; border: 0; background: var(--c, var(--text)); transform: rotate(45deg); }
+
+/* ---------------------------------------------------------------- attitude indicator (draw.js attitudeIcon, setAttitude, setRP) */
+.adi { display: block; }
+.adi-rim { fill: var(--adi-rim); stroke: var(--line2); stroke-width: 1.5; }
+.adi-sky { fill: var(--adi-sky); }
+.adi-gnd { fill: var(--adi-gnd); }
+.adi-hl { stroke: var(--adi-line); stroke-width: 1.1; }
+.adi-lad { fill: none; stroke: var(--adi-tick); stroke-width: 1.3; stroke-linecap: round; }
+.adi-ptr { fill: var(--adi-line); }
+.adi-idx { fill: none; stroke: var(--mute); stroke-width: 1.2; }
+.adi-ac path { fill: none; stroke: var(--g); stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
+.adi-ac circle { fill: var(--g); }
+.adi.warn .adi-ac path { stroke: var(--amber); }
+.adi.warn .adi-ac circle { fill: var(--amber); }
+.adi.bad .adi-ac path { stroke: var(--red); }
+.adi.bad .adi-ac circle { fill: var(--red); }
+.adi.off { opacity: 0.35; }
+.adi.off .adi-ac path { stroke: var(--mute); }
+.adi.off .adi-ac circle { fill: var(--mute); }
+.rp { font: 400 11px var(--font); letter-spacing: 0.025em; color: var(--mute); white-space: nowrap; }
+.rp b { display: inline-block; min-width: 4ch; text-align: right; font-weight: 600; color: var(--text); }
+.rp em { margin: 0 4px; color: var(--dim); }
+.rp.warn b.r { color: var(--amber); }
+.rp.bad b.r { color: var(--red); }
+
+/* ---------------------------------------------------------------- camera picture (feed.js); it stays dark in both themes */
+.cam { --text: rgba(233, 237, 235, 0.8); --mute: #8f9693; --dim: #7a817e; --line2: #353b3f; --g: #1e7b3a; --g-line: rgba(30, 123, 58, 0.38);
+  --amber: #ce8e1a; --amber-line: rgba(206, 142, 26, 0.45); --red: #e64141; --red-line: rgba(230, 65, 65, 0.45);
+  position: relative; width: 100%; height: 100%; overflow: hidden; border: 1px solid var(--line2); border-radius: var(--r);
+  font-variant-numeric: tabular-nums; color: var(--text);
+  background: linear-gradient(#ffffff06 1px, transparent 1px) 0 0 / 12.5% 12.5%, linear-gradient(90deg, #ffffff06 1px, transparent 1px) 0 0 / 12.5% 12.5%,
+    radial-gradient(circle at 50% 50%, #1a1f1c, #0b0d0c 75%); }
+.cam .xh { position: absolute; inset: 0; pointer-events: none; }
+.cam .xh::before, .cam .xh::after { content: ''; position: absolute; background: #ffffff1c; }
+.cam .xh::before { left: 50%; top: 44%; width: 1px; height: 12%; }
+.cam .xh::after { top: 50%; left: 44%; height: 1px; width: 12%; }
+.cam img, .cam > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cam img { object-fit: contain; }
+.hud { position: absolute; left: 8px; right: 8px; top: 8px; z-index: 3; display: flex; align-items: center; gap: 6px; }
+.hud .live, .hud .fps, .hud .rec { display: inline-flex; align-items: center; gap: 6px; padding: 5px 7px; background: rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--line2); border-radius: var(--r-sm); font: 600 10.5px/1 var(--font); letter-spacing: 0.1em; color: var(--mute); white-space: nowrap; }
+.hud .live b { font-weight: 600; }
+.hud .live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.hud .live.on { color: var(--g); border-color: var(--g-line); }
+.hud .live.lost { color: var(--red); border-color: var(--red-line); }
+.hud .fps { margin-left: auto; padding: 6px 7px; font-weight: 500; color: var(--text); }
+.hud .fps.w { color: var(--amber); border-color: var(--amber-line); }
+.hud .rec { padding: 5px 8px; font-size: 8.4px; letter-spacing: 0.08em; color: var(--text); }
+.hud .rec svg { width: 13px; height: 13px; flex: none; }
+.hud .rec:disabled { opacity: 0.4; }
+.hud .rec.on { background: rgba(230, 65, 65, 0.25); border-color: var(--red); color: #ffffff; }
+.hud .rec.on svg { color: var(--red); }
+.noscreen { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 0 12px; text-align: center;
+  background: repeating-linear-gradient(0deg, #0a0c0b 0 2px, #0d100e 2px 4px); }
+.noscreen b { display: block; margin-bottom: 6px; font: 500 13px var(--font); letter-spacing: 0.1em; color: var(--text); }
+.noscreen .why { display: block; font: 400 11px/1.45 var(--font); color: var(--mute); }
+.noscreen.err { z-index: 2; background: #0b0d0c; }
+.noscreen.err.fl b { color: var(--red); }
+.cam.lost > svg.overlay { display: none; }
+
+/* ---------------------------------------------------------------- 3D pictures (draw.js frame3d, room, fence, tags): <svg class="r3"> */
+.r3 { font-variant-numeric: tabular-nums; }
+.r3 path, .r3 rect, .r3 ellipse, .r3 circle { vector-effect: non-scaling-stroke; }
+.r3 .fl { fill: var(--view-bg); stroke: var(--g2); stroke-width: 1; }
+.r3 .gl { fill: none; stroke: var(--line); stroke-width: 1; }
+.r3 .box { fill: none; stroke: var(--line2); stroke-width: 1; stroke-dasharray: 2 3; }
+.r3 .axl { fill: none; stroke-width: 1.5; }
+.r3 .axl.x { stroke: var(--ax); }
+.r3 .axl.y { stroke: var(--ay); }
+.r3 .axl.z { stroke: var(--az); }
+.r3 .tk { fill: var(--mute); }
+.r3 .axn { font-weight: 600; }
+.r3 .axn.x { fill: var(--ax); }
+.r3 .axn.y { fill: var(--ay); }
+.r3 .axn.z { fill: var(--az); }
+.r3 .fence { fill: none; stroke: var(--line2); stroke-width: 1.2; }
+.r3 .pyr { fill: none; stroke: var(--amber-line); stroke-width: 1; stroke-dasharray: 5 4; }
+.r3 .cview { fill: var(--amber-soft); stroke: var(--amber); stroke-width: 1.2; stroke-dasharray: 6 4; }
+.r3 .cview.lo { fill: none; stroke: var(--amber-line); stroke-width: 0.8; stroke-dasharray: 2 4; }
+.r3 .tj { fill: none; stroke: var(--tj); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.r3 .tr { fill: none; stroke: var(--mute); stroke-width: 1.3; stroke-dasharray: 3 3; }
+.r3 .hz path { fill: none; stroke: var(--c); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.8; }
+.r3 .hz ellipse { fill: none; stroke: var(--c); stroke-width: 1; }
+.r3 .idt rect { fill: var(--s1); stroke: var(--c); stroke-width: 1.3; }
+.r3 .idt text { fill: var(--c); font-weight: 600; text-anchor: middle; }
+.r3 .htag rect { fill: var(--bg); fill-opacity: 0.88; stroke: var(--line2); }
+.r3 .htag text { fill: var(--c); }
+
+/* ---------------------------------------------------------------- banner and dialog */
+#banner { position: fixed; left: 50%; top: 4px; transform: translateX(-50%); z-index: 30; width: max-content; max-width: 92vw; pointer-events: none; /* a notice must not catch a click */
+  padding: 8px 16px; background: var(--toast-bg); border: 1px solid var(--red); border-radius: var(--r); color: var(--toast-ink);
+  font-size: 12.5px; box-shadow: 0 6px 20px var(--shadow); }
+#banner.info { background: var(--s2); border-color: var(--g); color: var(--tx-strong); }
+dialog.cfm { margin: auto; width: min(460px, 92vw); padding: 18px 20px; background: var(--s1); color: var(--text);
+  border: 1px solid var(--line2); border-radius: var(--r); }
+dialog.cfm::backdrop { background: var(--backdrop); }
+dialog.cfm h2 { font: 500 15px/1.4 var(--font); letter-spacing: 0.01em; color: var(--tx-strong); }
+dialog.cfm p { margin-top: 6px; font: 400 12px/1.5 var(--font); color: var(--mute); white-space: pre-line; overflow-wrap: anywhere; }
+dialog.cfm .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+/* ---------------------------------------------------------------- theme switch, fixed in the lower left corner */
+.theme-switch { position: fixed; left: 4px; bottom: 2px; z-index: 20; opacity: 0.55; box-shadow: 0 1px 4px var(--shadow); }
+.theme-switch:hover, .theme-switch:focus-within { opacity: 1; }
+.theme-switch button { min-width: 40px; padding: 2px 8px; font-size: 10px; line-height: 14px; }
+
+/* ---------------------------------------------------------------- motion */
+/* blinking in two steps: a smooth fade would repaint the picture all the time and take processor time from the laptop */
+@media (prefers-reduced-motion: no-preference) {
+  .hud .live.on i { animation: blink 1.6s steps(1) infinite; }
+  .hud .rec.on svg { animation: blink 1.2s steps(1) infinite; }
+  .abort.ing { animation: blink 1s steps(1) infinite; }   /* Abort sent, waiting for the drones */
+  @keyframes blink { 50% { opacity: 0.3; } }
+}
+
+/* ---------------------------------------------------------------- tablet, phone, short windows */
+/* the page scrolls: Abort stays on screen, fixed in the lower right corner */
+@media screen and (max-width: 1179px), screen and (max-height: 619px) {
+  #preflight .top .kill, #flight .top .kill { position: fixed; right: 8px; bottom: 8px; z-index: 15; width: 220px; box-shadow: 0 8px 24px var(--shadow); }
+  #preflight .wrap, #flight .wrap { padding-bottom: 124px; }
+}
+@media screen and (max-width: 760px) {
+  :root { --gap: 12px; }
+  .wrap { padding: 12px; }
+}
+
+/* ---------------------------------------------------------------- popups at the button that opened them (js/draw.js place) */
+dialog.cfm.cmd, dialog.cfm.anchored { position: fixed; right: auto; bottom: auto; margin: 0; z-index: 40; overflow: auto; width: min(340px, calc(100vw - 16px)); box-shadow: 0 12px 40px var(--shadow-lg); }
+/* their buttons come first, next to the pointer; when the popup opens upwards ("up"), they come last */
+dialog.cfm.cmd form, dialog.cfm.anchored[open] { display: flex; flex-direction: column; }
+dialog.cfm.cmd .row, dialog.cfm.anchored .row { order: -1; margin: 0 0 12px; }
+dialog.cfm.cmd.up .row, dialog.cfm.anchored.up .row { order: 1; margin: 14px 0 0; }
+dialog.cfm.cmd .row .btn, dialog.cfm.anchored .row .btn { min-height: 40px; }
+#cmdSend, dialog.cfm.anchored #dialogOk { order: -1; flex: 1; }
+dialog.cfm.anchored { border-color: var(--g-line); }
+
+/* the events of the session */
+dialog.events { position: fixed; right: auto; bottom: auto; margin: 0; z-index: 40; overflow: auto; width: min(560px, calc(100vw - 16px)); max-height: min(70vh, 520px); box-shadow: 0 12px 40px var(--shadow-lg); }
+dialog.events[open] { display: flex; flex-direction: column; }
+dialog.events .row { justify-content: space-between; align-items: center; margin-top: 0; }
+dialog.events ol { margin-top: 10px; list-style: none; overflow: auto; font: 400 11.5px/1.45 var(--font); }
+dialog.events li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--hair); color: var(--text); }
+dialog.events li time { color: var(--dim); }
+dialog.events li.critical span { color: var(--red); }
+dialog.events li.caution span { color: var(--amber); }
+dialog.events li.none { display: block; color: var(--dim); }
+
+/* the values of a command (not modal: Abort stays usable) */
+dialog.cmd .cmd-fields { display: grid; gap: 10px; margin-top: 12px; }
+dialog.cmd .cmd-fields:empty { display: none; }
+dialog.cmd label, dialog.cmd .choice { display: grid; gap: 4px; font: 400 12px/1.4 var(--font); color: var(--text); }
+dialog.cmd input { width: 100%; padding: 7px 9px; font: 400 13px var(--font); color: var(--tx-strong); background: var(--s2); border: 1px solid var(--line2); border-radius: var(--r-sm); }
+dialog.cmd input:focus { outline: 2px solid var(--g); outline-offset: 0; }
+dialog.cmd .picks { display: flex; flex-wrap: wrap; gap: 6px; }
+dialog.cmd .picks button { flex: 1 1 auto; min-height: 34px; padding: 6px 10px; font: 500 12px var(--font); color: var(--text); background: var(--s2); border: 1px solid var(--line2); border-radius: var(--r-sm); }
+dialog.cmd .picks button[aria-checked="true"] { background: var(--g); border-color: var(--g); color: var(--g-ink); }
+dialog.cmd small { font-size: 11px; color: var(--dim); }
+dialog.cmd .cmd-preview { display: grid; gap: 4px; margin-top: 12px; font: 400 11px var(--font); color: var(--mute); }
+dialog.cmd code { padding: 8px 10px; font: 500 13px var(--font); color: var(--tx-strong); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+dialog.cmd .cmd-note, dialog.cmd .cmd-error { margin-top: 8px; }
+dialog.cmd .cmd-note { color: var(--amber); }
+dialog.cmd .cmd-error { color: var(--red); }
+dialog.cmd p.cmd-tip { color: var(--dim); font-size: 11px; }
+dialog.cmd p:empty { display: none; }
+.cmds .btn.asking { border-color: var(--g); color: var(--g); }
+
+/* keyboard shortcut letters (js/keys.js) */
+.cmds .btn[data-key]:not([data-key=""])::after, .abort[data-key]::after { content: attr(data-key); margin-left: 6px; padding: 0 4px; font-size: 9px; line-height: 13px; border: 1px solid currentColor; border-radius: 3px; opacity: 0.55; vertical-align: 1px; }
