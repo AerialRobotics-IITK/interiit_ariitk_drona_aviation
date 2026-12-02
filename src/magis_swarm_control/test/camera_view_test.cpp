@@ -293,3 +293,68 @@ TEST(CameraViewGuard, AReturnThatCannotSettleGivesTheDroneBackAfterThirtySeconds
   EXPECT_GE(started, 1);
   EXPECT_GE(timeout, 1);                          // the first return ends by the timeout, not never
 }
+
+// ------------------------------------------------------------------------------------------------ the ceiling (top of the view)
+
+namespace {
+CameraViewParams withCeiling() {
+  CameraViewParams q = jetson();
+  q.ceiling_enabled = true;
+  q.ceiling_z = 1.60;
+  q.ceiling_min_below_camera = 1.0;
+  return q;
+}
+}  // namespace
+
+TEST(CameraViewCeiling, OffByDefaultNothingVertical) {
+  const CameraView view(jetson());
+  EXPECT_FALSE(view.ceilingOn());
+  EXPECT_DOUBLE_EQ(view.fieldPush(Vec3(0, 0, 2.5)).z(), 0.0);
+  EXPECT_DOUBLE_EQ(view.limit(Vec3(0, 0, 2.5), Vec3(0, 0, 1.0)).z(), 1.0);
+}
+
+TEST(CameraViewCeiling, HeightIsTheLowerOfZAndTheCameraLimit) {
+  CameraViewParams q = withCeiling();
+  EXPECT_DOUBLE_EQ(CameraView(q).ceilingZ(), 1.60);
+  q.ceiling_z = 3.0;   // above camera z 3.26 - 1.0
+  EXPECT_NEAR(CameraView(q).ceilingZ(), q.position.z() - 1.0, 1e-12);
+}
+
+TEST(CameraViewCeiling, PushIsDownwardOnlyNearTheCeiling) {
+  const CameraView view(withCeiling());
+  EXPECT_DOUBLE_EQ(view.fieldPush(Vec3(0, 0, 1.00)).z(), 0.0);           // the hover layer: untouched
+  EXPECT_DOUBLE_EQ(view.fieldPush(Vec3(0, 0, 1.15)).z(), 0.0);           // a wave crest: untouched (field starts at 1.25)
+  EXPECT_LT(view.fieldPush(Vec3(0, 0, 1.40)).z(), 0.0);
+  EXPECT_NEAR(view.fieldPush(Vec3(0, 0, 1.80)).z(), -0.5, 1e-12);        // above: the full push
+}
+
+TEST(CameraViewCeiling, WallCutsOnlyUpwardSpeedAndIsIdempotent) {
+  const CameraView view(withCeiling());
+  bool lim = false;
+  const Vec3 down = view.limit(Vec3(0, 0, 1.45), Vec3(0, 0, -0.4), &lim);
+  EXPECT_FALSE(lim);
+  EXPECT_DOUBLE_EQ(down.z(), -0.4);                                      // descending is never touched
+  const Vec3 up = view.limit(Vec3(0, 0, 1.45), Vec3(0.1, 0, 1.0), &lim);
+  EXPECT_TRUE(lim);
+  EXPECT_LT(up.z(), 1.0);
+  EXPECT_DOUBLE_EQ(up.x(), 0.1);                                         // the horizontal part is the sides' business
+  EXPECT_DOUBLE_EQ(view.limit(Vec3(0, 0, 1.45), up).z(), up.z());
+  EXPECT_LT(view.limit(Vec3(0, 0, 1.70), Vec3(0, 0, 0.0)).z(), 0.0);     // above it: pushed down
+}
+
+TEST(CameraViewCeiling, AMissionThatWantsTwoMetresStaysBelowTheCeiling) {
+  // the same loop as the side test: a target 2.5 m high, nominal climb = 1.5 * error at most 1 m/s
+  const CameraView view(withCeiling());
+  Vec3 p(0, 0, 1.0);
+  double top = 0.0;
+  for (int i = 0; i < 3000; ++i) {
+    Vec3 v = 1.5 * (Vec3(0, 0, 2.5) - p);
+    if (v.norm() > 1.0) v *= 1.0 / v.norm();
+    v += view.fieldPush(p);
+    v = view.limit(p, v);
+    p += v * 0.02;
+    top = std::max(top, p.z());
+  }
+  EXPECT_LT(top, view.ceilingZ());
+  EXPECT_LT(p.z(), view.ceilingZ() - 0.05);   // it waits below, not on the ceiling
+}
