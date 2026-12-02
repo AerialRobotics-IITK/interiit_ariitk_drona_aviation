@@ -54,7 +54,7 @@ Commands (the reply prints in **T2**, not in T3):
 | `cmd STATUS` | table of all drones | any time |
 | `cmd ARM` | arm all drones | PREFLIGHT |
 | `cmd TAKEOFF` | take off to `takeoff_height` (1.0 m) | ARMED |
-| `cmd "TAKEOFF 1.2"` | take off to 1.2 m | ARMED |
+| `cmd "TAKEOFF 1.2"` | take off to 1.2 m; accepted from `mission.takeoff_min_height` (0.60 m) up to 1.25 m (the start of the ceiling force field) | ARMED |
 | `cmd "FORMATION 4 circle"` | form a circle with 4 drones, then back to HOVER | HOVER |
 | `cmd "FORMATION 4 circle 0.4"` | the same with a ring of radius 0.4 m (neighbour spacing 2 r sin(pi/n) instead of `formation.spacing`); refused when the drones would be closer than the planner allows or the ring leaves the arena | HOVER |
 | `cmd "FORMATION 3 line 0.6 [45]"` | a line with neighbours 0.6 m apart (centre to centre) instead of `formation.spacing`; the optional angle (deg from +x, counter-clockwise: 0 = along x, 90 = along y) replaces `line_axis` + `theta` (`line 0 45` = default gap at 45 deg); refused when the drones would be closer than the planner allows (`drone_diameter + min_gap + ds`) or an end of the line leaves the arena | HOVER |
@@ -225,6 +225,19 @@ sends one all-zero `rpty`. Faults :
   formation height is refused before anything flies, naming the line angles (or a smaller circle radius) that fit, e.g.
   `FORMATION refused: 2 slot(s) closer than field_width 0.35 m ...; fits at 0, 15, 165 deg from +x, e.g. FORMATION 4 line 0.50 0`.
   Without a camera pose (mocap) nothing is checked.
+- **Camera-view ceiling** (`safety.camera_view.ceiling`, 2 Dec 2026): the top of the view, `z` 1.60 m (never closer than
+  `min_below_camera` 1.0 m to the camera). From `z - field_width` (1.25 m) a downward speed pushes the drone back, the upward speed is
+  cut so that it stops `stop_margin` (0.10 m) below the ceiling, and above the ceiling the drone is pushed down. A drone above the ceiling
+  for `above_ceiling.persist_time` (1.0 s) gets the fault `ABOVE_CEILING` and lands at once, as for `LOW_BATTERY`. `TAKEOFF` above
+  1.25 m is refused and `planner.z_max` is 1.25 m. Unit tests: `CameraViewCeiling.*` in `test/camera_view_test.cpp`.
+- **Take-off planning** (`safety.takeoff_stagger`, `safety/magis_safety/` `takeoff_stagger.{hpp,cpp}`, `test/takeoff_stagger_test.cpp`):
+  two drones closer than `min_gap_xy` (0.40 m, XY) on the floor never lift off in the same wave. With `mode: shift_early` (default since
+  2 Dec 2026) the whole take-off is planned once at `TAKEOFF` and logged as a table: every wave except the last climbs at its spot to
+  `side_height` (0.40 m), moves sideways along a line found by ray casting to a point inside the clear view, at least `min_gap_xy` from
+  every final point and `max(min_gap_xy, downwash_radius)` from the climb of every later drone, and then climbs to `h`. The last wave
+  (the largest; ties go to the drones nearest the camera centre) climbs straight up. The next wave is released when every launched drone
+  is within `release_xy_tol` (0.10 m) of its point at its side height. When no wave order has a plan within `plan_time_budget` (2 s),
+  the controller logs a warning and uses `mode: shift_late`, which plans each later wave just before it lifts off.
 - **F1_FALLBACK** (odom lost, link lost, geofence (including the ceiling), outside the camera cone, low battery, crash, signal loss, disarmed in the air): the
   drone's controller goes IDLE; if the cause is still there after `safety.fault_handling.fault_persist_time` the drone lands. With
   `safety.fault_handling.fault_response: land_drone` the others carry on, with `swarm_hover` everyone hovers. In a circular wave the
