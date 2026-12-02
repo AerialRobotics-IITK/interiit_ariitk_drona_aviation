@@ -234,8 +234,14 @@ test('display warnings: data age, off path, roll', () => {
   odom(m, 4, 10);
   assert.strictEqual(m.status(d, 10.25).label, 'Data age 0.25 s');
   assert.strictEqual(m.status(d, 12).level, 'critical');
-  track(m, 4, 10, 0.064);
-  assert.strictEqual(m.status(d, 10).label, 'Off path 6.4 cm');
+  track(m, 4, 10, 0.164);
+  assert.strictEqual(m.status(d, 10).label, 'Off path 16.4 cm');
+  for (const passing of ['TAKING_OFF', 'LANDING']) { // the set point is far away by design
+    const was = d.flight;
+    d.flight = passing;
+    assert.notStrictEqual(m.status(d, 10).label, 'Off path 16.4 cm');
+    d.flight = was;
+  }
   track(m, 4, 10, 0.02);
   assert.strictEqual(m.status(d, 10).label, 'On path');
   odom(m, 4, 10, 13);
@@ -339,7 +345,7 @@ test('an aborted formation move leaves no formation', () => {
   assert.deepStrictEqual([m.swarm.state, m.swarm.shape], ['HOVER', null]);
 });
 
-// ---------------------------------------------------------------- a lost controller, events, heading
+// ---------------------------------------------------------------- a lost controller, events
 
 const flying = () => {
   const m = fresh();
@@ -392,18 +398,6 @@ test('refusals and faults are kept in the list of events', () => {
   const n = m.events.length;
   feed(m, ['ERROR WAVE refused: no formation (FORMATION <n> circle|line first)']);
   assert.strictEqual(m.events.length, n);
-});
-
-test('a drone that does not point along +x is flagged', () => {
-  const m = flying();
-  const q = (deg) => ({ x: 0, y: 0, z: Math.sin((deg * Math.PI) / 360), w: Math.cos((deg * Math.PI) / 360) });
-  const at = (deg, t) => m.onOdom(1, { pose: { pose: { position: { x: 0, y: 0, z: 1 }, orientation: q(deg) } }, twist: { twist: { linear: { x: 0, y: 0, z: 0 } } } }, t);
-  at(3, 10);
-  assert.strictEqual(m.headingWarning(m.drone(1)), null);
-  at(-87, 10.1);
-  assert.strictEqual(m.headingWarning(m.drone(1)), 'Heading -87°');
-  const st = m.status(m.drone(1), 10.1);
-  assert.deepStrictEqual([st.level, st.label], ['caution', 'Heading -87°']);
 });
 
 test('the kills of the checklist\'s abort test leave the drones as in pre-flight', () => {

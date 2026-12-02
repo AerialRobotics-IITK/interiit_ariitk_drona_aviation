@@ -201,7 +201,7 @@ the data goes bad. **Start swarm** replaces Run when all 9 steps pass and sends 
 | 04 Connection with drones | every drone sends its state, connected |
 | 05 Battery OK | no drone reports a low battery |
 | 06 Connection with camera feed | camera pictures arrive. Mocap: every drone has a position |
-| 07 Stable position fix | each position moves less than 1 cm over 3 s |
+| 07 Stable position fix | each position moves less than 2 cm over 3 s (3D rms from the mean; `checklist.jitterCm` in `config.js`). If a drone still moves more after 8 s, the page asks whether that error is acceptable: **Accept and continue** passes the step, **Hold** stops the run there. A lost position still fails. Once the step has passed it fails again only above 3 cm (`jitterHoldFactor`: a reading at the limit does not flip it) and only after that lasted 1.5 s (`jitterKeepS`: a late message or a short gap in the positions does not drop it) |
 | 08 Fail safe test | **manual** (see below) |
 | 09 Abort test | automatic (see below) |
 
@@ -246,7 +246,7 @@ take-off show a plain segment.
 | Colour | Meaning |
 |---|---|
 | Green / white | fine |
-| Amber | frozen move group, collision braking, retreating, wall or pyramid limit, low battery (decided by the controller); off path by more than 5 cm, outside the fence by more than 1 cm in x / y or above its top, data older than 0.2 s, roll or pitch over 10°, camera below 3 frames per second (decided by the page); no signal from the controller |
+| Amber | frozen move group, collision braking, retreating, wall or pyramid limit, low battery (decided by the controller); off path by more than 15 cm (not while taking off or landing), outside the fence by more than 1 cm in x / y or above its top, data older than 0.2 s, roll or pitch over 10°, camera below 3 frames per second (decided by the page); no signal from the controller |
 | Red | fault or kill, two drones too close so that both land (controller), link lost, crash, signal loss, disarmed while flying, no data for more than 1 s, camera picture lost for 2 s; in the vision test, a drone that is armed |
 | Grey | not connected, or nothing received yet |
 
@@ -294,7 +294,7 @@ The cards cover the time from reaching hover until landing starts.
 
 | Card | Measured | Fails when |
 |---|---|---|
-| Average RMS error | root-mean-square distance of each drone from its set point; the big number is the average of the drones | a drone's rms is above 3 cm (`report.rmsCm`) |
+| Average RMS error | root-mean-square distance of each drone from its set point; the big number is the average of the drones | a drone's rms is above 8 cm (`report.rmsCm`) |
 | Wave sync | during a wave: the delay that lines each drone's height up best with its set height | the lag is ever more than 150 ms |
 | Separation | distance between the closest two drones | closer than the controller's own limit (`too_close.d_stop`, 0.28 m now) |
 

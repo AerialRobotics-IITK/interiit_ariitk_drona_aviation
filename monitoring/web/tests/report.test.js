@@ -12,7 +12,7 @@ const odom = (m, id, p, t) => m.onOdom(id, { pose: { pose: { position: { x: p[0]
 
 // two drones: take-off at t=1000, hover at 1005, wave from 1010 to 1030, landing 1032, landed 1036.
 // Drone 1 is 8 cm off for 0.3 s at 1007; the wave of drone 2 lags 0.2 s; the closest approach is 0.5 m.
-function fly({ drift = 0.3, lag = 0.2, spacing = 0.5 } = {}) {
+function fly({ drift = 0.3, lag = 0.2, spacing = 0.5, away = 0.08 } = {}) {
   const m = new DW.Model({ ...DW.config, drones: [1, 2] }, DW.limits);
   m.connected = true;
   const rec = new DW.Recorder([1, 2], { wallClock: () => 1234 });
@@ -24,7 +24,7 @@ function fly({ drift = 0.3, lag = 0.2, spacing = 0.5 } = {}) {
     while (states.length && states[0][0] <= t + 1e-9) m.setSwarm(states.shift()[1], t);
     for (const id of [1, 2]) {
       const ref = [id === 1 ? 0 : spacing, 0, z(t)];
-      const off = id === 1 && t >= 1007 && t < 1007 + drift ? 0.08 : 0.01;
+      const off = id === 1 && t >= 1007 && t < 1007 + drift ? away : 0.01;
       const actual = [ref[0] + off, ref[1], id === 2 ? z(t - lag) : ref[2]];
       odom(m, id, actual, t);
       m.onTracking(id, { data: [t - 900, ...ref, ...actual, 0, 0, 0, 0, 0, 0, 0, 0] }, t);
@@ -49,7 +49,7 @@ test('the error, the slowest wave lag and the closest pair are found', () => {
   const out = DW.metrics.report(r, DW.config, DW.limits);
   assert.strictEqual(out.run, 'Wave');
   assert.ok(Math.abs(out.from - 5) < 0.1 && Math.abs(out.to - 32) < 0.1);
-  // 8 cm for 0.3 s of a 27 s flight window barely moves the rms (limit 3 cm), though the peak is above 5 cm
+  // 8 cm for 0.3 s of a 27 s flight window barely moves the rms (limit 8 cm)
   assert.strictEqual(out.formation.verdict, 'pass');
   assert.ok(out.formation.drones[0].rms > 1 && out.formation.drones[0].rms < 2, `rms ${out.formation.drones[0].rms}`);
   assert.ok(out.formation.drones[1].rms >= 1 && out.formation.drones[1].rms < 3); // its height lags in the wave
@@ -72,8 +72,8 @@ test('a clean flight passes; close drones fail', () => {
   assert.strictEqual(bad.separation.verdict, 'fail');
   assert.strictEqual(bad.summary, '1 limit exceeded.');
   assert.ok(!('drift' in bad), 'the drift correction card is gone');
-  const away = DW.metrics.report(fly({ drift: 10, lag: 0.05 }).rounds[0], DW.config, DW.limits);
-  assert.deepStrictEqual([away.formation.verdict, away.formation.drones[0].rms > 3], ['fail', true]);
+  const away = DW.metrics.report(fly({ drift: 10, lag: 0.05, away: 0.2 }).rounds[0], DW.config, DW.limits);
+  assert.deepStrictEqual([away.formation.verdict, away.formation.drones[0].rms > DW.config.report.rmsCm], ['fail', true]);
 });
 
 // ---------------------------------------------------------------- formations and the closest pair

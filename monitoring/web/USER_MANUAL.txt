@@ -17,6 +17,8 @@ DRONA WEB CONTROLLER - QUICK USER GUIDE
 3. Mission Flow
 - Start: Select use case and drones D1-D4, press Start. Wait for bring-up steps to complete.
 - Pre-flight: Run 9-step checklist. Arm is enabled only after checklist passes.
+  Step 07 (stable position): if the jitter stays over 2 cm, the page asks whether the error is acceptable; Accept and continue.
+  Once passed it fails again only above 3 cm for 1.5 s, so a reading at the limit does not flip it.
 - Flight: Use command buttons. Abort is available on every screen.
 - Keyboard: A Arm, T Takeoff, C Formation circle, N Formation line, W Wave, G Go to, S Stop, L Land; press a letter again to send with the defaults. K = Abort (asks, K again confirms), 1-4 = abort only that drone, 0 = all. Esc closes a popup.
 - Report: Review flight verdict and graphs after landing.
@@ -39,7 +41,7 @@ Notes: Grey button = controller will refuse (see tooltip). Point drone noses alo
 
 6. Report and Quick Checks
 - Report records from ARM to all drones down; keep page open. Stores last 8 flights.
-- Verdict PASSED/FAILED: RMS error < 3 cm, wave sync < 150 ms, separation >= 0.28 m; also fails on fault/proximity/abort.
+- Verdict PASSED/FAILED: RMS error < 8 cm, wave sync < 150 ms, separation >= 0.28 m; also fails on fault/proximity/abort.
 - Quick troubleshooting:
   - Not connected: check ./run.sh, network, firewall ports 8000/9090.
   - Start greyed out: open on laptop or enter access code.

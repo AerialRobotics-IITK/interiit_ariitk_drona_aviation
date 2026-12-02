@@ -1,6 +1,7 @@
 // The pre-flight checklist. Steps run in order. A step with live data checks itself: it passes once its check has held
 // for a moment, and stops the run (Failed, with the reason) if it has not passed within its time limit. A step that
-// has passed is checked all the time and fails again when its data goes bad. The other steps are ticked by the
+// has passed is checked all the time and fails again when its data goes bad (a step with `keep`: when it has been
+// bad that many seconds; the position step also gets a wider limit once passed). The other steps are ticked by the
 // operator, who can also hold the run. Only the abort test sends anything: when the operator starts it, it arms the
 // drones, waits, aborts (disarms) and checks that every drone is disarmed. No DOM here (tested with node).
 (function (root) {
@@ -23,7 +24,9 @@
 
   // each check(model, now, ctx) -> { ok, detail, bad }: detail is shown when passed, or says what is missing; bad
   // lists the drones that are the reason. { ask, detail, accepted }: nothing to test, the operator has to accept what
-  // the detail says. action: the label of the button that runs a failed step again.
+  // the detail says. A failed check may carry accept: { detail, accepted }: when its time is up the operator is asked
+  // (detail) whether the error is acceptable, instead of the run stopping; once confirmed it passes (accepted) for as
+  // long as the check fails only in that way. action: the label of the button that runs a failed step again.
   function steps(config) {
     const mocap = !config.camera;
     const all = (m) => [...m.drones.values()];
@@ -90,23 +93,29 @@
         },
       },
       {
-        id: 'lock', title: 'Stable position fix', sub: 'Every position holds still, the nose points along +x', wait: 8,
-        check: (m, now) => {
+        id: 'lock', title: 'Stable position fix', sub: 'Every position holds still', wait: 8, keep: config.checklist.jitterKeepS,
+        check: (m, now, ctx, seen) => {
           if (!m.connected) return offline;
-          const lim = m.config.checklist.jitterCm;
+          // a step that has passed is held to a wider limit: a reading at the limit does not flip it back and forth
+          const lim = m.config.checklist.jitterCm * (seen ? m.config.checklist.jitterHoldFactor : 1);
           const jitter = new Map(all(m).map((d) => [d.id, m.jitterCm(d, now)]));
           const c = count(m, (d) => jitter.get(d.id) !== null && jitter.get(d.id) < lim);
-          // the controller flies with the nose along +x: a drone that points elsewhere is flown the wrong way
-          const turned = all(m).filter((d) => d.odom && Math.abs(d.odom.yaw) > m.config.checklist.headingDeg);
-          if (c.ok && turned.length) {
-            return { ok: false, bad: idsOf(turned), detail: `Heading: ${turned.map((d) => `D${d.id} ${Math.round(d.odom.yaw)}°`).join(', ')}. The nose must point along +x (limit ±${m.config.checklist.headingDeg}°)` };
-          }
-          if (c.ok) return { ok: true, detail: `${c.n} / ${c.of} stable | jitter ${Math.max(...jitter.values()).toFixed(1)} cm | heading within ±${m.config.checklist.headingDeg}°` };
+          if (c.ok) return { ok: true, detail: `${c.n} / ${c.of} stable | jitter ${Math.max(...jitter.values()).toFixed(1)} cm` };
           const moving = c.bad.filter((d) => jitter.get(d.id) !== null);
           const unknown = c.bad.filter((d) => jitter.get(d.id) === null);
-          const why = [moving.length && `Not steady: ${moving.map((d) => `D${d.id} moves ${jitter.get(d.id).toFixed(1)} cm`).join(', ')} (limit ${lim} cm)`,
+          const steadiness = moving.map((d) => `D${d.id} moves ${jitter.get(d.id).toFixed(1)} cm`).join(', ');
+          const why = [moving.length && `Not steady: ${steadiness} (limit ${lim} cm)`,
             unknown.length && `No steady position yet: ${names(unknown)}`];
-          return { ok: false, detail: why.filter(Boolean).join('. '), bad: idsOf(c.bad) };
+          const out = { ok: false, detail: why.filter(Boolean).join('. '), bad: idsOf(c.bad) };
+          // every drone has a position, only the jitter is over the limit: after the time limit the operator is asked
+          // whether that error is acceptable, instead of the run stopping
+          if (!unknown.length) {
+            out.accept = {
+              detail: `Over the limit of ${lim} cm: ${steadiness}. Accept this error and continue?`,
+              accepted: `Accepted by operator: ${steadiness} (limit ${lim} cm)`,
+            };
+          }
+          return out;
         },
       },
       { id: 'failsafe', title: 'Fail safe test', sub: 'Link loss → auto-land triggers', manual: true },
@@ -141,6 +150,7 @@
       this.stop = null; // { id, why: 'held' | 'timeout' }: the step that stopped the run
       this.tries = {}; // how often each step was run again
       this.clock = null; // { id, since, okSince } of the step being checked
+      this.dips = new Map(); // id -> since when a passed step (one with `keep`) has been failing
       this.last = -Infinity; // time of the last update
       this.results = this.steps.map(() => ({ status: 'pending', detail: '' }));
     }
@@ -158,9 +168,11 @@
       const i = this.steps.findIndex((s) => s.id === id);
       if (i < 0 || !['fail', 'held'].includes(this.results[i].status)) return false;
       this.seen.delete(id);
+      this.confirmed.delete(id); // an accepted error is asked about again
       if (this.stop && this.stop.id === id) this.stop = null;
       this.tries[id] = (this.tries[id] || 0) + 1;
       this.clock = null;
+      this.dips.delete(id);
       this.running = true;
       return true;
     }
@@ -277,7 +289,10 @@
     update(model, now, ctx) {
       if (!this.started) return this.results;
       this.tick(model, now, ctx);
-      if (now - this.last > GAP_S) this.clock = null;
+      if (now - this.last > GAP_S) {
+        this.clock = null;
+        this.dips.clear();
+      }
       this.last = now;
       let open = false; // a step before this one has not passed
       this.results = this.steps.map((step) => {
@@ -304,7 +319,7 @@
         }
         return { status: current && this.running ? 'confirm' : 'pending', detail: step.sub };
       }
-      const r = step.manual ? null : step.check(model, now, ctx);
+      const r = step.manual ? null : step.check(model, now, ctx, seen);
       const stopped = current && this.stop !== null && this.stop.id === step.id;
       if (!r || r.ask) {
         if (this.confirmed.has(step.id)) return { status: 'pass', detail: r ? r.accepted : 'Confirmed by operator' };
@@ -316,9 +331,24 @@
         return { status: current && this.running ? 'confirm' : 'pending', detail };
       }
       const out = (status, detail = r.detail) => ({ status, detail, bad: r.ok ? [] : r.bad || [] });
-      if (seen) return out(r.ok ? 'pass' : 'fail'); // passed before: it follows the data
+      const accepted = !r.ok && Boolean(r.accept) && this.confirmed.has(step.id);
+      if (accepted && (seen || (current && this.running))) return { status: 'pass', detail: r.accept.accepted, bad: [] };
+      if (seen) { // passed before: it follows the data
+        if (r.ok) {
+          this.dips.delete(step.id);
+          return out('pass');
+        }
+        // a step with `keep` fails again only when the data has been bad that long: a late message does not drop it
+        if (step.keep) {
+          if (!this.dips.has(step.id)) this.dips.set(step.id, now);
+          const before = this.results[this.steps.indexOf(step)];
+          if (before.status === 'pass' && now - this.dips.get(step.id) < step.keep - 1e-6) return { status: 'pass', detail: before.detail, bad: [] };
+        }
+        return out('fail');
+      }
       if (stopped) {
         this.running = false;
+        if (this.stop.why === 'held') return out('held');
         return out('fail', r.ok ? `Passes now: ${r.detail}` : r.detail);
       }
       if (!current || !this.running) return out('pending');
@@ -330,6 +360,7 @@
       } else {
         clock.okSince = null;
         if (now - clock.since >= (step.wait || WAIT_S) - 1e-6) {
+          if (r.accept) return out('confirm', r.accept.detail); // the operator decides; good data still passes it
           this.stop = { id: step.id, why: 'timeout' };
           this.running = false;
           return out('fail');

@@ -136,8 +136,11 @@
     busy = false;
     if (!ros.connected) return;
     if (!r.ok) {
-      // a socket that stopped answering (Wi-Fi gone) does not always report that it closed
-      if (performance.now() - ros.lastRx > 4000) ros.drop();
+      // a socket that stopped answering (Wi-Fi gone) does not always report that it closed. A socket that has just opened
+      // is left alone: a rosbridge started moments ago needs seconds to find the topics, and dropping it then makes it
+      // throw its subscriptions away (unregister_timeout 0) and start again, so the page could keep reconnecting
+      const t = performance.now();
+      if (t - ros.lastRx > 4000 && t - ros.openedAt > 15000) ros.drop();
       return;
     }
     const nodes = r.values.nodes || [];
@@ -249,6 +252,7 @@
     } else if (alarm && app.screen !== 'launch') text = n.text;
     else if (flash && now() < flash.until) ({ text, kind } = flash);
     else if (app.screen === 'launch') text = ''; // nothing runs yet, or the screen says so itself
+    else if (!ros.connected && !ros.settled) text = `Connecting to rosbridge at ${url} …`; // just loaded (entering pre-flight reloads it)
     else if (!ros.connected) text = `Not connected to rosbridge at ${url} — this page shows nothing live and cannot send Abort`;
     else if (unshown.length) {
       text = `Not shown on this page: ${unshown.map((k) => `drone ${k}`).join(', ')}. Run ./run.sh again`;
