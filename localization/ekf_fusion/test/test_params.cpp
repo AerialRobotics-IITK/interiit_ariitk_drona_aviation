@@ -26,6 +26,7 @@ TEST(Params, ShippedConfigLoadsForEveryMode) {
     for (const char* s : {"node", "faults", "pnp"}) owned.push_back(s);
     EXPECT_NO_THROW(r.finish(owned)) << mode;
     EXPECT_FALSE(p.camera.use_velocity);
+    EXPECT_TRUE(p.camera_velocity.enabled);
   }
 }
 
@@ -54,6 +55,17 @@ TEST(Params, ValidateCatchesNonsense) {
   ParamReader r(f);
   readEkf2Params(r);
   EXPECT_THROW(r.finish(ekf2Sections()), std::runtime_error);
+}
+
+TEST(Params, CameraVelocityNonsenseIsRefused) {
+  for (const char* bad : {"camera_velocity.gate_probability=1.5", "camera_velocity.max_dt=0.01", "camera_velocity.noise=0.0",
+                          "camera_velocity.warn_reject_rate=0.0"}) {
+    FlatParams f = shipped("px4");
+    applyOverride(f, bad);
+    ParamReader r(f);
+    readEkf2Params(r);
+    EXPECT_THROW(r.finish(ekf2Sections()), std::runtime_error) << bad;
+  }
 }
 
 TEST(Params, UnknownModeIsRefused) {

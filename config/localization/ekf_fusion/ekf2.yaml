@@ -43,6 +43,29 @@ ekf2_node:
       z_bias_noise: 0.002               # m/s
       z_bias_init: 0.05                 # m
 
+    camera_velocity:
+      # A VELOCITY MEASUREMENT from the camera: the difference of two consecutive camera positions that BOTH passed the
+      # position gate (an outlier position never becomes a velocity), divided by their time difference.
+      # Before it is used it is CHECKED against the velocity the EKF predicts (velocity gating, residual test):
+      #   residual   = measured velocity - predicted velocity
+      #   uncertainty = EKF velocity covariance + measurement noise (from the two positions' noise / dt^2)
+      #   d^2        = residual' * uncertainty^-1 * residual   -> rejected (not fused) when above the chi-square limit
+      # so a spike is judged against how sure the EKF is, not against a fixed number. A hard cap catches the rest.
+      # Rejections are counted in /ekf2/droneK/diag ("cam_vel_diff", "test_ratio_vel"); a WARN when too many.
+      enabled: true                 # false: no camera velocity at all (the filter as before 2 Dec 2026)
+      min_dt: 0.02                  # s, skip a pair of frames closer than this (noise / dt blows up)
+      max_dt: 0.2                   # s, skip a pair further apart than this (a frame gap, not a velocity)
+      noise: 0.30                   # m/s, the measurement sigma is never smaller than this
+      noise_scale: 8.0              # measurement noise x this: the same positions are already fused, do not trust them twice.
+                                    # 2 Dec 2026: 2.0 / 0.10 made the filter overconfident (good frames rejected by the
+                                    # position gate in the tests); 8.0 / 0.30 is the weakest setting that changes nothing.
+                                    # Replay of a real mocap flight (29 Nov 02:54, drones 1 2 4): velocity error vs mocap
+                                    # identical on and off (vz 0.031-0.034 m/s, horizontal speed 0.026-0.040 m/s)
+      gate_probability: 0.99        # chi-square limit: xy (2 dof) d^2 <= 9.21, z (1 dof) d^2 <= 6.63; 3 dof joint 11.34
+      gate_z_separately: true       # xy and z checked on their own: a z spike (z is ~10x noisier) does not reject a good xy
+      max_residual: 1.0             # m/s, rejected above this whatever the covariance (a wide covariance after a reset)
+      warn_reject_rate: 0.3         # ekf2_node WARNs when more than this share is rejected over 5 s
+
     fc_attitude:
       # MSP_ATTITUDE: the FC's complementary filter at its 1 kHz loop, 0.1 deg resolution. Sim: 0.15 deg RMS vs truth.
       enabled: true

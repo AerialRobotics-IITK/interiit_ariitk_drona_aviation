@@ -15,6 +15,11 @@ swarm_control_node:
       takeoff_min_height: 0.60 # m, TAKEOFF below this is ALWAYS refused (also `TAKEOFF h` typed by hand). 0.60 = takeoff_stagger
                                # side_height_min 0.30 + vertical_clearance 0.30 (safety.yaml): below it the sideways move of a later
                                # take-off wave would pass closer than vertical_clearance under the hovering drones (operator choice 1 Dec 2026)
+      takeoff_retry_max: 3 # magisros refuses a take_off when the drone's odometry is stale at that moment (a short camera dropout):
+                           # the take_off is then asked again, at most this often (0 = never: the drone stays on the floor).
+                           # 2 Dec 2026, Gazebo 10 drones: one drone stayed on the floor after a 0.3 s odometry gap at its launch.
+                           # Any other refusal (not armed, not in altitude hold) is final.
+      takeoff_retry_period: 0.5 # s, time between those tries
       takeoff_together: true
       takeoff_timeout: 30.0 # s, longest time taken to take off after command given (counted again for every take-off wave, see
                             # safety.yaml takeoff_stagger)

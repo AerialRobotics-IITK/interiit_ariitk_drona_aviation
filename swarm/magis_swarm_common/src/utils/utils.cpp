@@ -45,6 +45,8 @@ std::vector<std::string> validate(const MissionParams& p) {
   positive(o, "control_rate", p.control_rate);
   positive(o, "takeoff_height", p.takeoff_height);
   positive(o, "takeoff_min_height", p.takeoff_min_height);
+  if (p.takeoff_retry_max < 0) o.push_back("takeoff_retry_max must be 0 or more");
+  positive(o, "takeoff_retry_period", p.takeoff_retry_period);
   if (p.takeoff_height < p.takeoff_min_height) o.push_back("takeoff_height must be at least takeoff_min_height");
   positive(o, "takeoff_timeout", p.takeoff_timeout);
   positive(o, "arm_timeout", p.arm_timeout);
@@ -169,7 +171,15 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "takeoff_stagger.side_height_min", ts.side_height_min);
   if (ts.side_height_min > ts.side_height) o.push_back("takeoff_stagger.side_height_min must not be above side_height");
   nonNegative(o, "takeoff_stagger.vertical_clearance", ts.vertical_clearance);
+  nonNegative(o, "takeoff_stagger.release_height", ts.release_height);
+  positive(o, "takeoff_stagger.release_retry_period", ts.release_retry_period);
+  positive(o, "takeoff_stagger.release_xy_tol", ts.release_xy_tol);
+  positive(o, "takeoff_stagger.plan_time_budget", ts.plan_time_budget);
+  if (ts.release_height > 0.0 && ts.release_height <= ts.side_height)
+    o.push_back("takeoff_stagger.release_height must be above side_height (or 0 = wait for hover): the next wave climbs to side_height "
+                "next to the drones that are still climbing");
   nonNegative(o, "takeoff_stagger.downwash_radius", ts.downwash_radius);
+  nonNegative(o, "takeoff_stagger.downwash_slack", ts.downwash_slack);
   nonNegative(o, "takeoff_stagger.occlusion_radius", ts.occlusion_radius);
   nonNegative(o, "takeoff_stagger.occlusion_margin", ts.occlusion_margin);
   if (ts.ray_step_deg <= 0.0 || ts.ray_step_deg > 45.0) o.push_back("takeoff_stagger.ray_step_deg must be in (0, 45]");
@@ -295,6 +305,7 @@ const char* toString(FaultCode v) {
     case FaultCode::FCU_DISARMED: return "FCU_DISARMED";
     case FaultCode::KILL_SWITCH: return "KILL_SWITCH";
     case FaultCode::LINK_LOST: return "LINK_LOST";
+    case FaultCode::ABOVE_CEILING: return "ABOVE_CEILING";
     case FaultCode::TOO_CLOSE: return "TOO_CLOSE";
     case FaultCode::OFF_PATH: return "OFF_PATH";
     case FaultCode::LAGGING: return "LAGGING";

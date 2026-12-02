@@ -89,6 +89,7 @@ struct SensorCounters {
 
 struct Counters {
   SensorCounters cam_pos, cam_yaw, cam_vel, fc_att, gravity, tof, baro;
+  SensorCounters cam_dvel;  // camera_velocity: one count per fused / rejected axis group (xy, z) of a frame pair
   long imu_samples = 0, imu_out_of_order = 0, imu_restamped = 0, imu_gaps = 0;
   long resets = 0;  // position resets after a lost track
 };
@@ -104,6 +105,7 @@ struct Diagnostics {
   double camera_age = 0.0;      // s, since the last fused camera position (at the output time)
   bool tof_active = false;
   double test_ratio_cam = 0.0, test_ratio_tof = 0.0, test_ratio_yaw = 0.0;
+  double test_ratio_vel = 0.0;  // camera_velocity: last d^2 / threshold (> 1 = rejected)
 };
 
 // ---------------------------------------------------------------- parameters: the filter (config/ekf2.yaml)
@@ -139,6 +141,20 @@ struct CameraParams {            // ekf2.yaml: camera (+ modes.yaml per mode)
   bool use_z_bias;               // camera z bias state (observable only while the ToF is valid)
   double z_bias_noise;           // m/s
   double z_bias_init;            // m
+};
+
+// ekf2.yaml: camera_velocity. A velocity measurement from two consecutive camera positions that both passed the
+// position gate, gated against the EKF's predicted velocity before it is fused (residual test with the covariance).
+struct CameraVelocityParams {
+  bool enabled;
+  double min_dt;                 // s, a pair of frames closer than this is skipped (noise / dt blows up)
+  double max_dt;                 // s, a pair further apart than this is skipped (a frame gap, not a velocity)
+  double noise;                  // m/s, floor on the measurement sigma
+  double noise_scale;            // R x this: the positions are already fused, do not trust them twice
+  double gate_probability;       // chi-square gate (xy 2 dof, z 1 dof, or 3 dof joint)
+  bool gate_z_separately;        // a z spike does not reject a good xy measurement
+  double max_residual;           // m/s, rejected above this whatever the covariance
+  double warn_reject_rate;       // 0..1, ekf2_node WARNs when more than this is rejected over 5 s
 };
 
 struct FcAttitudeParams {        // ekf2.yaml: fc_attitude
@@ -206,6 +222,7 @@ struct LifecycleParams {         // ekf2.yaml: lifecycle
 struct Ekf2Params {
   ImuParams imu;
   CameraParams camera;
+  CameraVelocityParams camera_velocity;
   FcAttitudeParams fc_attitude;
   GravityParams gravity;
   TofParams tof;

@@ -87,8 +87,12 @@ class MissionDecision {
   // take-off stagger (safety.takeoff_stagger, safety/takeoff_stagger.hpp): waves of drones that are not close to each other, one after the other
   void planTakeoffGroups(MissionOutput& out);                            // fills takeoff_groups_ (the waves); never refuses
   // take_off for the drones of wave `group`: wave 1 straight up (hold points that hide no floor drone), a later wave on the path built
-  // for it right now from the live positions (a hovering drone may first move to make room: the launch then waits for it)
-  void launchTakeoffGroup(size_t group, double now, MissionOutput& out);
+  // for it right now from the live positions (a hovering drone may first move to make room: the launch then waits for it).
+  // early = the wave before is still climbing (takeoff_stagger.release_height): when a drone of this wave has no path without making
+  // room, nothing is changed and false is returned (the wave then waits until the one before it hovers). True otherwise.
+  bool launchTakeoffGroup(size_t group, double now, MissionOutput& out, bool early = false);
+  bool releaseNextWave(double now, MissionOutput& out);   // release_height reached: launch the next wave now (true = launched)
+  bool releaseShiftWave(double now, MissionOutput& out);  // shift_early: every launched drone at its planned point -> next wave
   StaggerScene staggerScene(const std::vector<DroneId>& exclude) const;   // the live world of the take-off stagger
   void checkProximity(double now, MissionOutput& out);                   // two airborne drones closer than proximity_land.distance both land
   bool takeoffGroupsPending() const { return takeoff_group_ + 1 < takeoff_groups_.size(); }
@@ -184,6 +188,14 @@ class MissionDecision {
   std::vector<char> stagger_hold_;                // per drone: takeoff_target was set by the stagger (wave 1), use it at the hand-off
   std::vector<DroneId> room_movers_;              // hovering drones moving to make room; the wave takeoff_group_ waits for them
   bool room_tried_ = false;                       // make room is tried once per wave
+  long release_noted_group_ = -1;                 // the "no path yet" of the early release was logged for the wave after this one
+  double release_next_try_ = -1.0;                // s, the early release is not tried before this (release_retry_period)
+  bool shift_plan_ = false;                        // shift_early: the whole take-off was planned at TAKEOFF (paths, hold points, order)
+  std::vector<double> shift_side_above_;           // per drone: its side height above its spot (0 = last wave, straight up)
+  double shift_wait_since_ = -1.0;                 // s, the next wave waits since (for the one log line)
+  bool shift_wait_logged_ = false;
+  std::vector<int> takeoff_retries_;               // per drone: take_off asked again this often after a stale-odometry refusal
+  std::vector<double> takeoff_retry_at_;           // per drone: s, when to ask again (-1 = not pending)
 
   // formation state
   FormationStage stage_ = FormationStage::PLANNING;

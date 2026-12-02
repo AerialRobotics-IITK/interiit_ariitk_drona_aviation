@@ -73,6 +73,7 @@ void Ekf2::fuseCamera(const Event& e) {
   const CameraSample& s = e.camera;
   const CameraParams& c = prm_.camera;
   if (lost_) {  // re-acquire only on 3+ frames that agree (the first frame after a loss may be an outlier)
+    last_cam_.valid = false;  // no velocity across a lost track
     rejected_.push_back(s);
     CameraSample median;
     if (consistentMedian(rejected_, 3, median)) reacquire(median, /*keep_velocity=*/false);  // last 3 frames
@@ -103,9 +104,13 @@ void Ekf2::fuseCamera(const Event& e) {
   const double d2 = innov3.dot(S3.ldlt().solve(innov3));
   ratio_cam_ = d2 / (c.pos_gate * c.pos_gate);
   bool ok_xy = false, ok_z = false;
+  const Vec3 point = s.position - lever;  // this frame without the lever (what the velocity is computed from)
   if (!(ratio_cam_ <= 1.0)) {
     counters_.cam_pos.rejected++;
   } else {
+    // camera_velocity BEFORE the position update: its residual is against the PREDICTED velocity. Only a frame that
+    // passed the joint position gate is used (an outlier position never becomes a velocity).
+    if (prm_.camera_velocity.enabled) fuseCameraVelocity(s.t, point, Rm);
     const Eigen::Vector2d innov_xy = innov3.head<2>();
     double r_xy = 0.0;
     ok_xy = fuse(counters_.cam_pos, r_xy, H.topRows(2), innov_xy, Rm.topLeftCorner<2, 2>(), c.pos_gate);
@@ -119,8 +124,8 @@ void Ekf2::fuseCamera(const Event& e) {
   }
   // only an accepted HORIZONTAL position keeps the track alive (z alone, e.g. from the ToF-checked camera height,
   // must not hide an xy estimate that drifted away)
-  (void)ok_z;
   if (ok_xy) {
+    last_cam_ = CameraPoint{true, s.t, point, Rm, ok_z};
     t_last_camera_ = s.t;
     t_first_reject_ = -1.0;
     rejected_.clear();
@@ -161,6 +166,66 @@ void Ekf2::fuseCamera(const Event& e) {
   }
 }
 
+// quantile of the chi-square distribution with 1, 2 or 3 degrees of freedom (closed-form CDFs, bisection)
+namespace {
+double chi2Cdf(int dof, double x) {
+  if (x <= 0.0) return 0.0;
+  if (dof == 1) return std::erf(std::sqrt(x / 2.0));
+  if (dof == 2) return 1.0 - std::exp(-x / 2.0);
+  return std::erf(std::sqrt(x / 2.0)) - std::sqrt(2.0 * x / M_PI) * std::exp(-x / 2.0);  // dof 3
+}
+double chi2Quantile(int dof, double p) {
+  double lo = 0.0, hi = 100.0;
+  for (int i = 0; i < 100; ++i) {
+    const double mid = 0.5 * (lo + hi);
+    (chi2Cdf(dof, mid) < p ? lo : hi) = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+}  // namespace
+
+// camera_velocity: v = (this point - last accepted point) / dt, R = (cov_now + cov_last) / dt^2 (floored, scaled).
+// Residual = v - predicted velocity; d^2 = residual' (P_vv + R)^-1 residual against a chi-square threshold
+// (gate_probability), plus a hard cap max_residual. xy and z separately (gate_z_separately) or jointly.
+// A rejected part is NOT fused (counted in cam_dvel.rejected). The measured value is the mean velocity over dt
+// (about dt/2 = 17 ms older than the state at 30 fps: below its noise).
+void Ekf2::fuseCameraVelocity(double t, const Vec3& point, const Mat3& cov) {
+  const CameraVelocityParams& cv = prm_.camera_velocity;
+  if (!last_cam_.valid) return;
+  const double dt = t - last_cam_.t;
+  if (dt < cv.min_dt || dt > cv.max_dt) return;
+  const Vec3 vm = (point - last_cam_.point) / dt;
+  Mat3 R = (cov + last_cam_.cov) / (dt * dt);
+  for (int i = 0; i < 3; ++i) R(i, i) = std::max(R(i, i), cv.noise * cv.noise);
+  R *= cv.noise_scale;
+  const Vec3 innov = vm - v_;
+  auto part = [&](const std::vector<int>& axes) {
+    const int n = static_cast<int>(axes.size());
+    Eigen::MatrixXd H = Eigen::MatrixXd::Zero(n, kStates);
+    Eigen::VectorXd nu(n);
+    Eigen::MatrixXd Rn(n, n);
+    for (int a = 0; a < n; ++a) {
+      H(a, kVel + axes[a]) = 1.0;
+      nu(a) = innov(axes[a]);
+      for (int b = 0; b < n; ++b) Rn(a, b) = R(axes[a], axes[b]);
+    }
+    if (nu.norm() > cv.max_residual || !nu.allFinite()) {   // hard cap: whatever the covariance (wide P after a reset)
+      counters_.cam_dvel.rejected++;
+      ratio_vel_ = 1e9;
+      return;
+    }
+    fuse(counters_.cam_dvel, ratio_vel_, H, nu, Rn, std::sqrt(chi2Quantile(n, cv.gate_probability)));
+  };
+  if (cv.gate_z_separately) {
+    part({0, 1});
+    if (last_cam_.z_ok) part({2});
+  } else if (last_cam_.z_ok) {
+    part({0, 1, 2});
+  } else {
+    part({0, 1});
+  }
+}
+
 // median position of the latest (at most n_max) frames, if there are at least 5 (3) and >= 80 % of them lie within 5 cm
 // of it (a consistent camera, not scattered outliers)
 bool Ekf2::consistentMedian(const std::vector<CameraSample>& frames, size_t n_max, CameraSample& median) const {
@@ -189,6 +254,7 @@ bool Ekf2::consistentMedian(const std::vector<CameraSample>& frames, size_t n_ma
 // velocity is still good; a wide velocity covariance right after a reset would let the next outlier in).
 void Ekf2::reacquire(const CameraSample& s, bool keep_velocity) {
   t_first_reject_ = -1.0;
+  last_cam_.valid = false;  // no velocity across a reset
   rejected_.clear();
   if (!prm_.lifecycle.reacquire_reset) {
     lost_ = false;

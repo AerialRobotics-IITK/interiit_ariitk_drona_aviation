@@ -4,6 +4,7 @@
 #pragma once
 
 #include <Eigen/Dense>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,6 +73,7 @@ enum class FaultCode {  // WHAT was detected (the response is FaultState)
   FCU_DISARMED,                       // -> F1 FALLBACK (disarmed in the air)
   KILL_SWITCH,                        // -> F2 EMERGENCY_STOP
   LINK_LOST,                          // -> F1 (connected false / status too old)
+  ABOVE_CEILING,                      // -> F1, controlled landing at once (above the camera view's ceiling, still tracked)
   TOO_CLOSE, OFF_PATH, LAGGING        // freeze reasons only, never a fault state
 };
 
@@ -109,6 +111,7 @@ struct ControllerDebug {  // per drone per tick, for the publisher only
   double roll_deg = 0.0, pitch_deg = 0.0, tilt_deg = 0.0;
   double yaw_deg = 0.0;          // desired yaw the cascade steers to
   double yaw_rate_deg_s = 0.0;   // commanded turn rate
+  double view_depth = std::numeric_limits<double>::quiet_NaN();   // m inside the usable camera view (NaN: no camera view), for the monitor
 };
 
 // ---------------------------------------------------------------- parameters
@@ -132,6 +135,8 @@ struct MissionParams {  // mission.yaml
   double takeoff_min_height;   // m, TAKEOFF below it is always refused
   bool takeoff_together;
   double takeoff_timeout;   // s
+  int takeoff_retry_max = 3;          // a take_off refused only for a stale odometry is asked again this often
+  double takeoff_retry_period = 0.5;  // s, ... this long after the refusal
   double arm_timeout;       // s, ARM error -> logged -> back to PREFLIGHT
   double initial_settle_pos_tol;     // m, take-off: |z - h|
   double initial_settle_drift_tol;   // m, take-off: xy drift from the start point
@@ -298,6 +303,10 @@ struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in t
   std::vector<double> origin;   // m, x y the drone returns to (its own height is kept)
   double return_speed;     // m/s, the horizontal speed of the return
   double return_tolerance; // m, the return ends this close to the origin (and inside the force field zone)
+  // the TOP of the view (the ceiling): the same force field (downward) and hard wall (upward speed cut) as the four sides
+  bool ceiling_enabled = false;           // false: no ceiling (the old behaviour: height not limited by the view)
+  double ceiling_z = 1.6;                 // m, world z of the ceiling ...
+  double ceiling_min_below_camera = 1.0;  // m, ... but never closer than this below the camera (the view there is too small to fly in)
 };
 
 // safety.yaml takeoff_stagger: drones standing closer than min_gap_xy never take off in the same wave (safety/takeoff_stagger.hpp)
@@ -306,10 +315,17 @@ struct TakeoffStaggerParams {
   double min_gap_xy;          // m, XY centre distance: closer pairs never take off in the same wave; also the gap every chosen point keeps
   int exact_max_drones;       // up to this many drones the fewest-waves split is exact, above it DSATUR
   bool outer_first;           // in a close pair the drone farther from the point under the camera flies first (its shadow falls away)
+  double release_height = 0.0;   // m above its own spot: the next wave lifts off once every drone of this wave is this high (it keeps
+                                 // climbing to h); 0 = the next wave waits until this one is steady in hover at h
+  double release_retry_period = 0.5;   // s, no path yet at release_height: tried again this often until the wave before hovers
+  bool shift_early = true;          // mode shift_early (true) or shift_late (false), see safety.yaml takeoff_stagger.mode
+  double release_xy_tol = 0.10;     // m, shift_early: a launched drone this close to its planned point counts as there
+  double plan_time_budget = 2.0;    // s, shift_early: the search over other wave orders stops after this
   double side_height;         // m above the floor: height of the sideways move of a later-wave drone
   double side_height_min;     // m above the floor: the side height is never lower than this (ground effect)
   double vertical_clearance;  // m, the side height stays at least this below the take-off height
   double downwash_radius;     // m, XY distance the sideways move keeps from every airborne drone (never flies under one)
+  double downwash_slack = 0.05;   // m, a drone that starts inside a downwash disc may come this much closer than it started
   bool occlusion_check;       // the camera must see the drone on its whole path (needs the camera pose)
   double occlusion_radius;    // m, drone radius + marker half size: what one drone covers of the camera's sight
   double occlusion_margin;    // m, extra clearance around every shadow (wobble, EKF error)
@@ -331,6 +347,8 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   bool fcu_disarmed_enabled;  // FCU_DISARMED (disarmed in the air)
   bool low_battery_enabled;   // LOW_BATTERY (fcu.low_battery)
   bool signal_loss_enabled;   // SIGNAL_LOSS
+  bool above_ceiling_enabled = false;   // ABOVE_CEILING: above the camera view's ceiling for above_ceiling_persist s -> lands at once
+  double above_ceiling_persist = 1.0;   // s
   bool proximity_land_enabled;   // two airborne drones closer than proximity_land_distance both land
   double proximity_land_distance;   // m, centre to centre (3-D)
   double proximity_land_persist_time;   // s, the pair must stay closer than that this long before both land

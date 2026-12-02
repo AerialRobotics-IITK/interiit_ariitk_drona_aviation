@@ -5,6 +5,7 @@
 #include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -225,6 +226,16 @@ void MissionDecision::applyResults(const std::vector<ActionResult>& results, dou
     }
     if (r.action == DroneAction::TAKE_OFF && state_ == SwarmState::TAKING_OFF) {
       if (d.flight != FlightState::TAKING_OFF || r.success) continue;
+      // refused only because the odometry was stale at that moment (a short camera dropout): ask again a few times
+      const bool stale_odom = r.message.find("odom") != std::string::npos;
+      if (stale_odom && r.drone < static_cast<int>(takeoff_retries_.size()) && takeoff_retries_[r.drone] < params_.mission.takeoff_retry_max) {
+        ++takeoff_retries_[r.drone];
+        takeoff_retry_at_[r.drone] = now + params_.mission.takeoff_retry_period;
+        out.log_lines.push_back("WARN take_off refused on " + names_[r.drone] + " (" + r.message + "): asked again in " +
+                                fmt("%.1f", params_.mission.takeoff_retry_period) + " s (try " + std::to_string(takeoff_retries_[r.drone]) +
+                                " of " + std::to_string(params_.mission.takeoff_retry_max) + ", takeoff_retry_max)");
+        continue;
+      }
       const std::string why = "take_off failed on " + names_[r.drone] + (r.message.empty() ? "" : ": " + r.message);
       out.log_lines.push_back("ERROR " + why);
       report_.add(why);
@@ -351,6 +362,13 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
          out);
     return;
   }
+  if (view_.ceilingOn() && h > view_.ceilingZ() - params_.safety.view.field_width) {
+    warn("TAKEOFF refused: h " + fmt("%.2f", h) + " m is inside the force field of the camera view ceiling (" + fmt("%.2f", view_.ceilingZ()) +
+             " m, field " + fmt("%.2f", params_.safety.view.field_width) + " m): at most " +
+             fmt("%.2f", view_.ceilingZ() - params_.safety.view.field_width) + " m (safety.yaml camera_view.ceiling)",
+         out);
+    return;
+  }
   const auto& a = params_.swarm.arena;
   if (h < a.min.z() || h > a.max.z()) {
     warn("TAKEOFF refused: h " + fmt("%.2f", h) + " m outside z range [" + fmt("%.2f", a.min.z()) +
@@ -417,6 +435,14 @@ void MissionDecision::planTakeoffGroups(MissionOutput& out) {
   stagger_hold_.assign(records_.size(), 0);
   room_movers_.clear();
   room_tried_ = false;
+  release_noted_group_ = -1;
+  release_next_try_ = -1.0;
+  shift_plan_ = false;
+  shift_side_above_.assign(records_.size(), 0.0);
+  takeoff_retries_.assign(records_.size(), 0);
+  takeoff_retry_at_.assign(records_.size(), -1.0);
+  shift_wait_since_ = -1.0;
+  shift_wait_logged_ = false;
   const size_t n = std::min(records_.size(), snap_.drones.size());
   std::vector<Vec3> spots;
   for (size_t i = 0; i < n; ++i) spots.push_back(snap_.drones[i].position);
@@ -432,8 +458,53 @@ void MissionDecision::planTakeoffGroups(MissionOutput& out) {
   for (const auto& c : w.close_pairs)
     text += " " + names_[records_[c.first].id] + "/" + names_[records_[c.second].id] + " " +
             fmt("%.0f", 100.0 * (spots[c.first] - spots[c.second]).head<2>().norm()) + " cm";
+  if (p.enabled && p.shift_early) {
+    // SHIFT EARLY: the whole take-off is planned now, once, before any motor spins (safety/takeoff_stagger.hpp, part 4)
+    StaggerScene base;
+    base.view = &view_;
+    base.field_width = params_.safety.view.field_width;
+    base.arena = params_.swarm.arena;
+    base.h = takeoff_height_;
+    const auto t0 = std::chrono::steady_clock::now();
+    const ShiftPlan plan = planShiftEarly(spots, w.waves, base, p);
+    const double ms = 1000.0 * std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (plan.ok) {
+      shift_plan_ = true;
+      takeoff_groups_.clear();
+      for (const auto& wave : plan.waves) {
+        takeoff_groups_.emplace_back();
+        for (int i : wave) {
+          const DroneId id = records_[i].id;
+          takeoff_groups_.back().push_back(id);
+          records_[id].takeoff_target = plan.final_point[i];
+          shift_side_above_[id] = plan.waypoints[i].empty() ? 0.0 : plan.side_height[i] - spots[i].z();
+          if (plan.waypoints[i].empty()) stagger_hold_[id] = 1;   // the last wave: straight up to this hold point
+          else stagger_path_[id] = plan.waypoints[i];             // an early wave: climb, sideways, climb
+        }
+      }
+      text += "\n        mode shift_early: " + std::to_string(takeoff_groups_.size()) + " waves (the fewest" + (w.exact ? "" : ", DSATUR") +
+              "), planned NOW for the whole take-off in " + fmt("%.0f", ms) + " ms (" + std::to_string(plan.orders_tried) +
+              " wave order(s) tried), total sideways move " + fmt("%.2f", plan.total_move) +
+              " m; the early waves slide aside, the LAST wave climbs straight up; the next wave lifts off when every drone already "
+              "launched is within " + fmt("%.2f", p.release_xy_tol) + " m of its point:";
+      for (size_t g = 0; g < plan.waves.size(); ++g) {
+        text += "\n        wave " + std::to_string(g + 1) + (g + 1 == plan.waves.size() ? " (straight up)" : "") + ":";
+        for (int i : plan.waves[g])
+          text += "\n          " + names_[records_[i].id] + " from (" + fmt("%.2f", spots[i].x()) + ", " + fmt("%.2f", spots[i].y()) +
+                  "): " + plan.notes[i];
+      }
+      out.log_lines.push_back(text);
+      return;
+    }
+    out.log_lines.push_back("WARN [TAKEOFF] shift_early has no plan (" + plan.note + ", " + std::to_string(plan.orders_tried) +
+                            " order(s) tried in " + fmt("%.0f", ms) + " ms): falling back to shift_late for this take-off. "
+                            "Put the drones further apart or more inside the camera view next time.");
+  }
+  const std::string when = p.release_height > 0.0
+                               ? "when every drone of the wave before it is " + fmt("%.2f", p.release_height) + " m up (it climbs on to h)"
+                               : std::string("when the one before it is steady");
   text += "\n        " + std::to_string(takeoff_groups_.size()) + " waves, the fewest possible" + (w.exact ? "" : " (DSATUR)") +
-          "; a later wave lifts off when the one before it is steady, on points chosen right then:";
+          "; a later wave lifts off " + when + ", on points chosen right then:";
   for (size_t g = 0; g < takeoff_groups_.size(); ++g) {
     text += "\n        wave " + std::to_string(g + 1) + ":";
     for (DroneId id : takeoff_groups_[g]) text += " " + names_[id];
@@ -456,7 +527,10 @@ StaggerScene MissionDecision::staggerScene(const std::vector<DroneId>& wave) con
     if (isAirborne(r.flight) && !(r.flight == FlightState::TAKING_OFF && r.controller != ControllerState::ACTIVE)) {
       AirborneDrone a;
       a.measured = at;
-      if (!high_.lastReference(r.id, &a.hold)) a.hold = at;
+      if (r.flight == FlightState::TAKING_OFF)
+        a.hold = r.takeoff_target;   // still climbing (early release): where it ends up; `measured` is where it is now (both count)
+      else if (!high_.lastReference(r.id, &a.hold))
+        a.hold = at;
       s.airborne.push_back(a);
     } else if (snap_.drones[r.id].stamp >= 0.0) {
       s.ground.push_back(at);
@@ -468,16 +542,18 @@ StaggerScene MissionDecision::staggerScene(const std::vector<DroneId>& wave) con
 // take_off for the drones of wave `group`. Wave 1: straight up, to hold points that hide no drone left on the floor. A later wave: its
 // paths are built now from the live positions; a drone without any path first gets room (a hovering drone moves, the launch waits for
 // it, once per wave); a drone that still has none stays on the floor (ERROR), the others fly.
-void MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput& out) {
+bool MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput& out, bool early) {
   const TakeoffStaggerParams& p = params_.safety.stagger;
+  const size_t prev_group = takeoff_group_;
+  const double prev_started = takeoff_started_;
   takeoff_group_ = group;
   takeoff_started_ = now;
-  if (group >= takeoff_groups_.size()) return;
+  if (group >= takeoff_groups_.size()) return true;
   const std::vector<DroneId> wave = takeoff_groups_[group];
   std::vector<Vec3> spots;
   for (DroneId id : wave) spots.push_back(snap_.drones[id].position);
   std::vector<char> go(wave.size(), 1);
-  const bool staggered = p.enabled && takeoff_groups_.size() > 1;
+  const bool staggered = p.enabled && takeoff_groups_.size() > 1 && !shift_plan_;   // shift_early: everything was planned at TAKEOFF
   const std::string wname = "wave " + std::to_string(group + 1) + " of " + std::to_string(takeoff_groups_.size());
   if (staggered) {
     StaggerScene scene = staggerScene(wave);
@@ -498,6 +574,11 @@ void MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput
             isAirborne(r.flight) && !(r.flight == FlightState::TAKING_OFF && r.controller != ControllerState::ACTIVE))
           airborne_ids.push_back(r.id);
       std::vector<StaggerPath> paths = placeWave(spots, scene, p);
+      if (early && std::any_of(paths.begin(), paths.end(), [](const StaggerPath& s) { return !s.ok; })) {
+        takeoff_group_ = prev_group;   // not now: the wave waits until the one before it hovers (make room needs hovering drones)
+        takeoff_started_ = prev_started;
+        return false;
+      }
       if (!room_tried_) {   // no path: a hovering drone moves to make room, then this wave is placed again
         room_tried_ = true;
         for (size_t k = 0; k < wave.size(); ++k) {
@@ -516,7 +597,7 @@ void MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput
           out.log_lines.push_back("[TAKEOFF] " + wname + ": " + names_[wave[k]] + " has no path (" + paths[k].note + "); " + names_[mover] + " " +
                                   m.note + " (" + note + "), the wave lifts off when it has arrived");
         }
-        if (!room_movers_.empty()) return;   // updateTakeoff calls this again when every mover has arrived
+        if (!room_movers_.empty()) return true;   // updateTakeoff calls this again when every mover has arrived
       }
       room_tried_ = false;
       for (size_t k = 0; k < wave.size(); ++k) {
@@ -547,13 +628,104 @@ void MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput
     const std::string why = group == 0 ? std::string("TAKEOFF command") : "take-off " + wname;
     changeFlight(r, FlightState::TAKING_OFF, why.c_str(), now, out);
   }
-  if (group == 0) return;
-  // proximity_land exemption: a drone of this wave and a hovering drone it stood close to, until they are apart
+  if (group == 0) return true;
+  // proximity_land exemption: a drone of this wave and a hovering (or, after an early release, still climbing) drone it stood close
+  // to, until they are apart
   for (const DroneRecord& a : records_) {
-    if (a.flight != FlightState::HOVER) continue;
+    const bool up = a.flight == FlightState::HOVER || (a.flight == FlightState::TAKING_OFF && a.controller == ControllerState::ACTIVE);
+    if (!up) continue;
     for (size_t k = 0; k < wave.size(); ++k)
       if (go[k] && (snap_.drones[a.id].position - spots[k]).head<2>().norm() < p.min_gap_xy) takeoff_close_pairs_.push_back({a.id, wave[k]});
   }
+  return true;
+}
+
+// takeoff_stagger.release_height: the next wave lifts off as soon as every drone of the current one is release_height above its spot
+// (they climb on to h and stay in TAKING_OFF until they are steady). No path yet without moving a drone (a drone of the wave before
+// swings over a spot, its shadow is in the way, ...): tried again every release_retry_period until the wave before hovers; then the
+// normal "steady at h" launch (with make room) takes over. True when the next wave was launched.
+bool MissionDecision::releaseNextWave(double now, MissionOutput& out) {
+  const TakeoffStaggerParams& p = params_.safety.stagger;
+  if (shift_plan_) return releaseShiftWave(now, out);
+  if (!p.enabled || p.release_height <= 0.0 || !takeoffGroupsPending() || !room_movers_.empty()) return false;
+  if (now < release_next_try_) return false;
+  std::vector<ReleaseDrone> wave;
+  for (DroneId id : takeoff_groups_[takeoff_group_]) {
+    if (id >= static_cast<int>(snap_.drones.size())) continue;
+    const DroneRecord& r = records_[id];
+    ReleaseDrone d;
+    d.taking_off = r.flight == FlightState::TAKING_OFF;
+    d.faulty = r.fault != FaultState::NONE;
+    d.active = r.controller == ControllerState::ACTIVE;
+    d.height = snap_.drones[id].position.z() - r.start_position.z();
+    wave.push_back(d);
+  }
+  if (!staggerWaveReleased(wave, p.release_height)) return false;
+  const size_t done = takeoff_group_;
+  if (!launchTakeoffGroup(done + 1, now, out, true)) {
+    release_next_try_ = now + p.release_retry_period;
+    if (release_noted_group_ != static_cast<long>(done)) {
+      release_noted_group_ = static_cast<long>(done);
+      out.log_lines.push_back("[TAKEOFF] wave " + std::to_string(done + 1) + " is " + fmt("%.2f", p.release_height) +
+                              " m up, but wave " + std::to_string(done + 2) + " has no path without moving a drone yet: tried again every " +
+                              fmt("%.1f", p.release_retry_period) + " s until wave " + std::to_string(done + 1) + " hovers");
+    }
+    return false;
+  }
+  release_next_try_ = -1.0;
+  out.log_lines.push_back("[TAKEOFF] wave " + std::to_string(done + 1) + " is " + fmt("%.2f", p.release_height) +
+                          " m up (release_height), it climbs on to h: wave " + std::to_string(done + 2) + " lifts off now");
+  return true;
+}
+
+// shift_early: the next wave lifts off when every drone launched so far has finished its sideways move (within release_xy_tol of its
+// planned point, at its side height). Nothing is planned here; a drone off its point only makes the next wave wait (logged once
+// after 2 s, with who and how far).
+bool MissionDecision::releaseShiftWave(double now, MissionOutput& out) {
+  const TakeoffStaggerParams& p = params_.safety.stagger;
+  if (!takeoffGroupsPending()) return false;
+  std::vector<ShiftReleaseDrone> launched;
+  std::string worst;
+  double worst_err = -1.0;
+  for (size_t g = 0; g <= takeoff_group_ && g < takeoff_groups_.size(); ++g)
+    for (DroneId id : takeoff_groups_[g]) {
+      if (id >= static_cast<int>(snap_.drones.size())) continue;
+      const DroneRecord& r = records_[id];
+      ShiftReleaseDrone d;
+      d.taking_off = r.flight == FlightState::TAKING_OFF;
+      d.faulty = r.fault != FaultState::NONE;
+      d.active = r.controller == ControllerState::ACTIVE;
+      d.xy_error = (snap_.drones[id].position - r.takeoff_target).head<2>().norm();
+      d.height = snap_.drones[id].position.z() - r.start_position.z();
+      d.side_above = id < static_cast<int>(shift_side_above_.size()) ? shift_side_above_[id] : 0.0;
+      // the reference has finished the sideways legs: it is at the final point's x/y and above the side height (the final climb)
+      Vec3 ref;
+      const bool has_path = id < static_cast<int>(stagger_path_.size()) && !stagger_path_[id].empty();
+      d.path_done = !has_path || (high_.lastReference(id, &ref) && (ref - r.takeoff_target).head<2>().norm() < 0.01 &&
+                                  ref.z() > stagger_path_[id].front().z() + 0.01);
+      launched.push_back(d);
+      if (d.taking_off && !d.faulty && d.active && d.xy_error > worst_err) {
+        worst_err = d.xy_error;
+        worst = names_[id];
+      }
+    }
+  if (!shiftWaveReleased(launched, p.release_xy_tol)) {
+    if (shift_wait_since_ < 0.0) shift_wait_since_ = now;
+    if (!shift_wait_logged_ && now - shift_wait_since_ > 2.0 && worst_err > p.release_xy_tol) {
+      shift_wait_logged_ = true;
+      out.log_lines.push_back("[TAKEOFF] wave " + std::to_string(takeoff_group_ + 2) + " waits: " + worst + " is " +
+                              fmt("%.2f", worst_err) + " m from its planned point (release_xy_tol " + fmt("%.2f", p.release_xy_tol) + " m)");
+    }
+    return false;
+  }
+  shift_wait_since_ = -1.0;
+  shift_wait_logged_ = false;
+  const size_t done = takeoff_group_;
+  launchTakeoffGroup(done + 1, now, out);
+  out.log_lines.push_back("[TAKEOFF] every drone of waves 1.." + std::to_string(done + 1) +
+                          " is at its planned point: wave " + std::to_string(done + 2) + " of " + std::to_string(takeoff_groups_.size()) +
+                          (done + 2 == takeoff_groups_.size() ? " (the last one, straight up)" : "") + " lifts off now");
+  return true;
 }
 
 // two airborne drones (3-D centre distance) closer than proximity_land.distance: both land at once
@@ -605,6 +777,17 @@ void MissionDecision::checkProximity(double now, MissionOutput& out) {
 // when every drone has stayed within tolerance for hover_hold_time -> HOVER, or takeoff_timeout
 void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
   const auto& m = params_.mission;
+  for (size_t id = 0; id < takeoff_retry_at_.size() && id < records_.size(); ++id) {   // take_off asked again (takeoff_retry_max)
+    if (takeoff_retry_at_[id] < 0.0 || now < takeoff_retry_at_[id]) continue;
+    takeoff_retry_at_[id] = -1.0;
+    DroneRecord& r = records_[id];
+    if (r.flight != FlightState::TAKING_OFF || r.controller == ControllerState::ACTIVE) continue;
+    ActionRequest req;
+    req.drone = r.id;
+    req.action = DroneAction::TAKE_OFF;
+    req.value = takeoff_height_ - r.start_position.z();
+    out.actions.push_back(req);
+  }
   if (!room_movers_.empty()) {   // take-off stagger: hovering drones make room; the next wave lifts off when they have arrived
     for (DroneId id : room_movers_)
       if (high_.gotoActive(id)) return;
@@ -674,6 +857,7 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
     return;
   }
   if (!any_flying) return;   // every drone in the air is in F1 (odometry lost): keep TAKING_OFF, they recover or land (fault_persist_time)
+  if (releaseNextWave(now, out)) return;   // the wave is release_height up: the next one lifts off now, it climbs on
   // a group is done: its drones are in HOVER and the next group (the drones that stood close to them) takes off
   auto group_done = [&](const char* caller) {
     for (auto& r : records_) {
@@ -1884,7 +2068,9 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   // LOW_BATTERY: the drone is still tracked (odometry and link are fine), so it is NOT released: it lands at once under this
   // controller (controlled descent, x/y held). 1 Dec 2026: released for fault_persist_time (4 s), drones drifted 1.2-1.7 m with
   // nobody holding x/y, out of the camera view, and two came down on the firmware alone.
-  const bool land_now = ev.code == FaultCode::LOW_BATTERY;
+  // ABOVE_CEILING: the same (still tracked); the force field and the wall of the ceiling did not bring it down, so the firmware's
+  // altitude hold is not following the controller (2 Dec 2026: drone3 climbed from 1.0 to 1.5 m+ at 0.9 m/s while asked to descend).
+  const bool land_now = ev.code == FaultCode::LOW_BATTERY || ev.code == FaultCode::ABOVE_CEILING;
   if (land_now) {
     out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: controlled landing at once from where it is (the drone is still tracked: the "
                             "controller is not released)");
@@ -1913,7 +2099,9 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
       endWave("fault: swarm_hover", now, out);
     }
   }
-  if (land_now) landDrone(d, "low battery: controlled landing at once", now, out);
+  if (land_now)
+    landDrone(d, ev.code == FaultCode::LOW_BATTERY ? "low battery: controlled landing at once" : "above the ceiling: controlled landing at once", now,
+              out);
   else if (circular_wave) landDrone(d, "fault in a circular wave: descends first", now, out);
 }
 
@@ -1930,7 +2118,21 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
   d.fault_since = -1.0;
   const bool have = ev.drone < static_cast<int>(snap_.drones.size());
   const bool resume_takeoff = d.flight == FlightState::TAKING_OFF && have && snap_.drones[d.id].takeoff_handoff;
+  // a drone on a take-off stagger path (it was flying it: only airborne drones get an F1): back onto the planned path where it is
+  // nearest, then the rest of it; never straight across to its final point (2 Dec 2026, Gazebo: the path was dropped and the drone
+  // stayed at its lift-off point for the rest of the take-off)
+  const bool on_path = d.flight == FlightState::TAKING_OFF && have && d.id < static_cast<int>(stagger_path_.size()) &&
+                       !stagger_path_[d.id].empty();
   std::string where = "holding the current position";
+  if (have && on_path) {
+    const std::vector<Vec3> rest = resumeStaggerPath(stagger_path_[d.id], snap_.drones[d.id].position);
+    const std::string what = high_.startTakeoffPath(d.id, snap_.drones[d.id].position, rest);
+    d.fault_hold_valid = false;
+    d.controller = ControllerState::ACTIVE;
+    out.log_lines.push_back("[SAFETY] " + names_[d.id] + ": cause cleared (" + ev.detail + ")\n        response: back on its planned take-off path: " +
+                            what + ", controller ACTIVE");
+    return;
+  }
   if (have) {
     const Vec3 now_at = snap_.drones[d.id].position;
     Vec3 hold = now_at;

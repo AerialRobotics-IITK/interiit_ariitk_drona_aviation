@@ -371,6 +371,7 @@ Diagnostics Ekf2::diagnostics(double now) const {
   d.test_ratio_cam = ratio_cam_;
   d.test_ratio_tof = ratio_tof_;
   d.test_ratio_yaw = ratio_yaw_;
+  d.test_ratio_vel = ratio_vel_;
   return d;
 }
 
