@@ -35,7 +35,7 @@ Two computers are involved. Do not mix them up:
 - [ ] 1 to 4 Pluto drones with a **printed ArUco marker 1..4** on top (60 mm black square, [localization/calibration/README.md](../localization/calibration/README.md) 1.2), charged batteries, **propellers off** for the first run
 - [ ] for the mocap calibration: the drone (or a plate) with the marker and the mocap balls (section 7)
 - [ ] tape measure, calipers, tape, a table or box
-- [ ] the WiFi name and password of the lab router (`Qualisys` in `drones.yaml`)
+- [ ] the WiFi name and password of the drones' router (`Ariitk` in `drones.yaml`)
 
 **On our PC, once**
 - [ ] `sudo apt install tmux v4l-utils` and Docker
@@ -123,7 +123,7 @@ rostopic echo -n 1 /qualisys/drone1/velocity                 # move the drone al
 
 ### 4.1 Network
 
-1. **Wired LAN to the lab network** (mocap UDP) and **WiFi to the drones' router** (`Qualisys`, `192.168.1.0/24`). Check both subnets with `hostname -I`.
+1. **Wired LAN to the lab network** (mocap UDP) and **WiFi to the drones' router** (`Ariitk`, `192.168.0.0/24` since 3 Dec; before: `Qualisys`, `192.168.1.0/24`). Check both subnets with `hostname -I`.
 2. `sudo ufw allow 5555/udp` if ufw is active.
 3. The ROS domain: `./docker/scripts/swarm_up.sh` uses `ROS_DOMAIN_ID=21`; every extra terminal needs the same (`ROS_DOMAIN_ID=21 make dev`). A shell on another domain sees no topics.
 4. Look at topics with `make doctor` or inside `make dev` (`ros2 topic list | hz | echo | info`), **not** with a plain `ros2 topic ...` on the host (it has Humble and does not know our message types).
@@ -353,18 +353,18 @@ Settings: `config/localization/localization_eval/eval.yaml`.
 1. Connect our PC to the Pluto's own WiFi, `telnet 192.168.4.1 23`.
 2. `+++AT MODE 3` (access point + station: the Pluto hotspot stays up as a way back in).
 3. `+++AT STA <router ssid> <password>` and wait for `OK`. Leave telnet with `Ctrl+]` then `quit`. Power-cycle the drone.
-4. Find it: `nmap -p 23 --open 192.168.1.0/24`. Reserve that IP for the drone's MAC in the router (DHCP reservation) so it does not move.
+4. Find it: `nmap -p 23 --open 192.168.0.0/24`. Reserve that IP for the drone's MAC in the router (DHCP reservation) so it does not move.
 5. Write the real `ip` and `mac` in `config/drones.yaml` under its `aruco_id`. All four are filled in:
 
    | Drone | IP | MAC |
    |---|---|---|
-   | 1 | 192.168.1.173 | 2c:f4:32:51:af:3b |
-   | 2 | 192.168.1.77 | 2c:f4:32:51:a9:bf |
-   | 3 | 192.168.1.55 | 2c:f4:32:11:f7:49 |
-   | 4 (Pluto_2026_2544) | 192.168.1.142 | 2c:f4:32:11:d8:78 |
+   | 1 | 192.168.0.137 | 2c:f4:32:51:af:3b |
+   | 2 | 192.168.0.47 | 2c:f4:32:51:a9:bf |
+   | 3 (Pluto_2026_2421) | 192.168.0.225 | 2c:f4:32:51:af:93 |
+   | 4 (Pluto_2026_2544) | 192.168.0.161 | 2c:f4:32:11:d8:78 |
 
-   Drone 3 is in `+++AT MODE 3` (router + its own hotspot `Pluto_2026_2543`); drones 2 and 4 are station-only on the `Qualisys` router (`+++AT MODE 1`): no hotspot, so you cannot reach them directly if the
-   router or the IP is wrong: use a DHCP reservation. You choose which drones to fly at start (`./docker/scripts/swarm_up.sh real_camera 1`); the `enabled` flag only matters for `make drones_check` / `drones_live` without a list.
+   All four are on the `Ariitk` router since 3 Dec (SSID is case-sensitive: capital A; the lab `Qualisys` network is no longer reachable). A drone in `+++AT MODE 1` (station only) has no hotspot, so you cannot reach it directly if the
+   router or the IP is wrong: use a DHCP reservation. If a drone cannot be reached at all, recreate a network with the old name and password (e.g. a phone hotspot called `Qualisys`), join the drone there, and send the AT commands over TCP port 23. You choose which drones to fly at start (`./docker/scripts/swarm_up.sh real_camera 1`); the `enabled` flag only matters for `make drones_check` / `drones_live` without a list.
 
 ### 9.2 Check them (props off)
 
