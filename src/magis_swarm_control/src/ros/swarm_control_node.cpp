@@ -50,9 +50,11 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
     const TakeoffStaggerParams& t = s.stagger;
     RCLCPP_INFO(get_logger(),
                 "take-off stagger %s: pairs closer than %.0f cm (XY) take off in different waves (the fewest), later waves fly climb -> "
-                "sideways at %.2f m -> climb, %.0f cm from every drone, never under one (%.0f cm), seen by the camera %s; arena box %s",
+                "sideways at %.2f m -> climb, %.0f cm from every drone, never under one (%.0f cm), seen by the camera %s; next wave lifts off "
+                "when the one before is %.2f m up (0 = hovers); arena box %s",
                 on(t.enabled), 100.0 * t.min_gap_xy, t.side_height, 100.0 * t.min_gap_xy, 100.0 * t.downwash_radius,
-                t.occlusion_check ? "(shadows checked)" : "(shadows NOT checked)", params_.swarm.arena.enabled ? "on" : "OFF (the camera view is the geofence)");
+                t.occlusion_check ? "(shadows checked)" : "(shadows NOT checked)", t.release_height,
+                params_.swarm.arena.enabled ? "on" : "OFF (the camera view is the geofence)");
   }
   {
     const CameraViewParams& v = params_.safety.view;
@@ -64,6 +66,16 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                   std::min({c[0].x(), c[1].x(), c[2].x(), c[3].x()}), std::max({c[0].x(), c[1].x(), c[2].x(), c[3].x()}),
                   std::min({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), std::max({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), v.margin_px,
                   100.0 * v.field_width, v.push_speed, 100.0 * v.stop_margin, v.outside_return_after, v.origin[0], v.origin[1], v.return_speed);
+      if (view_->ceilingOn()) {
+        RCLCPP_INFO(get_logger(), "camera view ceiling ON: z %.2f m (camera at %.2f m); downward push from %.2f m, hard wall at %.2f m; above it for "
+                                  "%.1f s -> ABOVE_CEILING, controlled landing (%s)",
+                    view_->ceilingZ(), view_->centre().z(), view_->ceilingZ() - v.field_width, view_->ceilingZ() - v.stop_margin,
+                    params_.safety.above_ceiling_persist, params_.safety.above_ceiling_enabled ? "on" : "OFF in safety.yaml");
+        if (params_.high_level.planner.z_max > view_->ceilingZ() - v.field_width)
+          RCLCPP_WARN(get_logger(), "planner.z_max %.2f m is above where the ceiling's force field starts (%.2f m): a target up there is pushed down "
+                                    "and never reached",
+                      params_.high_level.planner.z_max, view_->ceilingZ() - v.field_width);
+      }
     } else if (v.enabled) {
       RCLCPP_WARN(get_logger(), "camera view force field OFF: enabled in config/safety.yaml, but no camera pose was loaded (swarm_control.launch.py cameras_file:=...), "
                                 "so the edge of the camera's picture is not known: drones are NOT held inside the view");
