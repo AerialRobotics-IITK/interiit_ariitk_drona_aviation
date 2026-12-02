@@ -63,10 +63,10 @@ make aruco                 # terminal 2: marker detection -> /real/camera/marker
 2. *Intrinsics* with the focus locked: `python3 -I localization/calibration/calibrate_intrinsics.py --camera 1 --install`
    (see [`localization/calibration/README.md`](../../localization/calibration/README.md), which also measures the camera pose). The result goes to
    `~/.magis/cameras/cam1_c920.yaml`. Without it the nominal C920x (fx = 1360 px) is used and a warning appears.
-3. *Where the camera is*: edit [`config/cameras_real.yaml`](config/cameras_real.yaml) (`position`, tilt), or use the
+3. *Where the camera is*: edit [`config/cameras_real.yaml`](../../config/localization/aruco_detection/cameras_real.yaml) (`position`, tilt), or use the
    calibrated file from `localization/calibration/`. ekf_fusion takes the camera pose from this file (`cameras_file`).
 4. *Refine it (optional)*: floor reference markers (ids 40..43) at surveyed points, a copy of
-   [`config/references_example.yaml`](config/references_example.yaml), `make aruco ARGS="roi_tracking:=false"`, then
+   [`config/references_example.yaml`](../../config/localization/aruco_detection/references_example.yaml), `make aruco ARGS="roi_tracking:=false"`, then
    `make aruco_extrinsics REFS=your.yaml` (writes `~/.magis/cameras/cameras_refined.yaml`).
 5. *The marker*: print it, measure the black border with calipers and give that size (`MARKER_CM`, and `pnp.marker_size` of
    ekf_fusion). A 1 % size error is a 1 % range error.

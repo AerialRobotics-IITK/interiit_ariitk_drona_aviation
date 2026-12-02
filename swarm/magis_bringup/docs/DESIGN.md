@@ -3,7 +3,7 @@
 How the pieces fit together: what runs where, how data flows from a ROS command to a
 motor and back to a ROS topic, and how the SITL, the Gazebo plugin and the ROS bridge
 are built. For the physics and sensor maths inside the plugin, see
-[`magis_gazebo/docs/PHYSICS.md`](../../magis_gazebo/docs/PHYSICS.md).
+[`magis_gazebo/docs/PHYSICS.md`](../../../sim/magis_gazebo/docs/PHYSICS.md).
 
 ---
 
@@ -184,7 +184,7 @@ the gazebo-camera profile, a C920x in the real-camera profile) looks at an ArUco
 image into marker corner pixels (`/gazebo/camera/markers` in simulation, `/real/camera/markers` on hardware) and `ekf_fusion` (mode px4) does the PnP
 and fuses it with the IMU, the ToF and the FC attitude into `/ekf2/droneK/odom` (output gated, silent when the camera
 is lost, predicted to "now"). `drone_odom_publisher source:=odom` re-frames it, so controllers cannot tell simulation, camera or mocap apart. There is no ground-truth odometry:
-the Gazebo pose `/droneK/gz/odom` exists only with `truth:=true`, for an offline accuracy check. See [`aruco_detection/README.md`](../../aruco_detection/README.md) and [`ekf_fusion/README.md`](../../ekf_fusion/README.md).
+the Gazebo pose `/droneK/gz/odom` exists only with `truth:=true`, for an offline accuracy check. See [`aruco_detection/README.md`](../../../localization/aruco_detection/README.md) and [`ekf_fusion/README.md`](../../../localization/ekf_fusion/README.md).
 
 Odometry does **not** go into the firmware. The firmware flies on its own IMU and baro,
 like a Pluto without position sensors. Position-level control (velocity setpoints,

@@ -187,7 +187,7 @@ drones_check:
 	@python3 $(WS)/safety/preflight/drones.py check $(DRONES)
 
 # ---- the camera driver (localization/camera_driver): the Jetson network camera, a USB camera or a browser webcam -------------------
-#   make camera                 the mode in config/camera_driver.yaml (`mode:` is THE switch: jetson | jetson_http | usb | browser)
+#   make camera                 the mode in config/localization/camera_driver/camera_driver.yaml (`mode:` is THE switch: jetson | jetson_http | usb | browser)
 #   make camera MODE=auto       decides by itself, in the order of auto.order (default: the Jetson UDP camera if its frames arrive, else the USB camera)
 #   make camera MODE=udp        = MODE=jetson;  MODE=usb = the USB camera;  case does not matter (also: make cam_check MODE=usb)
 #   make camera MODE=jetson     the Jetson pole camera: this PC receives its UDP frames over Ethernet (host / bind / port in the config, JETSON_* for one run)

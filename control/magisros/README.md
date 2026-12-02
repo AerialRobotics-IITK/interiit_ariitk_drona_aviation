@@ -36,7 +36,7 @@ If the odom is lost for `liftoff_odom_lost` (1 s) during the climb, or the heigh
 (odom z while disarmed), with the firmware altitude only as the fallback when there is no fresh odom.
 It records the pose from `/droneK/odom` when called (refused without fresh odom, `odom_timeout`
 0.3 s) and, at lift-off, publishes one `/droneK/cmd_pos` (x, y, yaw as recorded, z = start z +
-`altitude`). The [magis_swarm_control](../magis_swarm_control) controller must be running: it reads
+`altitude`). The [magis_swarm_control](../../swarm/magis_swarm_control) controller must be running: it reads
 the hand-off, climbs the rest of the way and holds x/y/z/yaw, so the drone does not drift. Launch it
 in a new terminal before taking off (`ros2 launch magis_swarm_control swarm_control.launch.py
 count:=4 use_sim_time:=true`, without `use_sim_time` on a real drone) and leave it running; it calls
