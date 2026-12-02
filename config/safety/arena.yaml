@@ -1,0 +1,12 @@
+# The arena box (origin: floor centre) and its switch. Split out of mission.yaml: the box is a safety setting.
+# Read by the controller through the same parameter names as before (swarm.arena_enabled / arena_min / arena_max).
+swarm_control_node:
+  ros__parameters:
+    swarm:
+      # arena = a box (origin: floor centre) checked at ARM (a drone outside is not ready), TAKEOFF (height), FORMATION / WAVE / GOTO
+      # (targets and paths) and by the start spread and the take-off stagger (no point outside it).
+      # arena_enabled: false = the box is not used at all (the node opens it to +-1e6 m); the geofence is then the camera view only
+      # (safety.yaml camera_view). OFF since 1 Dec 2026 (operator decision: the camera view is the geofence for now).
+      arena_enabled: false
+      arena_min: [-10, -10, 0]   # m, used only with arena_enabled: true
+      arena_max: [10, 10, 4]     # m, used only with arena_enabled: true

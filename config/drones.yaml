@@ -1,0 +1,44 @@
+# Real Pluto drones on the WiFi router (station mode). `make drones` reads this file when FCU is not given:
+# The drone NUMBER is the ArUco id of the marker mounted on that drone: `aruco_id: 3` -> namespace /drone3, its odometry is
+# /ekf2/drone3/odom, and the detections of marker 3 are assigned to it. Without `aruco_id` the entry gets its position in this file (1, 2, ...).
+# Ids must be unique. Connected at tcp://<ip>:<port>.
+#
+#   make drones              check every drone here (reachable? MSP port open? IP moved?)
+#   make drones                fly the enabled drones          make drones FCU=...   ignore this file
+#
+# Put a Pluto on the router (laptop on the Pluto's own WiFi, `telnet 192.168.4.1 23`):
+#   +++AT MODE 3                        (AP + station: the Pluto hotspot stays up as a way back in)
+#   +++AT STA <router ssid> <password>  (wait for OK, leave telnet with Ctrl+] then quit), power-cycle
+# then find it from the router network: `nmap -p 23 --open 192.168.1.0/24` (or `make drones`, by MAC).
+# Reserve each IP for the drone's MAC in the router (DHCP reservation) so it does not move.
+
+router:
+  ssid: Qualisys                     # 2 Dec 2026: a move of drones 1 and 4 to ariitk was undone, all back on Qualisys (MODE 3)
+  subnet: 192.168.1.0/24
+
+# Four drones: the drone NUMBER = the ArUco id of its marker (1 to 4 at most). You choose the drones of an experiment when you start:
+#   ./docker/scripts/swarm_up.sh real_camera 1,3       only drone1 and drone3 are connected (their entries below, `enabled` or not); the others are left alone
+#   make drones IDS=1,3                  the same by hand
+# Without a list (make drones), the entries with `enabled: true` are used.
+# All four drones have their real ip and mac now. Reserve each IP for its MAC in the router so it does not move (see "Put a Pluto on the router").
+drones:
+  - aruco_id: 1                      # the id of the ArUco marker on this drone = the drone number (/drone1); on Qualisys, MODE 3 (2 Dec)
+    ip: 192.168.1.173
+    port: 23
+    mac: "2c:f4:32:51:af:3b"
+    enabled: true
+  - aruco_id: 3                      # Pluto_2026_2421 (new drone 3, 29 Nov; replaces Pluto_2026_2543 at .55 / 2c:f4:32:11:f7:49)
+    ip: 192.168.1.9
+    port: 23
+    mac: "2c:f4:32:51:af:93"
+    enabled: true
+  - aruco_id: 2                      # Pluto_2026_2530, on Qualisys in MODE 1 (station only)
+    ip: 192.168.1.77
+    port: 23
+    mac: "2c:f4:32:51:a9:bf"
+    enabled: true
+  - aruco_id: 4                      # Pluto_2026_2544, on Qualisys in MODE 3 (AP + station: hotspot Pluto_2026_2544 as a way back in)
+    ip: 192.168.1.142
+    port: 23
+    mac: "2c:f4:32:11:d8:78"
+    enabled: true

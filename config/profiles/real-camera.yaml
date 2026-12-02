@@ -1,0 +1,22 @@
+# Profile real-camera: a REAL drone, the CAMERA gives the position. Chosen once with  make use real-camera ;
+# then the same commands in 5 terminals, each one checked before the next:
+#   make camera       the camera driver (jetson | usb | browser)          -> /real/camera/image_raw/compressed, camera_info
+#   make aruco        the ArUco detector (3x3 markers)            -> /real/camera/markers
+#   make drones       connect the real drones (magisros only)     -> /droneK/magisros/...
+#   make ekf_fusion   the EKF fusion + drone_odom_publisher       -> /droneK/odom
+#   make controller   the controller (use_sim_time false)
+# Other settings of these steps: camera_driver/config/camera_driver.yaml, config/real.yaml (camera:), ekf_fusion/config/real.yaml,
+# config/drones.yaml. A value here can be overridden for one run on the command line (MODE=usb, TOF=true).
+env: real
+test: camera
+steps: [camera, drones, ekf_fusion, controller]
+# camera: the mode (jetson | usb | browser) and the Jetson address are in config/localization/camera_driver/camera_driver.yaml (`mode:`);
+#         for one run: make camera MODE=usb   (a camera_mode: line here would override that file)
+tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof (magisros has no ToF publisher yet)
+cameras_file: config/localization/calibration/cameras_calibrated.yaml   # the camera pose given to aruco (raw detection) AND ekf_fusion; missing = the nominal pose + a warning
+# marker size: config/markers.yaml (drone_marker_cm), the same for every profile
+corner_grow_px: from_cameras_file   # px = marker.corner_grow_px of cameras_file (written by make calibration_ext); CORNER_GROW=<px> wins.
+                                    # Before (fitted 30 Nov on the 6 cm drone markers, Jetson camera): 1.0 (grow 0 read 2..16 cm low)
+marker_size_scale: from_cameras_file   # drone marker size used = drone_marker_cm x marker.size_scale of cameras_file (make
+                                       # calibration_ext, drone markers on the board); missing = 1. MARKER_CM= / MARKER_SCALE= win.
+use_sim_time: false

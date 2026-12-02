@@ -1,0 +1,7 @@
+# Lift off, then climb to `altitude` metres above the take-off point and hold position.
+# The lift-off is done by magisros; the rest is a cmd_pos for the swarm controller (magis_swarm_control)
+# (must be running), which holds x, y, z and yaw. Refused unless armed and odom is fresh.
+float32 altitude
+---
+bool success
+string message

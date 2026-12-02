@@ -1,0 +1,21 @@
+# Profile real-mocap-camera: the REAL CAMERA flies the drones (exactly as real-camera), the MOCAP only watches. Nothing that flies reads
+# the mocap: it is recorded and plotted against the set point and the EKF ( ./docker/scripts/analyze.sh real_mocap_camera ).
+#   ./docker/scripts/swarm_up.sh real_mocap_camera 1,2   (mocap, camera, drones, ekf_fusion), then ./docker/scripts/swarm_controller.sh and ./docker/scripts/swarm_commands.sh
+# TWO camera files are needed, both for the camera where it stands now (the test does not start without them):
+#   cameras_file     the calibrated camera pose in the room (localization/calibration/README.md): the EKF flies with it
+#   extrinsics_file  the same camera in the MOCAP frame (make mocap_extrinsics): only for the graphs, to draw the mocap relative to the camera
+env: real
+test: camera                # make drones = magisros only: /droneK/odom comes from ekf_fusion, never from the mocap
+steps: [mocap, camera, drones, ekf_fusion, controller]
+# camera: the mode (jetson | usb | browser) and the Jetson address are in config/localization/camera_driver/camera_driver.yaml (`mode:`);
+#         for one run: make camera MODE=usb   (a camera_mode: line here would override that file)
+tof: false                  # false | true: fuse the ToF range /droneK/magisros/tof
+cameras_file: config/localization/calibration/cameras_calibrated.yaml   # given to the detector AND ekf_fusion (the frame the drones fly in)
+# marker size: config/markers.yaml (drone_marker_cm), the same for every profile
+corner_grow_px: from_cameras_file   # px = marker.corner_grow_px of cameras_file (written by make calibration_ext); CORNER_GROW=<px> wins.
+                                    # Before (fitted 30 Nov on the 6 cm drone markers, Jetson camera): 1.0 (grow 0 read 2..16 cm low)
+marker_size_scale: from_cameras_file   # drone marker size used = drone_marker_cm x marker.size_scale of cameras_file (make
+                                       # calibration_ext, drone markers on the board); missing = 1. MARKER_CM= / MARKER_SCALE= win.
+extrinsics_file: config/localization/calibration/cameras_mocap.yaml     # camera pose in the mocap frame: analysis only
+needs_files: [cameras_file, extrinsics_file]               # swarm_up.sh / make start refuse to start when one is missing
+use_sim_time: false

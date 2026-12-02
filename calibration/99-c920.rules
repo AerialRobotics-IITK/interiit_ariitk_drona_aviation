@@ -1,3 +1,0 @@
-# Stable name /dev/cam1 for THE Logitech C920 (the /dev/videoN number changes whenever the USB camera re-enumerates).
-# Install:  sudo cp calibration/99-c920.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
-SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTR{index}=="0", SYMLINK+="cam1", GROUP="video", MODE="0660"

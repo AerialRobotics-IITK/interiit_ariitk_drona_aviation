@@ -1,0 +1,200 @@
+# Every safety measure has its own named section with `enabled: true | false` (false = the check is not made at all).
+# At start the node logs which measures are on. Not switchable here: the KILL switch (F2) and the arming checks
+# (ARM needs every drone ready: connected, ok_to_arm, inside the arena, fresh odometry).
+swarm_control_node:
+  ros__parameters:
+    safety:
+      # ---- faults (F1: the controller of that drone is released, it lands if the cause lasts fault_persist_time)
+      odometry_lost: # no fresh /droneK/odom
+        enabled: true
+        timeout: 0.3 # s, if latest odometry is older than this, odometry is marked as lost
+      link_lost: # magisros state message says not connected, or is too old
+        enabled: true
+        timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
+      # proximity_land: two airborne drones whose centre-to-centre distance (3-D) is below `distance` both LAND at once (a controlled landing;
+      # logged in bright red). Formation spacing is at least drone_diameter + min_gap (0.35 m), so this only acts when something went wrong.
+      # A drone of a later take-off wave and its hovering neighbour (takeoff_stagger below) are exempt until they are apart.
+      proximity_land:
+        enabled: false # OFF since 1 Dec 2026 (operator decision): it landed two drones of a finished line at 29.6 cm. The collision
+                       # filter (below) still brakes drones that come close; distance / persist_time are kept for when it is switched on again
+        distance: 0.22 # m, centre to centre (3-D). 0.30 -> 0.22 on 1 Dec 2026: neighbouring line slots are 0.50 m apart, so 0.30 left only
+                       # 20 cm of combined hover error and landed drone1 + drone3 of a finished line (29.6 cm, normal +-10 cm swings).
+                       # 0.22 is just above drone_diameter 0.20: the props are about to touch.
+        persist_time: 0.3 # s, the pair must stay closer than `distance` this long (one noisy odometry sample does not land two drones)
+      crash: # the FCU crash flag
+        enabled: true
+      fcu_disarmed: # the FCU reports disarmed while the drone is airborne
+        enabled: true
+      low_battery: # the FCU low-battery flag. Response: a controlled landing AT ONCE, the controller is not released (the drone is still
+                   # tracked); every other fault releases it for fault_persist_time first. Since 1 Dec 2026 (it used to drift 1-1.7 m first).
+        enabled: true
+      signal_loss: # the FCU signal-loss flag
+        enabled: true
+      above_ceiling: # above the camera view's ceiling (camera_view.ceiling) although its field and wall push it down: the firmware's
+                     # altitude hold is not following. Response: a controlled landing AT ONCE (still tracked, like low_battery).
+        enabled: true
+        persist_time: 1.0 # s, above the ceiling this long in a row (a noisy odometry sample does not land a drone)
+      fault_handling:
+        fault_persist_time: 4.0 # s, time for which fault exists continuously at which fault_response is carried out (2 -> 4 s: link stalls of 1 to 3.5 s were measured).
+        fault_response: land_drone # land_drone (the others carry on) | swarm_hover
+        fault_return_max_xy: 0.30 # m, F1 cleared in time: the drone goes back to the reference it had when the fault started
+                                  # (z always; x/y only if it drifted at most this far horizontally, else x/y stay where it is).
+                                  # Before 1 Dec 2026 it held where it had drifted to, so each dropout moved the hover point.
+
+      # ---- freeze of a formation move group (the move stops, the drones hold; after t_freeze_max the plan is made again)
+      freeze:
+        t_freeze_max: 5.0 # s, maximum time for which drone is frozen at a place before replanning is triggered
+        too_close: # two drones closer than d_stop (horizontal, centre to centre) and dz_layer (vertical)
+          enabled: true
+          d_stop: 0.28 # m, freezing horizontal distance(distance between centers of drones)
+          dz_layer: 0.30 # m, freezing vertical distance(distance between centers of drones)
+        off_path: # a mover farther from its planned path than tol_path
+          enabled: true
+          tol_path: 0.30 # m, maximum allowed distance from assigned path
+        lagging: # a mover farther from its moving reference point than max_lead
+          enabled: true
+          max_lead: 0.40 # m, maximum distance to moving reference point
+
+      # ---- camera view geofence: keeps every flying drone inside the field of view of the camera the EKF flies with.
+      # Full description, behaviour and test procedure: docs/GEOFENCE.md.  Code: safety/camera_view.{hpp,cpp}.
+      # How it acts (on the velocity setpoint of every ACTIVE drone, in every state: HOVER, formation, wave, GOTO):
+      #   1. force field   from field_width inside the edge a speed pushes the drone back in, up to push_speed at the edge and beyond
+      #   2. hard wall     the outward speed is cut so the drone always stops stop_margin inside the edge (closer or outside: pushed back in)
+      #   3. return        outside the usable view for outside_return_after seconds in a row -> the horizontal setpoint flies to `origin`
+      #                    at return_speed (the drone's own height is kept) until it is back, then the mission has the drone again
+      # A drone whose odometry is stale is not acted on (its position is not known; ODOM_LOST lands it).
+      camera_view:
+        enabled: true # false: the measure is not made at all
+        # ---- region
+        margin_px: 90.0 # px, the usable view is the picture shrunk by this on every side (marker half size ~15 px + detector margin + tilt)
+        # ---- backward force field and hard wall
+        field_width: 0.35 # m, the force field starts this far inside an edge (must be >= stop_margin)
+        push_speed: 0.5 # m/s, push-back speed at the edge and outside; zero at field_width
+        stop_margin: 0.10 # m, the hard wall: the drone is stopped this far inside the edge
+        a_brake: 1.5 # m/s^2, deceleration the stop is planned with (below what the drone reaches)
+        lag: 0.5 # s, delay of the velocity loop before the deceleration starts
+        # ---- return to the origin
+        outside_return_after: 1.0 # s, outside the usable view this long in a row -> return to the origin
+        origin: [0.0, 0.0] # m, x y of the origin, in the camera's world (the frame of cameras_calibrated.yaml)
+        return_speed: 0.6 # m/s, horizontal speed of the return
+        return_tolerance: 0.15 # m, the return ends this close to the origin (and field_width inside the edge); at the latest after 30 s
+        # ---- the TOP of the view (ceiling): the higher a drone, the smaller the picture around it (and the closer it gets to the camera).
+        # Same rules as the four sides, vertically: from field_width below the ceiling a DOWNWARD push (up to push_speed), the upward
+        # speed is cut so it stops stop_margin below it, above it it is pushed down. Above it for above_ceiling.persist_time (below):
+        # ABOVE_CEILING fault, controlled landing. 2 Dec 2026: drone3 climbed from its 1.0 m hold to 1.5 m+ and out of the picture.
+        ceiling:
+          enabled: true # false: the height is not limited by the camera view (the old behaviour)
+          z: 1.60 # m, world z of the ceiling (push from 1.25 m, wall at 1.50 m; flying heights 0.55-1.15 m, planner.z_max 1.25)
+          min_below_camera: 1.0 # m, the ceiling is never closer than this below the camera (camera at 3.22 m real, 3.0 m Gazebo)
+        # ---- camera pose: written by swarm_control.launch.py from the cameras file (cameras_file:=..., given by `make controller`).
+        # Do not edit. pose_loaded: false (no camera file, or it could not be read) = the measure is OFF and the node says so at start.
+        pose_loaded: false
+        position: [0.0, 0.0, 3.0] # m, camera centre
+        R_wc: [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0] # optical -> world rotation, row-major
+        fx: 1000.0 # px
+        fy: 1000.0
+        cx: 960.0
+        cy: 540.0
+        width: 1920.0 # px, picture size
+        height: 1080.0
+
+      # ---- take-off stagger: drones standing close together on the floor never take off at the same time (safety/takeoff_stagger.hpp)
+      # TAKEOFF is never refused for it. In short:
+      #   1. WAVES: two drones closer than min_gap_xy on the floor never fly in the same wave. The drones are split into the FEWEST
+      #      waves possible (more drones per wave first, then the outer drone of a close pair first, outer_first).
+      #   2. WHO MOVES (mode):
+      #      shift_early (default, 2 Dec 2026): the drones that fly EARLY make the room, the LAST wave just goes straight up.
+      #        * The whole take-off is planned ONCE, at the TAKEOFF command, before any motor spins (logged as a table).
+      #        * Every wave except the last: climbs at its spot to the side height (side_height), slides sideways to a new point,
+      #          climbs there to the take-off height h. The last wave climbs straight up from where it stands.
+      #        * The new point of an early drone is the SHORTEST sideways move (ray casting, every ray_step_deg, every search_step)
+      #          to a point that is: inside the camera view (field_width inside its edge) and below the ceiling; min_gap_xy from every
+      #          other drone's final point; never over a drone that still has to climb (max(min_gap_xy, downwash_radius) from its
+      #          spot); never hiding a later drone from the camera on its whole climb; and its sideways line never passes under an
+      #          earlier drone, never in an earlier drone's camera shadow, never hiding a drone on the floor.
+      #        * Wave order: the largest wave last (most drones go straight up); if that order has no plan, the other orders are
+      #          tried (up to 4 waves, within plan_time_budget) and the shortest total move wins.
+      #        * The next wave lifts off as soon as every drone already launched has finished its sideways move: it is within
+      #          release_xy_tol of its planned point and at its side height. Nothing is planned again in the air; if a drone drifted
+      #          off its point the next wave simply waits for it to come back.
+      #        * No plan in any order (too many drones for the room): falls back to shift_late, with a WARN.
+      #      shift_late (the earlier way): wave 1 goes straight up, every LATER wave slides aside around the drones already in the air,
+      #        its points chosen right before it lifts off (release_height, release_retry_period, make_room_*). Its later drones often
+      #        sat in the camera shadow of the hovering ones, which is why shift_early was made.
+      # The shadow model needs the camera pose (cameras_file, as for camera_view); with the mocap there are no shadows and no view: only
+      # the gaps (and the arena, when it is on) are kept.
+      takeoff_stagger:
+        enabled: true # false: every drone takes off together, straight up above its spot (no waves, nothing moved)
+        mode: shift_early # shift_early = early waves slide aside, the last wave goes straight up (planned at TAKEOFF) |
+                          # shift_late = later waves slide aside around the hovering ones (planned right before each wave)
+        release_xy_tol: 0.10 # m, shift_early: a drone already launched counts as "at its point" this close to it (next wave may go)
+        plan_time_budget: 2.0 # s, shift_early: longest time spent at TAKEOFF trying other wave orders when the first has no plan
+                              # (the control loop is paused while planning; all drones are still on the floor then)
+        # ---- waves
+        min_gap_xy: 0.40 # m, XY centre-to-centre distance: two drones closer than this on the floor never take off in the same wave; every
+                         # point chosen for a later-wave drone also keeps this distance from every other drone (0.40 = drone 0.20 + 0.20
+                         # between the propeller tips; operator choice 1 Dec 2026, was 0.50)
+        exact_max_drones: 16 # up to this many drones the fewest-waves split is exact (all splits tried, milliseconds for 10 drones);
+                             # more: the DSATUR heuristic (nearly always the fewest too). At most 20.
+        outer_first: true # in a close pair the drone farther from the point under the camera flies first: its camera shadow falls outward,
+                          # away from the drone left on the floor (never adds a wave). Needs the camera pose.
+        # ---- shift_late only (and the shift_early fallback)
+        release_height: 0.50 # m above its own take-off spot: the next wave lifts off as soon as EVERY drone of the wave before it is this
+                             # high (they do not stop there, they keep climbing to the take-off height h; at the end all hover together).
+                             # 0 = the old rule: the next wave waits until the one before it is steady in hover at h.
+                             # Must be above side_height (the next wave first climbs to side_height next to them). The next wave is
+                             # placed at that moment; no path without moving a drone (make room): tried again every
+                             # release_retry_period until the wave before is steady in hover (then the normal launch, with make room).
+                             # Shorter waits on the floor while armed: drone4 waited 10-11 s armed and drifted 0.8-1.5 m at lift-off
+                             # (2 Dec, 00:58 run). Operator choice 2 Dec 2026.
+        release_retry_period: 0.5 # s, see release_height. 2 Dec 01:26 run: drone1 swung 10 cm over the next drone's spot at the release
+                                  # moment (lift-off kick) and the next wave waited 5 s for hover instead of the 0.5 s the swing lasted.
+        # ---- the sideways path (shift_early: the early drones; shift_late: the later ones): climb at the spot -> sideways in a
+        #      straight line -> climb at the new point to h
+        side_height: 0.40 # m above the floor: height of the sideways move, well below the drones already hovering
+        side_height_min: 0.30 # m above the floor: the side height is never lower than this (ground effect; operator choice 1 Dec 2026, was 0.25)
+        vertical_clearance: 0.30 # m, the side height is kept at least this below the take-off height (TAKEOFF 0.6 -> side height 0.30 m)
+        downwash_radius: 0.40 # m, XY distance the sideways line keeps from every airborne drone: it never flies under one (downwash).
+                              # A drone that stands closer than this to a hovering one may only move away from it (downwash_slack).
+        downwash_slack: 0.05 # m, ... but it may come this much closer than it started (the line is >= vertical_clearance below the
+                             # hovering drone). 0 = strictly away. 2 Dec 2026: drone1 stood 0.28 and 0.36 m from two hovering drones;
+                             # no direction moved away from both, the way out first came 1 cm closer, so it had no path at all.
+        # ---- the camera must see the drone the whole way (an airborne drone hides what is below it, shifted outward from the camera)
+        occlusion_check: true # false: shadows are not considered (gaps, view and arena still are)
+        occlusion_radius: 0.13 # m, drone radius 0.10 + marker half size 0.03: how much of the camera's sight one drone covers
+        occlusion_margin: 0.05 # m, extra clearance around every shadow (hover wobble, EKF error)
+        # ---- the search (ray casting from the spot)
+        ray_step_deg: 2.0 # deg, angle between two rays
+        search_step: 0.01 # m, step along a ray
+        search_max_radius: 1.50 # m, farthest a later-wave drone may end up from its spot
+        two_leg_enabled: true # no straight line exists: a path with one bend (two straight lines)
+        # ---- shift_late only: when a later drone has no path at all, a hovering drone moves aside (shift_early never needs it)
+        make_room_enabled: true # no path at all: the nearest hovering drones are moved (at the hover height) to make room, shortest move first
+        make_room_max_move: 0.60 # m, farthest a hovering drone is moved to make room
+
+      # ---- collision filter
+      # drone-to-drone brake of ONE drone per pair: the one approaching faster has its closing speed brought to zero (the other drone is
+      # not touched), at the latest when the gap between the circumferences is target_gap. Two channels, braked the same way: along the
+      # horizontal line joining the two drones (xy velocity) and along z (z velocity, when they approach vertically). A pair that is
+      # clear of each other in the other channel (one diameter + the planned gap apart) is not braked in this one.
+      # The brake is a jerk-limited ramp that starts as late as the stop allows, so planned motion (planner clearance 0.35 m centre to
+      # centre) is never touched. It works on the velocity setpoint of the low level, so it also acts in HOVER and in waves.
+      collision_filter:
+        enabled: true
+        target_gap: 0.04 # m, the closing speed (horizontal line, or z) is zero at the latest at this gap between circumferences
+        stop_margin: 0.04 # m, extra gap planned for odometry error and hover wobble (2 to 4 cm in Gazebo): the stop is planned at target_gap + stop_margin (horizontal channel)
+        z_stop_margin: 0.12 # m, the same for the vertical channel: the z hover error is much larger (hover range 6 to 15 cm in Gazebo), rough value
+        z_tau: 0.30 # s, time constant of the vertical velocity loop, ROUGH (not fitted: the z climb is not a clean first order response)
+        z_t_delay: 0.30 # s, dead time of the vertical velocity loop, ROUGH
+        a_brake: 2.0 # m/s^2, largest braking deceleration used (the drone must be able to reach it: measure with a velocity step test)
+        max_jerk: 10.0 # m/s^3, largest change of the braking acceleration (smaller = gentler brake, starts earlier)
+        tau: 0.15 # s, velocity response time constant of the drone (time to 63% of a commanded speed step); fitted to the 1 m/s acceleration step of three Gazebo runs
+        t_delay: 0.35 # s, dead time from odometry to the drone responding to a velocity command. 0.20 s was fitted for speeding up; the brake response measured in Gazebo is slower (the drone has to pitch back through level, about 0.4 s), so this is the braking value
+        approach_fraction: 0.5 # 0..1, after a stop the drone may creep on at the speed whose stop uses this part of the room left: 1 = right up to the planned gap, smaller = stays further away (more conservative)
+        neighbour_accel: 0.5 # m/s^2, how fast the neighbour (which is not braked) may speed up toward the braking drone while it stops; its measured acceleration is used, up to this
+        stale_speed: 0.10 # m/s, a neighbour with stale odometry is assumed to fly straight at the other drone at this speed
+        passes: 5 # sweeps over the limits of all neighbours (3 or more drones close together)
+        retreat_enabled: true # in HOVER only: a drone the filter has held for retreat_after s is moved back from its neighbour, along the joining line
+        retreat_after: 1.0 # s, the filter has braked the same drone this long without a break (it is stuck against its neighbour)
+        retreat_distance: 0.45 # m, centre to centre distance the drone is moved back to (>= planner 0.35 + ds 0.05, so a formation can be planned from there)
+        block_min_change: 0.03 # m/s, the filter only counts as braking (and freezes a formation move) when it changes a drone's setpoint by more than this

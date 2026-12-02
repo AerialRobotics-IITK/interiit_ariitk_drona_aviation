@@ -1,0 +1,269 @@
+/* FLIGHT screen (#flight): its layout and its own parts. Shared components are in style.css. */
+
+#flight { --seg: rgba(0, 0, 0, 0.12); --pick: rgba(0, 0, 0, 0.05); --map-link: #9CA3AF; --warn-fill: #FFFBEB; }
+:root[data-theme="dark"] #flight { --seg: rgba(255, 255, 255, 0.14); --pick: rgba(255, 255, 255, 0.1); --map-link: #3a4a40; --warn-fill: #2a1f08; }
+
+/* ---------------------------------------------------------------- header: brand, phase bar, Takeoff / Land, Abort */
+#flight .top { grid-template-columns: 164px minmax(0, 1fr) 360px 220px; }
+html.vision #flight .top { grid-template-columns: 180px minmax(0, 1fr) 220px; }
+/* the command buttons, two rows of four: Formation is two cells wide (its key badge reads "C / N") */
+#flight .cmds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 6px; min-width: 0; }
+#flight .cmds .btn { min-height: 0; min-width: 0; padding: 4px 2px; font-size: 10.5px; letter-spacing: 0.04em; white-space: nowrap; }
+#flight .cmds .btn[data-cmd="FORMATION"] { grid-column: span 2; }
+#flight .panel.phase { container-type: inline-size; justify-content: space-between; gap: 6px; padding: 9px 14px 8px; }
+#flight .phase-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+#flight .phase-title { min-height: 26px; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 500 20px/26px var(--font); letter-spacing: 0.01em; color: var(--g); white-space: nowrap; }
+#flight .phase-title i { margin: 0 8px; color: var(--dim); }
+#flight .phase-title.ab { color: var(--red); }
+#flight .phase-title.idle { color: var(--mute); }
+#flight .phase-head .btn { flex: none; }
+#flight .phase-buttons { display: flex; gap: 6px; flex: none; }
+#flight .phase-buttons b { margin-left: 4px; font-weight: 600; }
+#flight .btn.alarm { border-color: var(--red-line); color: var(--red); }
+#flight .pos .set { color: var(--mute); }
+#flight .pos .set.bad { color: var(--amber); font-weight: 500; }
+
+/* dashed bar, one stretch per step; the current one fills up as far as something measures it */
+/* a stretch is never narrower than its name: where they do not fit in one row, the bar wraps instead of cutting one off */
+#flight .segments { display: flex; flex-wrap: wrap; align-items: flex-start; row-gap: 4px; list-style: none; }
+#flight .segments li { flex: 1 1 auto; display: grid; gap: 4px; }
+#flight .segments i { display: block; height: 5px; background: var(--seg);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 10px); mask: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 10px); }
+#flight .segments .now i { background: linear-gradient(90deg, var(--g) 0, var(--g) var(--p, 0%), var(--g-line) var(--p, 0%)); }
+#flight .segments .now.unmeasured i { background: var(--g); opacity: 0.6; }
+#flight .segments .now.ab i { background: var(--red); opacity: 1; }
+#flight .segments span { padding-right: 6px; font: 400 10.5px/16px var(--font); color: var(--mute); white-space: nowrap; }
+#flight .segments .next span { color: var(--dim); }
+#flight .segments .now span { font-size: 13px; font-weight: 700; color: var(--g); }
+#flight .segments .now.ab span { color: var(--red); }
+
+/* one line: the running command, how far it is, the controller's warning, what comes next */
+#flight .command-line { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 11px; line-height: 15px; white-space: nowrap; }
+#flight .command-line p { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#flight .command-line p:empty { display: none; }
+#flight .command-line .command { flex: 0 1 auto; display: flex; gap: 6px; color: var(--g); font-weight: 500; }
+#flight .command i { color: var(--dim); }
+#flight .command span { overflow: hidden; text-overflow: ellipsis; }
+#flight .phase-detail { flex: 0 20 auto; color: var(--mute); }
+#flight .note { flex: 0 1 auto; color: var(--mute); }
+#flight .note.caution { color: var(--amber); }
+#flight .note.critical { color: var(--red); font-weight: 500; }
+#flight .phase-next { flex: 0 10 auto; margin-left: auto; color: var(--dim); }
+
+/* ---------------------------------------------------------------- body: the three views | drone cards and graphs */
+#flight .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+
+#flight .stage { display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr); grid-template-rows: repeat(2, 250px); gap: var(--gap); min-width: 0; min-height: 0; }
+#flight .slot { display: flex; min-width: 0; min-height: 0; }
+#flight .slot.large { grid-column: 1; grid-row: 1 / 3; }
+#flight #slot1 { grid-column: 2; grid-row: 1; }
+#flight #slot2 { grid-column: 2; grid-row: 2; }
+#flight .view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 14px; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r); }
+#flight .large .view { border-color: var(--line2); }
+#flight .large .view .ph-h h2 { font-size: 15px; }
+#flight .view .ph-h .meta { overflow: hidden; text-overflow: ellipsis; }
+#flight .view .ph-h .meta.warn { color: var(--amber); }
+#flight .view-body { position: relative; flex: 1; min-height: 0; }
+#flight .view-body > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#flight .view-camera .view-body { display: flex; align-items: center; justify-content: center; container-type: size; }
+#flight .view-camera .feed-square { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); }
+#flight .noscreen .why { margin-top: 2px; }
+#flight .noscreen .retry { margin-top: 12px; }
+
+/* small views: dimmed; a click (or Enter on the swap button) brings one into the large slot */
+#flight .view .swap { display: none; }
+#flight .small .view { padding: 10px 12px; cursor: pointer; }
+#flight .small .view:hover { border-color: var(--g-line); }
+#flight .small .view .ph-h { margin-bottom: 6px; }
+#flight .small .view .ph-h h2 { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; color: var(--mute); }
+#flight .small .view .meta { display: none; }
+#flight .small .view .swap { display: grid; place-items: center; width: 26px; height: 24px; flex: none; margin-left: auto; padding: 0;
+  background: var(--s2); border: 1px solid var(--line2); border-radius: var(--r-sm); color: var(--mute); }
+#flight .small .view:hover .swap { color: var(--g); border-color: var(--g-line); }
+#flight .swap svg { width: 13px; height: 13px; }
+#flight .small .view-body { opacity: 0.85; }
+#flight .small .view:hover .view-body { opacity: 1; }
+#flight .small .view-camera .view-body { opacity: 1; } /* a lost or slow picture stays easy to see */
+#flight .small .scene-legend, #flight .small .zoom { display: none; }
+#flight .small .hud { left: 5px; right: 5px; top: 5px; gap: 4px; }
+#flight .small .hud .live, #flight .small .hud .fps, #flight .small .hud .rec { padding-left: 5px; padding-right: 5px; }
+
+/* the swarm from above */
+#flight .map { font-variant-numeric: tabular-nums; }
+#flight .map text { fill: var(--tx-view); }
+#flight .map .fence { fill: var(--view-bg); stroke: var(--g2); stroke-width: 1.2; stroke-dasharray: 6 5; }
+#flight .map .area { fill: var(--view-bg); stroke: var(--line2); stroke-width: 1.2; }
+#flight .map .grd { fill: none; stroke: var(--line); stroke-width: 1; }
+#flight .map .cview { fill: var(--amber-soft); stroke: var(--amber); stroke-width: 1.4; stroke-dasharray: 7 5; }
+#flight .map .pyramid { fill: none; stroke: var(--amber-line); stroke-width: 1.2; stroke-dasharray: 3 5; }
+#flight .map .axis { fill: var(--dim); }
+#flight .map .lk { fill: none; stroke: var(--map-link); stroke-width: 1.4; stroke-dasharray: 5 4; }
+#flight .map .lk.bad { stroke: var(--red); stroke-width: 2; }
+#flight .map .dist rect { fill: var(--s2); stroke: var(--line2); }
+#flight .map .dist.bad rect { fill: var(--toast-bg); stroke: var(--red); }
+#flight .map .dist.bad text { fill: var(--red); }
+#flight .map .campos rect { fill: var(--bg); stroke: var(--line2); }
+#flight .map .campos circle { fill: none; stroke: var(--g); stroke-width: 1.3; }
+#flight .map .campos text { fill: var(--mute); }
+#flight .map .nd .disc { fill: var(--s1); stroke: var(--c); stroke-width: 1.8; }
+#flight .map .nd .ring { fill: none; stroke: var(--c); stroke-width: 1.4; stroke-dasharray: 1.5 4.5; stroke-linecap: round; opacity: 0.85; }
+#flight .map .nd text { fill: var(--c); font-weight: 600; }
+#flight .map .nd.stale { opacity: 0.55; }
+#flight .map .chip rect { fill: var(--s2); stroke: var(--line2); }
+#flight .map .chip circle { fill: var(--g); }
+#flight .map .chip.caution rect { fill: var(--warn-fill); stroke: var(--amber); }
+#flight .map .chip.caution text, #flight .map .chip.caution circle { fill: var(--amber); }
+#flight .map .chip.critical rect { fill: var(--toast-bg); stroke: var(--red); }
+#flight .map .chip.critical text, #flight .map .chip.critical circle { fill: var(--red); }
+#flight .map .chip.idle { opacity: 0.7; }
+#flight .map .chip.idle circle { fill: var(--dim); }
+#flight .small .map { pointer-events: none; }
+
+/* perspective view: drag to rotate, wheel or − / + to zoom */
+#flight svg.r3 { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+#flight svg.r3:active { cursor: grabbing; }
+#flight .r3 * { pointer-events: none; } /* the picture is redrawn all the time: the pointer belongs to the picture itself */
+#flight .r3 .fl { stroke: var(--line2); }
+#flight .r3 .fence { stroke: var(--g2); stroke-dasharray: 6 5; }
+#flight .r3 .tj { stroke-linejoin: round; }
+#flight .r3 .setpoint { fill: var(--text); stroke: var(--bg); stroke-width: 1; }
+#flight .zoom { position: absolute; top: 0; right: 0; z-index: 2; }
+#flight .zoom button { padding: 4px 9px; font-size: 12px; }
+#flight .zoom span { align-self: stretch; display: grid; place-items: center; min-width: 46px; }
+#flight .segc.zoom button.reset { font-size: 10.5px; font-weight: 500; text-transform: uppercase; }
+#flight .scene-legend { padding-top: 8px; }
+#flight .scene-legend .sw.pyr { --c: var(--amber-line); }
+#flight .scene-legend .hint em { margin: 0 2px; color: var(--dim); }
+
+/* drone cards (two in a row) and the swarm bar */
+#flight .side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); min-width: 0; min-height: 0; }
+#flight .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: start; }
+#flight .card { --tone: var(--tx-strong); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-width: 0;
+  padding: 10px 12px; text-align: left; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r); }
+#flight .card:nth-child(odd):nth-last-child(2) { grid-column: 1 / -1; } /* one drone alone in its row (the swarm bar comes last) */
+#flight .card:hover { border-color: var(--line2); }
+#flight .card.selected, #flight .card-swarm[aria-pressed="true"] { background: linear-gradient(var(--pick), var(--pick)), var(--s1); }
+#flight .card.caution { --tone: var(--amber); border-color: var(--amber-line); }
+#flight .card.critical { --tone: var(--red); border-color: var(--red-line); }
+#flight .card.idle { --tone: var(--dim); }
+#flight .card-info { display: flex; flex-direction: column; min-width: 0; }
+#flight .card-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 8px; }
+#flight .batt { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 4px 6px; background: var(--s3); border-radius: var(--r-sm);
+  font: 500 10px/1 var(--font); color: var(--mute); white-space: nowrap; }
+#flight .batt i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+#flight .batt b { font-weight: 500; }
+#flight .batt .short { display: none; }
+#flight .batt.good { background: var(--g-soft); color: var(--g); }
+#flight .batt.bad { background: var(--red-soft); color: var(--red); }
+#flight .state { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  font: 500 15px/1.25 var(--font); letter-spacing: 0.01em; color: var(--tone); }
+#flight .pos { display: flex; flex-direction: column; column-gap: 8px; margin-top: 3px; font-size: 10.5px; line-height: 14px; color: var(--mute); }
+#flight .pos .xyz { font-weight: 500; color: var(--text); }
+#flight .card.stale .xyz, #flight .card.stale .rp { opacity: 0.45; }
+#flight .card .dial { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+#flight .card .adi { width: 64px; height: 64px; }
+#flight .card .rp { font-size: 10px; }
+#flight .card-swarm { grid-column: 1; display: flex; align-items: center; gap: 12px; padding: 9px 12px; text-align: left; background: var(--s1);
+  border: 1px solid var(--line); border-radius: var(--r); }
+#flight .card-swarm:hover { border-color: var(--line2); }
+#flight .card-swarm b { font: 600 12px var(--font); color: var(--text); }
+#flight .card-swarm span { font: 400 11px var(--font); color: var(--mute); }
+
+/* graphs of the last seconds */
+#flight .panel.graph { height: 250px; padding: 10px 10px 4px 12px; }
+#flight .graph .ph-h { flex-wrap: wrap; row-gap: 4px; margin-bottom: 4px; }
+#flight .graph .ph-h h2 { display: flex; align-items: baseline; }
+#flight .graph .ph-h h2 i { margin: 0 0.55em; font-weight: 400; color: var(--dim); }
+#flight .graph .ph-h h2 small { font: 400 11px var(--font); letter-spacing: 0; text-transform: none; color: var(--dim); }
+#flight .graph .ph-h h2 .who { font-weight: 600; color: var(--g); }
+#flight .graph .lgd { justify-content: flex-end; gap: 4px 12px; margin-left: auto; }
+#flight .plot > svg { touch-action: pan-y; }
+
+/* a drone that needs attention: its card outline pulses (in two steps, a smooth fade would cost processor time) */
+@media (prefers-reduced-motion: no-preference) {
+  #flight .card.caution { animation: card-warn 2.4s steps(1) infinite; }
+  #flight .card.critical { animation: card-bad 1.4s steps(1) infinite; }
+  @keyframes card-warn { 50% { border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); } }
+  @keyframes card-bad { 50% { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); } }
+}
+
+/* ---------------------------------------------------------------- desktop: the screen fits the window */
+@media (min-width: 1180px) and (min-height: 620px) {
+  #flight .wrap { height: 100vh; height: 100dvh; grid-template-rows: auto minmax(0, 1fr); }
+  #flight .body { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+  #flight .stage { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  #flight .side { grid-template-rows: auto repeat(3, minmax(0, 1fr)); }
+  #flight .panel.graph { height: auto; }
+}
+/* low laptop screens: closer spacing and smaller cards, so that the graphs keep their height */
+@media (min-width: 1180px) and (min-height: 620px) and (max-height: 860px) {
+  #flight .wrap { gap: 14px; padding: 14px 16px 24px; }
+  #flight .top, #flight .body, #flight .stage, #flight .side { gap: 14px; }
+  #flight .cards { gap: 10px; }
+  #flight .card { padding: 6px 10px; }
+  #flight .card-head { margin-bottom: 4px; }
+  #flight .card .adi { width: 50px; height: 50px; }
+  #flight .card .dial { gap: 2px; }
+  #flight .state { font-size: 14px; }
+  #flight .card-swarm { padding: 5px 12px; }
+  #flight .panel.graph { padding: 6px 8px 2px 10px; }
+  #flight .graph .ph-h { min-height: 16px; row-gap: 2px; margin-bottom: 2px; }
+}
+/* very low: the cards and graphs scroll in their own column, the header with Abort stays */
+@media (min-width: 1180px) and (min-height: 620px) and (max-height: 699px) {
+  #flight .side { grid-template-rows: auto repeat(3, minmax(104px, 1fr)); overflow-y: auto; }
+}
+@media (min-width: 1820px) {
+  #flight .pos { flex-direction: row; flex-wrap: wrap; }
+}
+@media (max-width: 1500px) {
+  #flight .batt .long { display: none; }
+  #flight .batt .short { display: inline; }
+}
+@media (max-width: 1400px) {
+  #flight .top { grid-template-columns: 148px minmax(0, 1fr) 290px 196px; }
+  html.vision #flight .top { grid-template-columns: 164px minmax(0, 1fr) 210px; }
+}
+@media (min-width: 1180px) and (max-width: 1400px) {
+  #flight .card { gap: 8px; padding-left: 9px; padding-right: 9px; }
+  #flight .card .adi { width: 50px; height: 50px; }
+  #flight .pos .xyz { font-size: 10px; }
+  #flight .scene-legend .hint { display: none; }
+}
+
+/* a narrow phase panel: smaller names, and the one line keeps the command and the warning */
+@container (max-width: 520px) {
+  #flight .segments span { padding-right: 3px; font-size: 9.5px; line-height: 12px; }
+  #flight .segments .now span { font-size: 11px; }
+  #flight .phase-next, #flight .phase-detail { display: none; }
+}
+
+/* ---------------------------------------------------------------- tablet: the page scrolls */
+@media (max-width: 1179px) {
+  #flight .top, html.vision #flight .top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #flight .panel.phase { grid-column: 1 / -1; order: 2; }
+  #flight .cmds { grid-column: 1 / -1; order: 1; grid-auto-rows: 40px; }
+  #flight .side { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #flight .cards { grid-column: 1 / -1; }
+  #flight svg.r3 { touch-action: pan-y; } /* a swipe up or down scrolls the page, sideways rotates */
+}
+/* phone: one column */
+@media (max-width: 760px) {
+  #flight .stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  #flight .slot.large, #flight #slot1, #flight #slot2 { grid-column: auto; grid-row: auto; }
+  #flight .slot.large { height: min(112vw, 560px); }
+  #flight .slot.small { height: min(86vw, 380px); }
+  #flight .side, #flight .cards { grid-template-columns: minmax(0, 1fr); }
+  #flight .panel.graph { height: 220px; }
+}
+/* the narrowest phones: the brand takes its own row */
+@media (max-width: 360px) {
+  #flight .top, html.vision #flight .top { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* which graphs show: beside the "Drone swarm" bar */
+#flight .graph-mode { grid-column: 2; justify-self: stretch; }
+#flight .graph-mode button { flex: 1; }
+@media (max-width: 760px) {
+  #flight .card-swarm, #flight .graph-mode { grid-column: 1 / -1; }
+}

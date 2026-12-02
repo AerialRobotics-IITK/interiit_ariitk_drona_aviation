@@ -1,0 +1,250 @@
+/* FLIGHT REPORT (#report, built by js/report.js): its layout and its own parts. Shared components are in style.css.
+   The page scrolls. Narrow layouts use container queries on the report's own width, not on the window's, so that
+   printing (always 1440 px wide) gets the wide layout from any window. SVG pictures take their colours from the
+   theme variables here, or from DW.ui.C in report.js. */
+#report .wrap { container: report / inline-size; }
+#report #rBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+
+/* ---------------------------------------------------------------- header and verdict */
+#report .top { grid-template-columns: 200px minmax(0, 1fr) 160px auto; }
+#report dd.src { font-weight: 600; }
+#report dd.src.sim { color: var(--amber); }
+#report dd.src.hw { color: var(--g); }
+#report .panel.r-title { flex-direction: row; align-items: center; gap: 16px; padding: 10px 14px; }
+#report .r-title p { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; padding-top: 4px; }
+#report .r-title b { font-size: 18px; font-weight: 500; color: var(--tx-hero); white-space: nowrap; }
+#report .r-title small { font-size: 12px; color: var(--dim); white-space: pre; }
+#report .r-title .segc button { padding: 8px 13px; }
+#report #rRounds { min-width: 0; overflow-x: auto; }
+#report .r-buttons { display: grid; gap: 6px; grid-auto-rows: 1fr; }
+#report .r-pick { padding: 8px 10px; font: 500 12px var(--font); color: var(--text); background: var(--s2); border: 1px solid var(--line2); border-radius: var(--r-sm); }
+
+#report .panel.r-verdict { flex-direction: row; align-items: center; gap: 22px; min-height: 88px; padding: 16px 18px; border-left: 3px solid var(--line2); }
+#report .panel.r-verdict.pass { border-left-color: var(--g); }
+#report .panel.r-verdict.fail { border-left-color: var(--red); }
+#report .r-verdict .word { min-width: 150px; padding: 14px 18px; background: var(--s3); border-radius: var(--r); font-size: 26px; line-height: 26px; font-weight: 700; letter-spacing: 0.12em; white-space: nowrap; text-align: center; }
+#report .r-verdict.pass .word { background: var(--g-soft); color: var(--g); }
+#report .r-verdict.fail .word { background: var(--red-soft); color: var(--red); }
+#report .r-verdict h2 { flex: 1; min-width: 0; font-size: 22px; line-height: 29px; font-weight: 500; color: var(--tx-hero); }
+#report .r-verdict.pass h2 { color: var(--g); }
+#report .r-verdict.fail h2 { color: var(--red); }
+#report .r-verdict dl { display: grid; grid-template-columns: 72px auto; row-gap: 4px; font-size: 11.5px; line-height: 15px; white-space: pre; }
+#report .r-verdict dt { color: var(--mute); }
+#report .r-verdict dd { font-weight: 500; }
+#report .panel.r-empty { padding: 40px 20px; font-size: 13px; color: var(--mute); text-align: center; }
+
+#report .ph-h.tall { align-items: flex-start; }
+#report .ph-h.tall .sub2 { margin-top: 5px; }
+
+/* ---------------------------------------------------------------- spatial replay | drone flight view */
+#report .r-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); height: 690px; }
+#report .r-stage { position: relative; flex: 1; min-height: 0; }
+#report .r-stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; font-variant-numeric: tabular-nums; }
+#report .draggable { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+#report .draggable:active { cursor: grabbing; }
+#report .r-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 28px; padding-top: 6px; }
+#report .r-note { font-size: 11px; color: var(--dim); }
+#report .r-player { display: flex; align-items: center; gap: 14px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+#report .r-player .btn { min-width: 132px; }
+#report .r-player input { flex: 1; min-width: 60px; accent-color: var(--g); }
+#report .r-player b { font-size: 12px; font-weight: 500; white-space: nowrap; }
+#report .r-pair .lgd { padding-top: 8px; }
+#report .r-svgnote { font-size: 12px; fill: var(--mute); }
+#report .r-canvas { position: relative; flex: 1; min-height: 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; font-variant-numeric: tabular-nums; }
+#report .r-canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#report .r-canvas canvas:active { cursor: grabbing; }
+#report .over { position: absolute; top: 8px; }
+#report .over.left { left: 8px; max-width: calc(100% - 140px); overflow-x: auto; }
+#report .over.right { right: 8px; }
+#report .over.right button { min-width: 28px; font-size: 13px; }
+#report .r-read { position: absolute; right: 8px; top: 44px; display: grid; grid-template-columns: repeat(3, auto); background: var(--bg); border: 1px solid var(--line2); border-radius: var(--r-sm); pointer-events: none; }
+#report .r-read div { min-width: 70px; padding: 6px 12px; }
+#report .r-read div + div { border-left: 1px solid var(--line); }
+#report .r-read span { display: block; padding-bottom: 2px; border-bottom: 2px solid var(--line2); font-size: 10px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--mute); }
+#report .r-read span.x { border-bottom-color: var(--ax); }
+#report .r-read span.y { border-bottom-color: var(--ay); }
+#report .r-read span.z { border-bottom-color: var(--az); }
+#report .r-read b { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+#report .r-read.err { border-color: var(--red); }
+#report .r-read.err b { color: var(--red); }
+
+/* ---------------------------------------------------------------- the four result cards */
+#report .r-metrics { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--gap); }
+#report .r-metrics .panel { min-height: 372px; gap: 4px; padding: 14px 16px; }
+#report .r-metrics .ph-h { margin-bottom: 0; }
+#report .r-metrics > .panel > .sub2 { min-height: 34px; margin-top: 0; padding-top: 3px; }
+#report .big { display: flex; align-items: baseline; gap: 6px; min-height: 32px; }
+#report .big b { font-size: 24px; line-height: 26px; font-weight: 600; color: var(--tx-num); }
+#report .big b.pass { color: var(--g); }
+#report .big b.fail { color: var(--red); }
+#report .big small { font-size: 11px; color: var(--mute); }
+#report .mini { position: relative; flex: 1; min-height: 134px; margin-top: 4px; }
+#report .mini svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; touch-action: pan-y; cursor: crosshair; }
+#report .m-ok { fill: var(--g-soft); }
+#report .m-lim { fill: none; stroke: var(--red); stroke-dasharray: 4 3; opacity: 0.8; }
+#report .m-ax { fill: none; }
+#report .m-ax.x { stroke: var(--ax); }
+#report .m-ax.y { stroke: var(--ay); }
+#report .m-tk { font-size: 10px; fill: var(--mute); }
+#report .m-tk.lim { fill: var(--red); }
+#report .m-line { fill: none; stroke: var(--g); stroke-width: 1.5; stroke-linejoin: round; }
+#report .m-line.bad { stroke: var(--red); stroke-width: 2.6; stroke-linecap: round; }
+#report .m-stem { fill: none; stroke: var(--g); stroke-width: 2; }
+#report .m-stem.bad { stroke: var(--red); }
+#report .m-dot { fill: var(--g); }
+#report .m-dot.bad { fill: var(--red); }
+#report circle.m-mark { fill: none; stroke: var(--amber); stroke-width: 1.5; }
+#report circle.m-mark.bad { stroke: var(--red); }
+#report text.m-mark { font-size: 10px; font-weight: 600; fill: var(--amber); paint-order: stroke; stroke: var(--s1); stroke-width: 3px; stroke-linejoin: round; }
+#report text.m-mark.bad { fill: var(--red); }
+#report .m-cur { fill: none; stroke: var(--text); stroke-dasharray: 3 3; opacity: 0.55; }
+#report .three { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--hair); }
+#report .three > div:nth-child(2) { text-align: right; }
+#report .three > div:nth-child(3) { grid-column: 1 / -1; }
+#report .three .lbl { display: block; font-size: 10px; }
+#report .three b { display: block; padding-top: 3px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+#report .three b.bad { color: var(--red); }
+#report .r-metrics .note { padding-top: 8px; font-size: 11.5px; line-height: 15px; color: var(--dim); }
+#report .r-metrics .note b { font-weight: 500; color: var(--text); }
+#report .tiles { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 8px; min-height: 0; padding-top: 8px; }
+#report .tile { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; padding: 8px 4px; background: var(--s2); border-radius: var(--r); }
+#report .tile svg { width: 46px; height: 46px; flex: none; color: var(--g); }
+#report .tile b { padding-top: 6px; font-size: 17px; line-height: 21px; font-weight: 600; }
+#report .tile span { font-size: 11px; color: var(--mute); }
+#report .tile small { font-size: 10px; color: var(--dim); }
+#report .tile.bad svg, #report .tile.bad b { color: var(--amber); }
+#report .tile.none svg { color: var(--dim); }
+
+/* ---------------------------------------------------------------- flight overview: phase ribbon and six graphs */
+#report .r-over { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+#report .ov-title .lbl { white-space: normal; }
+#report .ov-panel { position: relative; padding: 12px 14px 8px; }
+#report .ov-panel > .ph-h { flex-wrap: wrap; row-gap: 6px; margin-bottom: 8px; }
+#report .ov-plot { display: block; width: 100%; touch-action: pan-y; font-variant-numeric: tabular-nums; }
+#report .ov-graph { padding-top: 10px; }
+#report .ov-graph > .ph-h { flex-wrap: wrap; row-gap: 4px; margin-bottom: 0; }
+#report .ov-graph h2 small { margin-left: 8px; font-size: 11px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--dim); }
+#report .ov-meta { font-size: 12px; color: var(--mute); white-space: nowrap; }
+#report .ov-meta b { font-weight: 500; color: var(--text); }
+#report .ov-none { margin: 8px 0; padding: 22px 16px; background: var(--s2); border-radius: var(--r); font-size: 12px; color: var(--mute); text-align: center; }
+#report .ov-rb rect { fill: var(--s2); stroke: var(--line2); }
+#report .ov-rb text { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; fill: var(--text); }
+#report .ov-evt { font-size: 9.5px; letter-spacing: 0.06em; fill: var(--mute); }
+#report .ov-cur { fill: none; stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.55; pointer-events: none; }
+#report .ov-guides { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+#report .ov-evl { fill: none; stroke: var(--mute); stroke-width: 1; stroke-dasharray: 1.5 3; opacity: 0.55; }
+#report .ov-pb { fill: var(--hair); }
+#report .ov-psep { fill: none; stroke: var(--div); }
+#report .ov-gl { fill: none; stroke: var(--line); }
+#report .ov-tk { font-size: 10.5px; fill: var(--mute); }
+#report .ov-ax { fill: none; stroke-width: 1.2; }
+#report .ov-ax.x { stroke: var(--ax); }
+#report .ov-ax.y { stroke: var(--ay); }
+#report .ov-axn { font-size: 10.5px; }
+#report .ov-axn.x { fill: var(--ax); }
+#report .ov-axn.y { fill: var(--ay); }
+#report .ov-rms { font-size: 10px; fill: var(--dim); }
+#report .ov-rms.w { font-weight: 700; fill: var(--amber); }
+#report .ov-est { fill: none; stroke: var(--g); stroke-width: 1.5; stroke-linejoin: round; }
+#report .ov-set { fill: none; stroke: var(--mute); stroke-width: 1.3; stroke-dasharray: 5 3; stroke-linejoin: round; }
+#report .ov-raw { fill: none; stroke: var(--amber); stroke-width: 1.6; stroke-dasharray: 1.5 3; stroke-linejoin: round; }
+#report .ov-de { fill: var(--g); stroke: var(--bg); stroke-width: 1.5; }
+#report .ov-ds { fill: var(--mute); stroke: var(--bg); stroke-width: 1.5; }
+/* missing in the log (hatched, filled from report.js) and raw camera against estimate (red) */
+#report .ov-hbg { fill: var(--hair); }
+#report .ov-hln { stroke: var(--line2); stroke-width: 1.5; }
+#report .ov-ann { stroke: var(--line2); stroke-dasharray: 3 3; }
+#report .ov-ann.mis { fill: var(--red-soft); stroke: var(--red-line); }
+#report .ov-annt { font-size: 11px; fill: var(--mute); paint-order: stroke; stroke: var(--s1); stroke-width: 4px; stroke-linejoin: round; }
+#report .ov-annt.mis { font-weight: 600; fill: var(--red); }
+#report .lgd .sw.dot { border-top-width: 2px; }
+#report .lgd .ov-key { width: 0; height: 12px; border-left: 1px dotted var(--mute); }
+#report .lgd b.wk { font-weight: 600; color: var(--amber); }
+#report .r-over > .sub2 { margin-top: calc(8px - var(--gap)); font-size: 11px; }
+
+/* the values under the pointer (cards and overview) */
+#report .hit { fill: transparent; cursor: crosshair; }
+#report .ov-hv { pointer-events: none; }
+#report .hvb { fill: var(--bg); fill-opacity: 0.94; stroke: var(--line2); pointer-events: none; }
+#report .hvt { font-size: 11px; font-weight: 600; fill: var(--text); pointer-events: none; }
+#report .hvt.mute { font-weight: 400; fill: var(--mute); }
+#report .hvt.good { fill: var(--g); }
+#report .hvt.bad { fill: var(--red); }
+#report .hvt.warn { fill: var(--amber); }
+
+/* ---------------------------------------------------------------- formation error over time */
+#report .r-error .ph-h { margin-bottom: 6px; }
+/* one block per formation: the error graph, then roll, pitch and yaw side by side */
+#report #eBlocks { display: flex; flex-direction: column; gap: 12px; }
+#report .eblock { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 8px; background: var(--s2); border-radius: var(--r); }
+#report .eb-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+#report .eb-head h3 { font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tx-head); }
+#report .eblock figure { display: flex; flex-direction: column; gap: 4px; margin: 0; min-width: 0; }
+#report .eblock figcaption { font-size: 11px; color: var(--mute); }
+#report .eb-error .plot { position: relative; flex: none; height: 210px; }
+#report .eb-error svg { cursor: crosshair; }
+#report .eb-angles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+#report .eb-angles .plot { position: relative; flex: none; height: 160px; }
+#report .eblock .plot > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* the replay time; top and bottom are the margins of the graph */
+#report .r-cursor { position: absolute; top: 14px; bottom: 34px; width: 1px; margin-left: -0.5px; background: var(--g); opacity: 0.75; pointer-events: none; }
+#report .r-cursor::before { content: ''; position: absolute; left: -3.5px; top: -6px; border: 4px solid transparent; border-top: 6px solid var(--g); border-bottom: 0; }
+/* the separation card takes the whole row: its graph shows which pair was the closest */
+#report .r-metrics .panel.sep-wide { grid-column: 1 / -1; min-height: 0; }
+#report .r-metrics .mini.sep { height: 220px; flex: none; }
+#report .sep-wide .lgd span.idle { opacity: 0.45; }
+
+/* ---------------------------------------------------------------- narrower reports */
+@container report (max-width: 1352px) {
+}
+@container report (max-width: 1131px) {
+  #report .r-metrics { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #report .top { grid-template-columns: minmax(0, 1fr) auto; }
+  #report .top .panel.r-title { grid-column: 1 / -1; order: 3; }
+  #report .r-pair { grid-template-columns: minmax(0, 1fr); height: auto; }
+  #report .r-pair > .panel { height: 620px; }
+}
+@container report (max-width: 736px) {
+  #report .panel.r-verdict { flex-direction: column; align-items: flex-start; }
+  #report .panel.r-title { flex-wrap: wrap; }
+  #report .r-pair > .panel { height: 560px; }
+  #report .r-pair > .r-flight .ph-h { flex-wrap: wrap; }
+  #report .r-metrics, #report .eb-angles { grid-template-columns: minmax(0, 1fr); }
+  #report .r-error .ph-h { flex-wrap: wrap; }
+  #report .r-error .ph-h .sub2 { min-width: 0; }
+  #report .ov-meta { font-size: 11px; white-space: normal; }
+  #report .top { grid-template-columns: minmax(0, 1fr) auto; }
+  #report .top .brand h1 { white-space: normal; }
+  #report .r-buttons .btn { padding: 8px 10px; font-size: 11px; }
+  #report .r-title #rRounds { max-width: 100%; }
+  #report .panel.r-verdict dl { grid-template-columns: 72px minmax(0, 1fr); width: 100%; white-space: normal; }
+  #report .foot { white-space: normal; }
+  #report .r-player { flex-wrap: wrap; row-gap: 8px; }
+  #report .r-player .btn { min-width: 0; }
+  /* flight view: the view buttons in two rows over the whole width, zoom and the values at the bottom */
+  #report .over.left { right: 8px; max-width: none; }
+  #report .over.left .segc { display: grid; grid-template-columns: 1fr 1fr; }
+  #report .over.right { top: auto; bottom: 8px; }
+  #report .r-read { top: auto; bottom: 40px; max-width: calc(100% - 16px); }
+  #report .r-read div { min-width: 0; padding: 5px 9px; }
+}
+
+/* ---------------------------------------------------------------- print / Export PDF: the layout of a 1440 px wide
+   window (app.js adds html.printing and redraws first) */
+html.printing { --gap: 24px; }
+html.printing #report .wrap { width: 1440px; max-width: none; margin: 0; padding: 24px; }
+/* plain block flow for the printed page: a browser breaks it between the rows more reliably than a grid */
+html.printing #report .wrap, html.printing #report #rBody, html.printing #report .r-over { display: block; }
+html.printing #report .wrap > * + *, html.printing #report #rBody > * + * { margin-top: var(--gap); }
+html.printing #report .r-over > .ov-panel { margin-top: var(--gap); }
+html.printing #report .r-over > .sub2 { margin-top: 8px; }
+@media print {
+  /* Two pages: the rows down to the cards are about 1350 px high, the overview about 1450 px, the rows after it about
+     1300 px. A page of 2880 px holds the overview and everything after it, so no last row is left over or cut. */
+  @page { size: 1440px 2880px; margin: 0; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #banner, dialog, .theme-switch { display: none !important; }
+  #report .r-buttons, #report .r-player .btn, #report #pReset, #report .over, #report #rRounds, #report #rFlight, #report .r-read { visibility: hidden; }
+  /* no row is cut by a page edge */
+  #report .top, #report .r-pair, #report .r-metrics, #report .r-over, #report .eblock, #report .panel:not(.r-error) { break-inside: avoid; }
+}

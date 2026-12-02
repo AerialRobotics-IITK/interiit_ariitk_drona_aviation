@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds TEAM_MANUAL.pdf (repo root): how to test, record, plot and tune, for every team member.
+"""Builds docs/TEAM_MANUAL.pdf (repo root): how to test, record, plot and tune, for every team member.
 Edit the text here, then:   python3 docs/manual/make_manual.py        (needs python3-reportlab)"""
 import os
 
@@ -10,7 +10,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Flowable, KeepTogether, PageBreak, Paragraph, Preformatted, SimpleDocTemplate, Spacer, Table, TableStyle
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-OUT = os.path.join(ROOT, "TEAM_MANUAL.pdf")
+OUT = os.path.join(ROOT, "docs/TEAM_MANUAL.pdf")
 WIDTH = A4[0] - 30 * mm
 
 INK, GREY, LINE = colors.HexColor("#1b1f24"), colors.HexColor("#5b6570"), colors.HexColor("#c4ccd4")
@@ -168,7 +168,7 @@ def story():
         "low": (0.70, 72, 0.30, 46, "Low level controller", ["position error ->", "stick commands, 50 Hz"], GREEN),
         "mag": (0.37, 72, 0.26, 46, "magisros", ["one per drone,", "WiFi link (MSP)"], ORANGE),
         "fc": (0.00, 72, 0.30, 46, "Drone flight controller", ["holds tilt and height,", "drives the motors"], ORANGE),
-        "rec": (0.20, 132, 0.60, 34, "Every test is recorded by itself", ["afterwards: ./analyze.sh draws the graphs"], PURPLE),
+        "rec": (0.20, 132, 0.60, 34, "Every test is recorded by itself", ["afterwards: ./docker/scripts/analyze.sh draws the graphs"], PURPLE),
     }, [("pos", "odom", ""), ("odom", "high", ""), ("high", "low", "set point"), ("low", "mag", "rpty"), ("mag", "fc", "sticks")]))
     add(p("The experiments", H2))
     add(table([["Experiment", "Position from", "Flies?", "Use it to"],
@@ -193,13 +193,13 @@ make build                     # build the code
 """))
     add(p("Every experiment uses the same three terminals", H2))
     add(chain([
-        ("Terminal 1:  ./swarm_up.sh <experiment> <drones>", ["starts each step in its own pane;", "bottom bar goes green: READY"], BLUE,
+        ("Terminal 1:  ./docker/scripts/swarm_up.sh <experiment> <drones>", ["starts each step in its own pane;", "bottom bar goes green: READY"], BLUE,
          "A step starts only when the one before really delivers its topics, so you see at once which part fails. The recording starts here too."),
-        ("Terminal 2:  ./swarm_controller.sh", ["controller + status screen", "(vision_test: ./vision_compare.sh)"], GREEN,
+        ("Terminal 2:  ./docker/scripts/swarm_controller.sh", ["controller + status screen", "(vision_test: ./docker/scripts/vision_compare.sh)"], GREEN,
          "Started separately, so you can restart the controller after changing a value without restarting the camera or the drones."),
-        ("Terminal 3:  ./swarm_commands.sh", ["one pane per command:", "type the value, press Enter"], ORANGE,
+        ("Terminal 3:  ./docker/scripts/swarm_commands.sh", ["one pane per command:", "type the value, press Enter"], ORANGE,
          "No long ROS commands to type while flying. Enter sends immediately, also to real drones."),
-        ("Stop, then analyse", ["./swarm_controller.sh stop", "./swarm_up.sh stop    ./analyze.sh ..."], PURPLE,
+        ("Stop, then analyse", ["./docker/scripts/swarm_controller.sh stop", "./docker/scripts/swarm_up.sh stop    ./docker/scripts/analyze.sh ..."], PURPLE,
          "swarm_up.sh stop closes the recording cleanly. Closing a terminal window stops nothing."),
     ], box=0.52, h=40))
     add(p("Choosing drones and options", H2))
@@ -277,11 +277,11 @@ make doctor ONCE=8                           # one snapshot after 8 s, then exit
     }, [("gz", "det", "image_raw"), ("det", "ekf", "markers"), ("gz", "mag", ""), ("mag", "ekf", "imu, attitude"), ("ekf", "odom", ""),
         ("odom", "ctl", ""), ("ctl", "mag", "rpty")]))
     add(code("""
-./swarm_up.sh gazebo_camera 1,2 ROS_DOMAIN_ID=37 RUN_NAME=sim_1     # terminal 1, wait for READY
-./swarm_controller.sh                                               # terminal 2, wait for READY_DISARMED
-./swarm_commands.sh                                                 # terminal 3: fly (section 6)
-./swarm_controller.sh stop && ./swarm_up.sh stop                    # after LANDED
-./analyze.sh gazebo_camera sim_1                                    # graphs
+./docker/scripts/swarm_up.sh gazebo_camera 1,2 ROS_DOMAIN_ID=37 RUN_NAME=sim_1     # terminal 1, wait for READY
+./docker/scripts/swarm_controller.sh                                               # terminal 2, wait for READY_DISARMED
+./docker/scripts/swarm_commands.sh                                                 # terminal 3: fly (section 6)
+./docker/scripts/swarm_controller.sh stop && ./docker/scripts/swarm_up.sh stop                    # after LANDED
+./docker/scripts/analyze.sh gazebo_camera sim_1                                    # graphs
 """))
     add(p("<b>Remember:</b> gains that work in Gazebo are a starting point only. The real drone has WiFi delay, a slower height hold and "
           "motors that differ."))
@@ -297,15 +297,15 @@ make doctor ONCE=8                           # one snapshot after 8 s, then exit
         ("ctl", "mag", "rpty")]))
     add(p("<b>Before the first flight (calibration)</b>, because the position is only as good as what we know about the camera:"))
     add(table([["What", "Why", "Result file"],
-               ["Lens calibration (chessboard)", "removes lens distortion", "~/.magis/cameras/cam1_c920.yaml (on EVERY laptop that runs the camera; without it nominal values are used)"],
-               ["Camera pose, ChArUco board on the floor", "turns pixels into room metres", "calibration/output/cameras_calibrated.yaml"],
+               ["Lens calibration (chessboard)", "removes lens distortion", "~/.magis/cameras/cam1_pole.yaml (Jetson pole camera) or cam1_c920.yaml (USB), on EVERY laptop that runs the camera; a new PC copies them from config/localization/calibration/lens/; without them nominal values are used"],
+               ["Camera pose, ChArUco board on the floor", "turns pixels into room metres", "config/localization/calibration/cameras_calibrated.yaml"],
                ["Drones in drones.yaml, on the lab WiFi", "to connect", "check: <font face='Courier'>make drones_check</font>"]], [0.30, 0.22, 0.48]))
     add(code("""
 make camera_test                              # only camera + detector + picture: are the markers seen?
-./swarm_up.sh real_camera 1,3 RUN_NAME=cam_1  # then terminals 2 and 3 as in the simulation
-./analyze.sh real_camera cam_1
+./docker/scripts/swarm_up.sh real_camera 1,3 RUN_NAME=cam_1  # then terminals 2 and 3 as in the simulation
+./docker/scripts/analyze.sh real_camera cam_1
 """))
-    add(p("Steps: <font face='Courier'>calibration/README.md</font>. A camera flight with the mocap only watching: "
+    add(p("Steps: <font face='Courier'>localization/calibration/README.md</font>. A camera flight with the mocap only watching: "
           "<font face='Courier'>docs/CAMERA_TEST_GUIDE.pdf</font>. The marker of a drone must stay in view; the camera covers about "
           "±1.4 m by ±0.8 m at 1 m height."))
     add(PageBreak())
@@ -314,7 +314,7 @@ make camera_test                              # only camera + detector + picture
     add(p("The mocap is the most accurate position we have, so use this test to <b>tune the controller</b>: errors come from the controller or "
           "the drone, not from the camera."))
     add(chain([
-        ("Lab PC: QTM + our sender (ROS 1)", ["rishabh_inter_iit.launch drones:=1,2", "UDP port 5555, 100 Hz"], BLUE,
+        ("Lab PC: QTM + our sender (ROS 1)", ["localization/magis_mocap_udp/lab_pc/rishabh_inter_iit.launch drones:=1,2", "UDP port 5555, 100 Hz"], BLUE,
          "The lab runs ROS 1, we run ROS 2, so the data crosses as UDP. Six fixed places: camera, drone1..4, marker stand; unlisted drones are empty."),
         ("Our laptop: make mocap", ["/real/mocap/droneK/pose and /velocity"], BLUE,
          "Pose and velocity are both in the room frame. The camera and marker stand are ignored in this test."),
@@ -322,20 +322,20 @@ make camera_test                              # only camera + detector + picture
          "The controller always reads /droneK/odom, whatever the source, so it is the same code in all experiments."),
         ("Controller -> rpty -> drone", ["sticks over WiFi"], GREEN, "")],
         labels=["", "pose, velocity", "odom"], box=0.46))
-    add(p("<b>Lab PC (copy both files after any change):</b> <font face='Courier'>rishabh_inter_iit.launch</font> into mocap_qualisys/launch/ and "
+    add(p("<b>Lab PC (copy both files after any change):</b> <font face='Courier'>localization/magis_mocap_udp/lab_pc/rishabh_inter_iit.launch</font> into mocap_qualisys/launch/ and "
           "<font face='Courier'>ros1_udp_sender_pose_velocity.py</font> into scripts/ (chmod +x)."))
     add(code("""
 # on the lab PC:
-roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM IP> \\
+roslaunch mocap_qualisys localization/magis_mocap_udp/lab_pc/rishabh_inter_iit.launch server_address:=<QTM IP> \\
           udp_port:=-1 target_ip:=<OUR IP> drones:=2
 # on our laptop:
 make mocap_check                                # is droneK "ok" with a position?  Ctrl-C ends
-./swarm_up.sh real_mocap 2 RUN_NAME=mocap_1     # then terminals 2 and 3
-./analyze.sh real_mocap mocap_1
+./docker/scripts/swarm_up.sh real_mocap 2 RUN_NAME=mocap_1     # then terminals 2 and 3
+./docker/scripts/analyze.sh real_mocap mocap_1
 """))
     add(p("Before every real flight", H2))
     add(table([["Check", "Why"],
-               ["QTM body defined level, nose along +x (yaw about 0; <font face='Courier'>tmp/mocap_yaw.py</font>)", "a wrong heading made a drone fly away sideways"],
+               ["QTM body defined level, nose along +x (yaw about 0; <font face='Courier'>localization/tools/mocap_yaw.py</font>)", "a wrong heading made a drone fly away sideways"],
                ["Drone near the centre: x and y within ±1.3 m", "outside the arena the drone stays NOT_READY"],
                ["Take off soon after ARM, start low, net or tether, one person on KILL", "see docs/TAKEOFF_INVESTIGATION.md"]], [0.62, 0.38]))
     add(PageBreak())
@@ -384,10 +384,10 @@ make mocap_check                                # is droneK "ok" with a position
         "c": (0.69, 136, 0.31, 34, "analyze.sh", ["graphs afterwards"], PURPLE),
     }, [("cam", "ekf", "markers"), ("cam", "cmp", ""), ("ekf", "cmp", ""), ("moc", "cmp", ""), ("cmp", "a", ""), ("cmp", "b", ""), ("cmp", "c", "")]))
     add(code("""
-./swarm_up.sh vision_test 1 RUN_NAME=vis_1   # terminal 1: mocap, camera, drone, EKF; wait for READY
-./vision_compare.sh                          # terminal 2: EKF vs mocap numbers, one pane per drone
-./swarm_commands.sh                          # terminal 3: eval, record, report, ...
-./analyze.sh vision_test vis_1               # after ./swarm_up.sh stop
+./docker/scripts/swarm_up.sh vision_test 1 RUN_NAME=vis_1   # terminal 1: mocap, camera, drone, EKF; wait for READY
+./docker/scripts/vision_compare.sh                          # terminal 2: EKF vs mocap numbers, one pane per drone
+./docker/scripts/swarm_commands.sh                          # terminal 3: eval, record, report, ...
+./docker/scripts/analyze.sh vision_test vis_1               # after ./docker/scripts/swarm_up.sh stop
 """))
     add(p("<b>eval</b> (type a name) opens per drone: position, velocity and roll/pitch/yaw graphs with a top view and an error table, and a "
           "second window comparing the drone's accelerometer and gyro with what the mocap says they should read. In the error table the "
@@ -395,9 +395,9 @@ make mocap_check                                # is droneK "ok" with a position
     add(p("First time (or after moving the camera): measure the camera in the mocap frame", H2))
     add(p("Propellers off. Pane <font face='Courier'>record</font> with name <font face='Courier'>calib</font> while moving drone 1 (marker 1 on it) "
           "under the camera for one to two minutes, then pane <font face='Courier'>mocap_extrinsics</font> with that run. It writes "
-          "<font face='Courier'>calibration/output/cameras_mocap.yaml</font>. The profile also sets <font face='Courier'>corner_grow_px</font> "
+          "<font face='Courier'>config/localization/calibration/cameras_mocap.yaml</font>. The profile also sets <font face='Courier'>corner_grow_px</font> "
           "(the detector sees the black square slightly small); it was fitted together with the lens file, so if one changes, fit again and "
-          "re-measure the camera. Details: calibration/README.md, docs/CAMERA_TEST_GUIDE.pdf."))
+          "re-measure the camera. Details: localization/calibration/README.md, docs/CAMERA_TEST_GUIDE.pdf."))
     add(PageBreak())
     # ------------------------------------------------------------------ camera flight with mocap watching
     add(p("8. real_mocap_camera: fly on the camera, check with the mocap", H1))
@@ -407,16 +407,16 @@ make mocap_check                                # is droneK "ok" with a position
     add(Diagram(122, {
         "cam": (0.00, 0, 0.26, 42, "Camera + EKF", ["/droneK/odom"], BLUE),
         "ctl": (0.37, 0, 0.26, 42, "Controller + drone", ["flies on the EKF"], GREEN),
-        "an": (0.74, 0, 0.26, 42, "./analyze.sh", ["set point, EKF, mocap"], PURPLE),
+        "an": (0.74, 0, 0.26, 42, "./docker/scripts/analyze.sh", ["set point, EKF, mocap"], PURPLE),
         "moc": (0.37, 78, 0.26, 42, "Mocap", ["recorded only"], ORANGE),
     }, [("cam", "ctl", "odom"), ("ctl", "an", "recording"), ("moc", "an", "pose")]))
     add(table([["Needed file (camera where it stands now)", "Used for"],
-               ["calibration/output/cameras_calibrated.yaml (calibration/README.md)", "the EKF flies with it"],
-               ["calibration/output/cameras_mocap.yaml (make mocap_extrinsics)", "graphs only: the mocap is drawn relative to the camera"]], [0.62, 0.38]))
+               ["config/localization/calibration/cameras_calibrated.yaml (localization/calibration/README.md)", "the EKF flies with it"],
+               ["config/localization/calibration/cameras_mocap.yaml (make mocap_extrinsics)", "graphs only: the mocap is drawn relative to the camera"]], [0.62, 0.38]))
     add(code("""
-./swarm_up.sh real_mocap_camera 1,2 RUN_NAME=check_1   # starts only if camera files and mocap are there
-./swarm_controller.sh          ./swarm_commands.sh     # fly
-./analyze.sh real_mocap_camera check_1
+./docker/scripts/swarm_up.sh real_mocap_camera 1,2 RUN_NAME=check_1   # starts only if camera files and mocap are there
+./docker/scripts/swarm_controller.sh          ./docker/scripts/swarm_commands.sh     # fly
+./docker/scripts/analyze.sh real_mocap_camera check_1
 """))
     add(table([["Graph / table (per drone)", "Tells you"],
                ["setpoint_vs_ekf_vs_mocap (room and camera axes)", "black = asked, blue = believed, orange = really flown"],
@@ -433,32 +433,32 @@ make mocap_check                                # is droneK "ok" with a position
          "Nothing to remember: every test can be studied later. Pictures are huge, so they are off unless you ask."),
         ("When EKF / controller start", ["their settings are copied into the test"], GREEN,
          "You can change a value for the next test and the old test still knows what it used. Your own files are never changed."),
-        ("./swarm_up.sh stop", ["closes the recording"], SLATE, ""),
-        ("./analyze.sh <experiment> [name]", ["graphs + numbers in plots/"], PURPLE, "One command for all four experiments.")], box=0.46))
+        ("./docker/scripts/swarm_up.sh stop", ["closes the recording"], SLATE, ""),
+        ("./docker/scripts/analyze.sh <experiment> [name]", ["graphs + numbers in plots/"], PURPLE, "One command for all four experiments.")], box=0.46))
     add(code("""
-analysis/<experiment>/<date_time>_<name>/
+logs/<simulation|hardware>/<experiment>/<date_time>_<name>/    (gazebo_camera under simulation/)
     bag/        the recording                 run.txt     drones, domain
     params/     controller_<time>/  ekf_<time>/           (what was used)
     plots/      graphs + summary.txt          (made by analyze.sh)
 
-./analyze.sh list                      # all recorded tests
-./analyze.sh real_mocap                # newest test of that experiment
-./analyze.sh real_mocap mocap_1        # by name or part of the date
-./analyze.sh real_mocap mocap_1 T=5:30 drones=2   # seconds 5-30 after ARM, drone 2
+./docker/scripts/analyze.sh list                      # all recorded tests
+./docker/scripts/analyze.sh real_mocap                # newest test of that experiment
+./docker/scripts/analyze.sh real_mocap mocap_1        # by name or part of the date
+./docker/scripts/analyze.sh real_mocap mocap_1 T=5:30 drones=2   # seconds 5-30 after ARM, drone 2
                                                   # (T=all: the whole recording)
 # compare the settings of two tests:
-diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/controller_*/
+diff -r logs/<where>/<exp>/<A>/params/controller_*/ logs/<where>/<exp>/<B>/params/controller_*/
 """))
     add(table([["Experiment", "Settings saved"],
                ["real_mocap", "controller"], ["real_camera, gazebo_camera, real_mocap_camera", "controller and EKF (with the camera pose / lens files used)"],
                ["vision_test", "EKF"]], [0.35, 0.65]))
-    add(p("The recordings stay on your laptop: git ignores <font face='Courier'>analysis/*/*/</font>, logs and bags. To share a test, send its folder."))
+    add(p("The recordings stay on your laptop: git ignores everything in <font face='Courier'>logs/</font> (recordings, bags, logs, graphs). To share a test, send its folder."))
     add(PageBreak())
     # ------------------------------------------------------------------ 9 reading graphs
     # ------------------------------------------------------------------ what analyze.sh gives
-    add(p("10. What ./analyze.sh gives", H1))
-    add(p("Run it after the test: <font face='Courier'>./analyze.sh &lt;experiment&gt; [name]</font>. Everything lands in "
-          "<font face='Courier'>analysis/&lt;experiment&gt;/&lt;test&gt;/plots/</font>. K = drone number. Columns: <b>M</b> real_mocap, "
+    add(p("10. What ./docker/scripts/analyze.sh gives", H1))
+    add(p("Run it after the test: <font face='Courier'>./docker/scripts/analyze.sh &lt;experiment&gt; [name]</font>. Everything lands in "
+          "<font face='Courier'>logs/&lt;simulation|hardware&gt;/&lt;experiment&gt;/&lt;test&gt;/plots/</font>. K = drone number. Columns: <b>M</b> real_mocap, "
           "<b>C</b> real_camera, <b>G</b> gazebo_camera, <b>MC</b> real_mocap_camera, <b>V</b> vision_test."))
     add(Diagram(40, {
         "m": (0.000, 0, 0.19, 36, "M: actual", ["mocap"], ORANGE), "c": (0.2025, 0, 0.19, 36, "C: actual", ["EKF"], BLUE),
@@ -525,13 +525,13 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
     add(PageBreak())
     # ------------------------------------------------------------------ what eval gives
     add(p("12. What eval gives (vision test, live)", H1))
-    add(p("In the vision test you can look <b>while it runs</b>. Terminal 2 (<font face='Courier'>./vision_compare.sh</font>) shows the latest "
+    add(p("In the vision test you can look <b>while it runs</b>. Terminal 2 (<font face='Courier'>./docker/scripts/vision_compare.sh</font>) shows the latest "
           "numbers of one drone per pane: position, speed and quaternion from the EKF and from the mocap, and their difference. The "
-          "<font face='Courier'>eval</font> pane of <font face='Courier'>./swarm_commands.sh</font> gives graphs and saves a run."))
+          "<font face='Courier'>eval</font> pane of <font face='Courier'>./docker/scripts/swarm_commands.sh</font> gives graphs and saves a run."))
     add(chain([
         ("eval  (type a name)", ["make eval NAME=static_01"], PURPLE, "Compares three things per drone: raw detection (one picture), EKF, mocap truth."),
         ("Live windows, two per drone", ["position window + IMU window"], BLUE, "See at once whether a change or a place in the room is bad."),
-        ("A run folder is written", ["~/.magis/vision_tests/<name>_<date>/"], SLATE, "The numbers stay, so you can compare days."),
+        ("A run folder is written", ["logs/hardware/vision_tests/<name>_<date>/"], SLATE, "The numbers stay, so you can compare days."),
         ("report  /  replay", ["analysis of a run; run it again"], GREEN,
          "replay plays the recorded inputs with a changed EKF setting: tune without going to the lab.")], box=0.44))
     add(table([["Live window", "What you see"],
@@ -548,9 +548,9 @@ diff -r analysis/<exp>/<A>/params/controller_*/ analysis/<exp>/<B>/params/contro
         ["replay RUN  SET=\"key=value\"", "the recorded inputs through detector and EKF again, a new run folder and its report"]], [0.30, 0.70]))
     add(p("Run folder: meta.yaml (drones, camera file, notes, git commit), CSV files per drone (ekf, raw, truth, status, imu, fc_attitude, "
           "ekf_diag), bag/, report/.", SMALL))
-    add(table([["", "eval", "./analyze.sh vision_test"],
+    add(table([["", "eval", "./docker/scripts/analyze.sh vision_test"],
         ["when", "while the test runs", "after the test"], ["shows", "raw, EKF, mocap", "EKF and mocap, room and camera axes, sensors, battery"],
-        ["saved in", "~/.magis/vision_tests/", "analysis/vision_test/&lt;test&gt;/plots/"]], [0.16, 0.36, 0.48]))
+        ["saved in", "logs/hardware/vision_tests/", "logs/hardware/vision_test/&lt;test&gt;/plots/"]], [0.16, 0.36, 0.48]))
     add(PageBreak())
     # ------------------------------------------------------------------ 10 topics
     add(p("13. How topics are named", H1))
@@ -590,7 +590,7 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
          "Turns velocity error into an acceleration."),
         ("3. Tilt and yaw", ["acceleration -> roll, pitch (tilt_map)", "yaw error x yaw_kp -> turn rate"], GREEN, ""),
         ("4. Height", ["climb request -> throttle stick"], ORANGE, "The drone's own altitude hold makes the thrust.")], box=0.52, h=38, gap=12))
-    add(p("File: <font face='Courier'>src/magis_swarm_control/config/low_level_controller.yaml</font>. Edit it by hand, restart only the controller. "
+    add(p("File: <font face='Courier'>config/control/low_level_controller.yaml</font>. Edit it by hand, restart only the controller. "
           "The ranges below are <b>suggestions from the code and simulation delay, not tested on a real drone</b>; change at most about 20% at a time."))
     add(table([["If you see", "Try", "Now", "Range"],
                ["velocity follows slowly / oscillates", "vel_kp_xy up / down", "3.0", "1.5 - 5.0 (real: start below 3.5)"],
@@ -604,17 +604,17 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
     add(Diagram(40, {
         "a": (0.00, 0, 0.22, 36, "Check hardware", ["props, battery, level"], ORANGE),
         "b": (0.26, 0, 0.22, 36, "Fly the same test", ["hover, GOTO steps"], BLUE),
-        "c": (0.52, 0, 0.22, 36, "./analyze.sh", ["find worst phase"], PURPLE),
+        "c": (0.52, 0, 0.22, 36, "./docker/scripts/analyze.sh", ["find worst phase"], PURPLE),
         "d": (0.78, 0, 0.22, 36, "Change ONE value", ["by hand, fly again"], GREEN),
     }, [("a", "b", ""), ("b", "c", ""), ("c", "d", "")]))
-    add(p("<b>Asking Claude Code:</b> \"Read the low level controller. Analyse analysis/&lt;experiment&gt;/&lt;test&gt;. I saw: ... I changed: ... "
+    add(p("<b>Asking Claude Code:</b> \"Read the low level controller. Analyse logs/&lt;where&gt;/&lt;experiment&gt;/&lt;test&gt;. I saw: ... I changed: ... "
           "Is the test usable? Worst phase, likely cause with numbers, ONE value to change. Only suggest, do not edit any file.\" Check its "
           "reasons: it can be sure and wrong. A tuner that suggests values automatically is planned for later, once real flights show which rules work."))
     add(PageBreak())
     # ------------------------------------------------------------------ 12 problems
     add(p("15. When something is wrong", H1))
     add(table([["You see", "Reason", "Do"],
-               ["red bar STOPPED at '&lt;step&gt;'", "that step's topics did not come", "read the bar and the pane; fix; ./swarm_up.sh stop; start again"],
+               ["red bar STOPPED at '&lt;step&gt;'", "that step's topics did not come", "read the bar and the pane; fix; ./docker/scripts/swarm_up.sh stop; start again"],
                ["ROS domain ... ALREADY IN USE", "someone else uses your number", "add ROS_DOMAIN_ID=&lt;your number&gt;"],
                ["drones not appearing in Gazebo, camera very slow", "two simulations on one domain", "same as above"],
                ["drone NOT_READY", "not ok_to_arm, stale position, or outside arena", "section 6, Flying"],
@@ -622,22 +622,23 @@ make dev  ROS_DOMAIN_ID=21                        # a ROS shell
                ["mocap check fails", "sender not running, wrong target_ip, drone not in drones:=", "make mocap_check; make mocap_probe"],
                ["drone unreachable / link lost", "off, battery, WiFi, IP changed", "ping it; make drones_check"],
                ["message type is invalid", "plain terminal", "use make echo / make dev"],
-               ["already started / container running", "old run still alive", "./swarm_up.sh stop  or  make stop"],
-               ["new program receives nothing", "left-over shared memory", "./swarm_up.sh stop, start again"],
+               ["already started / container running", "old run still alive", "./docker/scripts/swarm_up.sh stop  or  make stop"],
+               ["new program receives nothing", "left-over shared memory", "./docker/scripts/swarm_up.sh stop, start again"],
                ["a command does nothing", "different ROS domains", "check the number in every terminal"]], [0.30, 0.33, 0.37]))
     add(p("To find which part is broken, use the single checks of section 2."))
     add(p("Note: <font face='Courier'>make bag NOIMAGES=1</font> does not work on our ROS version; use the automatic recording."))
     add(p("16. Where things are, and team rules", H1))
     add(table([["Path", "What"],
-               ["swarm_up.sh, swarm_controller.sh, swarm_commands.sh, vision_compare.sh, analyze.sh", "the scripts you run"],
-               ["src/magis_bringup/", "Makefile, profiles/, config (drones.yaml, real.yaml), scripts/start_gates.py (the checks), analysis/"],
-               ["src/magis_swarm_control/", "high and low level controller + config"],
-               ["src/ekf_fusion/", "the EKF + config"],
-               ["src/aruco_detection/, src/camera_driver/", "marker detection, camera"],
-               ["src/magisros/", "link to the drones"],
-               ["src/magis_mocap_udp/, rishabh_inter_iit.launch", "mocap sender and receiver"],
-               ["src/localization_eval/", "vision test: truth, live windows, reports"],
-               ["src/magis_gazebo/, calibration/, docs/, testing/", "simulation, calibration, notes, test procedures"]], [0.46, 0.54]))
+               ["docker/scripts/ (swarm_up.sh, swarm_controller.sh, swarm_commands.sh, vision_compare.sh, analyze.sh), docker/Makefile", "the scripts you run, the Makefile behind them"],
+               ["config/", "every YAML: profiles/, drones.yaml, real.yaml, swarm/, control/, safety/, localization/"],
+               ["swarm/magis_bringup/, safety/preflight/, monitoring/analysis/", "real launch, the start checks (start_gates.py), recording and graphs"],
+               ["swarm/magis_swarm_control/, control/magis_low_level/, safety/magis_safety/", "mission and high level, low level, safety"],
+               ["localization/ekf_fusion/", "the EKF + config"],
+               ["localization/aruco_detection/, localization/camera_driver/", "marker detection, camera"],
+               ["control/magisros/", "link to the drones"],
+               ["localization/magis_mocap_udp/ (lab_pc/rishabh_inter_iit.launch)", "mocap sender and receiver"],
+               ["localization/localization_eval/", "vision test: truth, live windows, reports"],
+               ["sim/, localization/calibration/, logs/, docs/, docs/testing/", "simulation, calibration, everything a run writes, notes, test procedures"]], [0.46, 0.54]))
     add(table([["Rule", "Why"],
                ["git pull, then make build, before testing", "old builds behave differently"],
                ["change one setting at a time; note what you saw", "or nobody knows what helped"],
