@@ -6,7 +6,7 @@ Two things are calibrated, in this order. Everything else in this folder helps w
 |---|---|---|---|---|
 | **1. Intrinsics** | the lens: focal length, centre, distortion | `make calibrate` | `~/.magis/cameras/cam1_pole.yaml` (Jetson) or `cam1_c920.yaml` (USB) | every camera test |
 | **2. Extrinsics** | where the camera is in the room: x, y, **height**, tilt, heading; and how the detector sees the drone marker (`corner_grow_px`, size scale) | `make calibration_ext` | `config/localization/calibration/cameras_calibrated.yaml` | `real_camera` flights: the EKF flies with it |
-| 3. Extrinsics in the mocap frame | the same camera in the lab's mocap frame | `make mocap_extrinsics` | `config/localization/calibration/cameras_mocap.yaml` | only the accuracy test and the graphs: see [docs/MOCAP_README.md](../docs/MOCAP_README.md) section 7 |
+| 3. Extrinsics in the mocap frame | the same camera in the lab's mocap frame | `make mocap_extrinsics` | `config/localization/calibration/cameras_mocap.yaml` | only the accuracy test and the graphs: see [docs/MOCAP_README.md](../../docs/MOCAP_README.md) section 7 |
 
 ```
  chessboard ──► make calibrate ──► cam1_pole.yaml ─┐
@@ -25,7 +25,7 @@ All tools are plain Python + OpenCV, no ROS, no Docker; `make` runs them on the 
 
 | Camera | Mount | Check |
 |---|---|---|
-| **Jetson pole camera** (the one in use) | flat against the roof, lens straight down, in the room centre. Greyscale 1080p JPEG over **Ethernet UDP** (Jetson `192.168.10.2` -> this PC `192.168.10.1`, port 5600). One time on this PC: Ethernet port `192.168.10.1/24`, `net.core.rmem_max=26214400`, `sudo ufw allow 5600/udp` (commands: [localization/camera_driver/README.md](../localization/camera_driver/README.md)) | power the Jetson, wait about 40 s, `ping 192.168.10.2`, `make cam_check` |
+| **Jetson pole camera** (the one in use) | flat against the roof, lens straight down, in the room centre. Greyscale 1080p JPEG over **Ethernet UDP** (Jetson `192.168.10.2` -> this PC `192.168.10.1`, port 5600). One time on this PC: Ethernet port `192.168.10.1/24`, `net.core.rmem_max=26214400`, `sudo ufw allow 5600/udp` (commands: [localization/camera_driver/README.md](../camera_driver/README.md)) | power the Jetson, wait about 40 s, `ping 192.168.10.2`, `make cam_check` |
 | **USB C920x** | the same; use an **active** USB cable | `python3 -I check_cameras.py` lists it; `--udev` prints the rule for the fixed name `/dev/cam1`: `sudo cp localization/camera_driver/udev/99-c920.rules /etc/udev/rules.d/` (serial inserted), `sudo udevadm control --reload && sudo udevadm trigger` |
 
 The camera step of `./docker/scripts/swarm_up.sh` and `make calibration_ext` find the camera by themselves: Jetson frames on UDP 5600 if they arrive, else the USB camera (`MODE=udp|usb` or
@@ -200,7 +200,7 @@ A constant z error of several cm means the **marker's real size differs from `dr
 3. `make calibrate` (section 2), only if lens, focus or resolution changed.
 4. `make calibration_ext` (section 3): 1 + 4 floor + 6 raised placements, with heights if you can.
 5. Check on a drone at the floor and at one height (3.6).
-6. For the accuracy test with the mocap: [docs/MOCAP_README.md](../docs/MOCAP_README.md) section 7 (camera pose in the mocap frame).
+6. For the accuracy test with the mocap: [docs/MOCAP_README.md](../../docs/MOCAP_README.md) section 7 (camera pose in the mocap frame).
 
 ## 5. Files in this folder
 

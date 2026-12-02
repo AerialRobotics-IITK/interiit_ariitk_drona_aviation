@@ -2,7 +2,7 @@
 
 Everything about the lab day and the lab's motion capture (mocap, Qualisys): what to bring, what goes to the lab PC, how the mocap gets into ROS 2,
 how to fly on it, how to measure the camera in the mocap frame, how to test the accuracy of the camera tracking, how to connect the drones, and the
-order to test. Daily commands are in [docs/SCRIPTS_USAGE.md](docs/SCRIPTS_USAGE.md); the camera lens and pose are in [localization/calibration/README.md](localization/calibration/README.md).
+order to test. Daily commands are in [docs/SCRIPTS_USAGE.md](SCRIPTS_USAGE.md); the camera lens and pose are in [localization/calibration/README.md](../localization/calibration/README.md).
 
 Two computers are involved. Do not mix them up:
 
@@ -30,9 +30,9 @@ Two computers are involved. Do not mix them up:
 
 **Bring**
 - [ ] our PC (charged, Docker image built, `make build` done), power strip, active USB cable if the camera is the USB one
-- [ ] the roof camera, mounted and calibrated: [localization/calibration/README.md](localization/calibration/README.md)
+- [ ] the roof camera, mounted and calibrated: [localization/calibration/README.md](../localization/calibration/README.md)
 - [ ] USB stick with the lab PC files (section 3.1)
-- [ ] 1 to 4 Pluto drones with a **printed ArUco marker 1..4** on top (60 mm black square, [localization/calibration/README.md](localization/calibration/README.md) 1.2), charged batteries, **propellers off** for the first run
+- [ ] 1 to 4 Pluto drones with a **printed ArUco marker 1..4** on top (60 mm black square, [localization/calibration/README.md](../localization/calibration/README.md) 1.2), charged batteries, **propellers off** for the first run
 - [ ] for the mocap calibration: the drone (or a plate) with the marker and the mocap balls (section 7)
 - [ ] tape measure, calipers, tape, a table or box
 - [ ] the WiFi name and password of the lab router (`Qualisys` in `drones.yaml`)
@@ -259,14 +259,14 @@ name, seq, bodies = decode(datagram)      # bodies = [dict(stamp,p,q,vel_stamp,v
 ## 7. Camera pose in the mocap frame (`make mocap_extrinsics`)
 
 For the accuracy test (section 8) the camera pose must be in the **mocap frame**, so that the raw detection, the EKF and the mocap are in one frame. The mocap measures it for you: no tape measure, no board.
-Result: `config/localization/calibration/cameras_mocap.yaml`. (The camera pose in the room, `cameras_calibrated.yaml`, is a different thing: [localization/calibration/README.md](localization/calibration/README.md) section 3.)
+Result: `config/localization/calibration/cameras_mocap.yaml`. (The camera pose in the room, `cameras_calibrated.yaml`, is a different thing: [localization/calibration/README.md](../localization/calibration/README.md) section 3.)
 
 **Idea.** Move **drone 1** (marker id 1 on it, mocap body `drone1`) under the camera. The tool always uses marker 1 and exactly two topics: `/real/mocap/drone1/pose` and the raw detection
 `/raw_aruco_detection/drone1/odom` (its pose part only). A plate with balls works too: `ARGS="--mocap-topic /real/mocap/charuco/pose"`. The detection pose is in the world frame of the camera file the detector used,
 so the tool converts it back with that same file (the run's `cameras_runtime.yaml`, else the nominal one). From the two streams it solves where the camera is in the mocap frame, where the marker sits on the mocap body (`T_BM`)
 and the time offset between the two clocks.
 
-**Prepare once:** lens calibrated ([localization/calibration/README.md](localization/calibration/README.md) section 2); `make build`; the marker's black square measured with calipers (60 mm; `MARKER_CM` for the detector); a plate needs 4 to 5 reflective balls in an
+**Prepare once:** lens calibrated ([localization/calibration/README.md](../localization/calibration/README.md) section 2); `make build`; the marker's black square measured with calipers (60 mm; `MARKER_CM` for the detector); a plate needs 4 to 5 reflective balls in an
 **asymmetric** layout outside the marker area, 2 to 5 cm from its edge, glued flat, defined as a rigid body (pivot on the marker centre if you can: not required). If balls glint in the camera picture, use smaller ones.
 
 **Record and solve:**
@@ -320,7 +320,7 @@ Notes: the camera's own body (`/real/mocap/camera/pose`) is recorded too, a sani
 
 ## 8. The accuracy test of the camera tracking (profile `real-vision-test`)
 
-Package [`localization/localization_eval`](localization/localization_eval/README.md). In one frame (the mocap frame) it compares, for each drone's `base_link`: the **raw detection** (`/raw_aruco_detection/droneK/odom`),
+Package [`localization/localization_eval`](../localization/localization_eval/README.md). In one frame (the mocap frame) it compares, for each drone's `base_link`: the **raw detection** (`/raw_aruco_detection/droneK/odom`),
 the **EKF** (`/ekf2/droneK/odom`) and the **mocap truth** (`/eval/truth/droneK/odom`: the drone's own body `droneK`, each drone compared with its own body, moved to `base_link`). No flight.
 
 ```bash
@@ -394,7 +394,7 @@ Stop everything: `./docker/scripts/swarm_up.sh stop` (**land and disarm the real
 **Recommended order on lab day**
 
 1. **Network.** Both PCs on the same subnet, `ufw` open. Lab PC: sender running. Our PC: `make mocap_check` (all bodies `ok`, no `EMPTY` for the drones you use).
-2. **Camera.** Mounted, `make cam_check` sees a marker; calibrated ([localization/calibration/README.md](localization/calibration/README.md): lens, then pose in the room).
+2. **Camera.** Mounted, `make cam_check` sees a marker; calibrated ([localization/calibration/README.md](../localization/calibration/README.md): lens, then pose in the room).
 3. **Mocap frame** for the vision test: section 7.
 4. **Drones, props off.** `make drones_check`, `make drones_live IDS=...`: `connected: true`, `ok_to_arm: true`.
 5. **Whole chain, props off.** `./docker/scripts/swarm_up.sh real_camera 1` (or `real_mocap`), then `ROS_DOMAIN_ID=21 make doctor`: everything required must be `ok`.
@@ -429,8 +429,8 @@ Stop everything: `./docker/scripts/swarm_up.sh stop` (**land and disarm the real
 | odometry very noisy / rotated | velocity from differencing (`pose` source) / body axes not FLU or world not z-up | lower `velocity_lpf_hz`; redefine the body in QTM |
 | `ros2 topic list` empty | wrong `ROS_DOMAIN_ID` (21 for `swarm_up.sh`) | `ROS_DOMAIN_ID=21 make dev` |
 | `make doctor` row `NO PUBLISHER` | the step is not running, or the domain differs | |
-| marker not detected | print size / dictionary (`drone_marker_cm`, `3x3`), no white margin, light, outside the footprint, focus changed | [localization/calibration/README.md](localization/calibration/README.md) |
-| EKF position off by a constant | the camera pose file is wrong or old | redo the pose ([localization/calibration/README.md](localization/calibration/README.md)) and check the profile reads the right file |
+| marker not detected | print size / dictionary (`drone_marker_cm`, `3x3`), no white margin, light, outside the footprint, focus changed | [localization/calibration/README.md](../localization/calibration/README.md) |
+| EKF position off by a constant | the camera pose file is wrong or old | redo the pose ([localization/calibration/README.md](../localization/calibration/README.md)) and check the profile reads the right file |
 | drone not reachable | our PC not on the router WiFi, IP moved (compare MAC), another client holds port 23 | `make drones_check` |
 | red bar of `swarm_up.sh` | it names the drone and the missing topics | logs in `logs/system/<experiment>_<time>/` |
 

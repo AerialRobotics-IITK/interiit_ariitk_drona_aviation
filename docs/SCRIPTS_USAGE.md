@@ -3,9 +3,9 @@
 This repository flies a small swarm (up to 4) of Pluto drones indoors. The drones find their position in one of two ways:
 from the **mocap** (the lab's motion capture) or from a **camera** on the roof that sees an **ArUco marker** on each drone.
 
-**First time in the lab? Read [docs/MOCAP_README.md](docs/MOCAP_README.md): the lab setup and the mocap (lab PC files, mocap, drones, order of the day). The camera (lens and pose): [localization/calibration/README.md](localization/calibration/README.md).**
+**First time in the lab? Read [docs/MOCAP_README.md](MOCAP_README.md): the lab setup and the mocap (lab PC files, mocap, drones, order of the day). The camera (lens and pose): [localization/calibration/README.md](../localization/calibration/README.md).**
 
-**New to the team? Read [docs/TEAM_MANUAL.pdf](docs/TEAM_MANUAL.pdf): how to test, record, plot and tune, with flowcharts and the reason for each
+**New to the team? Read [docs/TEAM_MANUAL.pdf](TEAM_MANUAL.pdf): how to test, record, plot and tune, with flowcharts and the reason for each
 step.** (Edit it in `docs/manual/make_manual.py`, then `python3 docs/manual/make_manual.py`.)
 
 You start everything with a few short commands. This page tells you **which command to use, and what each one is for**.

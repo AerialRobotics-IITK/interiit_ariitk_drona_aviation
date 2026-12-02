@@ -671,13 +671,13 @@ make controller              # 5  the controller (use_sim_time false)
 Check each phase before starting the next: after 1 `ros2 topic hz /real/camera/image_raw/compressed`; after 2 `/real/camera/markers` and `/real/camera/debug_image`; after 3 `ros2 topic list | grep magisros` (the IMU and attitude topics must be there, and `tof` if the drone has a ToF publisher: that decides TOF=true or false); after 4 `ros2 topic hz /drone1/odom`.
 Settings: the camera `config/localization/camera_driver/camera_driver.yaml`, the drone IMU rates `camera:` of `config/real.yaml`, the filter run `config/localization/ekf_fusion/real.yaml`.
 
-`make drones` does not start the camera: `make camera` is the camera driver ([../camera_driver/README.md](../camera_driver/README.md): modes usb and
+`make drones` does not start the camera: `make camera` is the camera driver ([../camera_driver/README.md](../../localization/camera_driver/README.md): modes usb and
 browser, every setting in its `config/camera_driver.yaml`) and `make aruco` the detector. Camera setup (stable device name,
-calibration, positions, marker size): [../camera_driver/README.md](../camera_driver/README.md), [../aruco_detection/README.md](../aruco_detection/README.md).
+calibration, positions, marker size): [../camera_driver/README.md](../../localization/camera_driver/README.md), [../aruco_detection/README.md](../../localization/aruco_detection/README.md).
 
 **Accuracy test of the vision positioning** (profile `real-vision-test`, no flight): `make use real-vision-test`, then `make mocap`, `make camera`,
 `make aruco`, `make drones`, `make ekf_fusion`, `make eval NAME=...` (live window: raw detection vs EKF vs mocap), optionally `make record NAME=...`; afterwards
-`make runs`, `make report RUN=latest`, `make replay RUN=... SET="key=value"`. Full description: [../localization_eval/README.md](../localization_eval/README.md).
+`make runs`, `make report RUN=latest`, `make replay RUN=... SET="key=value"`. Full description: [../localization_eval/README.md](../../localization/localization_eval/README.md).
 
 **Safety**: test in sim first. Fly in a netted area with props guarded. Keep a way to
 land (`/droneK/land`) or disarm ready. The kill switch is `/droneK/arm false`: it works at any
@@ -756,7 +756,7 @@ written against the interface in section 7 runs unchanged on real drones.
 In-depth docs:
 - **[docs/DESIGN.md](docs/DESIGN.md)**: components, processes and ports, data flow (commands,
   sensors, odometry), lockstep timing, SITL / plugin / magisros internals, how to extend.
-- **[../magis_gazebo/docs/PHYSICS.md](../magis_gazebo/docs/PHYSICS.md)**: the plugin's physics:
+- **[../magis_gazebo/docs/PHYSICS.md](../../sim/magis_gazebo/docs/PHYSICS.md)**: the plugin's physics:
   rotor thrust and yaw torque, motor lag, drag, frames, accelerometer and sensor maths,
   parameters, fitting to a real drone.
 
