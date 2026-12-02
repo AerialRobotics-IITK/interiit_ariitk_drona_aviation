@@ -1,6 +1,6 @@
 
 /build/
-calibration/output/
+localization/calibration/output/
 # colcon
 *.db3
 /install/
@@ -19,8 +19,11 @@ graphify-out/
 *.bak
 
 # test data stays on your computer, never pushed: flight logs, recordings (bags) and every graph made from them
-/flight_logs/
-/analysis/*/*/
+# runs, recordings and logs live under logs/ (only the folder skeleton and .gitkeep files are tracked)
+/logs/**
+!/logs/**/
+!/logs/**/.gitkeep
+!/logs/README.md
 *.db3
 *.db3-wal
 *.db3-shm

@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>localization_eval</name>
+  <version>0.1.0</version>
+  <description>Accuracy test of the vision positioning: the raw ArUco detection, the EKF (ekf_fusion) and the mocap truth on one live plot, error topics, CSV runs and reports.</description>
+  <maintainer email="vbhav.iitk@gmail.com">rubikscube05</maintainer>
+  <license>GPL-3.0-or-later</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
+  <exec_depend>rosidl_runtime_py</exec_depend>
+  <exec_depend>magis_mocap_udp</exec_depend>
+  <exec_depend>ekf_fusion</exec_depend>
+  <exec_depend>aruco_detection</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>magis_config</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>python3-matplotlib</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

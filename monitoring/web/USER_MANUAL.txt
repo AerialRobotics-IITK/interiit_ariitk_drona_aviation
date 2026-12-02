@@ -1,0 +1,49 @@
+DRONA WEB CONTROLLER - QUICK USER GUIDE
+
+1. Overview
+- Browser UI to operate 1-4 drones: bring-up, pre-flight checks, flight commands, abort, and report.
+- Sends commands on /swarm/command and shows state from the C++ swarm controller.
+- Use cases: Gazebo, real camera, real mocap, camera+mocap recorded, vision test.
+
+2. Setup
+- Before start: power drones, start mocap sender if needed, remove propellers for first tests, keep terminal KILL pane ready. Use private network (port 9090 has full control).
+- Run:
+  cd <drone repository>/monitoring/web
+  ./run.sh
+  Open http://localhost:8000
+- Stop: ./run.sh stop
+- Remote PC: open http://<laptop-ip>:8000, enter access code to start/stop swarm. Commands work from any connected PC.
+
+3. Mission Flow
+- Start: Select use case and drones D1-D4, press Start. Wait for bring-up steps to complete.
+- Pre-flight: Run 9-step checklist. Arm is enabled only after checklist passes.
+- Flight: Use command buttons. Abort is available on every screen.
+- Keyboard: A Arm, T Takeoff, C Formation circle, N Formation line, W Wave, G Go to, S Stop, L Land, I Status; press a letter again to send with the defaults. K = Abort (asks, K again confirms), 1-4 = abort only that drone, 0 = all. Esc closes a popup.
+- Report: Review flight verdict and graphs after landing.
+
+4. Flight Commands
+- Arm: ARM (pre-flight)
+- Takeoff: TAKEOFF [h], min 0.6 m (armed)
+- Formation: FORMATION n circle|line ... (hover)
+- Wave: WAVE [k [v]] or WAVE bob|circle (hover)
+- Go to: GOTO d x y z (hover)
+- Stop: STOP (formation/wave running)
+- Land: LAND (airborne)
+- Status: STATUS (connected)
+
+Notes: Grey button = controller will refuse (see tooltip). Point drone noses along +x before takeoff. Commands during formation are queued.
+
+5. Monitoring and Abort
+- Monitor: top view/camera/3D, per-drone card (battery, state, position, attitude), live graphs, controller phase.
+- Colours: Green/white normal, Amber warning, Red fault, Grey disconnected.
+- Abort: All or D1-D4; cuts motors (flying drones fall). Single click confirms, double click immediate. Sends KILL 3x and disarms directly; needs network. If page disconnected, use terminal KILL pane. Restart controller after abort.
+
+6. Report and Quick Checks
+- Report records from ARM to all drones down; keep page open. Stores last 8 flights.
+- Verdict PASSED/FAILED: RMS error < 3 cm, wave sync < 150 ms, separation >= 0.28 m; also fails on fault/proximity/abort.
+- Quick troubleshooting:
+  - Not connected: check ./run.sh, network, firewall ports 8000/9090.
+  - Start greyed out: open on laptop or enter access code.
+  - Grey command button: read tooltip.
+  - No report: keep page connected from Arm to landing.
+  - Old UI: Ctrl-Shift-R.

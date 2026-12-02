@@ -47,7 +47,7 @@ RUN groupadd --gid ${USER_GID} ${USERNAME} \
 ENV NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=all
 
-COPY src/magis_bringup/docker/entrypoint.sh /entrypoint.sh
+COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["bash"]
@@ -58,17 +58,22 @@ FROM dev AS app
 
 ARG USERNAME=magis
 ENV MAGIS_WS=/opt/magis_ws
-ENV MAGIS_FW=/opt/magis_ws/src/MagisV2 \
-    MAGIS_SITL_BIN=/opt/magis_ws/src/MagisV2/Build/foxy/SITL/magis_sitl
+ENV MAGIS_FW=/opt/magis_ws/sim/MagisV2 \
+    MAGIS_SITL_BIN=/opt/magis_ws/sim/MagisV2/Build/foxy/SITL/magis_sitl
 WORKDIR /opt/magis_ws
-COPY --chown=${USERNAME}:${USERNAME} src/ src/
+COPY --chown=${USERNAME}:${USERNAME} swarm/ swarm/
+COPY --chown=${USERNAME}:${USERNAME} control/ control/
+COPY --chown=${USERNAME}:${USERNAME} localization/ localization/
+COPY --chown=${USERNAME}:${USERNAME} safety/ safety/
+COPY --chown=${USERNAME}:${USERNAME} sim/ sim/
+COPY --chown=${USERNAME}:${USERNAME} config/ config/
+COPY --chown=${USERNAME}:${USERNAME} docker/ docker/
 RUN chown ${USERNAME}:${USERNAME} /opt/magis_ws
 USER ${USERNAME}
 SHELL ["/bin/bash", "-c"]
 RUN source /opt/ros/foxy/setup.bash \
-    && make -s -C src/MagisV2 TARGET=SITL BUILD_DIR=/opt/magis_ws/src/MagisV2/Build/foxy -j"$(nproc)" \
-    && colcon build --base-paths src/magis_gazebo src/magisros src/magis_swarm_control src/aruco_detection_msgs \
-         src/camera_driver src/aruco_detection src/ekf_fusion src/magis_mocap_udp src/magis_bringup src/pluto_ros2_package \
+    && make -s -C sim/MagisV2 TARGET=SITL BUILD_DIR=/opt/magis_ws/sim/MagisV2/Build/foxy -j"$(nproc)" \
+    && colcon build --base-paths swarm control localization safety sim/magis_gazebo sim/magis_sim config \
          --cmake-args -DCMAKE_BUILD_TYPE=Release \
     && rm -rf build log
 

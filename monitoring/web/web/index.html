@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drona Aviation Console</title>
+  <link rel="icon" href="data:,">
+  <script>
+    // set the saved theme before the first paint (no flash); js/draw.js reads the same two sources
+    (function () {
+      var t = new URLSearchParams(location.search).get('theme');
+      try { if (t !== 'dark' && t !== 'light') t = localStorage.getItem('drona-theme'); } catch (e) { t = null; }
+      document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/preflight.css">
+  <link rel="stylesheet" href="css/flight.css">
+  <link rel="stylesheet" href="css/report.css">
+  <link rel="stylesheet" href="css/launch.css">
+</head>
+<body>
+  <!-- BEGIN SHARED: icons (<use href="#quad|#play|#swap|#cam">), theme switch, banner -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="quad" viewBox="0 0 64 64">
+      <g stroke="currentColor" fill="none" stroke-width="1.8">
+        <path d="M21 21 32 32 43 21M21 43 32 32 43 43" stroke-width="3"/>
+        <circle cx="14" cy="14" r="9"/><circle cx="50" cy="14" r="9"/><circle cx="14" cy="50" r="9"/><circle cx="50" cy="50" r="9"/>
+        <rect x="25" y="25" width="14" height="14" style="fill:var(--bg)"/>
+      </g>
+    </symbol>
+    <symbol id="play" viewBox="0 0 12 12"><path d="M2 1 11 6 2 11Z" fill="currentColor"/></symbol>
+    <symbol id="swap" viewBox="0 0 16 16"><path d="M2 5h11M10 2l3 3-3 3M14 11H3M6 8l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="cam" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.5" y="4" width="9" height="8"/><path d="M10.5 7 14.5 4.5v7l-4-2.5"/></g></symbol>
+  </svg>
+  <div id="themeSwitch" class="segc theme-switch" role="group" aria-label="Theme">
+    <button type="button" data-theme="light">Light</button><button type="button" data-theme="dark">Dark</button>
+  </div>
+  <div id="banner" role="alert" hidden></div>
+  <button id="openLaunch" type="button" class="btn sm launch-open" title="Start, connect to or stop the swarm" hidden>Swarm</button>
+  <!-- END SHARED -->
+
+  <!-- ═══════════ BEGIN SCREEN: START (css/launch.css, js/launch.js) ═══════════ -->
+  <div id="launch" class="screen" hidden>
+    <main class="wrap">
+      <header class="top">
+        <div class="panel brand js-home" role="link" tabindex="0" title="Pre-flight / flight">
+          <span class="mk"><svg width="18" height="18" aria-hidden="true"><use href="#quad"/></svg></span><h1>Drona Aviation</h1>
+        </div>
+        <div class="panel title"><h2>Swarm setup</h2><span id="launchChip" class="tag"></span></div>
+        <div id="launchKill" class="panel kill">
+          <div class="sel js-targets" role="group" aria-label="Which drones Abort stops"></div>
+          <button type="button" class="abort js-abort">Abort</button>
+        </div>
+      </header>
+
+      <section class="body">
+        <section class="panel setup" aria-label="Start the swarm">
+          <div class="field use"><span class="lbl">Use case</span><div id="launchCases" class="cases" role="group" aria-label="Use case"></div></div>
+          <div class="pair">
+            <div class="field"><span id="launchDronesLabel" class="lbl"></span><div id="launchDrones" class="picks" role="group" aria-labelledby="launchDronesLabel"></div></div>
+            <div id="launchWindowRow" class="field"><span class="lbl">Gazebo window</span><div id="launchWindow" class="picks" role="group" aria-label="Gazebo window"></div></div>
+          </div>
+          <div class="field preview"><span class="lbl">Runs on the laptop</span><code id="launchPreview"></code></div>
+          <div class="row">
+            <button id="launchStart" type="button" class="btn pri" disabled>Start</button>
+            <button id="launchConnect" type="button" class="btn pri" hidden>Connect</button>
+            <button id="launchStop" type="button" class="btn" disabled>Stop swarm</button>
+          </div>
+          <div id="launchCodeRow" class="row code" hidden>
+            <input id="launchCode" type="text" autocomplete="off" spellcheck="false" placeholder="Access code of the laptop" aria-label="Access code of the laptop">
+            <button id="launchCodeUse" type="button" class="btn">Use code</button>
+          </div>
+          <p id="launchNote" class="msg" role="status"></p>
+          <p id="launchError" class="msg" aria-live="polite"></p>
+        </section>
+
+        <section class="panel progress">
+          <div class="ph-h"><h2>Progress</h2></div>
+          <ol id="launchSteps" class="steps"></ol>
+          <div class="ph-h board-head"><h2>Topic checklist</h2><span id="boardMeta" class="meta"></span></div>
+          <div id="launchBoard" class="board" aria-live="off"></div>
+          <p class="hint">The terminal opened by ./run.sh shows each script in its own pane. Starting sends nothing to the drones.</p>
+          <button id="launchOpen" type="button" class="btn" disabled>Open pre-flight</button>
+        </section>
+      </section>
+    </main>
+  </div>
+  <!-- ═══════════ END SCREEN: START ═══════════ -->
+
+  <!-- ═══════════ BEGIN SCREEN: PRE-FLIGHT (css/preflight.css, js/preflight.js) ═══════════ -->
+  <div id="preflight" class="screen" hidden>
+    <main class="wrap">
+      <header class="top">
+        <div class="panel brand js-home" role="link" tabindex="0" title="Pre-flight / flight">
+          <span class="mk"><svg width="18" height="18" aria-hidden="true"><use href="#quad"/></svg></span><h1>Drona Aviation</h1>
+        </div>
+        <!-- Abort: the same control as on the flight screen (app.js wires every .js-targets and .js-abort) -->
+        <div class="panel kill">
+          <div class="sel js-targets" role="group" aria-label="Which drones Abort stops"></div>
+          <button type="button" class="abort js-abort">Abort</button>
+        </div>
+      </header>
+
+      <section class="body">
+        <aside class="panel checklist">
+          <div class="check-head">
+            <div class="ph-h"><h2>Pre-flight checklist</h2></div>
+            <div class="check-buttons">
+              <button id="runChecks" type="button" class="btn pri run">
+                <svg viewBox="0 0 12 12" aria-hidden="true"><use href="#play"/></svg><span id="runText">Run checklist</span>
+              </button>
+              <button id="startSwarm" type="button" class="btn pri run" title="Opens the flight view. It sends nothing" hidden>Start swarm</button>
+              <button id="resetChecks" type="button" class="btn">Reset</button>
+            </div>
+            <!-- manual confirmations and failed checks are asked here (filled by js/preflight.js) -->
+            <div id="ask" class="ask" aria-live="polite" hidden>
+              <span class="lbl"><span id="askKind"></span><span class="sep">|</span><span id="askStep"></span></span>
+              <b id="askTitle"></b>
+              <span id="askDetail" class="d"></span>
+              <div class="row">
+                <button id="askConfirm" type="button" class="btn pri sm">Confirm</button>
+                <button id="askHold" type="button" class="btn sm" title="Stops the run at this step. The page sends nothing">Hold</button>
+                <button id="askRerun" type="button" class="btn pri sm" title="Runs this check on the page again. Nothing is sent to the drones">Rerun step</button>
+              </div>
+            </div>
+          </div>
+          <ol id="checkList"></ol>
+        </aside>
+
+        <section class="panel fleet" aria-label="Pluto drone link"><div id="linkCards" class="link-cards"></div></section>
+
+        <section class="panel camp">
+          <div class="strip stats">
+            <div id="statArenaBox"><span class="lbl">Held area</span><b><span id="statArena"></span><small id="statArenaUnit">m</small></b></div>
+            <div title="Drones whose state messages say connected"><span class="lbl">Linked</span><b><span id="statLinked"></span><small id="statLinkedOf"></small></b></div>
+            <div title="Drones whose state messages say armed"><span class="lbl">Armed</span><b><span id="statArmed"></span><small id="statArmedOf"></small></b></div>
+          </div>
+          <div class="strip metrics">
+            <div><span class="lbl">Device</span><b id="factDevice"></b></div>
+            <div id="qualityBox" title="Share of the last 10 s with drone state messages, average of all drones"><span class="lbl">Link quality</span><b><svg class="sig" viewBox="0 0 16 12" width="16" height="12" aria-hidden="true"><rect x="0" y="8" width="3" height="4"/><rect x="4.3" y="5.5" width="3" height="6.5"/><rect x="8.6" y="3" width="3" height="9"/><rect x="12.9" y="0" width="3" height="12"/></svg><span id="factQuality"></span></b></div>
+            <div><span class="lbl">Band</span><b id="factBand"></b></div>
+          </div>
+          <div class="ph-h"><h2>Live feed</h2><span class="meta cam-name"></span></div>
+          <div class="feed-box"><div id="preFeed" class="feed-square"></div></div>
+          <p id="arenaNote" class="arena"></p>
+        </section>
+      </section>
+    </main>
+  </div>
+  <!-- ═══════════ END SCREEN: PRE-FLIGHT ═══════════ -->
+
+  <!-- ═══════════ BEGIN SCREEN: FLIGHT (css/flight.css, js/flight.js, js/views.js) ═══════════ -->
+  <div id="flight" class="screen" hidden>
+    <main class="wrap">
+      <header class="top">
+        <div class="panel brand js-home" role="link" tabindex="0" title="Pre-flight / flight">
+          <span class="mk"><svg width="18" height="18" aria-hidden="true"><use href="#quad"/></svg></span><h1>Drona Aviation</h1>
+        </div>
+
+        <div class="panel phase">
+          <div class="phase-head">
+            <h2 class="phase-title"><span id="phaseRound"></span><i id="phaseSep" hidden>›</i><span id="phaseTitle" hidden></span></h2>
+            <span class="phase-buttons"><button id="seeEvents" type="button" class="btn sm" aria-haspopup="dialog">Events <b id="eventCount"></b></button>
+              <button id="seeReport" type="button" class="btn sm">See report</button></span>
+          </div>
+          <ol id="segments" class="segments" aria-label="Flight steps"></ol>
+          <!-- one line: the running command, how far it is, the controller's warning and what comes next -->
+          <div class="command-line">
+            <p class="command"><i>›</i><span id="command"></span></p>
+            <p id="phaseDetail" class="phase-detail"></p>
+            <p id="commandNote" class="note" role="status"></p>
+            <p id="phaseNext" class="phase-next"></p>
+          </div>
+        </div>
+
+        <!-- the controller's commands (js/commandbar.js) -->
+        <div id="actions" class="cmds" role="group" aria-label="Commands"></div>
+
+        <!-- Abort: the same control as on the pre-flight screen -->
+        <div class="panel kill">
+          <div class="sel js-targets" role="group" aria-label="Which drones Abort stops"></div>
+          <button type="button" class="abort js-abort">Abort</button>
+        </div>
+      </header>
+
+      <section class="body">
+        <!-- three views (built by js/flight.js): the one in slot0 is large; a small one swaps in on click -->
+        <div class="stage">
+          <div id="slot0" class="slot large"></div>
+          <div id="slot1" class="slot small"></div>
+          <div id="slot2" class="slot small"></div>
+        </div>
+
+        <!-- drone cards and "Drone swarm" (they pick whose graphs show), then the graphs of the last seconds -->
+        <div class="side">
+          <div id="cards" class="cards"></div>
+          <section class="panel graph"><div class="ph-h"><h2><span id="g1Title"></span><i>|</i><small><span id="g1Unit"></span><b class="who"></b></small></h2><div class="lgd" id="g1Legend"></div></div><div class="plot"><svg id="g1Chart" role="img"></svg></div></section>
+          <section class="panel graph"><div class="ph-h"><h2><span id="g2Title"></span><i>|</i><small><span id="g2Unit"></span><b class="who"></b></small></h2><div class="lgd" id="g2Legend"></div></div><div class="plot"><svg id="g2Chart" role="img"></svg></div></section>
+          <section class="panel graph"><div class="ph-h"><h2><span id="g3Title"></span><i>|</i><small><span id="g3Unit"></span><b class="who"></b></small></h2><div class="lgd" id="g3Legend"></div></div><div class="plot"><svg id="g3Chart" role="img"></svg></div></section>
+        </div>
+      </section>
+    </main>
+  </div>
+  <!-- ═══════════ END SCREEN: FLIGHT ═══════════ -->
+
+  <!-- ═══════════ SCREEN: FLIGHT REPORT, built by js/report.js (css/report.css) ═══════════ -->
+  <div id="report" class="screen" hidden></div>
+
+  <!-- what happened in this session: faults, refusals, warnings of the controller (js/flight.js) -->
+  <dialog id="eventsDialog" class="cfm events" aria-label="Events">
+    <div class="row"><b id="eventsTitle">Events</b><button id="eventsClose" class="btn sm" type="button">Close</button></div>
+    <ol id="eventsList"></ol>
+  </dialog>
+
+  <!-- values of a command (js/commandbar.js) -->
+  <dialog id="cmdDialog" class="cfm cmd" aria-labelledby="cmdTitle">
+    <form id="cmdForm" novalidate>
+      <div class="row">
+        <button id="cmdSend" class="btn pri" type="submit">Send</button>
+        <button id="cmdCancel" class="btn" type="button">Cancel</button>
+      </div>
+      <h2 id="cmdTitle"></h2>
+      <p id="cmdText"></p>
+      <div id="cmdFields" class="cmd-fields"></div>
+      <div class="cmd-preview"><span>Sends on /swarm/command</span><code id="cmdPreview"></code></div>
+      <p id="cmdNote" class="cmd-note"></p>
+      <p id="cmdError" class="cmd-error" aria-live="polite"></p>
+      <p class="cmd-tip">Double-click a command: send the defaults. Enter sends, Esc closes.</p>
+    </form>
+  </dialog>
+
+  <!-- BEGIN SHARED: confirm dialog (app.js ask()) and scripts -->
+  <dialog id="dialog" class="cfm">
+    <h2 id="dialogTitle"></h2>
+    <p id="dialogText"></p>
+    <div class="row">
+      <button id="dialogCancel" class="btn" type="button">Cancel</button>
+      <button id="dialogOk" class="btn pri" type="button">OK</button>
+    </div>
+  </dialog>
+
+  <script src="js/setup.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/limits.js"></script>
+  <script src="js/boundaries.js"></script>
+  <script src="js/ros.js"></script>
+  <script src="js/model.js"></script>
+  <script src="js/commands.js"></script>
+  <script src="js/checklist.js"></script>
+  <script src="js/recorder.js"></script>
+  <script src="js/metrics.js"></script>
+  <script src="js/draw.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/feed.js"></script>
+  <script src="js/views.js"></script>
+  <script src="js/commandbar.js"></script>
+  <script src="js/launch.js"></script>
+  <script src="js/preflight.js"></script>
+  <script src="js/flight.js"></script>
+  <script src="js/report.js"></script>
+  <script src="js/demo.js"></script>
+  <script src="js/demo-faults-preflight.js"></script>
+  <script src="js/demo-faults-flight.js"></script>
+  <script src="js/demo-faults-report.js"></script>
+  <script src="js/keys.js"></script>
+  <script src="js/app.js"></script>
+  <!-- END SHARED -->
+</body>
+</html>

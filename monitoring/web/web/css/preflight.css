@@ -1,0 +1,149 @@
+/* PRE-FLIGHT screen (#preflight): its layout and its own parts. Shared components are in style.css. */
+
+/* --step: titles of the steps the list is not at (the light theme needs the darker grey to stay readable) */
+#preflight { --dk-ok: var(--g-line); --tick: var(--g); --step: var(--mute); }
+:root[data-theme="dark"] #preflight { --dk-ok: rgba(30, 123, 58, 0.5); --tick: #225e36; --step: var(--dim); }
+
+#preflight .top { grid-template-columns: minmax(0, 1fr) auto; }
+#preflight .body { display: grid; grid-template-columns: minmax(330px, 0.82fr) minmax(0, 1.2fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--gap); min-height: 0; }
+
+/* ---------------------------------------------------------------- checklist */
+#preflight .checklist { padding: 0; overflow: hidden; }
+#preflight .check-head { flex: none; padding: 14px 16px; background: var(--s2); border-bottom: 1px solid var(--line); }
+#preflight .check-head .ph-h { margin-bottom: 0; }
+#preflight .check-buttons { display: flex; gap: 8px; margin-top: 12px; }
+#preflight .check-buttons .btn { min-height: 43px; }
+#preflight .check-buttons .run { flex: 1; gap: 10px; }
+
+/* manual confirmations and failed checks are asked here */
+#preflight .ask { display: grid; gap: 4px; margin-top: 12px; padding: 10px 12px; background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: var(--r); }
+#preflight .ask .lbl { color: var(--amber); }
+#preflight .ask b { font-weight: 400; font-size: 13.5px; color: var(--tx-head); }
+#preflight .ask .d { font: 400 11px/1.45 var(--font); color: var(--dim); overflow-wrap: anywhere; }
+#preflight .ask .row { display: flex; gap: 8px; margin-top: 6px; }
+#preflight .ask.err { background: var(--red-soft); border-color: var(--red-line); }
+#preflight .ask.err .lbl { color: var(--red); }
+#preflight .ask.err .d { color: var(--text); }
+
+/* the steps: a tick box on a dotted line, the title, a tag for the step the list is at */
+#checkList { flex: 1; min-height: 0; overflow: auto; list-style: none; display: flex; flex-direction: column; padding: 4px 0; }
+#checkList li { position: relative; flex: 1 0 auto; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 12px; align-content: center; align-items: center; min-height: 34px; padding: clamp(4px, 0.9vh, 10px) 16px clamp(4px, 0.9vh, 10px) 14px; }
+#checkList li::before { content: ''; position: absolute; left: 26px; top: 0; bottom: 0; border-left: 2px dotted var(--line2); }
+#checkList li:first-child::before { top: 50%; }
+#checkList li:last-child::before { bottom: 50%; }
+#checkList li.pass::before { border-left-color: var(--g2); }
+#checkList .node { position: relative; z-index: 1; width: 18px; height: 18px; margin-left: 4px; background: var(--s1); border: 1.5px solid var(--line2); border-radius: var(--r-sm); }
+#checkList li.pass .node::before { content: ''; position: absolute; left: 50%; top: 50%; width: 4.5px; height: 9px; border: solid var(--tick); border-width: 0 2px 2px 0; transform: translate(-50%, calc(-50% - 1px)) rotate(45deg); }
+#checkList li.fail .node, #checkList li.held .node { border-color: var(--red); }
+#checkList .step-title { font-size: 12px; line-height: 1.35; font-weight: 500; letter-spacing: 0.025em; color: var(--step); transition: font-size 0.2s ease, color 0.2s ease; }
+#checkList .step-title em { display: inline-block; vertical-align: 2px; margin-left: 5px; padding: 0 4px; border: 1px solid var(--line2); font-size: 9.5px; font-weight: 500; line-height: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--step); }
+#checkList li.fail .step-title, #checkList li.held .step-title { color: var(--mute); }
+/* the step being checked or asked grows */
+#checkList li.waiting .step-title, #checkList li.confirm .step-title { font-size: 16px; font-weight: 600; letter-spacing: 0.01em; color: var(--tx-hero); }
+#checkList li.waiting, #checkList li.confirm { background: var(--s2); }
+#checkList li.waiting { box-shadow: inset 2px 0 var(--text); }
+#checkList li.confirm { box-shadow: inset 2px 0 var(--amber); }
+#checkList li.fail, #checkList li.held { box-shadow: inset 2px 0 var(--red); }
+
+/* ---------------------------------------------------------------- drone link cards */
+#preflight .fleet { padding: 16px 18px; }
+#preflight .link-cards { flex: 1 0 auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: center; gap: clamp(12px, 2.2vh, 20px); }
+#preflight .link-cards[data-count="1"] { grid-template-columns: minmax(0, 380px); justify-content: center; }
+#preflight .dk { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); gap: 1px; min-width: 0; background: var(--hair); border: 1px solid var(--dk-ok); border-radius: var(--r); overflow: hidden; }
+/* outline = link state */
+#preflight .dk.off { border-color: var(--red-line); }
+#preflight .dk.pairing { border-color: var(--line2); }
+#preflight .dk.pfail { border-color: var(--red); box-shadow: inset 0 0 0 0.5px var(--red); }
+#preflight .dk.lock { border-color: var(--amber-line); }
+#preflight .dk > * { min-width: 0; background: var(--s2); }
+#preflight .dk header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; background: var(--s3); }
+#preflight .dk .att { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(7px, 1.3vh, 12px); padding: clamp(10px, 2.2vh, 20px) 8px clamp(10px, 1.8vh, 16px); }
+#preflight .dk .adi { width: clamp(72px, 10.7vh, 120px); height: clamp(72px, 10.7vh, 120px); }
+#preflight .dk .cell { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 14px 22px; }
+#preflight .dk .cell .lbl { font-size: 11.5px; }
+#preflight .dk .cell b { font: 600 22px/1.1 var(--font); color: var(--tx-val); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#preflight .dk .cell b.lo { color: var(--amber); }
+#preflight .dk .cell b.dim { color: var(--dim); }
+/* a narrow card: the attitude on top, the battery under it, label left and value right */
+@container (max-width: 249px) {
+  #preflight .dk header { padding: 9px 12px; }
+  #preflight .dk .att, #preflight .dk .cell { grid-column: 1 / -1; }
+  #preflight .dk .cell { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; }
+  #preflight .dk .cell b { font-size: 18px; }
+}
+
+/* ---------------------------------------------------------------- stat tiles, link metrics, live feed */
+#preflight .camp { container-type: inline-size; }
+#preflight .strip { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: clamp(60px, calc(30vh - 168px), 112px); margin-bottom: 12px; background: var(--s2); border-radius: var(--r); overflow: hidden; }
+#preflight .strip > div { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-width: 0; padding: 0 6px; text-align: center; }
+#preflight .strip > div + div { border-left: 1px solid var(--hair); }
+#preflight .strip .lbl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#preflight .strip b { display: flex; align-items: baseline; justify-content: center; gap: 4px; max-width: 100%; white-space: nowrap; }
+#preflight .stats b { font: 600 15px/1.1 var(--font); color: var(--tx-num); }
+#preflight .stats .warn b, #preflight .stats .warn b small { color: var(--amber); }
+#preflight .stats b small { font: 400 11px var(--font); color: var(--mute); }
+#preflight .metrics b { align-items: center; gap: 8px; font: 500 14px/1.15 var(--font); color: var(--text); white-space: normal; }
+#preflight .sig { flex: none; }
+#preflight .sig rect { fill: var(--g); }
+#preflight .sig rect.off { fill: var(--line2); }
+#preflight #qualityBox.weak rect:not(.off) { fill: var(--amber); }
+#preflight #qualityBox.off b { color: var(--red); }
+@container (max-width: 379px) {
+  #preflight .stats b { font-size: 13.5px; }
+  #preflight .metrics b { font-size: 12px; }
+  #preflight .metrics b .sig { margin-right: -3px; }
+}
+/* the picture is a square as wide as the panel, smaller when the panel is too low for that */
+#preflight .feed-box { flex: 0 1 100cqw; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
+#preflight .feed-box .feed-square { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); }
+#preflight .arena { flex: none; margin-top: 8px; font: 400 11px/1.4 var(--font); color: var(--dim); text-align: center; }
+#preflight .arena.off { color: var(--amber); }
+
+/* ---------------------------------------------------------------- desktop: the screen fits the window */
+@media (min-width: 1180px) and (min-height: 620px) {
+  #preflight .wrap { height: 100vh; height: 100dvh; grid-template-rows: auto minmax(0, 1fr); }
+  #preflight .checklist { contain: size; }
+  #preflight .fleet, #preflight .camp { overflow: auto; }
+  /* the Abort control in one row, so that the header stays low */
+  #preflight .panel.kill { grid-auto-flow: column; grid-template-columns: auto 150px; align-content: center; align-items: center; gap: 12px; padding: 6px 8px; }
+  #preflight .kill .sb { flex: none; width: 40px; padding: 8px 0; }
+  #preflight .kill .abort { padding: 0 8px; white-space: nowrap; }
+}
+/* short laptop screens */
+@media (min-width: 1180px) and (min-height: 620px) and (max-height: 820px) {
+  #preflight { --gap: 16px; }
+  #preflight .wrap { padding: 16px 16px 24px; }
+  #preflight .check-head { padding: 10px 14px; }
+  #preflight .check-buttons { margin-top: 8px; }
+  #preflight .check-buttons .btn { min-height: 36px; }
+  #preflight .ask { margin-top: 8px; padding: 8px 10px; gap: 2px; }
+  #preflight .ask .row { margin-top: 4px; }
+  #preflight .fleet { padding: 12px 14px; }
+  #preflight .strip { margin-bottom: 8px; }
+  #preflight .strip > div { gap: 5px; }
+}
+/* ---------------------------------------------------------------- tablet: checklist on top, cards and camera side by side */
+@media (max-width: 1179px) {
+  #preflight .top { grid-template-columns: minmax(0, 1fr); }
+  #preflight .body { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; }
+  #preflight .checklist { grid-column: 1 / -1; }
+  #preflight .fleet, #preflight .camp { min-height: 340px; }
+  #preflight .strip { height: 80px; }
+}
+/* phone */
+@media (max-width: 760px) {
+  #preflight .body { grid-template-columns: minmax(0, 1fr); }
+  #preflight .link-cards { grid-template-columns: minmax(0, 1fr); }
+  #preflight .fleet { padding: 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #checkList li.waiting .node::after { content: ''; position: absolute; inset: -4px; border: 1px solid var(--text); border-radius: var(--r-sm); animation: pf-ping 1s steps(5) infinite; }
+  @keyframes pf-ping { to { inset: -9px; opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) { #checkList .step-title { transition: none; } }
+/* the narrowest phones: the link facts in one column so that no label is cut */
+@media (max-width: 360px) {
+  #preflight .strip.metrics { grid-template-columns: minmax(0, 1fr); }
+}
+/* the abort test: the motors spin */
+#preflight .ask.motors { border-color: var(--amber-line); background: var(--amber-soft); }

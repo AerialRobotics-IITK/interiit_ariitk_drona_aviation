@@ -1,8 +1,8 @@
 # Real-drone take-off investigation (drone 2, mocap profile), 26–27 Nov 2026
 
 Why does the real drone not take off and hold its position, while the same code flies in Gazebo? This page collects everything that was
-measured, what it proves, what is still open, and the plan to fix it. Every number comes from a flight log (`flight_logs/<run>/drone2.csv`),
-a ros2 bag (`~/.magis/bags/<name>`) or the drones log (`~/.magis/logs/real-mocap_<time>/drones.log`).
+measured, what it proves, what is still open, and the plan to fix it. Every number comes from a flight log (`logs/hardware/flight/<run>/drone2.csv`; before the restructure `flight_logs/<run>/`),
+a ros2 bag (`logs/hardware/bags/<name>`) or the drones log (`logs/system/real-mocap_<time>/drones.log`; both were under `~/.magis/` before).
 
 **Short answer.** Three things stack up during the first second after `TAKEOFF`:
 
@@ -50,11 +50,11 @@ TAKEOFF -> swarm_control_node (mission_decision.cpp: TAKING_OFF, controller IDLE
 
 | Tool | What it does |
 |---|---|
-| `make cam_check` / `mocap_check` / `drones_live` / `doctor` | one part at a time, no profile (`src/magis_bringup/debug/`) |
-| `make bag [NAME=..]` | records ALL topics into `~/.magis/bags/<NAME>_<UTC time>/`; **the domain must match the stack** (`ROS_DOMAIN_ID=21` for `swarm_up.sh`, 0 for a hand-started `make mocap`) |
-| `tmp/mocap_yaw.py` | temporary: mocap quaternion -> roll / pitch / yaw / body-axis headings, published on `/mocap_yaw/<body>/...` |
+| `make cam_check` / `mocap_check` / `drones_live` / `doctor` | one part at a time, no profile (`monitoring/debug/`) |
+| `make bag [NAME=..]` | records ALL topics into `logs/hardware/bags/<NAME>_<UTC time>/`; **the domain must match the stack** (`ROS_DOMAIN_ID=21` for `swarm_up.sh`, 0 for a hand-started `make mocap`) |
+| `localization/tools/mocap_yaw.py` | temporary: mocap quaternion -> roll / pitch / yaw / body-axis headings, published on `/mocap_yaw/<body>/...` |
 
-Note (27 Nov): the figure tools used in this investigation were replaced by `./analyze.sh` (root README, section 7).
+Note (27 Nov): the figure tools used in this investigation were replaced by `./docker/scripts/analyze.sh` (root README, section 7).
 
 ## 3. All runs (drone 2, real-mocap profile)
 
@@ -144,11 +144,11 @@ Throttle stick during the lift-off: 1660 us in every run, roll / pitch / yaw sti
 
 | Change | Where | State |
 |---|---|---|
-| Lift-off decided from odom z (`liftoff_source odom`, height 0.10 m, tolerance 0.02 m, odom lost 1 s, timeout 10 s) | `magisros/node.py`, tests `src/magisros/magisros/test/test_liftoff.py` (7 pass), in `make test` | uncommitted |
+| Lift-off decided from odom z (`liftoff_source odom`, height 0.10 m, tolerance 0.02 m, odom lost 1 s, timeout 10 s) | `magisros/node.py`, tests `control/magisros/magisros/test/test_liftoff.py` (7 pass), in `make test` | uncommitted |
 | "Already flying" from odom (0.10 m above the floor z), barometer only as fallback | `node.py` | uncommitted |
 | Start-up and `take_off` log lines say which height source runs and the numbers | `node.py` | uncommitted |
 | New QTM body for drone 2 (upright, nose +x = yaw 0) | QTM | done by the operator |
-| Debug targets, bag recording | `debug.mk` | pushed (`057ede1`); its figure tools were later replaced by `./analyze.sh` |
+| Debug targets, bag recording | `debug.mk` | pushed (`057ede1`); its figure tools were later replaced by `./docker/scripts/analyze.sh` |
 | **2.4, simplified: cmd_pos take-off is now the ONLY path** (no `handoff_mode` toggle, no `at_lift` blind climb, no drift guard: there is nothing left to drift-guard against). `take_off` always publishes `cmd_pos` the instant it is accepted; the existing swarm controller (unchanged) holds x/y/yaw and climbs the whole way itself from the first tick. `_climb_to` and the 2.2 drift guard were removed outright rather than kept as an unused option (27 Nov, at the operator's request after comparing all three in Gazebo) | `magisros/node.py` (`request_takeoff`, `_watch_liftoff`), tests in `test_liftoff.py` (pass) | **implemented, uncommitted, validated in Gazebo twice (27 Nov): cmd_pos sent at take_off, "lift-off crossed" logged ~0.10 m, TAKING_OFF -> HOVER in 7.2 s (baseline-with-blind-climb was 7.6 s), pos err rms 0.02-0.10 m. NOT yet on a real drone** |
 
 ## 6. The solution
@@ -195,9 +195,9 @@ time, body-frame drift direction, commanded-vs-measured direction after the hand
 | 2.6 | **(later) z without the barometer:** `z_mode: direct` exists in the controller, but `magisros` refuses `ANGLE` while armed (`command.py`); needs a safe armed ANGLE switch and a direct-throttle test | `command.py`, `low_level_controller.yaml` | Gazebo, tethered real test | climb follows the mocap z, independent of the barometer |
 
 ### Phase 3 – the test protocol (every real take-off)
-1. Drone level, **nose along +x**, at the arena centre; check `tmp/mocap_yaw.py` reads yaw ~0, z up +1.
+1. Drone level, **nose along +x**, at the arena centre; check `localization/tools/mocap_yaw.py` reads yaw ~0, z up +1.
 2. `ROS_DOMAIN_ID=<stack domain> make bag NAME=takeoff_<drone>_<n>` before `ARM`; `TAKEOFF 0.6` (the minimum since 1 Dec, `mission.takeoff_min_height`); hand on `KILL`; net or tether.
-3. Afterwards: `make takeoff_metrics BAG=..` and `./analyze.sh <experiment> <test>`; write the row into section 3.
+3. Afterwards: `make takeoff_metrics BAG=..` and `./docker/scripts/analyze.sh <experiment> <test>`; write the row into section 3.
 4. **Accepted take-off:** hand-off in < 1.5 s, drift at the hand-off < 15 cm, peak gyro roll rate < 0.6 rad/s, HOVER reached, max distance from the
    start < 40 cm in the first 5 s.
 
@@ -235,7 +235,7 @@ Flown for real (drone2, `real-mocap`), log `~/.magis/logs/real-mocap_20261127_10
 * Never decide anything from the firmware altitude indoors (lift-off, "flying", landing): use the mocap z.
 * Do not lower `liftoff_height` below ~0.08 m: a rocking drone raises its body origin by up to 2.7 cm without flying (`223516`).
 * Record bags on the stack's domain (21 for `swarm_up.sh`, 0 for a hand-started `make mocap`): wrong domain = empty bag.
-* Define every QTM body level with the nose along +x; check with `tmp/mocap_yaw.py` (yaw ~0, z up +1) before flying.
+* Define every QTM body level with the nose along +x; check with `localization/tools/mocap_yaw.py` (yaw ~0, z up +1) before flying.
 * Take off soon after `ARM` (the barometer drifts while the motors idle).
 * `magisros` runs from `~/drona/pro/interiit_ariitk_drona_aviation`; the older clone `~/drona/interiit_ariitk_drona_aviation` still has the
   barometer lift-off. The start-up log line says which code runs.

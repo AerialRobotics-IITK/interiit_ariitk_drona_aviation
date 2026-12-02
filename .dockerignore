@@ -7,9 +7,9 @@ log/
 **/*.pyc
 .pytest_cache/
 docs/
-testing/
-calibration/output/
+docs/testing/
+localization/calibration/output/
 **/*.csv
 **/*.zip
-src/MagisV2/Build/
-src/MagisV2/obj/
+sim/MagisV2/Build/
+sim/MagisV2/obj/
