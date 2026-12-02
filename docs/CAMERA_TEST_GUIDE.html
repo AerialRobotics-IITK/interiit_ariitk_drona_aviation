@@ -274,7 +274,7 @@ was briefly LOST. Before the next try: yaw about 0 with the nose along +x (turn 
 
 <h3>8.6 Is the drone on the WiFi?</h3>
 <pre>make drones_check                                                 <span class="c"># reachable? port 23? IP moved (by MAC)?</span>
-nmap -Pn -n -p 23 192.168.1.173 192.168.1.77 192.168.1.55 192.168.1.142   <span class="c"># drones 1, 2, 3, 4: "open" = link server answering</span></pre>
+nmap -Pn -n -p 23 192.168.0.137 192.168.0.47 192.168.0.225 192.168.0.161<span class="c"># drones 1, 2, 3, 4: "open" = link server answering</span></pre>
 <p class="small">"filtered" = drone off or not on this WiFi. Confirm the identity by the MAC (<code>ip neigh</code>) against <code>drones.yaml</code>.
 Then <code>make drones_live IDS=1</code> (propellers off) for connected / imu / attitude / battery. Our PC must be on the router WiFi, not the drone's hotspot.</p>
 
