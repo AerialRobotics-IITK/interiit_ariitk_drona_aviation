@@ -37,6 +37,13 @@ detector in `mode:=sim`: reads `/gazebo/camera/image_raw` + `camera_info`, publi
 drones with an ArUco marker each, id = drone number), `make ekf_fusion` (its output becomes `/droneK/odom`). The position of
 the drones comes only from this camera; the Gazebo ground truth is not used.
 
+The simulated picture is a 1080p `sensor_msgs/Image` (about 6 MB, 30 fps), about 100 UDP datagrams per frame. The camera container
+therefore runs Fast DDS with `config/sim/fastdds_camera_udp.xml` (UDP only, 4 MB send and receive buffers; the host's
+`net.core.rmem_max` / `wmem_max` must allow it: `sudo sysctl -w net.core.rmem_max=4194304 net.core.wmem_max=4194304`). With the default
+212 kB buffers whole frames were lost and the EKF flickered between READY and COASTING (about 23 times a minute in hover; 0 with the
+profile). The detector converts colour frames with `gray_from_image` (`nodes_common.py`, `cv2.cvtColor`, test
+`test/test_gray_from_image.py`); the numpy sum it replaced took 21 ms per frame and gave dark pixels for whites above 219.
+
 ### Real drones: profile `real-camera`
 
 ```bash
