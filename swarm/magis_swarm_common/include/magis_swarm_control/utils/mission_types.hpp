@@ -114,6 +114,10 @@ const char* toString(FaultState s);
 const char* toString(ControllerState s);
 const char* toString(OperatorCommandType t);
 const char* toString(DroneAction a);
-std::string toString(const OperatorCommand& c);  // e.g. "FORMATION 4 circle"
+std::string toString(const OperatorCommand& c);  // e.g. "FORMATION 4 circle" (the log line: it does not list every field)
+
+// true when two commands ask for exactly the same thing: every field except `stamp` (the time it was typed) is compared, a NaN angle equals a NaN angle.
+// toString() cannot serve for this, it leaves out the drone and point of GOTO and the k and speed of WAVE.
+bool sameCommand(const OperatorCommand& a, const OperatorCommand& b);
 
 }  // namespace magis_swarm_control

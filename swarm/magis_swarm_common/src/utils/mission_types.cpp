@@ -116,4 +116,11 @@ std::string toString(const OperatorCommand& c) {
   return o.str();
 }
 
+bool sameCommand(const OperatorCommand& a, const OperatorCommand& b) {
+  const bool same_angle = (std::isnan(a.angle_deg) && std::isnan(b.angle_deg)) || a.angle_deg == b.angle_deg;
+  return a.type == b.type && a.num_drones == b.num_drones && a.radius == b.radius && same_angle && a.shape == b.shape &&
+         a.values == b.values && a.z_k == b.z_k && a.speed == b.speed && a.height == b.height && a.target == b.target &&
+         a.has_point == b.has_point && a.point == b.point;
+}
+
 }  // namespace magis_swarm_control

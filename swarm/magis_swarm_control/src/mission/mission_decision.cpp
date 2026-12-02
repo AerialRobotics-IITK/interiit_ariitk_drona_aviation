@@ -854,10 +854,15 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
 bool MissionDecision::inFormationState() const { return isFormationState(state_); }
 
 // keeps a command until the swarm is back in HOVER
+// A queued command is not an issue of the state that is running (it is listed on the 'queued' line of the status blocks), and the
+// same command typed again at once (a key pressed three times) is queued only once.
 void MissionDecision::queueCommand(const OperatorCommand& cmd, MissionOutput& out) {
+  if (!pending_.empty() && sameCommand(pending_.back(), cmd)) {
+    out.log_lines.push_back("already queued: " + toString(cmd) + " (once is enough)");
+    return;
+  }
   pending_.push_back(cmd);
   out.log_lines.push_back("queued: " + toString(cmd) + " (runs once the swarm is back in HOVER)");
-  report_.add("queued " + toString(cmd));
 }
 
 // the move group the plan cursor points at, nullptr if there is none
@@ -1019,6 +1024,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   request_.spacing = spacing;
   request_.line_axis = f.line_axis;
   if (!formationSlotsInView(cmd, out)) return;
+  markParkSpotsInView(out);
 
   const bool circle = cmd.shape == "circle";
   const FlightState flight = circle ? FlightState::FORMATION_MAKING_CIRCLE : FlightState::FORMATION_MAKING_LINEAR;
@@ -1038,6 +1044,26 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   out.log_lines.push_back(std::string("[STAGE] ") + toString(state_) + ": PLANNING (" + std::to_string(cmd.num_drones) +
                           " drones, shape " + cmd.shape + ")");
   high_.requestPlan(request_, snap_);
+}
+
+// Parking spots (planner.park_spots, level 3 of the planner) that lie outside the clear camera view at the parking height are
+// switched off for this request: the view's force field holds a drone off such a spot and its move group never settles
+// (2 Dec 2026: L3 parked drone1 at y = 1.0 m, the view ended at y = 0.7 m, SETTLE waited for ever).
+void MissionDecision::markParkSpotsInView(MissionOutput& out) {
+  const PlannerParams& pl = params_.high_level.planner;
+  request_.park_spot_usable.assign(pl.park_spots.size() / 2, 1);
+  if (!view_.valid()) return;
+  const double park_z = request_.centre.z() + pl.park_layer_dz;
+  std::string dropped;
+  for (size_t k = 0; k + 1 < pl.park_spots.size(); k += 2) {
+    const Vec3 spot(pl.park_spots[k], pl.park_spots[k + 1], park_z);
+    if (clearOfViewEdge(view_, spot, params_.safety.view.field_width)) continue;
+    request_.park_spot_usable[k / 2] = 0;
+    dropped += (dropped.empty() ? "" : ", ") + std::string("(") + fmt("%.2f", spot.x()) + ", " + fmt("%.2f", spot.y()) + ")";
+  }
+  if (!dropped.empty())
+    out.log_lines.push_back("[FORMATION] parking spots outside the clear camera view at z = " + fmt("%.2f", park_z) +
+                            " m, not used: " + dropped);
 }
 
 // The slots of request_ must lie field_width inside the camera's usable view at the formation height: closer, the force field holds the
@@ -1368,6 +1394,33 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
           checker_.reset();
           setStage(FormationStage::HOLD, "all move groups done", now, out);
         }
+      } else if (now - stage_since_ > m.settle_timeout) {
+        // never hang: a drone that cannot reach its target (held off by the camera view's force field, a stuck motor, a bad
+        // reference) ends the formation with an issue, every participant holds where it is (inside the clear view) and the swarm
+        // returns to HOVER, where the operator can try again
+        std::string off;
+        for (size_t i = 0; i < who.size(); ++i) {
+          const double e = (targets[i] - snap_.drones[who[i]].position).norm();
+          if (e > m.settle_tol) off += (off.empty() ? "" : ", ") + names_[who[i]] + " " + fmt("%.2f", e) + " m";
+        }
+        // a drone that was parked (level 3 of the planner, park_layer_dz below the formation) holds in that layer, not at the formation height
+        std::string parked;
+        for (DroneId id : participants_)
+          if (snap_.drones[id].position.z() < request_.centre.z() + 0.5 * params_.high_level.planner.park_layer_dz)
+            parked += (parked.empty() ? "" : ", ") + names_[id];
+        warn("[SETTLE] not settled after " + fmt("%.1f", m.settle_timeout) + " s (worst mean error " + fmt("%.2f", fc.worst_mean) +
+                 " m); off target: " + (off.empty() ? std::string("none above settle_tol (the peak limit blocked)") : off) +
+                 "; the formation ends, the drones hold where they are" +
+                 (parked.empty() ? std::string() : "; " + parked + " stays in the parking layer (send GOTO or a new FORMATION to bring it back)"),
+             out);
+        high_.stopMoveGroup();
+        for (DroneId id : participants_) {
+          Vec3 hold = snap_.drones[id].position;
+          if (view_.valid()) hold = pullIntoView(view_, hold, params_.safety.view.field_width);
+          high_.setHold(id, hold);
+        }
+        clearExistingFormation("SETTLE timed out", out);
+        endFormation("SETTLE timeout", now, out);
       }
       break;
     }

@@ -54,6 +54,8 @@ std::vector<std::string> validate(const MissionParams& p) {
   nonNegative(o, "hover_hold_time", p.hover_hold_time);
   positive(o, "settle_tol", p.settle_tol);
   positive(o, "settle_peak_tol", p.settle_peak_tol);
+  positive(o, "settle_timeout", p.settle_timeout);
+  if (p.settle_timeout < 2.0 * p.hover_hold_time) o.push_back("settle_timeout must be at least 2 x hover_hold_time (the flight comes first, then the hold window)");
   nonNegative(o, "takeoff_max_view_pull", p.takeoff_max_view_pull);
   if (p.settle_peak_tol < p.settle_tol) o.push_back("settle_peak_tol must be at least settle_tol");
   nonNegative(o, "command_hold", p.command_hold);

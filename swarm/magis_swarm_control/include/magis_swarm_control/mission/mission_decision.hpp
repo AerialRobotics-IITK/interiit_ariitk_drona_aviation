@@ -95,6 +95,7 @@ class MissionDecision {
   // formation states (S7/S8)
   void startFormation(const OperatorCommand& cmd, double now, MissionOutput& out);
   bool formationSlotsInView(const OperatorCommand& cmd, MissionOutput& out);   // false: a slot is too near the camera view edge (refused)
+  void markParkSpotsInView(MissionOutput& out);   // request_.park_spot_usable: only the parking spots inside the clear camera view
   void updateFormation(double now, MissionOutput& out);
   void setStage(FormationStage stage, const char* why, double now, MissionOutput& out);
   bool startSpread(double now, MissionOutput& out);             // false: starts already clear (or spread off / impossible -> refused)
