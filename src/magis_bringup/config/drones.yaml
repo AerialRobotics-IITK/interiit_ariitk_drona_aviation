@@ -13,7 +13,7 @@
 # Reserve each IP for the drone's MAC in the router (DHCP reservation) so it does not move.
 
 router:
-  ssid: Qualisys
+  ssid: Qualisys                     # 2 Dec 2026: a move of drones 1 and 4 to ariitk was undone, all back on Qualisys (MODE 3)
   subnet: 192.168.1.0/24
 
 # Four drones: the drone NUMBER = the ArUco id of its marker (1 to 4 at most). You choose the drones of an experiment when you start:
@@ -22,7 +22,7 @@ router:
 # Without a list (make drones), the entries with `enabled: true` are used.
 # All four drones have their real ip and mac now. Reserve each IP for its MAC in the router so it does not move (see "Put a Pluto on the router").
 drones:
-  - aruco_id: 1                      # the id of the ArUco marker on this drone = the drone number (/drone1)
+  - aruco_id: 1                      # the id of the ArUco marker on this drone = the drone number (/drone1); on Qualisys, MODE 3 (2 Dec)
     ip: 192.168.1.173
     port: 23
     mac: "2c:f4:32:51:af:3b"

@@ -108,7 +108,8 @@ int main(int argc, char** argv) {
   }
   const Counters& c = r.counters;
   std::cout << "{" << counterJson("cam_pos", c.cam_pos) << "," << counterJson("cam_yaw", c.cam_yaw) << ","
-            << counterJson("cam_vel", c.cam_vel) << "," << counterJson("fc_att", c.fc_att) << ","
+            << counterJson("cam_vel", c.cam_vel) << "," << counterJson("cam_vel_diff", c.cam_dvel) << ","
+            << counterJson("fc_att", c.fc_att) << ","
             << counterJson("tof", c.tof) << "," << counterJson("gravity", c.gravity) << ","
             << "\"imu\":{\"samples\":" << c.imu_samples << ",\"restamped\":" << c.imu_restamped
             << ",\"out_of_order\":" << c.imu_out_of_order << ",\"gaps\":" << c.imu_gaps << "},"
