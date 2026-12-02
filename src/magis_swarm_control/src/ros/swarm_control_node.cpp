@@ -302,6 +302,7 @@ void SwarmControlNode::controlTick() {
       LowLevelController::Output o = low_level_[i].update(snap.drones[i], d, now, dt, override_velocity);
       sticks[i] = o.command;
       debug[i] = o.debug;
+      if (view_->valid()) debug[i].view_depth = view_->depth(snap.drones[i].position);   // shown in the drone pane (tracking topic)
       reportLimits(i, o.debug.limits, now, out);
       for (const auto& m : o.messages) out.log_lines.push_back(m);
       active[i] = true;
