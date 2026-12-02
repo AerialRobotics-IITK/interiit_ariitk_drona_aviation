@@ -82,7 +82,11 @@ Ekf2Node::Ekf2Node() : rclcpp::Node("ekf2_node") {
   info << "mode " << mode << ": drones";
   for (int id : np.drones) info << " " << id;
   info << ", camera raw PnP"
-       << (p.camera.use_velocity ? " +velocity" : "") << (p.fc_attitude.enabled ? " +FC attitude" : "")
+       << (p.camera.use_velocity ? " +velocity" : "")
+       << (p.camera_velocity.enabled ? " +camera velocity (gated at p " + std::to_string(p.camera_velocity.gate_probability).substr(0, 5) +
+                                            ", cap " + std::to_string(p.camera_velocity.max_residual).substr(0, 4) + " m/s)"
+                                      : "")
+       << (p.fc_attitude.enabled ? " +FC attitude" : "")
        << (p.tof.enabled ? " +ToF" : "") << (p.baro.enabled ? " +baro" : "") << ", horizon "
        << (p.filter.horizon_adaptive ? "adaptive <= " : "") << p.filter.horizon_delay << " s, output "
        << (p.filter.output_mode == OutputMode::kReintegrate ? "reintegrate" : "predictor")
@@ -269,6 +273,22 @@ void Ekf2Node::publishDiagnostics() {
       return std::to_string(c.fused) + "/" + std::to_string(c.rejected) + "/" + std::to_string(c.late);
     };
     const Counters& c = g.counters;
+    if (ekf_params_.camera_velocity.enabled) {   // rejection rate of the camera velocity over 5 s
+      if (d.vel_window_t0 < 0.0 || now < d.vel_window_t0) {
+        d.vel_window_t0 = now;
+        d.vel_fused0 = c.cam_dvel.fused;
+        d.vel_rejected0 = c.cam_dvel.rejected;
+      } else if (now - d.vel_window_t0 >= 5.0) {
+        const long fu = c.cam_dvel.fused - d.vel_fused0, rj = c.cam_dvel.rejected - d.vel_rejected0;
+        const double rate = fu + rj > 0 ? static_cast<double>(rj) / static_cast<double>(fu + rj) : 0.0;
+        if (fu + rj >= 20 && rate > ekf_params_.camera_velocity.warn_reject_rate)
+          RCLCPP_WARN(get_logger(), "drone%d: camera velocity rejected %.0f %% over 5 s (%ld of %ld): spikes, or the filter "
+                                    "velocity is off", d.id, 100.0 * rate, rj, fu + rj);
+        d.vel_window_t0 = now;
+        d.vel_fused0 = c.cam_dvel.fused;
+        d.vel_rejected0 = c.cam_dvel.rejected;
+      }
+    }
     kvp("published", std::to_string(d.published));
     kvp("horizon_s", num(g.horizon));
     kvp("camera_age_s", num(g.camera_age));
@@ -281,6 +301,8 @@ void Ekf2Node::publishDiagnostics() {
     kvp("fused/rejected/late cam_pos", cnt(c.cam_pos));
     kvp("fused/rejected/late cam_yaw", cnt(c.cam_yaw));
     kvp("fused/rejected/late cam_vel", cnt(c.cam_vel));
+    kvp("fused/rejected/late cam_vel_diff", cnt(c.cam_dvel));
+    kvp("test_ratio_vel", num(g.test_ratio_vel));
     kvp("fused/rejected/late fc_att", cnt(c.fc_att));
     kvp("fused/rejected/late tof", cnt(c.tof));
     kvp("imu samples/restamped/gaps", std::to_string(c.imu_samples) + "/" + std::to_string(c.imu_restamped) + "/" +

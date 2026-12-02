@@ -22,6 +22,12 @@ std::vector<std::string> validate(const Ekf2Params& p) {
   need(v, p.camera.yaw_noise > 0.0 && p.camera.vel_noise > 0.0, "camera.yaw_noise / vel_noise must be > 0");
   need(v, p.camera.pos_gate > 0.0 && p.camera.yaw_gate > 0.0 && p.camera.vel_gate > 0.0, "camera gates must be > 0");
   need(v, p.camera.rate_limit >= 0.0, "camera.rate_limit must be >= 0");
+  const CameraVelocityParams& cv = p.camera_velocity;
+  need(v, cv.min_dt > 0.0 && cv.max_dt > cv.min_dt, "need 0 < camera_velocity.min_dt < camera_velocity.max_dt");
+  need(v, cv.noise > 0.0 && cv.noise_scale > 0.0, "camera_velocity.noise / noise_scale must be > 0");
+  need(v, cv.gate_probability > 0.0 && cv.gate_probability < 1.0, "camera_velocity.gate_probability must be in (0, 1)");
+  need(v, cv.max_residual > 0.0, "camera_velocity.max_residual must be > 0");
+  need(v, cv.warn_reject_rate > 0.0 && cv.warn_reject_rate <= 1.0, "camera_velocity.warn_reject_rate must be in (0, 1]");
   need(v, p.fc_attitude.noise > 0.0 && p.fc_attitude.gate > 0.0, "fc_attitude noise / gate must be > 0");
   need(v, p.gravity.noise > 0.0 && p.gravity.gate > 0.0, "gravity noise / gate must be > 0");
   need(v, p.tof.noise > 0.0 && p.tof.gate > 0.0, "tof noise / gate must be > 0");
