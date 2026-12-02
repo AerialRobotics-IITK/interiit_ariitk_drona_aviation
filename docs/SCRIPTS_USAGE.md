@@ -1,6 +1,6 @@
 # Drona / ARIITK drone swarm: how to use it
 
-This repository flies a small swarm (up to 4) of Pluto drones indoors. The drones find their position in one of two ways:
+This repository flies a small swarm (up to 4; the Gazebo simulation takes up to 10) of Pluto drones indoors. The drones find their position in one of two ways:
 from the **mocap** (the lab's motion capture) or from a **camera** on the roof that sees an **ArUco marker** on each drone.
 
 **First time in the lab? Read [docs/MOCAP_README.md](MOCAP_README.md): the lab setup and the mocap (lab PC files, mocap, drones, order of the day). The camera (lens and pose): [localization/calibration/README.md](../localization/calibration/README.md).**
@@ -52,7 +52,7 @@ Always start terminal 1 first and wait for the **green READY bar** at the bottom
 
 Write the drones of **today's experiment** after the experiment name: `1,2,3` or `1 2 3` or `drone1,drone2`.
 
-* Use 1 to 4 drones, each one once.
+* Use 1 to 4 drones (1 to 10 in Gazebo), each one once.
 * The address (IP) of each drone is in `config/drones.yaml`. Only the drones you list are used; the others are left alone.
   All four drones have their real address now (drone 4 = Pluto_2026_2544). Check them with `make drones_check`.
 * **Gazebo** takes the same lists (`4`, `1,3`, ...): drone K is simulated as `/droneK` with ArUco marker K.
@@ -436,7 +436,7 @@ Closing the terminal window does **not** stop anything. Always use a stop comman
 | What you see | What to do |
 |---|---|
 | Red bar `STOPPED at '<step>' ... Missing: drones drone2 (...)` | The bar says which drone and which topics. Check that drone (power, WiFi) or marker or mocap, then `./docker/scripts/swarm_up.sh stop` and start again. More detail is in `logs/system/<experiment>_<time>/gate_<step>.log`. |
-| `the drones are numbered 1 to 4`, `at most 4 drones`, `listed twice` | Fix your list: numbers 1 to 4, each one once. |
+| `the drones are numbered 1 to 4`, `max 4 drones`, `gazebo: 1 to 10 drones`, `listed twice` | Fix your list: numbers 1 to 4 (1 to 10 in Gazebo), each one once. |
 | `drone 3 is not in drones.yaml` | Add its entry (`aruco_id`, `ip`, `port`, `mac`) to `config/drones.yaml`. |
 | Mocap check fails for a drone | Is the lab sender running with that drone in `drones:=...` and the right `target_ip`? Is the drone tracked in QTM? Try `make mocap_probe`. |
 | `cannot start: missing calibration` | `real_mocap_camera` needs both camera files (section 6). |
