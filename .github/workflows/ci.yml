@@ -27,3 +27,24 @@ jobs:
 
       - name: make test
         run: make test
+
+  # the web console (monitoring/web): no Docker or ROS needed, a few seconds
+  console-tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: console tests (node)
+        working-directory: monitoring/web
+        run: node --test tests/*.test.js
+
+      - name: console tests (python)
+        working-directory: monitoring/web
+        run: |
+          python3 -m pip install pyyaml
+          python3 -I -m unittest discover -s tests -p "test_*.py"
