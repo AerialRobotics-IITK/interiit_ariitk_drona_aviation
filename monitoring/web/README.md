@@ -6,7 +6,7 @@ Its paths follow the repository layout (`config/`, `docker/scripts/`, `safety/pr
 A web page for the swarm (1 to 4 drones) with four screens: **start**, **pre-flight**, **flight** and **flight report**.
 The start screen runs the swarm scripts on the laptop. It has an **Abort** button, **all the controller's commands** on
 the flight screen (a popup asks for the values) and an **abort test** in the checklist that arms the drones for two
-seconds. Every command also has a **key** (A arm, T takeoff, C formation circle, N formation line, W wave, G go to, S stop, L land, I status, K abort; table under "Keyboard"). The console does not edit the repository's files; the scripts it starts write what they always write (the saved
+seconds. Every command also has a **key** (A arm, T takeoff, C formation circle, N formation line, W wave, G go to, S stop, L land, K abort; table under "Keyboard"). The console does not edit the repository's files; the scripts it starts write what they always write (the saved
 use case, recordings, `logs/`).
 
 Version 4 started as a copy of version 3 (`~/drona-web-controller-v3`), which sends only Takeoff, Land, Abort and the
@@ -155,7 +155,7 @@ The letter is printed on each button. Ignored while a field has the focus, with 
 |---|---|---|
 | **A** / **T** / **W** / **G** | flight screen | Arm / Takeoff / Wave / Go to (press again = send) |
 | **C** / **N** | flight screen | Formation **c**ircle / formation li**n**e: opens the popup on that shape, the same key again sends, the other key switches the shape |
-| **S** / **I** | flight screen | Stop / Status (sent at once, no popup) |
+| **S** | flight screen | Stop (sent at once, no popup) |
 | **L** | flight screen | Land (press again = send) |
 | **K** | every screen | Abort: asks at the button, **K** again confirms, Escape cancels |
 | **1** to **4**, **0** | every screen | Abort only that drone / all drones again (the same choice as the D1 ... All buttons) |
@@ -181,7 +181,6 @@ The letter is printed on each button. Ignored while a field has the focus, with 
 | Go to | **G** | drone, and a point or another drone | `GOTO d x y z`, `GOTO a b` | hover; queued |
 | Stop | **S** | nothing: sent at once | `STOP` | a formation or wave is running |
 | Land | **L** | confirm | `LAND` | a drone is in the air |
-| Status | **I** | nothing: sent at once | `STATUS` | connected |
 
 `KILL` is the **Abort** button (key **K**; **1** to **4** choose one drone, **0** all). Arm is on the flight screen, which opens from the checklist (**Start swarm**) or by itself
 when the swarm is armed from the laptop. Commands typed in `./docker/scripts/swarm_commands.sh` keep working.

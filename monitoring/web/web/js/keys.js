@@ -1,6 +1,6 @@
 // Keyboard shortcuts of the controller page. A letter does what a click on its button does; the same letter again does
 // what a double click does (sends with the values the popup shows):
-//   flight screen:  A Arm  T Takeoff  C Formation circle  N Formation line  W Wave  G Go to  S Stop  L Land  I Status
+//   flight screen:  A Arm  T Takeoff  C Formation circle  N Formation line  W Wave  G Go to  S Stop  L Land
 //   every screen:   K Abort (asks; K again confirms)   1-4 Abort only that drone   0 Abort all drones again
 //   Escape closes the popup or the question (commandbar.js, app.js). Keys are ignored while a field has the focus,
 //   with Ctrl / Alt / Meta held, and while a key is held down (no auto-repeat), so a held key can never send.
