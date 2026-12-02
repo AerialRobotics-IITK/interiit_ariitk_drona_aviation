@@ -18,7 +18,7 @@ DRONA WEB CONTROLLER - QUICK USER GUIDE
 - Start: Select use case and drones D1-D4, press Start. Wait for bring-up steps to complete.
 - Pre-flight: Run 9-step checklist. Arm is enabled only after checklist passes.
 - Flight: Use command buttons. Abort is available on every screen.
-- Keyboard: A Arm, T Takeoff, C Formation circle, N Formation line, W Wave, G Go to, S Stop, L Land, I Status; press a letter again to send with the defaults. K = Abort (asks, K again confirms), 1-4 = abort only that drone, 0 = all. Esc closes a popup.
+- Keyboard: A Arm, T Takeoff, C Formation circle, N Formation line, W Wave, G Go to, S Stop, L Land; press a letter again to send with the defaults. K = Abort (asks, K again confirms), 1-4 = abort only that drone, 0 = all. Esc closes a popup.
 - Report: Review flight verdict and graphs after landing.
 
 4. Flight Commands
@@ -29,7 +29,6 @@ DRONA WEB CONTROLLER - QUICK USER GUIDE
 - Go to: GOTO d x y z (hover)
 - Stop: STOP (formation/wave running)
 - Land: LAND (airborne)
-- Status: STATUS (connected)
 
 Notes: Grey button = controller will refuse (see tooltip). Point drone noses along +x before takeoff. Commands during formation are queued.
 

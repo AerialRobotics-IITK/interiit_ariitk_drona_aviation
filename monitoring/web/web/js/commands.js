@@ -166,12 +166,6 @@
       fields: () => [],
       build: () => line('LAND'),
     },
-    {
-      word: 'STATUS', key: 'I', label: 'Status', popup: false,
-      why: () => '',
-      fields: () => [],
-      build: () => line('STATUS'),
-    },
   ];
 
   // the fields of a command with the values chosen so far filled in: { fields, values }

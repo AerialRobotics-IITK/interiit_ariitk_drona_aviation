@@ -15,13 +15,13 @@ const sent = (word, typed = {}) => {
   return out.line || `error: ${out.error}`;
 };
 
-test('every command but KILL has a button; STOP and STATUS need no popup', () => {
-  assert.deepStrictEqual(DW.commands.map((c) => c.word), ['ARM', 'TAKEOFF', 'FORMATION', 'WAVE', 'GOTO', 'STOP', 'LAND', 'STATUS']);
-  assert.deepStrictEqual(DW.commands.filter((c) => !c.popup).map((c) => c.word), ['STOP', 'STATUS']);
+test('every command but KILL has a button; STOP needs no popup', () => {
+  assert.deepStrictEqual(DW.commands.map((c) => c.word), ['ARM', 'TAKEOFF', 'FORMATION', 'WAVE', 'GOTO', 'STOP', 'LAND']);
+  assert.deepStrictEqual(DW.commands.filter((c) => !c.popup).map((c) => c.word), ['STOP']);
 });
 
 test('commands without values', () => {
-  for (const word of ['ARM', 'STOP', 'LAND', 'STATUS']) assert.strictEqual(sent(word), word);
+  for (const word of ['ARM', 'STOP', 'LAND']) assert.strictEqual(sent(word), word);
 });
 
 test('TAKEOFF with and without a height', () => {
@@ -75,12 +75,12 @@ test('each command is offered in the states the controller takes it', () => {
     for (const d of m.drones.values()) d.flight = flight;
     return DW.commands.filter((c) => c.why(m) === '').map((c) => c.word).join(' ');
   };
-  assert.strictEqual(offered(null), 'STATUS');
-  assert.strictEqual(offered('PREFLIGHT', 'READY_DISARMED'), 'ARM STATUS');
-  assert.strictEqual(offered('ARMED', 'READY_ARMED'), 'TAKEOFF STATUS');
-  assert.strictEqual(offered('TAKING_OFF', 'TAKING_OFF'), 'LAND STATUS');
-  assert.strictEqual(offered('HOVER', 'HOVER'), 'FORMATION WAVE GOTO LAND STATUS');
-  assert.strictEqual(offered('FORMATION_MAKING_CIRCLE', 'FORMATION_MAKING_CIRCLE'), 'FORMATION WAVE GOTO STOP LAND STATUS');
-  assert.strictEqual(offered('WAVE', 'WAVE'), 'FORMATION WAVE GOTO STOP LAND STATUS');
-  assert.strictEqual(offered('LANDING', 'LANDING'), 'STATUS');
+  assert.strictEqual(offered(null), '');
+  assert.strictEqual(offered('PREFLIGHT', 'READY_DISARMED'), 'ARM');
+  assert.strictEqual(offered('ARMED', 'READY_ARMED'), 'TAKEOFF');
+  assert.strictEqual(offered('TAKING_OFF', 'TAKING_OFF'), 'LAND');
+  assert.strictEqual(offered('HOVER', 'HOVER'), 'FORMATION WAVE GOTO LAND');
+  assert.strictEqual(offered('FORMATION_MAKING_CIRCLE', 'FORMATION_MAKING_CIRCLE'), 'FORMATION WAVE GOTO STOP LAND');
+  assert.strictEqual(offered('WAVE', 'WAVE'), 'FORMATION WAVE GOTO STOP LAND');
+  assert.strictEqual(offered('LANDING', 'LANDING'), '');
 });

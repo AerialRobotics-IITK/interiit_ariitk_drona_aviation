@@ -1,5 +1,5 @@
 // Wires the page: connection, subscriptions, the screens, the buttons and the drawing loop.
-// To the drones the page sends: the commands of the flight screen, KILL (Abort), one STATUS request (to learn the
+// To the drones the page sends: the commands of the flight screen, KILL (Abort), one STATUS request by itself (to learn the
 // current state), the disarm service on Abort and the abort test of the checklist. Start swarm sends nothing. The start
 // screen (launch.js) asks the laptop to start or stop the programs of the swarm.
 (function () {
@@ -363,10 +363,9 @@
     return null;
   }
 
-  // why the page cannot send a command now ('' = it can). STATUS only asks, so it goes out without a controller state.
+  // why the page cannot send a command now ('' = it can)
   function blocked(command) {
     if (!ros.connected) return 'The page is not connected';
-    if (command.word === 'STATUS') return '';
     // Land and Stop are what an operator needs when things are wrong: they go out even if the controller cannot be heard
     if (!['LAND', 'STOP'].includes(command.word)) {
       if (app.controllerUp === false) return 'The swarm controller is not running';
