@@ -53,6 +53,9 @@ class Ekf2Node : public rclcpp::Node {
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub;
     Status last_status = Status::kInit;
     long published = 0;
+    // camera_velocity: the rejection rate over a 5 s window (WARN above camera_velocity.warn_reject_rate)
+    double vel_window_t0 = -1.0;
+    long vel_fused0 = 0, vel_rejected0 = 0;
   };
 
   double nowSec() { return now().seconds(); }

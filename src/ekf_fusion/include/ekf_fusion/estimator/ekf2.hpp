@@ -101,6 +101,9 @@ class Ekf2 {
   template <typename F>
   Eigen::RowVector3d attitudeJacobian(F fn) const;  // d fn(q) / d dtheta, central differences
   void fuseCamera(const Event& e);
+  // camera_velocity: the velocity from the last accepted frame to this one, gated against the predicted velocity
+  // (residual with the covariance) and fused if it passes; point = this frame's marker point minus the lever
+  void fuseCameraVelocity(double t, const Vec3& point, const Mat3& cov);
   void reacquire(const CameraSample& s, bool keep_velocity);
   bool consistentMedian(const std::vector<CameraSample>& frames, size_t n_max, CameraSample& median) const;
   void fuseAttitude(const Event& e);
@@ -147,7 +150,15 @@ class Ekf2 {
   std::vector<CameraSample> rejected_;                // the frames of that run (robust reset)
   bool lost_ = false;
   Counters counters_;
-  double ratio_cam_ = 0.0, ratio_yaw_ = 0.0, ratio_tof_ = 0.0, ratio_other_ = 0.0;
+  double ratio_cam_ = 0.0, ratio_yaw_ = 0.0, ratio_tof_ = 0.0, ratio_other_ = 0.0, ratio_vel_ = 0.0;
+  struct CameraPoint {     // camera_velocity: the last ACCEPTED camera frame (xy passed the position gate)
+    bool valid = false;
+    double t = 0.0;
+    Vec3 point = Vec3::Zero();   // marker point minus the lever (base_link + the constant camera z bias)
+    Mat3 cov = Mat3::Zero();     // its measurement covariance
+    bool z_ok = false;           // its z passed too
+  };
+  CameraPoint last_cam_;
 
   // output predictor (filter.output_mode predictor)
   struct OutSample {

@@ -147,3 +147,57 @@ TEST(Ekf2, LateFrameIsCountedNotFused) {
   ekf.update(ekf.horizonTime() + 0.2);
   EXPECT_EQ(ekf.counters().cam_pos.late, before + 1);
 }
+
+// ---------------------------------------------------------------------------------- camera_velocity (velocity gating)
+
+// shipped config (camera_velocity enabled): the camera velocity is fused, almost nothing rejected on a clean flight,
+// and the accuracy is the same as before
+TEST(Ekf2, CameraVelocityIsFusedOnACleanFlight) {
+  const Flight f = makeFlight(FlightOptions());
+  Ekf2 on(loadParams("px4"));
+  Ekf2 off(loadParams("px4", {"camera_velocity.enabled=false"}));
+  const Errors e_on = errors(f.truth, run(on, f), 5.0), e_off = errors(f.truth, run(off, f), 5.0);
+  const SensorCounters& c = on.counters().cam_dvel;
+  EXPECT_GT(c.fused, 1000);
+  EXPECT_LT(static_cast<double>(c.rejected) / static_cast<double>(c.fused + c.rejected), 0.02) << c.rejected << "/" << c.fused;
+  EXPECT_EQ(off.counters().cam_dvel.fused, 0);
+  EXPECT_LT(e_on.pos.maxCoeff(), 0.006) << e_on.pos.transpose();
+  EXPECT_LT(e_on.vel.maxCoeff(), 0.04) << e_on.vel.transpose();
+  EXPECT_LT(e_on.vel.maxCoeff(), e_off.vel.maxCoeff() * 1.25) << "on " << e_on.vel.transpose() << " off " << e_off.vel.transpose();
+}
+
+// a camera height that jumps 5 cm for one frame (passes the position gate: z is noisy) is a 1.5 m/s velocity spike
+// there and back: the gate rejects both; without the gate (limits opened) the spikes corrupt the velocity
+TEST(Ekf2, CameraVelocitySpikesAreRejected) {
+  FlightOptions o;
+  o.seed = 4;
+  Flight f = makeFlight(o);
+  int k = 0, spikes = 0;
+  for (Sample& s : f.samples)
+    if (s.kind == Sample::Kind::kCamera && ++k % 20 == 0) {
+      s.camera.position.z() += 0.05;
+      ++spikes;
+    }
+  Ekf2 gated(loadParams("px4"));
+  Ekf2 open(loadParams("px4", {"camera_velocity.gate_probability=0.9999999999", "camera_velocity.max_residual=100.0"}));
+  const Errors e_gated = errors(f.truth, run(gated, f), 5.0), e_open = errors(f.truth, run(open, f), 5.0);
+  EXPECT_GE(gated.counters().cam_dvel.rejected, spikes) << "each spike is a jump there and back";
+  EXPECT_LT(e_gated.vel.z(), e_open.vel.z()) << "gated " << e_gated.vel.z() << " open " << e_open.vel.z();
+  EXPECT_LT(e_gated.vel.z(), 0.08) << e_gated.vel.z();
+}
+
+// a big jump is already rejected by the POSITION gate: it never becomes a velocity (nothing extra rejected, nothing fused)
+TEST(Ekf2, CameraVelocityNeverUsesARejectedPosition) {
+  FlightOptions o;
+  o.seed = 6;
+  Flight f = makeFlight(o);
+  int k = 0;
+  for (Sample& s : f.samples)
+    if (s.kind == Sample::Kind::kCamera && ++k % 30 == 0) s.camera.position.x() += 0.3;
+  Ekf2 ekf(loadParams("px4"));
+  const Errors e = errors(f.truth, run(ekf, f), 5.0);
+  EXPECT_GT(ekf.counters().cam_pos.rejected, 20);
+  const SensorCounters& c = ekf.counters().cam_dvel;
+  EXPECT_LT(static_cast<double>(c.rejected) / static_cast<double>(c.fused + c.rejected), 0.02) << c.rejected << "/" << c.fused;
+  EXPECT_LT(e.vel.maxCoeff(), 0.05) << e.vel.transpose();
+}

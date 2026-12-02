@@ -10,7 +10,11 @@
 //   limit(p, v)    the hard wall: the outward speed through each edge is cut so the drone can always stop stop_margin inside it
 //                  (deceleration a_brake, lag of the velocity loop); closer than that, or outside, it is pushed back in. Idempotent,
 //                  like CameraCone::limit and GeofenceLimit::limit, so the node can sweep it together with the other limits.
-// Only the horizontal motion is touched; the height is the arena's business. Plain C++ + Eigen, no ROS.
+// THE CEILING (ceiling_enabled): the top of the usable view, a horizontal plane at ceilingZ() = min(ceiling_z, camera z -
+// ceiling_min_below_camera). The higher a drone, the smaller the picture around it, and closer to the camera nothing fits: so it
+// gets the same field (a DOWNWARD push from field_width below the ceiling) and hard wall (the upward speed is cut so it stops
+// stop_margin below; above it, it is pushed down) as the sides. Otherwise only the horizontal motion is touched. Plain C++ + Eigen,
+// no ROS.
 #include <array>
 
 #include "magis_swarm_control/utils/utils.hpp"
@@ -33,6 +37,10 @@ class CameraView {
   Vec3 fieldPush(const Vec3& p) const;
   // v with its outward speed through every edge limited; limited is set when it was changed
   Vec3 limit(const Vec3& p, const Vec3& v, bool* limited = nullptr, double* depth_out = nullptr) const;
+  // the ceiling: world z of it (only when ceilingOn()), and how far p is below it (positive below, negative above; +1e9 without one)
+  bool ceilingOn() const { return valid_ && p_.ceiling_enabled; }
+  double ceilingZ() const;
+  double ceilingDepth(const Vec3& p) const { return ceilingOn() ? ceilingZ() - p.z() : 1e9; }
   // the corners of the usable view on the horizontal plane at height z (for logs and tests); empty if the camera does not look down
   std::array<Vec3, 4> cornersAt(double z) const;
 

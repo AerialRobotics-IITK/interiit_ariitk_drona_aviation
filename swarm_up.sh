@@ -4,7 +4,7 @@
 #
 #   ./swarm_up.sh real_mocap     1,2,3    mocap: the position comes from the mocap.  Checks: mocap pose + velocity of these drones, their magisros topics
 #   ./swarm_up.sh real_camera    1,3      camera: the position comes from the camera + EKF.  Checks: the camera, the detector, magisros topics of these drones
-#   ./swarm_up.sh gazebo_camera  1,3      simulation (any of drones 1 to 4), the same checks as real_camera
+#   ./swarm_up.sh gazebo_camera  1,3      simulation (any of drones 1 to 10), the same checks as real_camera
 #   ./swarm_up.sh real_mocap_camera 1,2   camera + EKF fly the drones, the mocap only watches (for the graphs): checks of both
 #   ./swarm_up.sh vision_test    1,2      accuracy test, no flight: mocap (camera + these drones), camera, magisros, EKF; each drone compared separately
 #   ./swarm_up.sh                         the saved use case (the last one started)
@@ -552,9 +552,11 @@ start() { # use case, then drone count and make settings
   if [ -n "$listed" ]; then
     [[ $listed =~ ^[0-9]+(,[0-9]+)*$ ]] || die "drones: like 1,2,3 (got '$listed')"
     IFS=, read -r -a want <<<"$listed"
-    [ "${#want[@]}" -le 4 ] || die "max 4 drones (got ${#want[@]})"
+    local maxd=4   # real drones 1 to 4 (drones.yaml); Gazebo up to 10 (sim.launch.py max_count, 10 ArUco ids in marker_dict.py)
+    [ "$(profile_value "$profile" env)" = gazebo ] && maxd=10
+    [ "${#want[@]}" -le $maxd ] || die "max $maxd drones (got ${#want[@]})"
     [ "$(printf '%s\n' "${want[@]}" | sort -u | wc -l)" -eq "${#want[@]}" ] || die "drone listed twice"
-    for k in "${want[@]}"; do [ "$k" -ge 1 ] && [ "$k" -le 4 ] || die "the drones are numbered 1 to 4 (got $k)"; done
+    for k in "${want[@]}"; do [ "$k" -ge 1 ] && [ "$k" -le $maxd ] || die "the drones are numbered 1 to $maxd (got $k)"; done
   fi
   if alive; then
     echo "already started (./swarm_up.sh stop to restart)"
@@ -580,7 +582,7 @@ start() { # use case, then drone count and make settings
       settings+=("IDS=$listed")
     else
       count=${count:-2}
-      [[ $count =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] && [ "$count" -le 4 ] || die "gazebo: 1 to 4 drones, got '$count'"
+      [[ $count =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] && [ "$count" -le 10 ] || die "gazebo: 1 to 10 drones, got '$count'"
       settings+=("COUNT=$count")
     fi
   else
