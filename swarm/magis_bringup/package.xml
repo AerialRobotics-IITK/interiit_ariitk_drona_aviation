@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>magis_bringup</name>
+  <version>0.1.0</version>
+  <description>Launch of the real drones (real.launch.py: magisros per drone, the mocap odometry) plus the user guide and design docs of the workspace. The Gazebo launch is magis_sim, the YAML settings are magis_config.</description>
+  <maintainer email="vbhav.iitk@gmail.com">rubikscube05</maintainer>
+  <license>GPL-3.0-or-later</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>magis_config</exec_depend>
+  <exec_depend>magisros</exec_depend>
+  <exec_depend>magisros_msgs</exec_depend>
+  <exec_depend>ros2launch</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

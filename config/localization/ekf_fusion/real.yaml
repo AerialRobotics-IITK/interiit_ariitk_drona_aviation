@@ -1,0 +1,20 @@
+# ekf_fusion on the real drones: the settings of  make ekf_fusion TOF=true|false  (phase 4 of the camera test).
+# The filter itself (noise, gates, delays) is config/ekf2.yaml + config/modes.yaml + config/node.yaml; the real topic names are
+# config/profile_real.yaml. This file is only what is specific to the real run.
+#
+#   terminal 1  make camera MODE=usb|browser      the camera driver     -> /real/camera/image_raw/compressed, camera_info
+#   terminal 2  make aruco                        the ArUco detector    -> /real/camera/markers
+#   terminal 3  make drones                  the drones (magisros) -> /droneK/magisros/{imu/data,attitude,state,...}
+#   terminal 4  make ekf_fusion TOF=true|false    THIS: the filter (mode px4) + drone_odom_publisher -> /droneK/odom
+#   terminal 5  the controller
+#
+# On the command line, for one run:  make ekf_fusion TOF=true   (the number of drones follows make drones: drones.yaml or FCU=...)
+ekf_fusion_real:
+  tof: false                          # true: also fuse the ToF range /droneK/magisros/tof; false: camera + IMU + FC attitude only.
+                                      # Look at  ros2 topic list | grep tof  after make drones: magisros has no ToF publisher
+                                      # yet, so with true the filter would wait for a topic nobody publishes.
+  cameras_file: config/localization/calibration/cameras_calibrated.yaml   # the camera pose in the room frame (ENU), relative to the repo;
+                                      # from localization/calibration/locate_roof_camera.py. If it is missing the nominal pose of
+                                      # aruco_detection/config/cameras_real.yaml is used and the launch says so: then /droneK/odom is
+                                      # NOT in the room frame and the arena limits of the controller do not apply.
+  odom_input_topic: /ekf2/{name}/odom   # drone_odom_publisher turns this into /droneK/odom ({name} = drone1, drone2, ...)

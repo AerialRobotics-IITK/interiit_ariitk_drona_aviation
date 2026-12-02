@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | Date | 2026-11-30 |
-| Area | `calibration/`, `tmp/` |
+| Area | `localization/calibration/`, `tmp/` |
 | Type | feature |
 | Status | tested on the live Jetson stream and on a stored calibration session; not part of a flight |
 
 ## Summary
-`calibration/locate_roof_camera.py` can now take its pictures from the Jetson pole camera (UDP frames over Ethernet) with `--jetson`, and a
+`localization/calibration/locate_roof_camera.py` can now take its pictures from the Jetson pole camera (UDP frames over Ethernet) with `--jetson`, and a
 script fits the camera pose in the mocap frame from recorded flights, for the case that no board session with the mocap exists.
 
 ## Motivation
@@ -19,10 +19,10 @@ and 5 to 7 degrees in roll and pitch that were not flight errors).
 ## Changes
 | File | Change |
 |---|---|
-| `calibration/calib_common.py` | `UdpCapture`: a minimal `cv2.VideoCapture` over the PCAM UDP frames, using the receiver of `camera_driver` (`udp_frames.py`). `open_camera("udp[:port[:host]]")` returns it; focus, exposure and gain are the Jetson's and are not touched. |
-| `calibration/calibrate_environment.py` | `INTRINSICS_FILE` selects the lens file name (`cam%d_c920.yaml` by default). |
-| `calibration/locate_roof_camera.py` | `--jetson`: device `udp:5600` and the lens file `cam%d_pole.yaml`; also for `--solve-only`. |
-| `tmp/mocap_align_from_flights.py` | Fitted the camera pose in the mocap frame from flights and wrote `calibration/output/cameras_mocap.yaml`. **Removed later** (see below). |
+| `localization/calibration/calib_common.py` | `UdpCapture`: a minimal `cv2.VideoCapture` over the PCAM UDP frames, using the receiver of `camera_driver` (`udp_frames.py`). `open_camera("udp[:port[:host]]")` returns it; focus, exposure and gain are the Jetson's and are not touched. |
+| `localization/calibration/calibrate_environment.py` | `INTRINSICS_FILE` selects the lens file name (`cam%d_c920.yaml` by default). |
+| `localization/calibration/locate_roof_camera.py` | `--jetson`: device `udp:5600` and the lens file `cam%d_pole.yaml`; also for `--solve-only`. |
+| `tmp/mocap_align_from_flights.py` | Fitted the camera pose in the mocap frame from flights and wrote `config/localization/calibration/cameras_mocap.yaml`. **Removed later** (see below). |
 
 ## How to use
 Camera pose, with the board as the world (stop `make camera` first: one receiver per UDP port 5600):

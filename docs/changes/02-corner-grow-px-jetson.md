@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Date | 2026-11-30 |
-| Area | `src/magis_bringup/profiles/` |
+| Area | `config/profiles/` |
 | Type | configuration |
 | Status | value taken from a board session; to be checked against the mocap height in the next flight |
 
@@ -19,8 +19,8 @@ the Jetson pole camera is a different camera from the C920 the old value was mea
 ## Changes
 | File | Change |
 |---|---|
-| `src/magis_bringup/profiles/real-camera.yaml` | `corner_grow_px: 1.52` -> `1.06`, comment names the Jetson session |
-| `src/magis_bringup/profiles/real-mocap-camera.yaml` | the same |
+| `config/profiles/real-camera.yaml` | `corner_grow_px: 1.52` -> `1.06`, comment names the Jetson session |
+| `config/profiles/real-mocap-camera.yaml` | the same |
 
 `real-vision-test.yaml` keeps its 3.2: that value was fitted against the mocap for the C920 and nothing re-fitted it for the Jetson.
 
