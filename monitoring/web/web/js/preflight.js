@@ -122,15 +122,16 @@
         const key = `${step.id}:${status}`;
         if (asked.key !== key) asked = { key, id: step.id, at: performance.now() };
         const motors = step.test && status === 'confirm'; // the abort test is about to arm the drones
+        const accept = status === 'confirm' && !step.test && !step.manual; // a check over its limit: accept the error?
         setClass($('ask'), blocked ? 'ask err' : motors || testing ? 'ask motors' : 'ask');
         setText($('askKind'), status === 'fail' ? 'Check failed' : status === 'held' ? 'On hold'
-          : testing ? 'Abort test running' : motors ? 'Motors will spin' : 'Manual check');
+          : testing ? 'Abort test running' : motors ? 'Motors will spin' : accept ? 'Over the limit' : 'Manual check');
         setText($('askStep'), `step ${two(at + 1)}`);
         setText($('askTitle'), step.title);
         setText($('askDetail'), motors
           ? 'The page arms the drones, waits 2 s, aborts and checks that every drone disarms. Keep the arena clear.'
           : r.detail || step.sub);
-        setText($('askConfirm'), step.test ? 'Arm and abort' : 'Confirm');
+        setText($('askConfirm'), step.test ? 'Arm and abort' : accept ? 'Accept and continue' : 'Confirm');
         $('askConfirm').hidden = blocked || testing;
         $('askHold').hidden = blocked || testing;
         $('askRerun').hidden = !blocked;

@@ -70,8 +70,10 @@
           options: drones.slice(1).map((_, i) => [String(i + 2), String(i + 2)]),
         },
         ...(v.shape === 'line'
-          ? [{ key: 'gap', label: 'Gap between neighbours (m)', type: 'number', hint: 'empty = the controller’s spacing' },
-            { key: 'angle', label: 'Angle from +x (degrees)', type: 'number', hint: 'counter-clockwise; empty = the controller’s axis' }]
+          // 0.5 m along +x by default (2 Dec 2026): the controller's own axis put a slot too close to the camera view edge
+          // and refused the line ("fits at 0, 15, 30, 150, 165 deg from +x, e.g. FORMATION 3 line 0.50 0")
+          ? [{ key: 'gap', label: 'Gap between neighbours (m)', type: 'number', value: '0.5', hint: 'empty = the controller’s spacing' },
+            { key: 'angle', label: 'Angle from +x (degrees)', type: 'number', value: '0', hint: 'counter-clockwise; empty = the controller’s axis' }]
           : [{ key: 'radius', label: 'Ring radius (m)', type: 'number', hint: 'empty = from the controller’s spacing' }]),
       ],
       build: (v, drones) => {

@@ -16,6 +16,8 @@
       this.seq = 0;
       this.onStatus = () => {};
       this.lastRx = 0;
+      this.settled = false; // the first attempt has opened or failed: until then the page is "connecting", not "not connected"
+      this.openedAt = 0; // performance.now() when the socket last opened
     }
 
     connect() {
@@ -34,7 +36,8 @@
         clearTimeout(openTimer);
         if (ws !== this.ws) return;
         this.connected = true;
-        this.lastRx = performance.now();
+        this.settled = true;
+        this.openedAt = this.lastRx = performance.now();
         // Subscribe first, advertise a moment later. rosbridge's publisher is "transient local": a topic subscribed
         // while it exists is only heard from publishers of that kind, so commands typed on the laptop
         // (/swarm/command) would never reach the page.
@@ -91,6 +94,7 @@
       this.calls.clear();
       const was = this.connected;
       this.connected = false;
+      this.settled = true;
       if (was) this.onStatus(false);
       clearTimeout(this.retry);
       this.retry = setTimeout(() => this.connect(), 2000);

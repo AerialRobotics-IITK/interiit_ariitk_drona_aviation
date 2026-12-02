@@ -34,10 +34,14 @@ test('TAKEOFF with and without a height', () => {
 test('FORMATION circle and line', () => {
   assert.strictEqual(sent('FORMATION'), 'FORMATION 3 circle');
   assert.strictEqual(sent('FORMATION', { n: '2', radius: '0.4' }), 'FORMATION 2 circle 0.4');
-  assert.strictEqual(sent('FORMATION', { shape: 'line' }), 'FORMATION 3 line');
-  assert.strictEqual(sent('FORMATION', { shape: 'line', gap: '0.6' }), 'FORMATION 3 line 0.6');
+  assert.strictEqual(sent('FORMATION', { shape: 'line' }), 'FORMATION 3 line 0.5 0'); // default: 0.5 m along +x
+  assert.strictEqual(sent('FORMATION', { shape: 'line', gap: '0.6' }), 'FORMATION 3 line 0.6 0');
   assert.strictEqual(sent('FORMATION', { shape: 'line', gap: '0.6', angle: '-45' }), 'FORMATION 3 line 0.6 -45');
-  assert.strictEqual(sent('FORMATION', { shape: 'line', angle: '90' }), 'FORMATION 3 line 0 90');
+  assert.strictEqual(sent('FORMATION', { shape: 'line', angle: '90' }), 'FORMATION 3 line 0.5 90');
+  // both fields emptied: the controller's own spacing and axis
+  assert.strictEqual(sent('FORMATION', { shape: 'line', gap: '', angle: '' }), 'FORMATION 3 line');
+  assert.strictEqual(sent('FORMATION', { shape: 'line', gap: '0.6', angle: '' }), 'FORMATION 3 line 0.6');
+  assert.strictEqual(sent('FORMATION', { shape: 'line', gap: '', angle: '90' }), 'FORMATION 3 line 0 90');
   // the number of drones is picked from buttons, so a wrong one is replaced by the default; the line is still checked
   for (const n of ['1', '4', '2.5']) {
     assert.strictEqual(sent('FORMATION', { n }), 'FORMATION 3 circle');

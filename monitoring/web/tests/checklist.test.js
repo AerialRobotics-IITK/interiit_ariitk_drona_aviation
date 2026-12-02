@@ -193,16 +193,16 @@ test('Reset while the drones are armed by the test disarms them', () => {
 });
 
 test('a check that does not pass stops the run with its reason; Rerun step carries on', () => {
-  let moving = true;
-  const { list, w } = rig(DW.config, shaky(() => moving));
+  let lost = true;
+  const { list, w } = rig(DW.config, (id) => (id === 2 && lost ? { odom: false } : {}));
   list.run();
   pass(list, w, 6, { tick: true });
   assert.deepStrictEqual([list.next, list.results[6].status, list.results[7].status], [7, 'waiting', 'pending']);
   pass(list, w, 12);
   assert.deepStrictEqual([list.results[6].status, list.running], ['fail', false]);
-  assert.match(list.results[6].detail, /Not steady: D2/);
+  assert.match(list.results[6].detail, /No steady position yet: D2/);
   assert.deepStrictEqual(list.results[6].bad, [2]);
-  moving = false; // good data alone does not restart the run
+  lost = false; // good data alone does not restart the run
   pass(list, w, 5);
   assert.deepStrictEqual([list.results[6].status, list.results[7].status], ['fail', 'pending']);
   assert.match(list.results[6].detail, /^Passes now/);
@@ -211,6 +211,123 @@ test('a check that does not pass stops the run with its reason; Rerun step carri
   assert.strictEqual(list.tries.lock, 1);
   pass(list, w, 12, { tick: true });
   assert.strictEqual(list.complete, true);
+});
+
+test('a position over the jitter limit asks whether the error is acceptable; accepted, the run carries on', () => {
+  let moving = true;
+  const { list, w } = rig(DW.config, shaky(() => moving));
+  list.run();
+  pass(list, w, 6, { tick: (id) => id !== 'lock' });
+  assert.deepStrictEqual([list.next, list.results[6].status], [7, 'waiting']);
+  pass(list, w, 12, { tick: (id) => id !== 'lock' });
+  assert.deepStrictEqual([list.results[6].status, list.running], ['confirm', true]); // asked, not failed
+  assert.match(list.results[6].detail, /Over the limit of 2 cm: D2 moves .* cm\. Accept this error and continue\?/);
+  assert.deepStrictEqual(list.results[6].bad, [2]);
+  assert.strictEqual(list.confirm('lock'), true);
+  pass(list, w, 0.2);
+  assert.strictEqual(list.results[6].status, 'pass');
+  assert.match(list.results[6].detail, /^Accepted by operator: D2 moves/);
+  pass(list, w, 12, { tick: true });
+  assert.strictEqual(list.complete, true); // stays passed while only the jitter is over
+});
+
+test('asked about the jitter, good data passes the step by itself; Hold stops the run there', () => {
+  let moving = true;
+  const { list, w } = rig(DW.config, shaky(() => moving));
+  list.run();
+  pass(list, w, 18, { tick: (id) => id !== 'lock' });
+  assert.strictEqual(list.results[6].status, 'confirm');
+  moving = false;
+  pass(list, w, 5, { tick: (id) => id !== 'lock' });
+  assert.strictEqual(list.results[6].status, 'pass');
+  assert.match(list.results[6].detail, /stable/);
+
+  const held = rig(DW.config, shaky(() => true));
+  held.list.run();
+  pass(held.list, held.w, 18, { tick: (id) => id !== 'lock' });
+  assert.strictEqual(held.list.hold('lock'), true);
+  pass(held.list, held.w, 0.4);
+  assert.deepStrictEqual([held.list.results[6].status, held.list.running], ['held', false]);
+});
+
+test('an accepted jitter does not cover a lost position', () => {
+  let lost = false;
+  const { list, w } = rig(DW.config, (id, t) => (id === 2 ? (lost ? { odom: false } : shaky(() => true)(id, t)) : {}));
+  list.run();
+  pass(list, w, 18, { tick: true });
+  assert.match(list.results[6].detail, /^Accepted by operator/);
+  lost = true;
+  pass(list, w, 4);
+  assert.strictEqual(list.results[6].status, 'fail');
+  assert.match(list.results[6].detail, /No steady position yet: D2/);
+});
+
+// drone 2 wobbles with this 3D rms (cm) while `on()` is true
+const wobble = (cm, on) => (id, t) => (id === 2 && on() ? { x: -0.1 + ((cm / 100) * Math.SQRT2) * Math.sin(t * 17) } : {});
+
+test('a passed position step is held to a wider limit: a reading between the two does not flip it', () => {
+  let rms = 0;
+  const { list, w } = rig(DW.config, (id, t) => (rms ? wobble(rms, () => true)(id, t) : {}));
+  list.run();
+  pass(list, w, 14, { tick: true });
+  assert.strictEqual(list.complete, true);
+  const lim = DW.config.checklist.jitterCm;
+  rms = lim * 1.25; // over the limit that passes a step, under the one that keeps it
+  pass(list, w, 8);
+  assert.strictEqual(list.results[6].status, 'pass');
+  assert.strictEqual(list.complete, true);
+  rms = lim * 2.5; // over both
+  pass(list, w, 8);
+  assert.strictEqual(list.results[6].status, 'fail');
+  assert.match(list.results[6].detail, new RegExp(`Not steady: D2 moves [\\d.]+ cm \\(limit ${lim * DW.config.checklist.jitterHoldFactor} cm\\)`));
+  rms = 0; // good data again: passes again by itself
+  pass(list, w, 6);
+  assert.strictEqual(list.complete, true);
+});
+
+test('a step that has not passed yet still needs the plain limit', () => {
+  const { list, w } = rig(DW.config, wobble(DW.config.checklist.jitterCm * 1.25, () => true));
+  list.run();
+  pass(list, w, 6, { tick: (id) => id !== 'lock' });
+  assert.strictEqual(list.results[6].status, 'waiting');
+  assert.match(list.results[6].detail, new RegExp(`Not steady: D2 moves [\\d.]+ cm \\(limit ${DW.config.checklist.jitterCm} cm\\)`));
+});
+
+test('a short gap in the positions does not drop a passed position step; a long one does', () => {
+  let lost = false;
+  const { list, w } = rig(DW.config, (id) => (id === 2 && lost ? { odom: false } : {}));
+  list.run();
+  pass(list, w, 14, { tick: true });
+  assert.strictEqual(list.complete, true);
+  lost = true;
+  const keep = DW.config.checklist.jitterKeepS;
+  pass(list, w, 1.2); // the data counts as missing after noDataS, then the step is kept for jitterKeepS
+  pass(list, w, keep - 0.4);
+  assert.deepStrictEqual([list.results[6].status, list.complete], ['pass', true]);
+  lost = false; // the positions are back in time
+  pass(list, w, 3);
+  assert.deepStrictEqual([list.results[6].status, list.complete], ['pass', true]);
+  assert.strictEqual(list.dips.size, 0);
+  lost = true;
+  pass(list, w, 1 + keep + 0.6); // missing for good
+  assert.strictEqual(list.results[6].status, 'fail');
+  assert.match(list.results[6].detail, /No steady position yet: D2/);
+  assert.strictEqual(list.complete, false);
+});
+
+test('the time a passed step has been failing starts again after a pause of the page, Reset and Rerun', () => {
+  let lost = false;
+  const { list, w } = rig(DW.config, (id) => (id === 2 && lost ? { odom: false } : {}));
+  list.run();
+  pass(list, w, 14, { tick: true });
+  lost = true;
+  pass(list, w, 2.4); // failing for a while, still shown as passed
+  assert.strictEqual(list.dips.size, 1);
+  w.t += 5; // another screen was open: no update for a long time
+  list.update(w.model, w.t, ctx);
+  assert.strictEqual(list.results[6].status, 'pass'); // the clock of the dip starts again
+  list.reset();
+  assert.strictEqual(list.dips.size, 0);
 });
 
 test('Hold stops the run at a manual step; Rerun step or Resume asks again', () => {

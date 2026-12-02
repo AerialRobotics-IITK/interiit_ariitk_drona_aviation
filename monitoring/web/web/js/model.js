@@ -5,6 +5,7 @@
   const DW = (root.DW = root.DW || {});
 
   const GROUND = ['DISCONNECTED', 'NOT_READY', 'READY_DISARMED', 'LANDED'];
+  const PASSING = ['TAKING_OFF', 'LANDING']; // the set point is far from the drone by design: no "Off path" warning
   // states in which the controller flies the drones and publishes their tracking topic all the time
   const flown = (s) => Boolean(s) && (s === 'HOVER' || s === 'WAVE' || s.startsWith('FORMATION'));
   const HOLD = { collision: 3, boundary: 5, retreat: 3, notice: 8 }; // s an event stays visible
@@ -564,13 +565,13 @@
       const limit = this.limitedBy(d, now);
       if (limit) return make('caution', `Limit: ${limit}`);
       if (d.fcu && d.fcu.low_battery) return make('caution', 'Low battery');
-      // a drone on the ground has no path to be on, even while the last tracking message is still fresh
-      const err = GROUND.includes(d.flight) ? null : this.errorCm(d, now);
+      // a drone on the ground has no path to be on, even while the last tracking message is still fresh. Taking off and
+      // landing are not judged either: the set point jumps to the target height at once, so the climb itself reads as
+      // an error (up to 89 cm in flight 20261202_160613), the same as the flight report, which judges only real flight
+      const err = GROUND.includes(d.flight) || PASSING.includes(d.flight) ? null : this.errorCm(d, now);
       if (err !== null && err > c.offPathCm) return make('caution', `Off path ${err.toFixed(1)} cm`);
       const tilt = this.tiltWarning(d);
       if (tilt) return make('caution', tilt);
-      const heading = this.headingWarning(d);
-      if (heading) return make('caution', heading);
       if (err !== null) return make('ok', 'On path');
       if (!d.flight && d.fcu && d.fcu.armed) return { level: 'caution', label: 'Armed, no state', text: 'Armed, no state' };
       if (!d.flight) return { level: 'idle', label: 'No state', text: 'Waiting for state' };
@@ -595,7 +596,7 @@
       if (fcu && fcu.low_battery) return make('caution', 'Low battery');
       const err = this.errorCm(d, now);
       if (err === null) return make('idle', 'No mocap');
-      if (err > c.offPathCm) return make('caution', `Off mocap ${err.toFixed(1)} cm`);
+      if (err > c.offMocapCm) return make('caution', `Off mocap ${err.toFixed(1)} cm`);
       return make('ok', 'Matches mocap');
     }
 
@@ -617,12 +618,6 @@
       const index = missing < 0 ? names.length - 1 : missing;
       const how = all.every((d) => this.evalRunning(d, now)) ? 'eval running' : 'latest values';
       return { names, index, title: 'Vision test', detail: missing < 0 ? `Camera against mocap · ${how}` : waiting[missing] };
-    }
-
-    // the controller flies with the nose along +x (yaw 0): a drone that points elsewhere is flown wrongly
-    headingWarning(d) {
-      if (!d.odom) return null;
-      return Math.abs(d.odom.yaw) > this.config.caution.yawDeg ? `Heading ${Math.round(d.odom.yaw)}°` : null;
     }
 
     tiltWarning(d) {
