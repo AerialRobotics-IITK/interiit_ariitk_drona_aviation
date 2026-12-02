@@ -9,7 +9,9 @@
 //    shadow then falls away from the one left on the floor), then the lower index.
 //
 // 2. WAVE 1 HOLD POINTS (placeFirstWave). Straight up above the own spot (pulled into the clear camera view); moved the shortest way only
-//    when that point would hide a drone still on the floor from the camera, or is closer than min_gap_xy to another wave-1 point.
+//    when that point would hide a drone still on the floor from the camera (up to that drone's own side height), or is closer than
+//    min_gap_xy to another wave-1 point; a moved point never comes closer (XY) to a floor drone than its spot was, up to
+//    downwash_radius (it never parks above a drone that still has to take off).
 //
 // 3. LATER WAVES (placeWave), computed right before the wave lifts off from the live positions. Each drone flies three straight lines:
 //    climb at its spot to the side height, sideways at that height to (f, zs), climb at f to the take-off height. f and the line are
@@ -55,6 +57,11 @@ struct StaggerScene {
   double floor_z = 0.0;               // m, z of the floor
   std::vector<AirborneDrone> airborne;   // every drone in the air
   std::vector<Vec3> ground;              // spots of the drones that stay on the floor while this wave flies (later waves)
+  // shift_early only (empty otherwise): per ground drone (same order), the height its own climb at the spot reaches (h for the last
+  // wave, which climbs straight up; its side height for a middle wave) and where that climb ends (the last wave's hold point, pulled
+  // into the view). The drones placed now must keep that whole climb visible and never hover over it.
+  std::vector<double> ground_top;
+  std::vector<Vec3> ground_final;
 };
 
 // ---- 2. wave 1
@@ -75,6 +82,8 @@ struct StaggerPath {
 };
 // absolute z of the sideways move: floor + side_height, at least vertical_clearance below h, never below floor + side_height_min
 double staggerSideHeight(const StaggerScene& scene, const TakeoffStaggerParams& p);
+// the same for a floor at floor_z (each drone on the floor climbs to its own)
+double staggerSideHeightAt(double floor_z, double h, const TakeoffStaggerParams& p);
 // one path per spot (same order)
 std::vector<StaggerPath> placeWave(const std::vector<Vec3>& spots, const StaggerScene& scene, const TakeoffStaggerParams& p);
 
@@ -87,6 +96,66 @@ struct RoomMove {
   std::string note;
 };
 RoomMove makeRoom(const Vec3& spot, const std::vector<Vec3>& wave_spots, const StaggerScene& scene, const TakeoffStaggerParams& p);
+
+// ---- 4. SHIFT EARLY (mode shift_early): the whole take-off is planned once, at TAKEOFF, before any motor spins.
+//    The waves fly one after the other. Every wave except the LAST one lifts at its spot to its side height, slides sideways in a
+//    straight line (or one bend) to a new point f, and climbs to h at f. The LAST wave climbs straight up from its spots. So the
+//    drones in the air make the room, and the drones that take off last have nothing to plan.
+//    f of a drone of wave j is the shortest move from its spot (ray casting, as in placeWave) such that:
+//      * f is inside the clear camera view at h (and the arena), the sideways line inside the view at the side height;
+//      * f keeps min_gap_xy from every other final point and max(min_gap_xy, downwash_radius) from the climb of every later drone;
+//      * hovering at f (and climbing there) it never hides a later drone anywhere on that drone's climb (the last wave: up to h);
+//      * its sideways line never passes under, and is never in the shadow of, a drone of an earlier wave (at any height of that
+//        drone's climb at its own f), and never hides a drone on the floor.
+//    The last wave's hold points are fixed first (straight above the spots, pulled into the view, apart by min_gap_xy), then waves
+//    1, 2, ... are placed in that order. The wave order: largest wave last (the most drones go straight up), ties: the wave nearest the
+//    point under the camera last. No plan in that order: the other orders are tried (fewer than 5 waves, within plan_time_budget),
+//    the one with all drones placed and the shortest total move wins. ok false: no order works (the caller falls back to shift_late).
+struct ShiftPlan {
+  bool ok = false;
+  std::vector<std::vector<int>> waves;       // indices into the spots, in flight order; the last wave climbs straight up
+  std::vector<std::vector<Vec3>> waypoints;  // per spot: (s, zs), [bend], (f, zs), (f, h); EMPTY for a drone of the last wave
+  std::vector<Vec3> final_point;             // per spot: its hold point at h
+  std::vector<double> side_height;           // per spot: absolute z of its sideways move (0 for the last wave)
+  std::vector<std::string> notes;            // per spot: what it does
+  double total_move = 0.0;                   // m, sum of all sideways moves
+  int orders_tried = 0;
+  std::string note;                          // why there is no plan
+};
+ShiftPlan planShiftEarly(const std::vector<Vec3>& spots, const std::vector<std::vector<int>>& waves, const StaggerScene& base,
+                         const TakeoffStaggerParams& p);
+
+// shift_early: may the next wave lift off? Every drone of the waves already launched that is still taking off without a fault must
+// be handed over, its REFERENCE past every sideways leg (on the final climb at its point, or straight up for the last wave), its
+// measured position within xy_tol of its planned final point, and at least at its side height minus 0.10 m above its spot.
+// At least one such drone. (Only the distance was checked first: with a 0.13 m sideways move a drone still at its spot already
+// passed a 0.10 m tolerance and the next wave lifted off 0.8 s after the first; Gazebo, 2 Dec 2026.)
+struct ShiftReleaseDrone {
+  bool taking_off = false;
+  bool faulty = false;
+  bool active = false;
+  double xy_error = 0.0;     // m, horizontal distance to its planned final point
+  double height = 0.0;       // m, measured z minus the z of its take-off spot
+  double side_above = 0.0;   // m, its side height above its spot (0 for a drone of the last wave)
+  bool path_done = false;    // its reference has finished every sideways leg (always true for a drone of the last wave)
+};
+bool shiftWaveReleased(const std::vector<ShiftReleaseDrone>& launched, double xy_tol);
+
+// the rest of a take-off path for a drone at `at` (its fault cleared mid-path): back to the side height at the nearest point of the
+// sideways legs, then the remaining waypoints; only the final climb when it is already past the sideways move (above the side height
+// near its final point). The planned line is kept: the drone never cuts across to its final point.
+std::vector<Vec3> resumeStaggerPath(const std::vector<Vec3>& waypoints, const Vec3& at);
+
+// ---- release: may the next wave lift off while this one is still climbing?
+struct ReleaseDrone {
+  bool taking_off = false;    // still in TAKING_OFF (a drone that landed or was refused no longer counts)
+  bool faulty = false;        // in a fault: not waited for
+  bool active = false;        // handed over, the controller flies it
+  double height = 0.0;        // m, measured z minus the z of its take-off spot
+};
+// true when release_height > 0 and every drone of the wave that is still taking off without a fault is active and at least
+// release_height above its spot (at least one such drone). False otherwise: the next wave waits for hover.
+bool staggerWaveReleased(const std::vector<ReleaseDrone>& wave, double release_height);
 
 // ---- geometry, exposed for the tests
 // true when a drone at o hides the marker of a drone at q from the camera at `camera` (o above q)

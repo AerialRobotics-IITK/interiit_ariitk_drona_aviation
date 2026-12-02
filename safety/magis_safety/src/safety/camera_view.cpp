@@ -69,7 +69,13 @@ Vec3 CameraView::fieldPush(const Vec3& p) const {
   }
   const double norm = push.norm();
   if (norm > p_.push_speed) push *= p_.push_speed / norm;
+  const double dz = ceilingDepth(p);   // the ceiling: a downward push, on its own (a drone in a corner near the top gets both)
+  if (dz < p_.field_width) push.z() -= p_.push_speed * std::min(1.0, (p_.field_width - dz) / p_.field_width);
   return push;
+}
+
+double CameraView::ceilingZ() const {
+  return std::min(p_.ceiling_z, c_.z() - std::max(0.0, p_.ceiling_min_below_camera));
 }
 
 Vec3 CameraView::limit(const Vec3& p, const Vec3& v, bool* limited, double* depth_out) const {
@@ -93,6 +99,20 @@ Vec3 CameraView::limit(const Vec3& p, const Vec3& v, bool* limited, double* dept
       if (u > u_max) {
         out -= (u - u_max) * e.nh;
         any = true;
+      }
+    }
+    if (ceilingOn()) {   // the top: the same rule on the vertical speed
+      const double d = ceilingDepth(p);
+      double u_max;
+      if (d >= p_.stop_margin) {
+        if (out.z() > 0.0) {
+          const double aL = p_.a_brake * p_.lag;
+          u_max = -aL + std::sqrt(aL * aL + 2.0 * p_.a_brake * (d - p_.stop_margin));
+          if (out.z() > u_max) { out.z() = u_max; any = true; }
+        }
+      } else {
+        u_max = -std::min(RESTORE_MAX, RESTORE_RATE * (p_.stop_margin - d));
+        if (out.z() > u_max) { out.z() = u_max; any = true; }
       }
     }
   }

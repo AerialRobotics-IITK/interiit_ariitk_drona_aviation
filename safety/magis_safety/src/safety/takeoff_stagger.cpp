@@ -1,6 +1,7 @@
 #include "magis_swarm_control/safety/takeoff_stagger.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -40,22 +41,26 @@ bool shadowDisc(const Vec3& C, const Vec3& o, double z, const TakeoffStaggerPara
 
 // the points at height zq from which a drone would hide the marker of a drone at s (s below zq): turned round shadowDisc,
 // centre C + (s - C) (cz - zq) / (cz - zs), radius occlusion_radius + occlusion_margin (cz - zq) / (cz - zs)
-bool hideDisc(const Vec3& C, const Vec3& s, double zq, const TakeoffStaggerParams& p, Disc* d) {
+bool hideDisc(const Vec3& C, const Vec3& s, double zq, const TakeoffStaggerParams& p, Disc* d, double pad = kPad) {
   if (zq <= s.z() + 1e-3 || C.z() <= zq + 1e-3) return false;
   const double b = (C.z() - zq) / (C.z() - s.z());
   d->c = xy(C) + (xy(s) - xy(C)) * b;
-  d->r = p.occlusion_radius + p.occlusion_margin * b + kPad;
+  d->r = p.occlusion_radius + p.occlusion_margin * b + pad;
   return true;
 }
 
 // z1, z1 + step, ..., z2 (both ends included)
-std::vector<double> heights(double z1, double z2) {
+std::vector<double> heights(double z1, double z2, double step = kHeightStep) {
   std::vector<double> z;
   if (z2 < z1) std::swap(z1, z2);
-  for (double v = z1; v < z2 - 1e-9; v += kHeightStep) z.push_back(v);
+  for (double v = z1; v < z2 - 1e-9; v += step) z.push_back(v);
   z.push_back(z2);
   return z;
 }
+
+// a whole climb of a later drone (shift_early) is checked on a coarser grid of both heights; the pad covers the heights in between
+constexpr double kColumnStep = 0.05;   // m
+constexpr double kColumnPad = 0.03;    // m
 
 // discs of radius r every kSegmentStep along a -> b
 void segmentDiscs(const V2& a, const V2& b, double r, std::vector<Disc>* out) {
@@ -94,6 +99,8 @@ struct Field {
   double zs = 0.0, h = 0.0;
   std::vector<Disc> side;
   std::vector<double> reff;   // effective radius of each side disc for rays starting at s
+  std::vector<size_t> downwash;   // indices of the side discs that are downwash discs (they get downwash_slack)
+  double slack = 0.0;             // m, downwash_slack
   std::vector<Disc> fin;
   const StaggerScene* scene = nullptr;
 
@@ -101,7 +108,10 @@ struct Field {
     reff.resize(side.size());
     for (size_t k = 0; k < side.size(); ++k) {
       const double d0 = (s - side[k].c).norm();
-      reff[k] = d0 < side[k].r ? d0 - 1e-6 : side[k].r;
+      const bool dw = std::find(downwash.begin(), downwash.end(), k) != downwash.end();
+      // inside the disc at the start: not deeper; a downwash disc may be entered downwash_slack deeper (2 Dec 2026: a drone between
+      // two hovering ones, 0.28 and 0.36 m away, had no direction that moved away from both, the only way out first came 1 cm closer)
+      reff[k] = d0 < side[k].r ? std::max(0.0, d0 - 1e-6 - (dw ? slack : 0.0)) : side[k].r;
     }
   }
   bool sideOk(const V2& q) const {
@@ -129,6 +139,7 @@ Field buildField(const V2& s, int self, const std::vector<Vec3>& wave_spots, con
   Field F;
   F.s = s;
   F.scene = &scene;
+  F.slack = std::max(0.0, p.downwash_slack);
   F.zs = staggerSideHeight(scene, p);
   F.h = scene.h;
   const bool cam = cameraOn(scene, p);
@@ -137,6 +148,7 @@ Field buildField(const V2& s, int self, const std::vector<Vec3>& wave_spots, con
   Disc d;
   for (const AirborneDrone& a : scene.airborne) {
     for (const Vec3& P : {a.hold, a.measured}) {
+      F.downwash.push_back(F.side.size());
       F.side.push_back({xy(P), p.downwash_radius});                    // never under a hovering drone
       F.fin.push_back({xy(P), p.min_gap_xy});                          // the final point keeps the gap
       if (!cam) continue;
@@ -150,13 +162,26 @@ Field buildField(const V2& s, int self, const std::vector<Vec3>& wave_spots, con
     if (static_cast<int>(j) != self) floor.push_back(wave_spots[j]);
   for (size_t j = 0; j < floor.size(); ++j) {
     const Vec3& g = floor[j];
-    F.fin.push_back({xy(g), p.min_gap_xy});
     const bool same_wave = j >= scene.ground.size();
+    // shift_early: this floor drone climbs at its spot later (the last wave all the way to h): nothing of this wave may hover over
+    // that climb, so the gap is at least downwash_radius, around the spot and around where its climb ends
+    const bool column = !same_wave && j < scene.ground_top.size();
+    const double gap = column ? std::max(p.min_gap_xy, p.downwash_radius) : p.min_gap_xy;
+    F.fin.push_back({xy(g), gap});
+    if (column && j < scene.ground_final.size()) F.fin.push_back({xy(scene.ground_final[j]), gap});
     if (same_wave) F.side.push_back({xy(g), p.min_gap_xy});           // it climbs there at the same time
     if (!cam) continue;
     if (hideDisc(C, g, F.zs, p, &d)) F.side.push_back(d);              // the sideways line hides no floor drone
     for (double z : climb)
       if (hideDisc(C, g, z, p, &d)) F.fin.push_back(d);                // neither does the climb at f
+    if (!column) continue;
+    // shift_early: hovering at f (or climbing there) it never hides that drone anywhere on its later climb
+    std::vector<V2> col{xy(g)};
+    if (j < scene.ground_final.size() && (xy(scene.ground_final[j]) - xy(g)).norm() > 0.01) col.push_back(xy(scene.ground_final[j]));
+    for (double zq : heights(F.zs, F.h, kColumnStep))
+      for (double zg : heights(g.z(), std::min(scene.ground_top[j], zq - 0.03), kColumnStep))
+        for (const V2& c2 : col)
+          if (hideDisc(C, Vec3(c2.x(), c2.y(), zg), zq, p, &d, kColumnPad)) F.fin.push_back(d);
   }
   for (const auto& L : placed_lines) {                                 // the drones of this wave placed before
     segmentDiscs(L.first, L.second, p.min_gap_xy, &F.side);
@@ -247,10 +272,12 @@ bool staggerHiddenBy(const Vec3& camera, const Vec3& q, const Vec3& o, const Tak
   return shadowDisc(camera, o, q.z(), p, &d, 0.0) && (xy(q) - d.c).norm() < d.r;
 }
 
-double staggerSideHeight(const StaggerScene& scene, const TakeoffStaggerParams& p) {
-  double zs = scene.floor_z + p.side_height;
-  zs = std::min(zs, scene.h - p.vertical_clearance);
-  return std::max(zs, scene.floor_z + p.side_height_min);
+double staggerSideHeight(const StaggerScene& scene, const TakeoffStaggerParams& p) { return staggerSideHeightAt(scene.floor_z, scene.h, p); }
+
+double staggerSideHeightAt(double floor_z, double h, const TakeoffStaggerParams& p) {
+  double zs = floor_z + p.side_height;
+  zs = std::min(zs, h - p.vertical_clearance);
+  return std::max(zs, floor_z + p.side_height_min);
 }
 
 // ------------------------------------------------------------------------------------------------ 1. waves
@@ -382,12 +409,14 @@ std::vector<Vec3> placeFirstWave(const std::vector<Vec3>& spots, const StaggerSc
   std::vector<Vec3> out;
   const bool cam = cameraOn(scene, p);
   const Vec3 C = cam ? scene.view->centre() : Vec3::Zero();
-  // the points at the hover height that would hide a floor drone, while it stands there and while it climbs to the side height
+  // the points at the hover height that would hide a floor drone, while it stands there and while it climbs to ITS side height
+  // (its own floor: the odometry's floor z differs by 0.1-0.2 m across the room; 2 Dec 2026 a floor drone at z 0.20 was hidden at
+  // 0.53 m because the discs only went up to the side height of the wave-1 drones' floor)
   std::vector<Disc> hide;
   Disc d;
   if (cam)
     for (const Vec3& g : scene.ground)
-      for (double z : heights(g.z(), staggerSideHeight(scene, p)))
+      for (double z : heights(g.z(), std::max(staggerSideHeightAt(g.z(), scene.h, p), staggerSideHeight(scene, p))))
         if (hideDisc(C, Vec3(g.x(), g.y(), z), scene.h, p, &d)) hide.push_back(d);
   const double step = std::max(0.005, p.search_step);
   if (notes) notes->assign(spots.size(), "");
@@ -395,10 +424,15 @@ std::vector<Vec3> placeFirstWave(const std::vector<Vec3>& spots, const StaggerSc
     const Vec3& s = spots[si];
     const Vec3 above(s.x(), s.y(), scene.h);
     const Vec3 t0 = viewOn(scene) ? pullIntoView(*scene.view, above, scene.field_width) : above;
+    // never over a drone that still waits on the floor: a hold point is never closer (XY) to a floor drone than its own spot was,
+    // up to downwash_radius (2 Dec 2026: a hold point moved 12 cm landed 7 cm above the drone of the next wave, which then could
+    // not climb until that drone was moved away)
     auto ok = [&](const V2& q) {
       if (!inArena(scene, q) || !inView(scene, q, scene.h) || !outside(hide, q)) return false;
       for (const Vec3& o : out)
         if ((q - xy(o)).norm() < p.min_gap_xy) return false;
+      for (const Vec3& g : scene.ground)
+        if ((q - xy(g)).norm() < std::min(p.downwash_radius, (xy(s) - xy(g)).norm()) - 1e-9) return false;
       return true;
     };
     if (ok(xy(t0))) {
@@ -549,6 +583,206 @@ RoomMove makeRoom(const Vec3& spot, const std::vector<Vec3>& wave_spots, const S
   }
   r.note = fmt("no hovering drone move up to %.2f m opens a path", p.make_room_max_move);
   return r;
+}
+
+bool staggerWaveReleased(const std::vector<ReleaseDrone>& wave, double release_height) {
+  if (release_height <= 0.0) return false;
+  bool any = false;
+  for (const ReleaseDrone& d : wave) {
+    if (!d.taking_off || d.faulty) continue;
+    if (!d.active || d.height < release_height) return false;
+    any = true;
+  }
+  return any;
+}
+
+// ------------------------------------------------------------------------------------------------ 4. shift early
+
+namespace {
+
+// one wave order: the last wave's hold points first, then waves 1, 2, ... placed in turn; false (and out->note) when a drone has no point
+bool planOrder(const std::vector<Vec3>& spots, const std::vector<std::vector<int>>& order, const StaggerScene& base,
+               const TakeoffStaggerParams& p, ShiftPlan* out) {
+  const size_t n = spots.size();
+  ShiftPlan P;
+  P.waves = order;
+  P.waypoints.assign(n, {});
+  P.final_point.assign(n, Vec3::Zero());
+  P.side_height.assign(n, 0.0);
+  P.notes.assign(n, "");
+  auto lowest = [&](const std::vector<int>& w) {
+    double z = spots[w.front()].z();
+    for (int i : w) z = std::min(z, spots[i].z());
+    return z;
+  };
+
+  // 1. the LAST wave: straight up above its spots (pulled into the clear view, kept min_gap_xy apart); nothing else is in the air
+  const std::vector<int>& last = order.back();
+  {
+    StaggerScene s = base;
+    s.airborne.clear();
+    s.ground.clear();
+    s.floor_z = lowest(last);
+    std::vector<Vec3> ls;
+    for (int i : last) ls.push_back(spots[i]);
+    std::vector<std::string> notes;
+    const std::vector<Vec3> holds = placeFirstWave(ls, s, p, &notes);
+    for (size_t k = 0; k < last.size(); ++k) {
+      P.final_point[last[k]] = holds[k];
+      P.notes[last[k]] = fmt("climbs straight up to (%.2f, %.2f, %.2f)", holds[k].x(), holds[k].y(), base.h) +
+                         (notes[k].empty() ? std::string() : " (" + notes[k] + ")");
+    }
+    for (size_t a = 0; a < last.size(); ++a)
+      for (size_t b = a + 1; b < last.size(); ++b)
+        if ((xy(holds[a]) - xy(holds[b])).norm() < p.min_gap_xy - 1e-6) {
+          out->note = "the last wave's hold points cannot be kept min_gap_xy apart inside the view";
+          return false;
+        }
+  }
+
+  // 2. waves 1 .. k-1 in flight order: each drone slides aside at its side height to the nearest point that clears every later drone
+  std::vector<int> placed;   // drones of the earlier waves (they are in the air while this wave flies)
+  for (size_t w = 0; w + 1 < order.size(); ++w) {
+    const std::vector<int>& wave = order[w];
+    StaggerScene s = base;
+    s.airborne.clear();
+    s.ground.clear();
+    s.ground_top.clear();
+    s.ground_final.clear();
+    s.floor_z = lowest(wave);
+    // an earlier drone may be anywhere on its climb at its final point (side height .. h) while this wave slides: all of it counts
+    for (int e : placed)
+      for (double z : heights(P.side_height[e], base.h, 0.10)) {
+        AirborneDrone a;
+        a.hold = a.measured = Vec3(P.final_point[e].x(), P.final_point[e].y(), z);
+        s.airborne.push_back(a);
+      }
+    // the later drones stand on the floor; the last wave will climb straight up to h, a middle wave to its own side height
+    for (size_t v = w + 1; v < order.size(); ++v)
+      for (int g : order[v]) {
+        const bool is_last = v + 1 == order.size();
+        s.ground.push_back(spots[g]);
+        s.ground_top.push_back(is_last ? base.h : staggerSideHeightAt(spots[g].z(), base.h, p));
+        s.ground_final.push_back(is_last ? P.final_point[g] : spots[g]);
+      }
+    std::vector<Vec3> ws;
+    for (int i : wave) ws.push_back(spots[i]);
+    const std::vector<StaggerPath> paths = placeWave(ws, s, p);
+    for (size_t k = 0; k < wave.size(); ++k) {
+      const int i = wave[k];
+      if (!paths[k].ok) {
+        out->note = fmt("wave %.0f of %.0f: a drone at (%.2f, %.2f) has no point: ", w + 1.0, static_cast<double>(order.size()),
+                        spots[i].x(), spots[i].y()) + paths[k].note;
+        return false;
+      }
+      P.waypoints[i] = paths[k].waypoints;
+      P.final_point[i] = paths[k].final_point;
+      P.side_height[i] = paths[k].side_height;
+      P.total_move += paths[k].length;
+      P.notes[i] = paths[k].note;
+    }
+    placed.insert(placed.end(), wave.begin(), wave.end());
+  }
+  P.ok = true;
+  *out = P;
+  return true;
+}
+
+}  // namespace
+
+ShiftPlan planShiftEarly(const std::vector<Vec3>& spots, const std::vector<std::vector<int>>& waves, const StaggerScene& base,
+                         const TakeoffStaggerParams& p) {
+  ShiftPlan best;
+  if (waves.size() < 2) {   // nobody close: one wave, straight up (nothing to plan here)
+    best.note = "one wave only";
+    return best;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  // the first order: the largest wave last (the most drones go straight up); ties: the wave nearest the point under the camera last
+  // (the outer drones move first, their camera shadows fall outward, away from the inner ones still on the floor)
+  const V2 centre = viewOn(base) ? xy(base.view->centre()) : V2::Zero();
+  auto radius = [&](const std::vector<int>& w) {
+    double r = 0.0;
+    for (int i : w) r += (xy(spots[i]) - centre).norm();
+    return r / static_cast<double>(w.size());
+  };
+  std::vector<int> idx(waves.size());
+  for (size_t k = 0; k < idx.size(); ++k) idx[k] = static_cast<int>(k);
+  std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) {
+    if (waves[a].size() != waves[b].size()) return waves[a].size() < waves[b].size();
+    return radius(waves[a]) > radius(waves[b]);
+  });
+  auto ordered = [&](const std::vector<int>& id) {
+    std::vector<std::vector<int>> o;
+    for (int k : id) o.push_back(waves[k]);
+    return o;
+  };
+  ShiftPlan trial;
+  best.orders_tried = 1;
+  if (planOrder(spots, ordered(idx), base, p, &trial)) {
+    trial.orders_tried = 1;
+    return trial;
+  }
+  std::string first_note = trial.note;
+  // the other orders (fewer than 5 waves: at most 24), within the time budget; the one with the shortest total move wins
+  if (waves.size() <= 4) {
+    std::vector<int> perm = idx;
+    std::sort(perm.begin(), perm.end());
+    do {
+      if (perm == idx) continue;
+      const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      if (spent > p.plan_time_budget) break;
+      ++best.orders_tried;
+      ShiftPlan t;
+      if (planOrder(spots, ordered(perm), base, p, &t) && (!best.ok || t.total_move < best.total_move)) {
+        const int tried = best.orders_tried;
+        best = t;
+        best.orders_tried = tried;
+      }
+    } while (std::next_permutation(perm.begin(), perm.end()));
+  }
+  if (!best.ok) best.note = first_note + (best.orders_tried > 1 ? fmt(" (and no other of %.0f wave orders works)", best.orders_tried - 1.0) : "");
+  return best;
+}
+
+bool shiftWaveReleased(const std::vector<ShiftReleaseDrone>& launched, double xy_tol) {
+  bool any = false;
+  for (const ShiftReleaseDrone& d : launched) {
+    if (!d.taking_off || d.faulty) continue;
+    if (!d.active || !d.path_done || d.xy_error > xy_tol) return false;
+    if (d.side_above > 0.0 && d.height < d.side_above - 0.10) return false;
+    any = true;
+  }
+  return any;
+}
+
+std::vector<Vec3> resumeStaggerPath(const std::vector<Vec3>& wp, const Vec3& at) {
+  if (wp.size() < 2) return wp;
+  const double zs = wp.front().z();
+  const Vec3& last = wp.back();
+  // already on the final climb: near the final point and above the side height
+  if ((xy(at) - xy(last)).norm() < 0.05 && at.z() > zs + 0.05) return {last};
+  // the nearest point on the sideways legs (the waypoints at the side height, in order)
+  size_t best_leg = 0;
+  V2 best_q = xy(wp.front());
+  double best_d = kInf;
+  for (size_t k = 0; k + 1 < wp.size(); ++k) {
+    if (std::fabs(wp[k].z() - zs) > 1e-6 || std::fabs(wp[k + 1].z() - zs) > 1e-6) continue;
+    const V2 a = xy(wp[k]), b = xy(wp[k + 1]);
+    const double L2 = (b - a).squaredNorm();
+    const double u = L2 > 1e-12 ? std::min(1.0, std::max(0.0, (xy(at) - a).dot(b - a) / L2)) : 0.0;
+    const V2 q = a + u * (b - a);
+    const double d = (xy(at) - q).norm();
+    if (d < best_d) {
+      best_d = d;
+      best_q = q;
+      best_leg = k;
+    }
+  }
+  std::vector<Vec3> out{Vec3(best_q.x(), best_q.y(), zs)};
+  for (size_t k = best_leg + 1; k < wp.size(); ++k)
+    if ((wp[k] - out.back()).norm() > 1e-3) out.push_back(wp[k]);
+  return out;
 }
 
 }  // namespace magis_swarm_control

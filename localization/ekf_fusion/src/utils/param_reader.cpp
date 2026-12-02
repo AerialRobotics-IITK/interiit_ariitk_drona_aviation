@@ -110,8 +110,8 @@ void ParamReader::finish(const std::vector<std::string>& owned_prefixes) {
 // ============================================================================================ ekf2.yaml
 
 const std::vector<std::string>& ekf2Sections() {
-  static const std::vector<std::string> s = {"imu", "camera", "fc_attitude", "gravity", "tof", "baro", "filter",
-                                             "lifecycle"};
+  static const std::vector<std::string> s = {"imu", "camera", "camera_velocity", "fc_attitude", "gravity", "tof", "baro",
+                                             "filter", "lifecycle"};
   return s;
 }
 
@@ -145,6 +145,17 @@ Ekf2Params readEkf2Params(ParamReader& r) {
   r.get("camera.use_z_bias", c.use_z_bias);
   r.get("camera.z_bias_noise", c.z_bias_noise);
   r.get("camera.z_bias_init", c.z_bias_init);
+
+  CameraVelocityParams& cv = p.camera_velocity;
+  r.get("camera_velocity.enabled", cv.enabled);
+  r.get("camera_velocity.min_dt", cv.min_dt);
+  r.get("camera_velocity.max_dt", cv.max_dt);
+  r.get("camera_velocity.noise", cv.noise);
+  r.get("camera_velocity.noise_scale", cv.noise_scale);
+  r.get("camera_velocity.gate_probability", cv.gate_probability);
+  r.get("camera_velocity.gate_z_separately", cv.gate_z_separately);
+  r.get("camera_velocity.max_residual", cv.max_residual);
+  r.get("camera_velocity.warn_reject_rate", cv.warn_reject_rate);
 
   r.get("fc_attitude.enabled", p.fc_attitude.enabled);
   r.get("fc_attitude.delay", p.fc_attitude.delay);
