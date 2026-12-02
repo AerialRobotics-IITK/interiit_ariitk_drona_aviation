@@ -138,6 +138,7 @@ struct MissionParams {  // mission.yaml
   double hover_hold_time;            // s, a take-off or a move group counts as settled after this long in tolerance
   double settle_tol;        // m, formation in tolerance
   double settle_peak_tol;   // m, SETTLE / HOLD: no drone farther than this from its target during the hold window
+  double settle_timeout;    // s, SETTLE of one move group: not settled by then -> the formation ends with an issue, drones hold where they are
   double takeoff_max_view_pull;   // m, TAKEOFF refused when a drone's hold point would be pulled into the clear camera view by more
   double command_hold;      // s, hold after a command, then HOVER
   int max_replans;          // more -> plan rejected -> HOVER
@@ -409,6 +410,10 @@ struct FormationRequest {
   Vec3 centre = Vec3::Zero();          // m, z = formation height
   double theta = 0.0;                  // rad
   double spacing = 0.0;                // m
+  // which planner.park_spots may be used (index = spot number; 1 = usable). Empty = all. The mission clears the spots that lie
+  // outside the clear camera view at the parking height: a drone parked there is held off by the view's force field and the
+  // SETTLE stage never ends (1 Dec 2026: L3 parked drone1 at y = 1.0 m, the view ended at y = 0.7 m).
+  std::vector<char> park_spot_usable;
 };
 
 struct FormationSlots {

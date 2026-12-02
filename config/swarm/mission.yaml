@@ -32,6 +32,9 @@ swarm_control_node:
                                   # (field_width inside the edge): it stands too far out. Up to this the hold point is moved in (logged).
                                   # 1 Dec 2026: pulls of 26-32 cm flew fine, a take-off pulled 85 cm crashed 1.1 s later.
       settle_peak_tol: 0.20 # m, ... and no sample of the window farther than this (a drone that really drifts off still blocks)
+      settle_timeout: 30.0 # s, longest SETTLE of one move group (a flight of about 3 m takes 5-8 s). Not settled by then: the formation ends
+                           # with an issue naming the drones and their errors, the drones hold where they are, the swarm returns to HOVER.
+                           # 2 Dec 2026: a line sat in SETTLE for 30 s+ (a parking spot outside the camera view) and never ended.
       command_hold: 2.5 # s, hold time after each command(formation and wave) for state to settle.
       max_replans: 5 # maximum number of times trajectory is planned again
       precheck_retry: 2.0 # s, time gap for replanning in case of plan being blocked. i.e. time gap between previous plan and replan, i.e. recheck time before replanning.

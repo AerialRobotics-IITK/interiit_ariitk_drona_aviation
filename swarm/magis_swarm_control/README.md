@@ -113,6 +113,9 @@ The node has no built-in defaults: every number is in the repository folder `con
 `swarm/wave_parameters.yaml`, `safety/safety.yaml`, `safety/arena.yaml`, `control/low_level_controller.yaml`). A missing key stops the node and lists the key.
 Change a value in the YAML, then run `make build` (the package `magis_config` installs the files to `install/magis_config/share/magis_config/`;
 or use `profile:=/path/extra.yaml` on the launch command).
+The simulation (`gazebo_camera`) lays `control/low_level_controller_gazebo.yaml` over the low level file with exactly this `profile:=` (`make controller`
+passes it): the simulated drone climbs about three times faster per stick step than the real ones, so `stick_per_mps_z` is smaller there (a real flight never
+reads that file; `analyze.py` applies it to `gazebo_camera` runs).
 
 ### Yaw: the `yaw_lock` switch (`config/control/low_level_controller.yaml`)
 
@@ -187,6 +190,10 @@ Step by step with every key: [docs/PLAN_EXECUTION.md](docs/PLAN_EXECUTION.md). I
 (SETTLE and HOLD pass when, over `hover_hold_time` / `command_hold`, every drone's MEAN distance to its target is within `settle_tol` and
 no sample is farther than `settle_peak_tol`: a drone bobbing a few cm around its slot no longer blocks them; `test/formation_settle_test.cpp`)
 (`command_hold`) -> HOVER. A refused plan or too many replans (`max_replans`) goes straight back to HOVER.
+A SETTLE that is not passed after `settle_timeout` (30 s) ends the formation with an issue naming the drones and their errors; every
+participant holds where it is (pulled into the clear camera view) and the swarm returns to HOVER. Level 3 never parks a drone at a
+`planner.park_spots` entry outside the clear camera view at the parking height (the mission clears those spots in the request,
+`test/park_spots_test.cpp`): the view's force field would hold it off and SETTLE would wait for ever (2 Dec 2026). A drone that was parked stays in the parking layer when SETTLE times out; the warning names it.
 (with `planner.overlap_enabled` a move group starts while the one before it still flies, as soon as every earlier mover it conflicts with is `planner.release_margin` past the conflict zone, at most `W_max` movers in the air; each group has its own progress; the SETTLE then covers all of them)
 Inside WAVE: CHECK (a line for `linear`, a circle for `circular`; failure logs `not in the expected formation`) ->
 RUNNING -> HOLD (`command_hold`) -> HOVER.
@@ -245,7 +252,8 @@ Gazebo clock is reset).
 ```
 
 LANDED never ends, so it prints only its start block. Issues are real problems (a refused command, an arm failure, a
-refused plan, a failed wave check, a timeout, a command that had to be queued); a `STOP` typed by the operator is not one.
+refused plan, a failed wave check, a timeout such as `settle_timeout`); a `STOP` typed by the operator is not one, and neither is a
+queued command (it is listed on the `queued` line, and the same command typed twice in a row is queued once; "the same" counts every field, `GOTO 1 ..` and `GOTO 2 ..` are two commands (`test/command_queue_test.cpp`)).
 
 ## 12. Waves
 
@@ -323,7 +331,7 @@ swarm/magis_swarm_control/      this package
 +-- launch/    swarm_control.launch.py    merges the YAMLs of magis_config + overrides into ONE parameter dict (Foxy workaround); reads the camera pose for the geofence
 +-- docs/      PLAN_EXECUTION.md (formation plans)
 +-- scripts/   ring_wave_3d.py
-+-- test/      fault_hold_test, view_fit_test, formation_settle_test (make test)
++-- test/      fault_hold_test, view_fit_test, formation_settle_test, park_spots_test, command_queue_test (make test)
 +-- include/magis_swarm_control/  and  src/  (one .cpp per header, same sub-folders)
 |   +-- mission/                  mission_decision: swarm + drone state machines, status blocks, command queue
 |   +-- high_level_controller/    high_level_controller (holds, picks one reference per drone)

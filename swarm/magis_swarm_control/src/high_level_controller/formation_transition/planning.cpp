@@ -26,10 +26,13 @@ using CostMatrix = Eigen::MatrixXd;   // rows = drones, cols = slots, m^2
 struct Cfg {
   const PlannerParams& P;
   double h;                                                  // formation height
+  const std::vector<char>* park_usable = nullptr;            // FormationRequest::park_spot_usable (null or empty = every spot)
   double dSafe() const { return P.drone_diameter + P.min_gap; }           // mover vs standing drone and two movers
   double dzLayer() const { return P.dz_safe + 2.0 * P.e_z; }
   double layerStep() const { return dzLayer() + 2.0 * P.ds; }
   double margin(const Vec3& a, const Vec3& b) const { return SeparationChecker::pairMargin(a, b, P); }
+  // may planner.park_spots entry `spot` be used? (the mission clears the ones outside the clear camera view)
+  bool parkSpotUsable(size_t spot) const { return !park_usable || spot >= park_usable->size() || (*park_usable)[spot] != 0; }
 };
 
 // horizontal (xy) distance of two points
@@ -594,8 +597,12 @@ Plan planLadder(const Cfg& c, const std::vector<Vec3>& starts, const std::vector
     refused.reason = "no safe plan within the search limits (L1, L2; the parking layer is outside z_min .. z_max)";
     return refused;
   }
+  int spots_in_view = 0;   // the spots the mission left usable (for the refusal text)
+  const int spots_all = static_cast<int>(c.P.park_spots.size() / 2);
+  for (int s = 0; s < spots_all; ++s) spots_in_view += c.parkSpotUsable(static_cast<size_t>(s)) ? 1 : 0;
   for (int b = 0; b < n; ++b)
     for (size_t k = 0; k + 1 < c.P.park_spots.size(); k += 2) {
+      if (!c.parkSpotUsable(k / 2)) continue;   // outside the clear camera view at the parking height
       const Vec3 spot(c.P.park_spots[k], c.P.park_spots[k + 1], park_z);
       // the spot must keep the spacing rules (margin >= the sampling buffer ds) to every slot, every start and every
       // drone that does not take part in the formation
@@ -626,6 +633,9 @@ Plan planLadder(const Cfg& c, const std::vector<Vec3>& starts, const std::vector
 
   refused.candidates = ncand;
   refused.reason = "no safe plan within the search limits (L1, L2, L3)";
+  if (spots_in_view < spots_all)
+    refused.reason += "; " + std::to_string(spots_all - spots_in_view) + " of " + std::to_string(spots_all) +
+                      " parking spots lie outside the clear camera view and were not used";
   return refused;
 }
 
@@ -730,7 +740,7 @@ FormationPlan planFormation(const FormationRequest& request, const std::vector<V
     return finish(out);
   }
 
-  const Cfg cfg{planner, req.centre.z()};
+  const Cfg cfg{planner, req.centre.z(), &req.park_spot_usable};
   const Plan plan = planLadder(cfg, current_positions, out.slots.positions, req.other_positions);
   out.candidates = plan.candidates;
   if (!plan.ok) {
