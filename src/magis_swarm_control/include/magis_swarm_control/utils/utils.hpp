@@ -4,6 +4,7 @@
 #pragma once
 
 #include <Eigen/Dense>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -110,6 +111,7 @@ struct ControllerDebug {  // per drone per tick, for the publisher only
   double roll_deg = 0.0, pitch_deg = 0.0, tilt_deg = 0.0;
   double yaw_deg = 0.0;          // desired yaw the cascade steers to
   double yaw_rate_deg_s = 0.0;   // commanded turn rate
+  double view_depth = std::numeric_limits<double>::quiet_NaN();   // m inside the usable camera view (NaN: no camera view), for the monitor
 };
 
 // ---------------------------------------------------------------- parameters
