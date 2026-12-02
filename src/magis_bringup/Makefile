@@ -539,7 +539,8 @@ _gazebo_ekf_fusion: ws-check
 # ---- profile real-vision-test and the evaluation (src/localization_eval) -------------------------------------------------------------
 # the camera pose file of the profile (relative to the repo): given to make aruco (raw detection) and make ekf_fusion; if it does not exist yet
 # the nominal one is used and a warning says so
-CAMFILE      = $(eval CAMFILE := $(call PCFG,cameras_file,))$(CAMFILE)  # looked up once (it is used ~170 times per make)
+# looked up once, on first use (it is used ~170 times per make)
+CAMFILE      = $(eval CAMFILE := $(call PCFG,cameras_file,))$(CAMFILE)
 CAMFILE_PATH = $(if $(CAMFILE),$(if $(filter /%,$(CAMFILE)),$(CAMFILE),$(WS)/$(CAMFILE)))
 CAMFILE_USE  = $(if $(CAMFILE_PATH),$(if $(wildcard $(CAMFILE_PATH)),$(CAMFILE_PATH)))
 CAMFILE_CHECK = @$(if $(CAMFILE_PATH),$(if $(wildcard $(CAMFILE_PATH)),echo "camera pose: $(CAMFILE_PATH)",echo "WARNING: $(CAMFILE_PATH) does not exist yet: the NOMINAL camera pose is used. First: make record NAME=calib, then make mocap_extrinsics RUN=calib_..."),true)
