@@ -98,6 +98,11 @@ Then fly with the command panes. After each command, wait for the state in the s
 
 Extra options: `GUI=false` (no Gazebo window), `SPACING=0.7` (distance between drones at the start), `ROS_DOMAIN_ID=37` (another ROS domain).
 
+If the EKF line in the swarm pane flickers between `READY` and `COASTING` in hover, the simulated camera frames are being lost on the way
+to the detector: check that the host allows 4 MB socket buffers (`sysctl net.core.rmem_max`, it should print 4194304 or more; set it with
+`sudo sysctl -w net.core.rmem_max=4194304 net.core.wmem_max=4194304`). The camera container uses `config/sim/fastdds_camera_udp.xml`.
+Closing the stack takes about 9 s (`./docker/scripts/swarm_up.sh stop`), the controller about 0.5 s.
+
 ### One drone alone: smooth up and down, or a circle (`WAVE bob`, `WAVE circle`)
 
 The formation waves need 2 drones (line) or 3 (circle). With **exactly one drone in the air** you can still test how well it follows a

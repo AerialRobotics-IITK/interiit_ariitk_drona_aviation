@@ -50,8 +50,8 @@ ifeq ($(or $(CHECK_ONLY),$(filter gazebo,$(DBG_ENV))),)
 	$(DOCKER_RUN) --name magis-dbg-camera --group-add video $(if $(filter usb,$(MODE)),--device $(CAMERA_DEVICE)) $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		cleanup() { trap - EXIT INT TERM; kill -INT 0 2>/dev/null; }; trap cleanup EXIT INT TERM; \
-		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(MODE) $(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(filter browser,$(MODE)),$(if $(CAM_PORT),port:=$(CAM_PORT))) $(if $(filter jetson,$(MODE)),$(JETSON_ARGS)) $(if $(filter jetson_http,$(MODE)),$(JETSON_HTTP_ARGS)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) >/tmp/camera.log 2>&1 & \
-		ros2 launch aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(ARUCO_ARGS) >/tmp/aruco.log 2>&1 & \
+		ros2 launch --noninteractive camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(MODE) $(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(filter browser,$(MODE)),$(if $(CAM_PORT),port:=$(CAM_PORT))) $(if $(filter jetson,$(MODE)),$(JETSON_ARGS)) $(if $(filter jetson_http,$(MODE)),$(JETSON_HTTP_ARGS)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) >/tmp/camera.log 2>&1 & \
+		ros2 launch --noninteractive aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(ARUCO_ARGS) >/tmp/aruco.log 2>&1 & \
 		$(DBG_VIEWER) \
 		$(DBG_CHECK) camera --env real --ids $(DBG_IDS)'
 else
@@ -88,7 +88,7 @@ ifeq ($(CHECK_ONLY),)
 	$(DOCKER_RUN) --name magis-dbg-drones --group-add dialout $(foreach d,$(wildcard /dev/ttyUSB* /dev/ttyACM*),--device $(d)) $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		cleanup() { trap - EXIT INT TERM; kill -INT 0 2>/dev/null; }; trap cleanup EXIT INT TERM; \
-		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) drone_ids:=$(IDS) mocap:=false mode:=camera config:=$(REAL_CONFIG) $(ARGS) >/tmp/drones.log 2>&1 & \
+		ros2 launch --noninteractive magis_bringup real.launch.py fcu_urls:=$(FCU) drone_ids:=$(IDS) mocap:=false mode:=camera config:=$(REAL_CONFIG) $(ARGS) >/tmp/drones.log 2>&1 & \
 		$(DBG_CHECK) drones --ids $(IDS)'
 else
 	@$(DOCKER_RUN) --name magis-dbg-drones-$$$$ $(IMAGE) bash -c 'source install/setup.bash && $(DBG_CHECK) drones --ids $(DBG_IDS)'

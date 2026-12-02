@@ -1766,11 +1766,21 @@ def load_low_level(path=LOW_LEVEL_YAML):
 def run_settings(run):
     """The controller settings of a test -> (low level values, text saying where they come from). They are saved into <run>/params/<time>/
     each time the controller starts; a test without them (recorded before, or without a controller) uses today's file, which may differ."""
+    simulated = (os.sep + "gazebo_camera" + os.sep) in os.path.abspath(run) + os.sep   # the simulation lays low_level_controller_gazebo.yaml over it
+
+    def with_overlay(path):
+        values = load_low_level(path)
+        overlay = os.path.join(os.path.dirname(path), "low_level_controller_gazebo.yaml")
+        if simulated and os.path.isfile(overlay):
+            values.update(load_low_level(overlay))
+        return values
+
     saved = sorted(glob.glob(os.path.join(run, "params", "*", "low_level_controller.yaml")))
     if not saved:
-        return load_low_level(), "NOT SAVED with this test: today's low_level_controller.yaml is used (it may differ from the one flown)"
+        return with_overlay(LOW_LEVEL_YAML), ("NOT SAVED with this test: today's low_level_controller.yaml is used (it may differ from the one flown)" +
+                                              ("; today's low_level_controller_gazebo.yaml is laid over it (runs of 1 Dec or before were flown without it)" if simulated else ""))
     note = "saved with the test: %s" % os.path.relpath(os.path.dirname(saved[-1]), run)
-    values = [load_low_level(p) for p in saved]
+    values = [with_overlay(p) for p in saved]
     if any(v != values[-1] for v in values):
         note += "; the controller was started %d times with DIFFERENT values, the last ones are used" % len(saved)
     return values[-1], note
