@@ -72,6 +72,9 @@ endif
 # -t only when attached to a terminal (scripts/CI run without one)
 TTY := $(shell test -t 0 && echo -t)
 
+# Every `ros2 launch` below has --noninteractive. With a terminal (tmux pane) Foxy's launch assumes a SIGINT is a Ctrl-C that already reached its
+# children and sends them nothing, so the stop of swarm_up.sh (pkill -INT on the launch only) left them running until the 5 s SIGTERM
+# (2 Dec 2026: SITL, magisros, EKF all "failed to terminate '5' seconds after receiving 'SIGINT'"). --noninteractive forwards the SIGINT.
 DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	--network host --ipc host \
 	$(if $(filter 1,$(GPU)),--gpus all,) \
@@ -175,7 +178,7 @@ _real_drones: ws-check
 	$(DOCKER_RUN) --name magis-real --group-add dialout \
 		$(foreach d,$(wildcard /dev/ttyUSB* /dev/ttyACM*),--device $(d)) $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_bringup real.launch.py fcu_urls:=$(FCU) drone_ids:=$(IDS) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) \
+		ros2 launch --noninteractive magis_bringup real.launch.py fcu_urls:=$(FCU) drone_ids:=$(IDS) mocap:=$(MOCAP) $(if $(PLUGINS),plugins:=$(PLUGINS)) \
 		$(if $(REAL_MODE),mode:=$(REAL_MODE) config:=$(REAL_CONFIG)) \
 		$(if $(MOCAP_SOURCE),mocap_source:=$(MOCAP_SOURCE)) $(ARGS)'
 
@@ -252,9 +255,9 @@ _real_camera: ws-check
 		$(if $(filter usb,$(MODE)),--device $(CAMERA_DEVICE)) $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		cleanup() { trap - EXIT INT TERM; kill -INT 0 2>/dev/null; }; trap cleanup EXIT INT TERM; \
-		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(MODE) \
+		ros2 launch --noninteractive camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(MODE) \
 		$(if $(filter usb,$(MODE)),device:=$(CAMERA_DEVICE)) $(if $(filter browser,$(MODE)),$(if $(CAM_PORT),port:=$(CAM_PORT))) $(if $(filter jetson,$(MODE)),$(JETSON_ARGS)) $(if $(filter jetson_http,$(MODE)),$(JETSON_HTTP_ARGS)) $(if $(CAM_RAW),publish_raw:=$(CAM_RAW)) $(if $(CAM_STRICT),strict:=$(CAM_STRICT)) $(ARGS) & \
-		ros2 launch aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(if $(CORNER_GROW),corner_grow_px:=$(CORNER_GROW)) $(ARUCO_ARGS) & \
+		ros2 launch --noninteractive aruco_detection aruco_detect.launch.py mode:=real marker_size:=$(MARKER_M) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(if $(CORNER_GROW),corner_grow_px:=$(CORNER_GROW)) $(ARUCO_ARGS) & \
 		wait -n; echo "one of the two (camera driver / detector) stopped: stopping both"'
 
 # ---- the EKF fusion for the camera test (localization/ekf_fusion): the filter + drone_odom_publisher -> /droneK/odom ----------------------
@@ -274,7 +277,7 @@ _real_ekf_fusion: ws-check
 	@bash $(WS)/monitoring/analysis/save_params.sh $(WS) ekf "drones=$(EKF_DRONES) tof=$(TOF) imu_rate=$(call RC,camera.imu_rate,25) marker_cm=$(MARKER_CM) marker_scale=$(MARKER_SCALE) marker_m=$(MARKER_M) corner_grow_px=$(CORNER_GROW) $(ARGS)" real "$(CAMFILE_USE)" "$(EKF_CONFIG)" "$(if $(call PCFG,extrinsics_file,),$(EXTR_FILE_ABS))"
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch ekf_fusion ekf_fusion.launch.py config:=$(EKF_CONFIG) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) marker_size:=$(MARKER_M) drones:=$(EKF_DRONES) tof:=$(TOF) imu_rate:=$(call RC,camera.imu_rate,25) $(ARGS)'
+		ros2 launch --noninteractive ekf_fusion ekf_fusion.launch.py config:=$(EKF_CONFIG) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) marker_size:=$(MARKER_M) drones:=$(EKF_DRONES) tof:=$(TOF) imu_rate:=$(call RC,camera.imu_rate,25) $(ARGS)'
 
 # ---- ArUco camera tracking (aruco_detection) ---------------------------------------------------
 # the marker size the detector / EKF run with = MARKER_CM x MARKER_SCALE. MARKER_SCALE: the profile's marker_size_scale; the value
@@ -312,7 +315,7 @@ calibrate: ws-check
 	@mkdir -p $(CAM_DIR)
 	$(DOCKER_RUN) --name magis-run-$$$$ --group-add video $(if $(filter usb,$(CALIB_MODE)),$(foreach d,$(wildcard $(CAMERA_DEVICE)),--device $(d)),) $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(CALIB_MODE) publish_raw:=true strict:=false >/tmp/camera_driver.log 2>&1 & \
+		ros2 launch --noninteractive camera_driver camera_driver.launch.py config:=$(CAMERA_CONFIG) mode:=$(CALIB_MODE) publish_raw:=true strict:=false >/tmp/camera_driver.log 2>&1 & \
 		sleep 6; rm -f /tmp/calibrationdata.tar.gz; \
 		ros2 run camera_calibration cameracalibrator --size $(CALIB_SIZE) --square $(CALIB_SQUARE) --no-service-check --ros-args -r image:=/real/camera/image_raw; \
 		kill %1 2>/dev/null; \
@@ -339,7 +342,7 @@ test: ws-check
 		build/ekf_fusion/ekf_fusion_tests; FUSION=$$?; \
 		build/magis_low_level/yaw_lock_test && \
 		build/magis_safety/camera_view_test && build/magis_safety/start_spread_test && build/magis_safety/retreat_test && build/magis_safety/takeoff_stagger_test && \
-		build/magis_swarm_control/fault_hold_test && build/magis_swarm_control/view_fit_test && build/magis_swarm_control/formation_settle_test; SWARM=$$?; \
+		build/magis_swarm_control/fault_hold_test && build/magis_swarm_control/view_fit_test && build/magis_swarm_control/formation_settle_test && build/magis_swarm_control/park_spots_test && build/magis_swarm_control/command_queue_test; SWARM=$$?; \
 		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$MAGISROS -eq 0 && test $$FUSION -eq 0 && test $$SWARM -eq 0'
 
 dev: ws-check
@@ -369,7 +372,7 @@ MOCAP_WORLD_YAW ?= $(call RC,mocap.receiver.world_yaw_deg,0.0)
 override_arg = $(if $(filter command line environment,$(origin $(1))),$(2):=$($(1)))
 comma := ,
 MOCAP_FILE  ?= $(WS)/config/localization/calibration/cameras_mocap.yaml
-MOCAP_LAUNCH = ros2 launch magis_mocap_udp mocap.launch.py config:=$(REAL_CONFIG) $(call override_arg,MOCAP_PORT,port) \
+MOCAP_LAUNCH = ros2 launch --noninteractive magis_mocap_udp mocap.launch.py config:=$(REAL_CONFIG) $(call override_arg,MOCAP_PORT,port) \
 	$(call override_arg,MOCAP_STAMP,stamp) $(call override_arg,MOCAP_YUP,y_up) $(call override_arg,MOCAP_NAMES,body_names) \
 	$(call override_arg,MOCAP_WORLD,world_offset) $(call override_arg,MOCAP_WORLD_YAW,world_yaw_deg)
 
@@ -496,13 +499,15 @@ CTRL_COUNT = $(words $(subst $(comma), ,$(CTRL_IDS)))
 CTRL_SIMTIME = $(call PCFG,use_sim_time,false)
 # the flight CSVs of this run: logs/simulation/flight (Gazebo) or logs/hardware/flight (real drones), relative to the repo root = the container's working directory
 CTRL_FLIGHT_DIR = logs/$(if $(filter gazebo,$(STEP_ENV)),simulation,hardware)/flight
+# the simulation lays its own few low level values over low_level_controller.yaml (stick_per_mps_z: the simulated climb is 3x the real one)
+CTRL_SIM_OVERLAY = $(if $(filter gazebo,$(STEP_ENV)),profile:=$(WS)/config/control/low_level_controller_gazebo.yaml)
 _real_controller _gazebo_controller: ws-check
 	@test -f $(WS)/install/setup.bash || $(MAKE) --no-print-directory build
 	@echo "controller: drones $(CTRL_IDS) (ArUco ids), use_sim_time $(CTRL_SIMTIME); commands: ARM, TAKEOFF, ... on /swarm/command (see magis_swarm_control/README.md)"
 	@bash $(WS)/monitoring/analysis/save_params.sh $(WS) controller "ids=$(CTRL_IDS) $(ARGS)"
 	$(DOCKER_RUN) --name magis-controller $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) flight_log_dir:=$(CTRL_FLIGHT_DIR) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(ARGS)'
+		ros2 launch --noninteractive magis_swarm_control swarm_control.launch.py ids:=$(CTRL_IDS) use_sim_time:=$(CTRL_SIMTIME) flight_log_dir:=$(CTRL_FLIGHT_DIR) $(CTRL_SIM_OVERLAY) $(if $(CAMFILE_USE),cameras_file:=$(CAMFILE_USE)) $(ARGS)'
 
 # ---- the Gazebo steps (profile gazebo-camera): everything the drone senses comes from simulated sensors ---------------------------
 # camera: Gazebo + the room + the simulated camera (/gazebo/camera/...); drones: the drones, their firmware (SITL) and magisros are
@@ -512,22 +517,24 @@ GZ_WORLD = $(call PCFG,world,aruco_room)
 GZ_GUI   = $(if $(filter command line environment,$(origin GUI)),$(GUI),$(call PCFG,gui,true))
 GZ_IMU   = $(call PCFG,imu_rate,100)
 GZ_ATT   = $(call PCFG,attitude_rate,25)
-# make camera (gazebo profile) = Gazebo + the room + the simulated camera AND the ArUco detector (mode sim) in one container
+# make camera (gazebo profile) = Gazebo + the room + the simulated camera AND the ArUco detector (mode sim) in one container.
+# Its Fast DDS profile has 4 MB UDP buffers: with the default ones a burst of the 6 MB images loses whole frames (config/sim/fastdds_camera_udp.xml).
 _gazebo_camera: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	@echo "gazebo: world $(GZ_WORLD), gui $(GZ_GUI): /gazebo/camera/image_raw, camera_info  and the detector: /gazebo/camera/markers  (marker $(MARKER_CM) cm)"
-	$(DOCKER_RUN) --name magis-gazebo $(IMAGE) bash -c '\
+	@for k in rmem_max wmem_max; do v=$$(cat /proc/sys/net/core/$$k 2>/dev/null || echo 0); [ "$$v" -ge 4194304 ] || echo "WARNING: net.core.$$k is $$v (< 4194304): the simulated camera frames get lost and the EKF flickers READY/COASTING. Fix: sudo sysctl -w net.core.rmem_max=4194304 net.core.wmem_max=4194304"; done
+	$(DOCKER_RUN) -e FASTRTPS_DEFAULT_PROFILES_FILE=$(WS)/config/sim/fastdds_camera_udp.xml --name magis-gazebo $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		cleanup() { trap - EXIT INT TERM; kill -INT 0 2>/dev/null; }; trap cleanup EXIT INT TERM; \
-		ros2 launch magis_sim sim.launch.py part:=world world:=$(GZ_WORLD) gui:=$(GZ_GUI) cam_fps:=$(CAM_FPS) $(ARGS) & \
-		ros2 launch aruco_detection aruco_detect.launch.py mode:=sim marker_size:=$(MARKER_M) $(ARUCO_ARGS) & \
+		ros2 launch --noninteractive magis_sim sim.launch.py part:=world world:=$(GZ_WORLD) gui:=$(GZ_GUI) cam_fps:=$(CAM_FPS) $(ARGS) & \
+		ros2 launch --noninteractive aruco_detection aruco_detect.launch.py mode:=sim marker_size:=$(MARKER_M) $(ARUCO_ARGS) & \
 		wait -n; echo "Gazebo or the detector stopped: stopping both"'
 _gazebo_drones: ws-check
 	@test -f $(WS)/install/setup.bash -a -x $(SITL_FOXY_BIN) || $(MAKE) --no-print-directory build
 	@echo "gazebo: placing drone(s) $(GZ_IDS) (+ SITL + magisros) into the running Gazebo (start make camera first)"
 	$(DOCKER_RUN) --name magis-drones-sim $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch magis_sim sim.launch.py part:=drones ids:=$(GZ_IDS) max_count:=$(MAX_DRONES) model:=$(MODEL) \
+		ros2 launch --noninteractive magis_sim sim.launch.py part:=drones ids:=$(GZ_IDS) max_count:=$(MAX_DRONES) model:=$(MODEL) \
 		drift:=$(if $(filter 0 false no off,$(DRIFT)),false,true) marker_size:=$(MARKER_M) marker_dict:=$(MARKER_DICT) \
 		imu_rate:=$(GZ_IMU) attitude_rate:=$(GZ_ATT) truth:=$(TRUTH) spawn_center:=$(SPAWN) $(if $(HW),hardware:=$(abspath $(HW))) $(if $(PLUGINS),plugins:=$(PLUGINS)) $(ARGS)'
 _gazebo_ekf_fusion: ws-check
@@ -537,7 +544,7 @@ _gazebo_ekf_fusion: ws-check
 	@bash $(WS)/monitoring/analysis/save_params.sh $(WS) ekf "drones=$(GZ_IDS) tof=$(TOF) imu_rate=$(GZ_IMU) marker_cm=$(MARKER_CM) $(ARGS)" gazebo
 	$(DOCKER_RUN) --name magis-ekf-fusion $(IMAGE) bash -c '\
 		source install/setup.bash && \
-		ros2 launch ekf_fusion ekf_fusion.launch.py env:=gazebo marker_size:=$(MARKER_M) drones:=$(GZ_IDS) tof:=$(TOF) imu_rate:=$(GZ_IMU) $(ARGS)'
+		ros2 launch --noninteractive ekf_fusion ekf_fusion.launch.py env:=gazebo marker_size:=$(MARKER_M) drones:=$(GZ_IDS) tof:=$(TOF) imu_rate:=$(GZ_IMU) $(ARGS)'
 
 
 # ---- profile real-vision-test and the evaluation (localization/localization_eval) -------------------------------------------------------------
@@ -576,7 +583,7 @@ _real_eval _gazebo_eval: ws-check
 	$(DOCKER_RUN) --name magis-eval $(IMAGE) bash -c '\
 		source install/setup.bash && \
 		RUN=$$($(RUN_NEW) --reuse 120 --without csv) && echo "run folder: $$RUN" && \
-		ros2 launch localization_eval eval.launch.py drones:=$(EVAL_IDS) run_dir:=$$RUN $(if $(PLOT_DRONES),plot_drones:=$(PLOT_DRONES)) source:=$(EVAL_SOURCE) \
+		ros2 launch --noninteractive localization_eval eval.launch.py drones:=$(EVAL_IDS) run_dir:=$$RUN $(if $(PLOT_DRONES),plot_drones:=$(PLOT_DRONES)) source:=$(EVAL_SOURCE) \
 		extrinsics_file:=$(EXTR_FILE_ABS) use_sim_time:=$(EVAL_SIMTIME) $(ARGS)'
 
 _real_record _gazebo_record: ws-check
@@ -607,7 +614,7 @@ replay: ws-check
 		SRC=$$(ros2 run localization_eval localization_runs path "$(RUN)") && \
 		OUT=$$(ros2 run localization_eval localization_runs new "$$(basename $$SRC)_replay" --set replay_of=$$SRC --set "settings=$(SET)") && \
 		echo "replaying $$SRC -> $$OUT" && \
-		ros2 launch localization_eval replay.launch.py run:=$$SRC out_dir:=$$OUT set:="$(SET)" rate:=$(or $(RATE),1.0) plot_drone:=$(PLOT_DRONE_REPLAY) $(ARGS) && \
+		ros2 launch --noninteractive localization_eval replay.launch.py run:=$$SRC out_dir:=$$OUT set:="$(SET)" rate:=$(or $(RATE),1.0) plot_drone:=$(PLOT_DRONE_REPLAY) $(ARGS) && \
 		ros2 run localization_eval localization_report $$OUT'
 PLOT_DRONE_REPLAY = $(if $(filter true 1 yes,$(PLOT)),$(or $(DRONE_PLOT),1),0)
 
