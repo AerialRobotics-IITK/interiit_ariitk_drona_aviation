@@ -6,14 +6,12 @@ swarm_control_node:
       line_axis: y_axis # y_axis | x_axis: the direction a line formation is made along (theta then rotates it); not plain y/n: the ROS parameter parser reads those as booleans
       centre: [0.0, 0.0, 1.0] # m, z = formation height (0, 0: under the Gazebo camera; the lab arena used -2, 2)
       theta: 0.0 # rad, rotation about z
-      spacing: 0.50 # m between neighbours (>= d_safe 0.40 + ds 0.05 = 0.45, the least the planner takes; d_safe = drone_diameter + min_gap)
+      spacing: 0.50 # m between neighbours (>= d_safe 0.35 + ds 0.05 with slack; 0.40 sat exactly on the limit)
       yaw: 0.0 # rad, every drone's heading
 
     planner:
       drone_diameter: 0.20 # m, drone diameter (prop tip to prop tip)
-      min_gap: 0.20 # m, required body gap - minimum distance between circumference of drones. 0.15 -> 0.20 on 2 Dec 2026: centre to
-                    # centre drone_diameter + min_gap = 0.40 = safety separation_guard.min_xy, and planned paths keep 0.45 with ds, so a
-                    # planned move never touches the guard's brake line
+      min_gap: 0.15 # m, required body gap - minimum distance between circumference of drones
       e_z: 0.05 # m, noise assumed for each drone while planning
       dz_safe: 0.20 # m, minimum vertical distance between the circumferences of drones
       z_min: 0.5 # m, minimum height layer in z
@@ -45,9 +43,11 @@ swarm_control_node:
       speed: 0.40 # m/s, peak speed of the move
       accel: 0.40 # m/s^2, peak acceleration of the move (duration = longest of 1.875 L / speed and sqrt(5.7735 L / accel))
 
-    takeoff: # every drone lifts off by getting its first hold point at once (wave 1: (x0, y0, h); later stagger waves: their side height);
-             # the further lines of a later wave's take-off path (sideways, then up) are minimum-jerk moves with these limits
-      speed_z: 0.50 # m/s, peak and cap of the vertical speed of a take-off line
-      speed_xy: 0.50 # m/s, peak and cap of the horizontal speed of a take-off line
-      accel_z: 1.00 # m/s^2, peak vertical acceleration
+    takeoff: # the climb the controller flies from the hand-off (which happens at once on TAKEOFF, from the floor): a minimum-jerk move to (x0, y0, h), planned here
+      speed_z: 0.50 # m/s, peak and cap of the climb speed. 1 m takes about 3.45 s from the floor (1.875 L / speed, L = 0.92 m)
+      speed_xy: 0.50 # m/s, cap of the horizontal speed during the climb (the drone holds x/y, this limits the pull back to the start point)
+      accel_z: 1.00 # m/s^2, peak vertical acceleration (sqrt(5.7735 L / accel) is below the speed-limited time for L < 4 m)
       accel_xy: 0.50 # m/s^2, peak horizontal acceleration
+      floor_height: 0.10 # m, the drone is off the floor when z is this far above its start z (not below ~0.08: a rocking drone raises its body origin 2.7 cm).
+                         # Until then the x/y reference is the start point (x0, y0), and the low level replaces its x/y loops by a pull back to it that
+                         # grows exponentially with the distance (low_level_controller.yaml floor_hold; integrators cleared, no wind-up).

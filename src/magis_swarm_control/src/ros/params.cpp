@@ -238,6 +238,7 @@ void load(Loader& l, HighLevelParams& p) {
   l.get("takeoff.speed_xy", p.takeoff.speed_xy);
   l.get("takeoff.accel_z", p.takeoff.accel_z);
   l.get("takeoff.accel_xy", p.takeoff.accel_xy);
+  l.get("takeoff.floor_height", p.takeoff.floor_height);
 }
 
 // wave.* keys: amplitude, period, phase step, cycles, ramp, laps, tolerances, max speed
@@ -283,42 +284,12 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.signal_loss.enabled", p.signal_loss_enabled);
   l.get("safety.above_ceiling.enabled", p.above_ceiling_enabled);
   l.get("safety.above_ceiling.persist_time", p.above_ceiling_persist);
-  {
-    SeparationGuardParams& g = p.guard;
-    const std::string k = "safety.separation_guard.";
-    l.get(k + "enabled", g.enabled);
-    l.get(k + "min_xy", g.min_xy);
-    l.get(k + "firm_xy", g.firm_xy);
-    l.get(k + "clear_xy", g.clear_xy);
-    l.get(k + "same_layer_dz", g.same_layer_dz);
-    l.get(k + "release_dz", g.release_dz);
-    l.get(k + "brake.a_gentle", g.a_gentle);
-    l.get(k + "brake.a_firm", g.a_firm);
-    l.get(k + "brake.a_max", g.a_max);
-    l.get(k + "brake.stop_xy", g.stop_xy);
-    l.get(k + "brake.max_jerk", g.max_jerk);
-    l.get(k + "brake.lag", g.lag);
-    l.get(k + "brake.on_speed", g.on_speed);
-    l.get(k + "brake.speed_filter", g.speed_filter);
-    l.get(k + "brake.stale_speed", g.stale_speed);
-    l.get(k + "separate.to_xy", g.separate_to_xy);
-    l.get(k + "separate.speed", g.separate_speed);
-    l.get(k + "separate.accel", g.separate_accel);
-    l.get(k + "separate.after", g.separate_after);
-    l.get(k + "resume.rest_speed", g.rest_speed);
-    l.get(k + "resume.settle_time", g.settle_time);
-    l.get(k + "resume.pause_timeout", g.pause_timeout);
-    l.get(k + "resume.wave_restarts", g.wave_restarts);
-    l.get(k + "resume.goto_resumes", g.goto_resumes);
-    l.get(k + "resume.pause_xy", g.pause_xy);
-    l.getEnum<bool>(k + "resume.wave_hold_height", g.wave_hold_base, {{"base", true}, {"stopped", false}});
-    l.getEnum<bool>(k + "resume.wave_restart_from", g.wave_restart_here, {{"start_points", false}, {"here", true}});
-    l.get(k + "emergency.enabled", g.emergency_enabled);
-    l.get(k + "emergency.land_xy", g.emergency_xy);
-    l.get(k + "emergency.closing_speed", g.emergency_speed);
-    l.get(k + "emergency.persist_time", g.emergency_persist);
-  }
-  l.get("safety.freeze.dz_layer", p.dz_layer);
+  l.get("safety.proximity_land.enabled", p.proximity_land_enabled);
+  l.get("safety.proximity_land.distance", p.proximity_land_distance);
+  l.get("safety.proximity_land.persist_time", p.proximity_land_persist_time);
+  l.get("safety.freeze.too_close.enabled", p.too_close_enabled);
+  l.get("safety.freeze.too_close.d_stop", p.d_stop);
+  l.get("safety.freeze.too_close.dz_layer", p.dz_layer);
   l.get("safety.freeze.off_path.enabled", p.off_path_enabled);
   l.get("safety.freeze.off_path.tol_path", p.tol_path);
   l.get("safety.freeze.lagging.enabled", p.lagging_enabled);
@@ -329,6 +300,7 @@ void load(Loader& l, SafetyParams& p) {
   l.getEnum<FaultResponse>("safety.fault_handling.fault_response", p.fault_response,
                            {{"land_drone", FaultResponse::LAND_DRONE},
                             {"swarm_hover", FaultResponse::SWARM_HOVER}});
+  CollisionFilterParams& c = p.collision;
   CameraViewParams& cv = p.view;
   l.get("safety.camera_view.enabled", cv.enabled);
   l.get("safety.camera_view.pose_loaded", cv.pose_loaded);   // written by the launch file (cameras_file:=...)
@@ -377,6 +349,24 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.takeoff_stagger.two_leg_enabled", ts.two_leg_enabled);
   l.get("safety.takeoff_stagger.make_room_enabled", ts.make_room_enabled);
   l.get("safety.takeoff_stagger.make_room_max_move", ts.make_room_max_move);
+  l.get("safety.collision_filter.enabled", c.enabled);
+  l.get("safety.collision_filter.target_gap", c.target_gap);
+  l.get("safety.collision_filter.stop_margin", c.stop_margin);
+  l.get("safety.collision_filter.z_stop_margin", c.z_stop_margin);
+  l.get("safety.collision_filter.z_tau", c.z_tau);
+  l.get("safety.collision_filter.z_t_delay", c.z_t_delay);
+  l.get("safety.collision_filter.a_brake", c.a_brake);
+  l.get("safety.collision_filter.max_jerk", c.max_jerk);
+  l.get("safety.collision_filter.tau", c.tau);
+  l.get("safety.collision_filter.t_delay", c.t_delay);
+  l.get("safety.collision_filter.approach_fraction", c.approach_fraction);
+  l.get("safety.collision_filter.neighbour_accel", c.neighbour_accel);
+  l.get("safety.collision_filter.stale_speed", c.stale_speed);
+  l.get("safety.collision_filter.passes", c.passes);
+  l.get("safety.collision_filter.retreat_enabled", c.retreat_enabled);
+  l.get("safety.collision_filter.retreat_after", c.retreat_after);
+  l.get("safety.collision_filter.retreat_distance", c.retreat_distance);
+  l.get("safety.collision_filter.block_min_change", c.block_min_change);
 }
 
 // low_level.* keys: all gains, limits, tilt map and throttle settings

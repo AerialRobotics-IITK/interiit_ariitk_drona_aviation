@@ -63,12 +63,30 @@ PrecheckResult SeparationChecker::precheck(const MoveGroup& group, const SwarmSn
   return result;
 }
 
-// every tick of a move: freeze if a mover is farther than tol_path from its path (OFF_PATH), or farther than max_lead from its reference (LAGGING)
+// every tick of a move: freeze if two drones are closer than d_stop horizontally and dz_layer vertically (TOO_CLOSE), a mover is farther than tol_path from its path (OFF_PATH), or farther than max_lead from its reference (LAGGING)
 FreezeDecision SeparationChecker::freezeDecision(const MoveGroup& group,
                                                  const std::vector<Vec3>& reference_positions,
                                                  const SwarmSnapshot& snap) const {
   FreezeDecision decision;
-  // each mover: off its path, or behind its reference
+  // 1. live pair gaps (every pair with at least one mover)
+  for (size_t i = 0; i < snap.drones.size(); ++i) {
+    for (size_t j = i + 1; j < snap.drones.size(); ++j) {
+      const DroneState& a = snap.drones[i];
+      const DroneState& b = snap.drones[j];
+      if (a.stamp < 0.0 || b.stamp < 0.0) continue;
+      if (!isMover(group, a.id) && !isMover(group, b.id)) continue;
+      const double horizontal = std::hypot(a.position.x() - b.position.x(), a.position.y() - b.position.y());
+      if (safety_.too_close_enabled && horizontal < safety_.d_stop && std::fabs(a.position.z() - b.position.z()) < safety_.dz_layer) {
+        decision.freeze = true;
+        decision.reason = FaultCode::TOO_CLOSE;
+        decision.a = a.id;
+        decision.b = b.id;
+        decision.value = horizontal;
+        return decision;
+      }
+    }
+  }
+  // 2. each mover: off its path, or behind its reference
   for (size_t k = 0; k < group.movers.size() && k < group.paths.size(); ++k) {
     const DroneId id = group.movers[k];
     if (id < 0 || id >= static_cast<int>(snap.drones.size())) continue;

@@ -42,4 +42,4 @@ From the flight log, rows of the trajectory:
 ## Pass criteria (proposed, adjust)
 * error stays inside `settle_tol` (0.10 m) on the whole trajectory, with a lower team target recorded after the first runs;
 * no oscillation after a step; no tilt saturation;
-* no freeze (`off_path`, `lagging`) caused by the tracking error.
+* no freeze (`too_close`, `off_path`, `lagging`) caused by the tracking error.
