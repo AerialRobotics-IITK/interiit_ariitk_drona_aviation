@@ -25,7 +25,7 @@ void append(Problems& out, const char* prefix, const Problems& more) {
 
 }  // namespace
 
-// checks the swarm group: at least 1 drone, one id per drone, topic format
+// checks the swarm group: at least 1 drone, one id per drone, topic format, arena min below max
 std::vector<std::string> validate(const SwarmParams& p) {
   Problems o;
   if (p.num_drones < 1) o.push_back("num_drones must be >= 1");
@@ -34,6 +34,8 @@ std::vector<std::string> validate(const SwarmParams& p) {
                 std::to_string(p.num_drones));
   if (p.namespace_format.find("%d") == std::string::npos)
     o.push_back("namespace_format must contain %d");
+  for (int i = 0; i < 3; ++i)
+    if (p.arena.enabled && !(p.arena.min[i] < p.arena.max[i])) o.push_back("arena min must be < max on every axis");
   return o;
 }
 
@@ -175,8 +177,17 @@ std::vector<std::string> validate(const SafetyParams& p) {
   }
   const CameraViewParams& v = p.view;
   nonNegative(o, "camera_view.margin_px", v.margin_px);
-  nonNegative(o, "camera_view.inside_margin", v.inside_margin);
+  nonNegative(o, "camera_view.field_width", v.field_width);
+  nonNegative(o, "camera_view.push_speed", v.push_speed);
+  nonNegative(o, "camera_view.stop_margin", v.stop_margin);
+  positive(o, "camera_view.a_brake", v.a_brake);
+  nonNegative(o, "camera_view.lag", v.lag);
+  positive(o, "camera_view.outside_return_after", v.outside_return_after);
+  positive(o, "camera_view.return_speed", v.return_speed);
+  positive(o, "camera_view.return_tolerance", v.return_tolerance);
+  if (v.origin.size() != 2) o.push_back("camera_view.origin must be 2 numbers (x y)");
   if (v.R_wc.size() != 9) o.push_back("camera_view.R_wc must be 9 numbers (row-major rotation)");
+  if (v.enabled && v.pose_loaded && v.field_width < v.stop_margin) o.push_back("camera_view.field_width must be at least camera_view.stop_margin");
   const TakeoffStaggerParams& ts = p.stagger;
   positive(o, "takeoff_stagger.min_gap_xy", ts.min_gap_xy);
   if (ts.exact_max_drones < 1 || ts.exact_max_drones > 20) o.push_back("takeoff_stagger.exact_max_drones must be 1 .. 20");
@@ -252,7 +263,7 @@ std::vector<std::string> validate(const DebugParams& p) {
   return o;
 }
 
-// checks every group and the checks between groups (formation and parking height inside z_min..z_max, formation spacing large enough)
+// checks every group and the checks between groups (z_max below the ceiling, formation and parking height inside z_min..z_max, formation spacing large enough)
 std::vector<std::string> validate(const SwarmControlParams& p) {
   Problems o;
   append(o, "swarm: ", validate(p.swarm));
@@ -266,6 +277,8 @@ std::vector<std::string> validate(const SwarmControlParams& p) {
   if (ts.enabled && p.mission.takeoff_min_height < ts.side_height_min + ts.vertical_clearance - 1e-9)
     o.push_back("mission.takeoff_min_height must be at least takeoff_stagger side_height_min + vertical_clearance (the sideways move of a "
                 "later take-off wave keeps vertical_clearance under the hovering drones)");
+  if (p.high_level.planner.z_max > p.swarm.arena.max.z())
+    o.push_back("planner.z_max is above the arena ceiling");
   const PlannerParams& pl = p.high_level.planner;
   const double formation_z = p.high_level.formation.centre.z();
   if (formation_z < pl.z_min || formation_z > pl.z_max)
@@ -299,6 +312,7 @@ const char* toString(FaultCode v) {
     case FaultCode::FCU_DISARMED: return "FCU_DISARMED";
     case FaultCode::KILL_SWITCH: return "KILL_SWITCH";
     case FaultCode::LINK_LOST: return "LINK_LOST";
+    case FaultCode::ABOVE_CEILING: return "ABOVE_CEILING";
     case FaultCode::TOO_CLOSE: return "TOO_CLOSE";
     case FaultCode::OFF_PATH: return "OFF_PATH";
     case FaultCode::LAGGING: return "LAGGING";

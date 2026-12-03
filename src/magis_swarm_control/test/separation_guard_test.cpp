@@ -283,9 +283,10 @@ TEST(SeparationGuard, DisabledChangesNothing) {
 
 TEST(SeparationGuardPush, BothMoveHalfEachAboutTheMiddle) {
   SeparationGuard g(params(), DT);
+  const CameraView no_view{CameraViewParams{}};
   Vec3 ta, tb;
   const Vec3 pa(0.0, 0.0, 1.0), pb(0.34, 0.0, 1.05);
-  ASSERT_TRUE(g.separateTargets(pa, pa, true, pb, pb, true, &ta, &tb));
+  ASSERT_TRUE(g.separateTargets(pa, pa, true, pb, pb, true, no_view, 0.35, 0.5, 1.25, &ta, &tb));
   EXPECT_NEAR(SeparationGuard::xy(ta, tb), 0.42, 1e-9);
   EXPECT_NEAR(0.5 * (ta.x() + tb.x()), 0.17, 1e-9);
   EXPECT_LT(ta.x(), pa.x());   // a moves away from b
@@ -296,21 +297,25 @@ TEST(SeparationGuardPush, BothMoveHalfEachAboutTheMiddle) {
 
 TEST(SeparationGuardPush, OnlyOneSteerable) {
   SeparationGuard g(params(), DT);
+  const CameraView no_view{CameraViewParams{}};
   Vec3 ta, tb;
   const Vec3 pa(0.0, 0.0, 1.0), pb(0.0, 0.30, 1.0);
-  ASSERT_TRUE(g.separateTargets(pa, pa, false, pb, pb, true, &ta, &tb));
+  ASSERT_TRUE(g.separateTargets(pa, pa, false, pb, pb, true, no_view, 0.35, 0.5, 1.25, &ta, &tb));
   EXPECT_NEAR(tb.y(), 0.42, 1e-9);
   // the other drone is already moving away (its hold point 0.50 m off): nothing to push
-  EXPECT_FALSE(g.separateTargets(pa, Vec3(0.0, -0.20, 1.0), true, pb, pb, false, &ta, &tb));
+  EXPECT_FALSE(g.separateTargets(pa, Vec3(0.0, -0.20, 1.0), true, pb, pb, false, no_view, 0.35, 0.5, 1.25, &ta, &tb));
   EXPECT_NEAR(ta.y(), 0.0, 1e-9);   // untouched
 }
 
 TEST(SeparationGuardPush, ReferencesAlreadyApartNoPush) {
   SeparationGuard g(params(), DT);
+  const CameraView no_view{CameraViewParams{}};
   Vec3 ta, tb;
   // the drones wobbled to 0.38 m but their hold points are 0.50 m apart: the position loop separates them
-  EXPECT_FALSE(g.separateTargets(Vec3(0.0, 0.0, 1.0), Vec3(-0.05, 0.0, 1.0), true, Vec3(0.38, 0.0, 1.0), Vec3(0.45, 0.0, 1.0), true, &ta, &tb));
-  EXPECT_FALSE(g.separateTargets(Vec3(0.0, 0.0, 1.0), Vec3(0.0, 0.0, 1.0), false, Vec3(0.3, 0.0, 1.0), Vec3(0.3, 0.0, 1.0), false, &ta, &tb));
+  EXPECT_FALSE(g.separateTargets(Vec3(0.0, 0.0, 1.0), Vec3(-0.05, 0.0, 1.0), true, Vec3(0.38, 0.0, 1.0), Vec3(0.45, 0.0, 1.0), true, no_view, 0.35,
+                             0.5, 1.25, &ta, &tb));
+  EXPECT_FALSE(g.separateTargets(Vec3(0.0, 0.0, 1.0), Vec3(0.0, 0.0, 1.0), false, Vec3(0.3, 0.0, 1.0), Vec3(0.3, 0.0, 1.0), false, no_view, 0.35,
+                             0.5, 1.25, &ta, &tb));
 }
 
 TEST(SeparationGuard, StopDistanceForTheLog) {
@@ -341,8 +346,10 @@ TEST(HorizontalOnly, GuardBrakeKeepsZVelocity) {
 
 TEST(HorizontalOnly, PushKeepsHeightsEvenOutsideZRange) {
   SeparationGuard g(params(), DT);
+  const CameraView no_view{CameraViewParams{}};
   Vec3 ta, tb;
-  ASSERT_TRUE(g.separateTargets(Vec3(0.0, 0.0, 0.40), Vec3(0.0, 0.0, 0.40), true, Vec3(0.3, 0.0, 0.42), Vec3(0.3, 0.0, 0.42), true, &ta, &tb));
+  ASSERT_TRUE(g.separateTargets(Vec3(0.0, 0.0, 0.40), Vec3(0.0, 0.0, 0.40), true, Vec3(0.3, 0.0, 0.42), Vec3(0.3, 0.0, 0.42), true, no_view,
+                            0.35, 0.5, 1.25, &ta, &tb));
   EXPECT_NEAR(ta.z(), 0.40, 1e-12);   // below z_min 0.5, still not moved up
   EXPECT_NEAR(tb.z(), 0.42, 1e-12);
 }

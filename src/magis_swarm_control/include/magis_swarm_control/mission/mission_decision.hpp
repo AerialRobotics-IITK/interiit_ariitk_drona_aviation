@@ -14,7 +14,7 @@
 #include "magis_swarm_control/high_level_controller/formation_transition/formation_check.hpp"
 #include "magis_swarm_control/high_level_controller/high_level_controller.hpp"
 #include "magis_swarm_control/safety/camera_view.hpp"
-#include "magis_swarm_control/high_level_controller/formation_transition/separation_checker.hpp"
+#include "magis_swarm_control/safety/separation_checker.hpp"
 #include "magis_swarm_control/safety/separation_guard.hpp"
 #include "magis_swarm_control/safety/takeoff_stagger.hpp"
 #include "magis_swarm_control/utils/mission_types.hpp"
@@ -129,6 +129,7 @@ class MissionDecision {
   bool takeoffGroupsPending() const { return takeoff_group_ + 1 < takeoff_groups_.size(); }
   // formation states (S7/S8)
   void startFormation(const OperatorCommand& cmd, double now, MissionOutput& out);
+  bool formationSlotsInView(const OperatorCommand& cmd, MissionOutput& out);   // false: a slot is too near the camera view edge (refused)
   void updateFormation(double now, MissionOutput& out);
   void setStage(FormationStage stage, const char* why, double now, MissionOutput& out);
   bool startSpread(double now, MissionOutput& out);             // false: starts already clear (or spread off / impossible -> refused)
@@ -175,6 +176,7 @@ class MissionDecision {
 
   void startArming(double now, MissionOutput& out);
   void abortArming(const std::string& reason, double now, MissionOutput& out);
+  bool insideArena(const Vec3& p) const;
   bool readyToArm(const DroneState& d) const;
 
   std::string droneLine() const;           // "drone1 HOVER | drone2 HOVER"
@@ -185,8 +187,8 @@ class MissionDecision {
   SwarmControlParams params_;
   HighLevelController& high_;
   const SeparationChecker& separation_;
-  CameraView view_;   // the camera's usable view (safety.camera_view): take-off points are kept inside it (take-off stagger)
-                      // (invalid = no camera pose, e.g. mocap: nothing checked, no shadows)
+  CameraView view_;   // the camera's usable view (safety.camera_view): take-off points, SPREAD targets and formation slots are kept
+                      // field_width inside it, where the force field does not push (invalid = no camera pose: nothing checked)
   FormationChecker checker_;
   std::vector<std::string> names_;
   std::vector<DroneRecord> records_;

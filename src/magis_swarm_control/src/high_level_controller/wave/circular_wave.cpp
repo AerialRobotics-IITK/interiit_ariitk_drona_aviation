@@ -161,7 +161,7 @@ double CircularWave::evenOffset(const std::vector<double>& ang) {
 }
 
 // refuses a wave that is too big or too fast (see the header); the climb rate against the low level and the heights
-// are checked by the high level
+// and arena are checked by the high level
 std::string CircularWave::startRefusal(const WaveParams& p, double radius, int n) {
   if (p.circle_mode == CircleMode::CONTINUOUS) {
     const double w = p.ring_omega, wz = p.ringOmegaZ(n);   // omega_z = k (N/2) omega

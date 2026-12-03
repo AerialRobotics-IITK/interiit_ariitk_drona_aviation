@@ -62,7 +62,7 @@ if(ROS_SRC AND TARGET magis_swarm_core AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/sr
   install(TARGETS swarm_control_node DESTINATION lib/${PROJECT_NAME})
 endif()
 
-# tests (gtest, no ROS)
+# tests (gtest, no ROS): the geometry of the camera view force field
 if(BUILD_TESTING AND TARGET magis_swarm_core)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(camera_view_test test/camera_view_test.cpp)
@@ -73,6 +73,8 @@ if(BUILD_TESTING AND TARGET magis_swarm_core)
   target_link_libraries(fault_hold_test magis_swarm_core)
   ament_add_gtest(start_spread_test test/start_spread_test.cpp)
   target_link_libraries(start_spread_test magis_swarm_core)
+  ament_add_gtest(view_fit_test test/view_fit_test.cpp)
+  target_link_libraries(view_fit_test magis_swarm_core)
   ament_add_gtest(formation_settle_test test/formation_settle_test.cpp)
   target_link_libraries(formation_settle_test magis_swarm_core)
   ament_add_gtest(separation_guard_test test/separation_guard_test.cpp)

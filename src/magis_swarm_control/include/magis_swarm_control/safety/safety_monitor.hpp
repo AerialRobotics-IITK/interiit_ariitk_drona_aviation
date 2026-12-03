@@ -1,4 +1,5 @@
 #pragma once
+#include "magis_swarm_control/safety/camera_view.hpp"
 // Per-tick fault check for every airborne drone. Every fault found here is an F1_FALLBACK cause; the mission
 // decides the reaction. An event is emitted only when a drone's fault CHANGES (new / changed cause), and one
 // with cleared = true when the cause goes away. Core library: no ROS.
@@ -21,11 +22,13 @@ class SafetyMonitor {
     FaultCode code = FaultCode::NONE;
     std::string detail;
   };
-  Found evaluate(const DroneState& d, double now) const;
+  Found evaluate(const DroneState& d, double now, double above_for) const;
 
   SwarmParams swarm_;
   SafetyParams safety_;
   std::vector<FaultCode> last_;   // cause reported last for each drone (NONE = no open fault)
+  CameraView view_;               // for the ceiling of the camera view (ABOVE_CEILING)
+  std::vector<double> above_since_;   // s, since when each drone is above the ceiling (-1 = below)
 };
 
 }  // namespace magis_swarm_control

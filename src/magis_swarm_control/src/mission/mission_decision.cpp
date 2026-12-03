@@ -1,6 +1,7 @@
 #include "magis_swarm_control/mission/mission_decision.hpp"
 #include "magis_swarm_control/mission/fault_hold.hpp"
-#include "magis_swarm_control/high_level_controller/formation_transition/planning.hpp"
+#include "magis_swarm_control/safety/start_spread.hpp"
+#include "magis_swarm_control/safety/view_fit.hpp"
 #include "magis_swarm_control/low_level_controller/thrust.hpp"
 
 #include <algorithm>
@@ -252,9 +253,17 @@ void MissionDecision::applyResults(const std::vector<ActionResult>& results, dou
   }
 }
 
-// true if the drone is connected, ok_to_arm and has fresh odom
+// true if the point is inside the arena box (the lower z limit is not checked, drones start on the floor)
+bool MissionDecision::insideArena(const Vec3& p) const {
+  const auto& a = params_.swarm.arena;
+  // on the ground z is ~0, so the lower z limit is not applied here
+  return p.x() >= a.min.x() && p.x() <= a.max.x() && p.y() >= a.min.y() && p.y() <= a.max.y() &&
+         p.z() <= a.max.z();
+}
+
+// true if the drone is connected, ok_to_arm, has fresh odom and is inside the arena
 bool MissionDecision::readyToArm(const DroneState& d) const {
-  return d.fcu.connected && d.fcu.ok_to_arm && d.odom_fresh;
+  return d.fcu.connected && d.fcu.ok_to_arm && d.odom_fresh && insideArena(d.position);
 }
 
 // moves drones on the ground between DISCONNECTED, NOT_READY and READY_DISARMED, one step per tick; skipped while arming
@@ -272,7 +281,7 @@ void MissionDecision::updateDrones(const SwarmSnapshot& snap, double now, Missio
         break;
       case FlightState::NOT_READY:
         if (!d.fcu.connected) changeFlight(r, FlightState::DISCONNECTED, "link lost", now, out);
-        else if (readyToArm(d)) changeFlight(r, FlightState::READY_DISARMED, "ok_to_arm, odom fresh", now, out);
+        else if (readyToArm(d)) changeFlight(r, FlightState::READY_DISARMED, "ok_to_arm, in arena, odom fresh", now, out);
         break;
       case FlightState::READY_DISARMED:
         if (!d.fcu.connected) changeFlight(r, FlightState::DISCONNECTED, "link lost", now, out);
@@ -351,7 +360,7 @@ void MissionDecision::updateSwarm(double now, MissionOutput& out) {
   }
 }
 
-// TAKEOFF command: refused unless ARMED, h at least takeoff_min_height, no open fault, every drone below h
+// TAKEOFF command: refused unless ARMED, h inside the arena, no open fault, every drone below h
 // sends take_off to every drone with the climb h - z0 and goes to TAKING_OFF
 void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, MissionOutput& out) {
   if (state_ != SwarmState::ARMED) {
@@ -362,6 +371,20 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
   if (h < params_.mission.takeoff_min_height) {
     warn("TAKEOFF refused: h " + fmt("%.2f", h) + " m is below takeoff_min_height " + fmt("%.2f", params_.mission.takeoff_min_height) +
              " m (mission.yaml)",
+         out);
+    return;
+  }
+  if (view_.ceilingOn() && h > view_.ceilingZ() - params_.safety.view.field_width) {
+    warn("TAKEOFF refused: h " + fmt("%.2f", h) + " m is inside the force field of the camera view ceiling (" + fmt("%.2f", view_.ceilingZ()) +
+             " m, field " + fmt("%.2f", params_.safety.view.field_width) + " m): at most " +
+             fmt("%.2f", view_.ceilingZ() - params_.safety.view.field_width) + " m (safety.yaml camera_view.ceiling)",
+         out);
+    return;
+  }
+  const auto& a = params_.swarm.arena;
+  if (h < a.min.z() || h > a.max.z()) {
+    warn("TAKEOFF refused: h " + fmt("%.2f", h) + " m outside z range [" + fmt("%.2f", a.min.z()) +
+             ", " + fmt("%.2f", a.max.z()) + "] m",
          out);
     return;
   }
@@ -389,7 +412,7 @@ void MissionDecision::startTakeoff(const OperatorCommand& cmd, double now, Missi
   for (size_t i = 0; i < records_.size() && i < snap_.drones.size(); ++i) {
     const Vec3& p = snap_.drones[i].position;
     const Vec3 above(p.x(), p.y(), h);
-    const double pull = (pullIntoView(view_, above, params_.safety.view.inside_margin) - above).norm();
+    const double pull = (pullIntoView(view_, above, params_.safety.view.field_width) - above).norm();
     if (pull > params_.mission.takeoff_max_view_pull) {
       warn("TAKEOFF refused: " + names_[i] + " at (" + fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ") is " + fmt("%.0f", 100.0 * pull) +
                " cm outside the clear camera view at h (limit " + fmt("%.0f", 100.0 * params_.mission.takeoff_max_view_pull) +
@@ -451,7 +474,8 @@ void MissionDecision::planTakeoffGroups(MissionOutput& out) {
     // SHIFT EARLY: the whole take-off is planned now, once, before any motor spins (safety/takeoff_stagger.hpp, part 4)
     StaggerScene base;
     base.view = &view_;
-    base.inside_margin = params_.safety.view.inside_margin;
+    base.field_width = params_.safety.view.field_width;
+    base.arena = params_.swarm.arena;
     base.h = takeoff_height_;
     const auto t0 = std::chrono::steady_clock::now();
     const ShiftPlan plan = planShiftEarly(spots, w.waves, base, p);
@@ -505,7 +529,8 @@ void MissionDecision::planTakeoffGroups(MissionOutput& out) {
 StaggerScene MissionDecision::staggerScene(const std::vector<DroneId>& wave) const {
   StaggerScene s;
   s.view = &view_;
-  s.inside_margin = params_.safety.view.inside_margin;
+  s.field_width = params_.safety.view.field_width;
+  s.arena = params_.swarm.arena;
   s.h = takeoff_height_;
   for (const auto& r : records_) {
     if (r.id >= static_cast<int>(snap_.drones.size())) continue;
@@ -1007,12 +1032,12 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
       const std::string what = high_.startTakeoffPath(r.id, d.position, stagger_path_[r.id]);
       out.log_lines.push_back(names_[r.id] + ": take-off hand-off received, controller ACTIVE, take-off stagger path: " + what);
     } else if (d.takeoff_handoff && r.controller != ControllerState::ACTIVE) {
-      // (x0, y0, h), pulled into the clear part of the camera view: a point near the edge is never seen well and the take-off would
-      // not settle (1 Dec: drone3 started at y 0.77, view edge 0.83, 18 cm off all flight).
+      // (x0, y0, h), pulled into the clear part of the camera view: a point near the edge is never reached (the force field holds
+      // the drone off it) and the take-off would never settle (1 Dec: drone3 started at y 0.77, wall 0.73, 18 cm off all flight).
       // Wave 1 of the take-off stagger: the hold point chosen at the launch (pulled in, hiding no drone left on the floor)
       const Vec3 above(r.start_position.x(), r.start_position.y(), takeoff_height_);
       if (!(r.id < static_cast<int>(stagger_hold_.size()) && stagger_hold_[r.id]))
-        r.takeoff_target = pullIntoView(view_, above, params_.safety.view.inside_margin);
+        r.takeoff_target = pullIntoView(view_, above, params_.safety.view.field_width);
       high_.setHold(r.id, r.takeoff_target);
       r.controller = ControllerState::ACTIVE;
       const Vec3 moved = d.position - r.start_position;   // what the firmware lift-off did (it has no xy position hold)
@@ -1023,7 +1048,7 @@ void MissionDecision::updateTakeoff(double now, MissionOutput& out) {
       const double shift = (r.takeoff_target - above).norm();
       if (shift > 0.005)
         out.log_lines.push_back("WARN " + names_[r.id] + ": take-off spot (" + fmt("%.2f", above.x()) + ", " + fmt("%.2f", above.y()) +
-                                ") is closer than inside_margin " + fmt("%.2f", params_.safety.view.inside_margin) +
+                                ") is closer than field_width " + fmt("%.2f", params_.safety.view.field_width) +
                                 " m to the camera view edge at h: hold point moved " + fmt("%.0f", 100.0 * shift) +
                                 " cm inward. Put the drone down further inside next time.");
     }
@@ -1186,7 +1211,19 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
         warn("GOTO refused: " + names_[a] + " not hovering", out);
         return;
       }
-      const Vec3 p = cmd.has_point ? cmd.point : snap_.drones[b].position;
+      const Vec3 asked = cmd.has_point ? cmd.point : snap_.drones[b].position;
+      // the target is kept where the drone can fly and be seen: height inside the planner's z_min..z_max, then x/y pulled into the
+      // clear camera view at that height. 1 Dec 2026: GOTO 10 10 2 drove drone4 into the view edge, its link and marker were lost there
+      // and it came down outside the area the camera sees in flight.
+      const auto& pl = params_.high_level.planner;
+      Vec3 p = asked;
+      p.z() = std::min(std::max(p.z(), pl.z_min), pl.z_max);
+      p = pullIntoView(view_, p, params_.safety.view.field_width);
+      if ((p - asked).norm() > 0.005)
+        out.log_lines.push_back("[GOTO] " + names_[a] + ": target (" + fmt("%.2f", asked.x()) + ", " + fmt("%.2f", asked.y()) + ", " +
+                                fmt("%.2f", asked.z()) + ") limited to (" + fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " +
+                                fmt("%.2f", p.z()) + "): height " + fmt("%.2f", pl.z_min) + " to " + fmt("%.2f", pl.z_max) +
+                                " m, x/y field_width inside the camera view");
       // separation guard: a GOTO to a point inside clear_xy (XY) of another airborne drone at that height is refused. GOTO a b (fly at
       // drone b) is NOT checked: it is the test of the guard (the drone is braked at min_xy, the GOTO ends there)
       const SeparationGuardParams& gp = params_.safety.guard;
@@ -1343,7 +1380,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   }
   const auto& f = params_.high_level.formation;
   // FORMATION <n> circle <radius>: the ring of that radius = neighbour spacing 2 r sin(pi / n) (the planner keeps working with
-  // the spacing); refused when neighbours would be closer than the planner allows
+  // the spacing); refused when neighbours would be closer than the planner allows or a slot leaves the arena
   double spacing = f.spacing;
   if (cmd.shape == "circle" && cmd.radius > 0.0) {
     const auto& pl = params_.high_level.planner;
@@ -1355,11 +1392,20 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
            out);
       return;
     }
+    const ArenaBounds& a = params_.swarm.arena;
+    if (f.centre.x() - cmd.radius < a.min.x() || f.centre.x() + cmd.radius > a.max.x() || f.centre.y() - cmd.radius < a.min.y() ||
+        f.centre.y() + cmd.radius > a.max.y()) {
+      warn("FORMATION refused: ring of " + fmt("%.2f", cmd.radius) + " m around (" + fmt("%.2f", f.centre.x()) + ", " +
+               fmt("%.2f", f.centre.y()) + ") leaves the arena",
+           out);
+      return;
+    }
     out.log_lines.push_back("[FORMATION] circle of radius " + fmt("%.3f", cmd.radius) + " m (neighbour spacing " + fmt("%.3f", spacing) +
                             " m instead of formation.spacing " + fmt("%.3f", f.spacing) + " m)");
   }
   // FORMATION <n> line [gap] [angle]: neighbours <gap> m apart (centre to centre) instead of formation.spacing, the line pointing
-  // <angle> deg from +x (counter-clockwise) instead of line_axis + formation.theta; refused when closer than the planner allows
+  // <angle> deg from +x (counter-clockwise) instead of line_axis + formation.theta; refused when closer than the planner allows or an
+  // end of the line leaves the arena
   double theta = f.theta;
   const bool has_angle = cmd.shape == "line" && !std::isnan(cmd.angle_deg);
   const double base = f.line_axis == "x_axis" ? 0.0 : M_PI / 2.0;   // the planner lays the line along line_axis, then turns it by theta
@@ -1373,6 +1419,18 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
       return;
     }
     const double half = 0.5 * (cmd.num_drones - 1) * spacing;
+    const double dx = half * std::cos(base + theta), dy = half * std::sin(base + theta);
+    const ArenaBounds& a = params_.swarm.arena;
+    for (double s : {-1.0, 1.0}) {
+      const double x = f.centre.x() + s * dx, y = f.centre.y() + s * dy;
+      if (x < a.min.x() || x > a.max.x() || y < a.min.y() || y > a.max.y()) {
+        warn("FORMATION refused: line of " + std::to_string(cmd.num_drones) + " drones " + fmt("%.2f", spacing) + " m apart (" +
+                 fmt("%.2f", 2.0 * half) + " m long) around (" + fmt("%.2f", f.centre.x()) + ", " + fmt("%.2f", f.centre.y()) +
+                 ") at " + fmt("%.0f", (base + theta) * 180.0 / M_PI) + " deg leaves the arena",
+             out);
+        return;
+      }
+    }
     out.log_lines.push_back("[FORMATION] line with gap " + fmt("%.3f", spacing) + " m (formation.spacing " + fmt("%.3f", f.spacing) +
                             " m), " + fmt("%.2f", 2.0 * half) + " m long, at " + fmt("%.1f", (base + theta) * 180.0 / M_PI) +
                             " deg from +x" + (has_angle ? "" : " (line_axis + formation.theta)"));
@@ -1387,6 +1445,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   request_.theta = theta;
   request_.spacing = spacing;
   request_.line_axis = f.line_axis;
+  if (!formationSlotsInView(cmd, out)) return;
 
   const bool circle = cmd.shape == "circle";
   const FlightState flight = circle ? FlightState::FORMATION_MAKING_CIRCLE : FlightState::FORMATION_MAKING_LINEAR;
@@ -1409,6 +1468,54 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
   high_.requestPlan(request_, snap_);
 }
 
+// The slots of request_ must lie field_width inside the camera's usable view at the formation height: closer, the force field holds the
+// drone off its slot, SETTLE never passes and the formation never ends (1 Dec 2026: the y-axis line put a slot at y +0.75 with the view
+// edge at 0.83 and the hard wall at 0.73). Refused before anything flies, with the line angles / circle radii that would fit.
+bool MissionDecision::formationSlotsInView(const OperatorCommand& cmd, MissionOutput& out) {
+  if (!view_.valid()) return true;   // no camera pose (mocap, or the view check switched off): nothing to check
+  const double inside = params_.safety.view.field_width;
+  const FormationSlots slots = makeShape(request_.shape, request_);
+  const std::vector<int> bad = slotsNearViewEdge(view_, slots.positions, inside);
+  if (bad.empty()) return true;
+  std::string list;
+  for (int i : bad) {
+    const Vec3& s = slots.positions[i];
+    list += "\n      slot " + std::to_string(i) + " at (" + fmt("%.2f", s.x()) + ", " + fmt("%.2f", s.y()) + ", " + fmt("%.2f", s.z()) +
+            "): " + fmt("%.0f", 100.0 * view_.depth(s)) + " cm inside the view edge";
+  }
+  // what would fit: other line angles (same gap), or smaller circle radii
+  std::string hint;
+  const auto& pl = params_.high_level.planner;
+  if (cmd.shape == "line") {
+    std::string angles;
+    for (int a = 0; a < 180; a += 15) {
+      FormationRequest q = request_;
+      q.line_axis = "x_axis";
+      q.theta = a * M_PI / 180.0;
+      if (slotsNearViewEdge(view_, makeShape("line", q).positions, inside).empty()) angles += (angles.empty() ? "" : ", ") + std::to_string(a);
+    }
+    hint = angles.empty() ? "no line angle fits with this gap: try a smaller gap (>= " +
+                                fmt("%.2f", pl.drone_diameter + pl.min_gap + pl.ds) + " m) or fewer drones"
+                          : "fits at " + angles + " deg from +x, e.g. FORMATION " + std::to_string(cmd.num_drones) + " line " +
+                                fmt("%.2f", request_.spacing) + " " + angles.substr(0, angles.find(','));
+  } else if (cmd.shape == "circle") {
+    const double s = std::sin(M_PI / cmd.num_drones);
+    const double r_min = (pl.drone_diameter + pl.min_gap + pl.ds) / (2.0 * s);
+    double r_fit = -1.0;
+    for (double r = request_.spacing / (2.0 * s) - 0.05; r >= r_min - 1e-9; r -= 0.05) {
+      FormationRequest q = request_;
+      q.spacing = 2.0 * r * s;
+      if (slotsNearViewEdge(view_, makeShape("circle", q).positions, inside).empty()) { r_fit = r; break; }
+    }
+    hint = r_fit > 0.0 ? "a smaller ring fits, e.g. FORMATION " + std::to_string(cmd.num_drones) + " circle " + fmt("%.2f", r_fit)
+                       : "no ring of this many drones fits around the formation centre";
+  }
+  warn("FORMATION refused: " + std::to_string(bad.size()) + " slot(s) closer than field_width " + fmt("%.2f", inside) +
+           " m to the camera view edge (the force field would hold the drone off its slot, it never settles); " + hint + list,
+       out);
+  return false;
+}
+
 // the current positions of the participants (same order as participants_)
 std::vector<Vec3> MissionDecision::participantPositions() const {
   std::vector<Vec3> p;
@@ -1427,7 +1534,7 @@ bool MissionDecision::startSpread(double now, MissionOutput& out) {
   const PlannerParams& pl = params_.high_level.planner;
   if (!pl.spread_enabled) return false;
   const std::vector<Vec3> starts = participantPositions();
-  const SpreadResult sr = computeStartSpread(starts, pl);
+  const SpreadResult sr = computeStartSpread(starts, pl, params_.swarm.arena, &view_, params_.safety.view.field_width);
   if (!sr.needed) return false;
   const std::string pair = names_[participants_[sr.closest_a]] + " - " + names_[participants_[sr.closest_b]];
   if (!sr.ok) {
@@ -2298,7 +2405,9 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   // LOW_BATTERY: the drone is still tracked (odometry and link are fine), so it is NOT released: it lands at once under this
   // controller (controlled descent, x/y held). 1 Dec 2026: released for fault_persist_time (4 s), drones drifted 1.2-1.7 m with
   // nobody holding x/y, out of the camera view, and two came down on the firmware alone.
-  const bool land_now = ev.code == FaultCode::LOW_BATTERY;
+  // ABOVE_CEILING: the same (still tracked); the force field and the wall of the ceiling did not bring it down, so the firmware's
+  // altitude hold is not following the controller (2 Dec 2026: drone3 climbed from 1.0 to 1.5 m+ at 0.9 m/s while asked to descend).
+  const bool land_now = ev.code == FaultCode::LOW_BATTERY || ev.code == FaultCode::ABOVE_CEILING;
   if (land_now) {
     out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: controlled landing at once from where it is (the drone is still tracked: the "
                             "controller is not released)");
@@ -2328,7 +2437,8 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
     }
   }
   if (land_now)
-    landDrone(d, "low battery: controlled landing at once", now, out);
+    landDrone(d, ev.code == FaultCode::LOW_BATTERY ? "low battery: controlled landing at once" : "above the ceiling: controlled landing at once", now,
+              out);
   else if (circular_wave) landDrone(d, "fault in a circular wave: descends first", now, out);
 }
 
