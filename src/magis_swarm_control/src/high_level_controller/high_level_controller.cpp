@@ -58,6 +58,11 @@ void HighLevelController::setHold(DroneId drone, const Vec3& point) {
   path_lift_[drone] = 0;
 }
 
+// every drone holds where it is right now
+void HighLevelController::holdAll(const SwarmSnapshot& snap) {
+  for (size_t i = 0; i < holds_.size() && i < snap.drones.size(); ++i) setHold(static_cast<DroneId>(i), snap.drones[i].position);
+}
+
 bool HighLevelController::lastReference(DroneId drone, Vec3* position) const {
   if (drone < 0 || drone >= static_cast<int>(last_ref_.size()) || !last_ref_[drone].valid) return false;
   if (position) *position = last_ref_[drone].point;
@@ -92,8 +97,9 @@ bool HighLevelController::gotoActive(DroneId drone) const {
   return drone >= 0 && drone < static_cast<int>(gotos_.size()) && gotos_[drone].valid;
 }
 
+// the take-off climb: minimum jerk from the measured position at the hand-off to (x0, y0, h), speed caps sent with the reference
 // one straight line of a take-off: minimum jerk, duration from the take-off speeds and accelerations, speed caps sent with the reference
-void HighLevelController::startTakeoffSegment(DroneId drone, const Vec3& from, const Vec3& target) {
+void HighLevelController::startTakeoffSegment(DroneId drone, const Vec3& from, const Vec3& target, bool climb) {
   const TakeoffParams& t = params_.high_level.takeoff;
   const double Lz = std::fabs(target.z() - from.z());
   const double Lxy = (target - from).head<2>().norm();
@@ -107,11 +113,28 @@ void HighLevelController::startTakeoffSegment(DroneId drone, const Vec3& from, c
   r.t0 = -1.0;
   r.cap_xy = t.speed_xy;
   r.cap_z = t.speed_z;
+  r.climb = climb;
+  r.off_floor = false;
   r.valid = true;
   holds_[drone].valid = false;   // until the move ends it is the reference (setHold at its end brings the hold point back)
 }
 
-// the take-off path of a later take-off wave: the first point at once (like wave 1), the others as minimum-jerk lines one after the other
+std::string HighLevelController::startTakeoffClimb(DroneId drone, const Vec3& from, const Vec3& target) {
+  if (drone < 0 || drone >= static_cast<int>(gotos_.size())) return "no such drone";
+  const TakeoffParams& t = params_.high_level.takeoff;
+  const double Lz = std::fabs(target.z() - from.z());
+  paths_[drone].clear();
+  startTakeoffSegment(drone, from, target, true);
+  const double T = gotos_[drone].T;
+  char text[200];
+  std::snprintf(text, sizeof(text),
+                "climb %.2f m in %.1f s (minimum jerk, peak climb speed %.2f m/s, xy speed capped at %.2f m/s; x/y pulled back to the start point, "
+                "exponentially stronger with distance, until %.0f cm off the floor)",
+                Lz, T, PEAK_SPEED * Lz / T, t.speed_xy, 100.0 * t.floor_height);
+  return text;
+}
+
+// the take-off path of a later take-off wave: the first line is the climb (floor hold), the others follow one after the other
 std::string HighLevelController::startTakeoffPath(DroneId drone, const Vec3& from, const std::vector<Vec3>& waypoints) {
   if (drone < 0 || drone >= static_cast<int>(gotos_.size())) return "no such drone";
   if (waypoints.empty()) return "no waypoints";
@@ -130,18 +153,9 @@ std::string HighLevelController::startTakeoffPath(DroneId drone, const Vec3& fro
 
 // plans one minimum-jerk move from the drone's current reference (its hold point) to the target
 std::string HighLevelController::startGoto(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, std::string& note) {
-  const GoToParams& g = params_.high_level.go_to;
-  return startMove(drone, target, snap, g.speed, g.accel, false, note);
-}
-
-std::string HighLevelController::startMove(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, double speed, double accel,
-                                           bool from_measured, std::string& note) {
   if (drone < 0 || drone >= static_cast<int>(gotos_.size()) || drone >= static_cast<int>(snap.drones.size())) return "no such drone";
   if (gotos_[drone].valid) return "a GOTO is already running for this drone (STOP, or wait for it to arrive)";
-  Vec3 start = (!from_measured && holds_[drone].valid) ? holds_[drone].point : snap.drones[drone].position;
-  // from the measured position: x/y only; the height stays the reference height (the althold hover bobs 5-15 cm, taking the measured
-  // z made the drones creep upward with every guard move, Gazebo 3 Dec 2026)
-  if (from_measured && drone < static_cast<int>(last_ref_.size()) && last_ref_[drone].valid) start.z() = last_ref_[drone].point.z();
+  const Vec3 start = holds_[drone].valid ? holds_[drone].point : snap.drones[drone].position;
   // the target must lie inside the arena in z
   const ArenaBounds& a = params_.swarm.arena;
   if (target.z() < a.min.z() || target.z() > a.max.z()) {
@@ -151,13 +165,15 @@ std::string HighLevelController::startMove(DroneId drone, const Vec3& target, co
   }
   const double L = (target - start).norm();
   if (L < 1e-3) return "the drone is already there";
+  const GoToParams& g = params_.high_level.go_to;
   GotoReference& r = gotos_[drone];
   r.start = start;
   r.target = target;
-  r.T = duration(L, speed, accel);
+  r.T = duration(L, g.speed, g.accel);
   r.t0 = -1.0;   // the clock starts with the first tick that samples it
   r.cap_xy = 0.0;
   r.cap_z = 0.0;
+  r.climb = false;
   r.valid = true;
   paths_[drone].clear();
   char text[200];
@@ -228,10 +244,10 @@ int HighLevelController::startMoveGroup(const MoveGroup& group, const SwarmSnaps
   return groups_.back().key;
 }
 
-// remembers which drones the separation guard braked in the last tick (used by advanceGroup)
-void HighLevelController::setGuardBlocked(const std::vector<bool>& blocked, double distance) {
-  guard_blocked_ = blocked;
-  guard_distance_ = distance;
+// remembers which drones the collision filter braked in the last tick (used by advanceGroup)
+void HighLevelController::setCollisionBlocked(const std::vector<bool>& blocked, double distance) {
+  collision_blocked_ = blocked;
+  collision_distance_ = distance;
 }
 
 // stops every move group, every mover holds where it is now
@@ -305,14 +321,14 @@ void HighLevelController::advanceGroup(ActiveGroup& ag, const SwarmSnapshot& sna
     else refs.push_back(g < ag.group.paths.size() && !ag.group.paths[g].empty() ? ag.group.paths[g].front() : Vec3::Zero());
   }
   ag.freeze = separation_.freezeDecision(ag.group, refs, snap);
-  // the separation guard holds a mover back: stop the shared progress, or the reference would run away from the drone
+  // the collision filter holds a mover back: stop the shared progress, or the reference would run away from the drone
   if (!ag.freeze.freeze) {
     for (DroneId id : ag.group.movers) {
-      if (id >= 0 && id < static_cast<int>(guard_blocked_.size()) && guard_blocked_[id]) {
+      if (id >= 0 && id < static_cast<int>(collision_blocked_.size()) && collision_blocked_[id]) {
         ag.freeze.freeze = true;
         ag.freeze.reason = FaultCode::TOO_CLOSE;
         ag.freeze.a = id;
-        ag.freeze.value = guard_distance_;
+        ag.freeze.value = collision_distance_;
         break;
       }
     }
@@ -343,15 +359,7 @@ void HighLevelController::dropWave() {
 }
 
 // checks that the drones really are on a line (linear) or a circle (circular); returns the reason if not, empty text if ok
-SwarmSnapshot HighLevelController::referenceHeights(const SwarmSnapshot& snap) const {
-  SwarmSnapshot s = snap;
-  for (size_t i = 0; i < s.drones.size() && i < last_ref_.size(); ++i)
-    if (last_ref_[i].valid) s.drones[i].position.z() = last_ref_[i].point.z();
-  return s;
-}
-
-std::string HighLevelController::checkWave(WaveKind kind, const std::vector<DroneId>& drones, const SwarmSnapshot& measured) {
-  const SwarmSnapshot snap = referenceHeights(measured);
+std::string HighLevelController::checkWave(WaveKind kind, const std::vector<DroneId>& drones, const SwarmSnapshot& snap) {
   dropWave();
   wave_kind_ = kind;
   if (kind == WaveKind::LINEAR) {
@@ -380,9 +388,8 @@ std::string HighLevelController::checkWave(WaveKind kind, const std::vector<Dron
 }
 
 // refuses if the wave would be faster than max_speed, otherwise remembers every drone's start point and starts the wave
-std::string HighLevelController::startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& measured, double now) {
+std::string HighLevelController::startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& snap, double now) {
   if (!linear_ && !circular_) return "no wave was checked";
-  const SwarmSnapshot snap = referenceHeights(measured);
   // refuse to start when the wave would be faster than wave.max_speed
   std::string refusal = linear_ ? linear_->startRefusal() : CircularWave::startRefusal(params_.wave, wave_radius_, static_cast<int>(wave_order_.size()));
   // continuous circular wave: the climb rate must be one the low level can ask for, and the bobbing must stay in the
@@ -530,14 +537,6 @@ void HighLevelController::finishWave() {
   dropWave();
 }
 
-// drops the wave without holding the start points (the separation guard holds the drones where they are); returns the start points
-std::vector<std::pair<DroneId, Vec3>> HighLevelController::abortWave() {
-  std::vector<std::pair<DroneId, Vec3>> starts;
-  for (size_t i = 0; i < wave_drones_.size() && i < wave_start_.size(); ++i) starts.emplace_back(wave_drones_[i], wave_start_[i]);
-  dropWave();
-  return starts;
-}
-
 // takes a faulty drone out of the wave, the others carry on
 void HighLevelController::dropWaveDrone(DroneId drone) {
   if (!wave_started_) return;
@@ -606,14 +605,25 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
       d.ref.position = G.start + m.s * delta;
       d.ref.velocity = (m.ds / G.T) * delta;
       d.ref.acceleration = (m.dds / (G.T * G.T)) * delta;
-      d.ref.max_vel_xy = G.cap_xy;   // a take-off line limits the speed of the velocity loop too (0 for a GOTO)
+      d.ref.max_vel_xy = G.cap_xy;   // the take-off climb limits the speed of the velocity loop too (0 for a GOTO)
       d.ref.max_vel_z = G.cap_z;
+      if (G.climb) {
+        if (!G.off_floor && i < snap.drones.size() && snap.drones[i].position.z() >= G.start.z() + params_.high_level.takeoff.floor_height)
+          G.off_floor = true;   // latched: a bounce does not put it back on the floor
+        if (!G.off_floor) {     // on the floor: x/y stay at the start point, z climbs
+          d.ref.position.x() = G.target.x();
+          d.ref.position.y() = G.target.y();
+          d.ref.velocity.x() = d.ref.velocity.y() = 0.0;
+          d.ref.acceleration.x() = d.ref.acceleration.y() = 0.0;
+          d.on_floor = true;
+        }
+      }
       if (tau >= 1.0) {   // arrived: the next line of a take-off path, or the target is the hold point from the next tick
         if (!paths_[i].empty()) {
           const Vec3 next = paths_[i].front();
           paths_[i].erase(paths_[i].begin());
           const Vec3 from = G.target;
-          startTakeoffSegment(static_cast<DroneId>(i), from, next);
+          startTakeoffSegment(static_cast<DroneId>(i), from, next, false);
         } else {
           setHold(static_cast<DroneId>(i), G.target);
         }
@@ -627,7 +637,7 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
         const Vec3 from = holds_[i].point, next = paths_[i].front();
         paths_[i].erase(paths_[i].begin());
         path_lift_[i] = 0;
-        startTakeoffSegment(static_cast<DroneId>(i), from, next);
+        startTakeoffSegment(static_cast<DroneId>(i), from, next, false);
       }
     } else {
       continue;   // DesiredState{} has valid = false: the low level holds on its own

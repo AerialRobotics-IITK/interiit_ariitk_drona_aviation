@@ -72,8 +72,7 @@ ensure_container() {
   [ "$have" = "$DOMAIN" ] && return 0
   [ -n "$have" ] && docker rm -f "$NAME" >/dev/null 2>&1
   docker run -d --rm --init --name "$NAME" --network host --ipc host --user "$(id -u):$(id -g)" \
-    -e HOME=/home/magis -e ROS_DOMAIN_ID="$DOMAIN" ${ROS_LOCALHOST_ONLY:+-e ROS_LOCALHOST_ONLY=$ROS_LOCALHOST_ONLY} \
-    -e MAGIS_WS="$REPO" -v "$REPO:$REPO:ro" -w "$REPO" \
+    -e HOME=/home/magis -e ROS_DOMAIN_ID="$DOMAIN" -e MAGIS_WS="$REPO" -v "$REPO:$REPO:ro" -w "$REPO" \
     -v /etc/localtime:/etc/localtime:ro \
     -e FASTRTPS_DEFAULT_PROFILES_FILE=/tmp/udp.xml "$IMAGE" bash -c "$UDP_ONLY" >/dev/null 2>&1 || true
   sleep 1
@@ -410,87 +409,33 @@ def handle_log(msg):
     if m:
         event("home · back in view" if "back" in m.group(2) else "home timed out", GREEN if "back" in m.group(2) else RED, int(m.group(1)))
         return
-    # ---- separation guard (safety.yaml separation_guard): every distance is XY, centre to centre
-    m = re.match(r"\[GUARD\] drone(\d+) braking for drone(\d+): ([\d.]+) cm apart", line)
+    # ---- drone to drone
+    m = re.match(r"\[SAFETY\] barrier ON drone(\d+): too close to drone(\d+) \(gap ([-\d.]+) cm\)", line)
     if m:
         k = int(m.group(1))
         if k in drones:
             drones[k].update(barrier=int(m.group(2)), barrier_t=now)
-        event("braking for drone%s · %.0f cm apart" % (m.group(2), float(m.group(3))), YELLOW, k)
+        centres = float(m.group(3)) + 100.0 * C["drone_diameter"]     # the filter logs the body gap: + one drone size = centre to centre
+        event("braking for drone%s · %.0f cm apart" % (m.group(2), centres), YELLOW, k)
         return
-    m = re.match(r"\[GUARD\] drone(\d+) stopped \(braked ([\d.]+) s, closest ([\d.]+) cm to drone(\d+)", line)
+    m = re.match(r"\[SAFETY\] barrier OFF drone(\d+)", line)
     if m:
         k = int(m.group(1))
         if k in drones:
+            dt = now - drones[k]["barrier_t"] if drones[k]["barrier_t"] else 0.0
             drones[k].update(barrier=None, barrier_t=None)
-        event("stopped (braked %s s, closest %.0f cm to drone%s)" % (m.group(2), float(m.group(3)), m.group(4)), GREEN, k)
+            if dt >= 0.5:                                 # a short touch of the brake: only the braking line (×n)
+                event("braking off (lasted %.1f s)" % dt, GREEN, k)
         return
-    m = re.search(r"\[GUARD\] GOTO of drone(\d+) stopped \((drone\d+) braked for (drone\d+), ([\d.]+) cm", first)
+    m = re.match(r"\[SAFETY\] collision retreat: drone(\d+) held .*?against drone(\d+)", line)
     if m:
-        event("GOTO stopped · %s braking for %s · %.0f cm" % (m.group(2), m.group(3), float(m.group(4))), YELLOW, int(m.group(1)))
+        event("moving away from drone%s" % m.group(2), YELLOW, int(m.group(1)), quiet=3)
         return
-    m = re.search(r"\[GUARD\] GOTO of drone(\d+) resumed \((\d+) of (\d+)\)", first)
-    if m:
-        event("GOTO resumed (%s of %s)" % (m.group(2), m.group(3)), GREEN, int(m.group(1)))
-        return
-    m = re.search(r"\[GUARD\] GOTO of drone(\d+) cancelled: (.*?); it hovers", first)
-    if m:
-        event("GOTO cancelled · " + m.group(2), YELLOW, int(m.group(1)))
-        return
-    m = re.search(r"\[GUARD\] swarm holds \((drone\d+) braked for (drone\d+), ([\d.]+) cm", first)
-    if m:
-        event("swarm holds: %s braking for %s · %.0f cm" % (m.group(1), m.group(2), float(m.group(3))), YELLOW)
-        return
-    m = re.search(r"\[GUARD\] swarm resumed \(held ([\d.]+) s\)", first)
-    if m:
-        event("swarm resumed (held %s s)" % m.group(1), GREEN)
-        return
-    m = re.search(r"\[GUARD\] swarm hold ended after ([\d.]+) s", first)
-    if m:
-        event("swarm hold ended after %s s (not at rest apart)" % m.group(1), RED)
-        return
-    m = re.match(r"\[GUARD\] moving apart drone(\d+) and drone(\d+): ([\d.]+) cm -> ([\d.]+) cm", line)
-    if m:
-        a, b, d0, d1 = int(m.group(1)), int(m.group(2)), float(m.group(3)), float(m.group(4))
-        event("moving apart from drone%d · %.0f → %.0f cm" % (b, d0, d1), YELLOW, a)
-        event("moving apart from drone%d · %.0f → %.0f cm" % (a, d0, d1), YELLOW, b)
-        return
-    m = re.search(r"\[GUARD\] TOO CLOSE: drone(\d+) and drone(\d+) are ([\d.]+) cm apart", first)
+    m = re.match(r"(?:ERROR )?\[SAFETY\] PROXIMITY: drone(\d+) and drone(\d+) are ([\d.]+) cm apart", line)
     if m:
         a, b, gap = int(m.group(1)), int(m.group(2)), float(m.group(3))
         event("too close to drone%d · %.0f cm · landing" % (b, gap), ALERT, a)
         event("too close to drone%d · %.0f cm · landing" % (a, gap), ALERT, b)
-        return
-    m = re.search(r"\[GUARD\] formation paused \((drone\d+) braked for (drone\d+), ([\d.]+) cm", first)
-    if m:
-        freeze["t"] = now
-        each("formation paused: %s braking for %s · %.0f cm" % (m.group(1), m.group(2), float(m.group(3))), first, YELLOW)
-        return
-    m = re.search(r"\[GUARD\] formation resumed \(paused ([\d.]+) s\): re-planning (\d+) of (\d+)", first)
-    if m:
-        freeze["t"] = None
-        event("formation resumed (paused %s s) · re-planning (%s of %s)" % m.groups(), GREEN)
-        return
-    m = re.search(r"\[GUARD\] formation dropped \(paused ([\d.]+) s\)", first)
-    if m:
-        freeze["t"] = None
-        event("formation dropped (paused %s s)" % m.group(1), RED)
-        return
-    m = re.search(r"\[GUARD\] wave held \((drone\d+) braked for (drone\d+), ([\d.]+) cm", first)
-    if m:
-        each("wave held: %s braking for %s · %.0f cm" % (m.group(1), m.group(2), float(m.group(3))), first, YELLOW)
-        return
-    m = re.search(r"\[GUARD\] wave restart (\d+) of (\d+) \(held ([\d.]+) s\)", first)
-    if m:
-        event("wave restarting (%s of %s, held %s s)" % m.groups(), GREEN)
-        return
-    m = re.search(r"\[GUARD\] wave stopped", first)
-    if m:
-        event("wave stopped by the guard", RED)
-        return
-    m = re.search(r"GOTO refused: the target is ([\d.]+) cm from (drone\d+)", first)
-    if m:
-        event("GOTO refused: target %.0f cm from %s" % (float(m.group(1)), m.group(2)), RED)
         return
     # ---- formation
     m = re.search(r"\[SAFETY\] move frozen: (TOO_CLOSE|OFF_PATH|LAGGING): (.*)", first)
@@ -1155,7 +1100,7 @@ start() { # drones: empty (all that are running) or ids
     confirm "script_enabled: will ARM and FLY real drones. Continue?"
   fi
   controller_transport
-  MAKE_CONTROLLER="make --no-print-directory _step_controller MAGIS_SCRIPT=1 PROFILE=$PROFILE $drones_arg ROS_DOMAIN_ID=$DOMAIN ${ROS_LOCALHOST_ONLY:+ROS_LOCALHOST_ONLY=$ROS_LOCALHOST_ONLY} TTY=\"$CONTROLLER_TTY\""
+  MAKE_CONTROLLER="make --no-print-directory _step_controller MAGIS_SCRIPT=1 PROFILE=$PROFILE $drones_arg ROS_DOMAIN_ID=$DOMAIN TTY=\"$CONTROLLER_TTY\""
 
   if [ "$COUNT" -eq 1 ]; then
     running magis-controller && die "controller already running"
@@ -1173,7 +1118,7 @@ single() { # IDS=k
   ensure_container || die "cannot start container $NAME (docker running?)"
   (
     sleep 3                               # the screen must be listening before the controller speaks
-    exec make --no-print-directory -C "$REPO" _step_controller MAGIS_SCRIPT=1 PROFILE="$PROFILE" "$1" ROS_DOMAIN_ID="$DOMAIN" ${ROS_LOCALHOST_ONLY:+ROS_LOCALHOST_ONLY=$ROS_LOCALHOST_ONLY} \
+    exec make --no-print-directory -C "$REPO" _step_controller MAGIS_SCRIPT=1 PROFILE="$PROFILE" "$1" ROS_DOMAIN_ID="$DOMAIN" \
       TTY="${CONTROLLER_TTY#-t }" </dev/null >"$log" 2>&1
   ) &
   trap 'stop_controller_quietly' EXIT

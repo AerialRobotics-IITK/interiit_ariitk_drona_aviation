@@ -15,7 +15,6 @@
 #include "magis_swarm_control/high_level_controller/high_level_controller.hpp"
 #include "magis_swarm_control/safety/camera_view.hpp"
 #include "magis_swarm_control/safety/separation_checker.hpp"
-#include "magis_swarm_control/safety/separation_guard.hpp"
 #include "magis_swarm_control/safety/takeoff_stagger.hpp"
 #include "magis_swarm_control/utils/mission_types.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
@@ -28,16 +27,13 @@ enum class FormationStage {   // inside FORMATION_MAKING_CIRCLE / FORMATION_MAKI
   PRECHECK,        // next move group vs everyone's real position
   FLY_MOVE_GROUP,  // min-jerk, shared duration, freeze ramp
   SETTLE,          // the group's movers within settle_tol for hover_hold_time
-  HOLD,            // whole formation in tolerance: hold command_hold, then HOVER
-  GUARD_PAUSE      // the separation guard braked a drone: everyone holds; at rest -> re-plan from here (safety.separation_guard)
+  HOLD             // whole formation in tolerance: hold command_hold, then HOVER
 };
 
 enum class WaveStage {   // inside WAVE
   CHECK,     // drones in a line (linear) / on a circle (circular)? no -> error, HOVER
   RUNNING,   // the wave object produces the references, until it reports DONE
-  HOLD,      // back at the start points: hold command_hold, then HOVER
-  GUARD_HOLD,    // the separation guard braked a drone: everyone holds where it is until at rest
-  GUARD_RETURN   // back to the wave start points, then CHECK again (the wave restarts)
+  HOLD       // back at the start points: hold command_hold, then HOVER
 };
 
 struct ActiveMove {   // a move group that was started and has not been settled yet
@@ -64,13 +60,6 @@ class MissionDecision {
                      const std::vector<OperatorCommand>& commands, double now);
 
   SwarmState state() const { return state_; }
-  // the separation guard's result of the last tick (per drone): a brake pauses a formation move / holds a wave (next step)
-  void setGuardStatus(const std::vector<GuardDrone>& guard) { guard_ = guard; }
-  // true while the guard holds a formation or a wave: the drones' hold points are their references (the node may push them apart)
-  bool guardPaused() const;
-  // true while drone id coasts after a guard brake (other: the drone it braked for, -1 unknown): the node flies it at its own
-  // measured speed toward that drone only, under the brake
-  bool guardCoasting(DroneId id, int* other) const;
   const std::vector<DroneRecord>& records() const { return records_; }
 
  private:
@@ -105,27 +94,7 @@ class MissionDecision {
   bool releaseNextWave(double now, MissionOutput& out);   // release_height reached: launch the next wave now (true = launched)
   bool releaseShiftWave(double now, MissionOutput& out);  // shift_early: every launched drone at its planned point -> next wave
   StaggerScene staggerScene(const std::vector<DroneId>& exclude) const;   // the live world of the take-off stagger
-  void checkProximity(double now, MissionOutput& out);                   // separation_guard emergency: two airborne drones too close both land
-  // separation guard helpers: a participant braked this tick (who = "drone2 for drone3, 39.6 cm"); every airborne drone at rest and
-  // every same-layer pair at least min_xy apart for settle_time (true once that holds; resets guard_rest_since_ otherwise)
-  bool guardBraking(const std::vector<DroneId>& drones, std::string* who) const;
-  // a participant held by the guard (braking, or stopped by it) and this close (XY) to the drone it brakes for
-  bool guardTooClose(const std::vector<DroneId>& drones, double max_xy, std::string* who) const;
-  bool guardSettled(double now);
-  void guardPauseFormation(const std::string& who, double now, MissionOutput& out);
-  // HOVER: a guard brake holds the whole swarm where it is (running GOTOs stopped); at rest and apart -> each stopped GOTO is started
-  // again if its target is clear (goto_resumes), else cancelled
-  void updateHoverGuard(double now, MissionOutput& out);
-  // the swarm hold of the guard: every drone's task ends (GOTO, move group, wave, path) and it holds where it is; a drone still braking
-  // COASTS instead (guardCoasting: it keeps only the speed it has toward the other drone, which the brake ramps to 0) and is held
-  // where it comes to rest (guardHoldPending), so nothing pulls it back to where the brake began
-  void guardHoldAll();
-  void guardHoldPending();
-  // where a drone is held by the guard: its measured x/y, its REFERENCE height (horizontal only: never the bobbing measured z)
-  Vec3 guardHoldPoint(DroneId id) const;
-  // holds drone id at guardHoldPoint; when that changes its height (wave hold: everyone to the wave's base height) it flies there on a
-  // smooth minimum-jerk move instead of a step
-  void guardPlace(DroneId id);
+  void checkProximity(double now, MissionOutput& out);                   // two airborne drones closer than proximity_land.distance both land
   bool takeoffGroupsPending() const { return takeoff_group_ + 1 < takeoff_groups_.size(); }
   // formation states (S7/S8)
   void startFormation(const OperatorCommand& cmd, double now, MissionOutput& out);
@@ -137,6 +106,7 @@ class MissionDecision {
   std::vector<Vec3> participantPositions() const;
   bool enterNextGroup(double now, MissionOutput& out);          // false: no group left -> HOLD
   void replan(const std::string& why, double now, MissionOutput& out);
+  void holdAirborneHere();                                             // every airborne drone with an active controller holds its position
   void endFormation(const char* caller, double now, MissionOutput& out);
   void stopCommand(double now, MissionOutput& out);
   const MoveGroup* currentGroup() const;
@@ -211,21 +181,8 @@ class MissionDecision {
   double takeoff_started_ = -1.0;          // clock at the TAKEOFF command, or at the start of the latest take-off group (takeoff_timeout)
   std::vector<std::vector<DroneId>> takeoff_groups_;   // staggered take-off: the drones of each group (one group when nobody is close)
   size_t takeoff_group_ = 0;               // index of the group that is taking off now
-  std::map<std::pair<DroneId, DroneId>, double> proximity_since_;   // pair (i < j) -> first tick closer than separation_guard.emergency.land_xy
-  std::vector<std::pair<DroneId, DroneId>> takeoff_close_pairs_;   // (hovering, taking off) close pairs: exempt from the emergency landing until they are apart
-  std::vector<GuardDrone> guard_;                 // the separation guard's last result (setGuardStatus)
-  double guard_rest_since_ = -1.0;                // s, all at rest and apart since (-1 not)
-  double guard_pause_since_ = -1.0;               // s, the formation / wave is held by the guard since
-  int wave_restarts_used_ = 0;                    // restarts of the current WAVE command after a guard hold
-  std::vector<std::pair<DroneId, Vec3>> wave_guard_starts_;
-  std::vector<DroneId> guard_hold_pending_;      // braked drones that get their hold point where they stop (guardHoldPending)
-  OperatorCommand formation_cmd_;                // the last FORMATION that started (a guard-stopped wave makes it again)
-  bool guard_rewave_ = false;                    // the next WAVE is the guard's restart: its restart count goes on
-  double guard_hold_z_ = -1.0;                    // m, wave hold: the common height every drone is held at (< 0: each keeps its own)
-  bool hover_pause_ = false;                      // HOVER held by the separation guard
-  std::map<DroneId, Vec3> goto_targets_;          // operator GOTOs running now (drone -> target)
-  std::vector<std::pair<DroneId, Vec3>> paused_gotos_;   // GOTOs stopped by the guard hold (resumed or cancelled when it ends)
-  std::map<DroneId, int> goto_resumes_used_;      // per drone, resumes of its current GOTO command   // start points of the held wave (its restart flies back to them)
+  std::map<std::pair<DroneId, DroneId>, double> proximity_since_;   // pair (i < j) -> first tick closer than proximity_land.distance
+  std::vector<std::pair<DroneId, DroneId>> takeoff_close_pairs_;   // (hovering, taking off) close pairs: exempt from proximity_land until they are apart
   std::vector<std::vector<Vec3>> stagger_path_;   // per drone: the take-off path of a later wave (empty: straight up to takeoff_target)
   std::vector<char> stagger_hold_;                // per drone: takeoff_target was set by the stagger (wave 1), use it at the hand-off
   std::vector<DroneId> room_movers_;              // hovering drones moving to make room; the wave takeoff_group_ waits for them

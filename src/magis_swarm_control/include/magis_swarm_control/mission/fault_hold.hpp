@@ -9,7 +9,7 @@
 //   - x/y back too when the drone is within max_return_xy of it horizontally, otherwise x/y stay where the drone is now
 //     (a long sideways return could cross a neighbour that moved meanwhile);
 //   - no saved reference -> the current position (the old behaviour).
-// The low level limits velocity, acceleration and jerk, so the return is flown smoothly, and the separation guard stays on.
+// The low level limits velocity, acceleration and jerk, so the return is flown smoothly, and the collision filter stays on.
 
 #include <cmath>
 
