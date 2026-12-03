@@ -98,7 +98,7 @@ Per tick, in `ros/swarm_control_node.cpp`: references of all drones (`high_level
 **separation guard** (`safety/separation_guard.cpp`: every same-layer pair (heights within 0.10 m) closing in faster than 0.06 m/s has its closing speed
 braked to 0, starting at `min_xy` 0.40 m XY or earlier for fast drones so the stop ends by 0.28 m; the braked drone's task ends there; at `pause_xy` 0.35 m
 or closer a formation pauses (`GUARD_PAUSE`, at rest -> re-plan) and a wave holds (`GUARD_HOLD` at the base height -> the circle formation made again, then the wave)) ->
-**boundary limits** (camera view, ceiling) -> velocity loop, attitude, thrust -> `/droneK/rpty`.
+velocity loop, attitude, thrust -> `/droneK/rpty`.
 Two drones at rest inside `min_xy` for `separate.after` (0.5 s) fly apart to `separate.to_xy` (0.42 m), each at its own reference height.
 
 ## 8. What you see in the log
@@ -139,4 +139,4 @@ Problems show as `WARN plan refused: ...`, `precheck blocked (...)`, `[SAFETY] m
 `mission/mission_decision.cpp`: `startFormation`, `updateFormation` (stages), `tryOverlap`, `enterNextGroup`, `replan`, `endFormation`, `stopCommand`.
 `high_level_controller/formation_transition/planning.cpp`: `hungarian`, Murty, `tryL1`/`tryL2`, `planLadder`, `planPhase`, `releaseArc`, `planFormation`.
 `high_level_controller/formation_transition/trajectory.cpp`: `SynchronisedTransition`, minimum jerk. `high_level_controller/high_level_controller.cpp`: groups, freeze, `step`.
-`safety/separation_checker.cpp`: precheck and freeze. `high_level_controller/formation_transition/formation_check.cpp`: settle tolerance.
+`high_level_controller/formation_transition/separation_checker.cpp`: precheck and freeze. `high_level_controller/formation_transition/formation_check.cpp`: settle tolerance.
