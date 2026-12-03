@@ -21,17 +21,14 @@ std::string fmt(const char* format, double a) {
   return buf;
 }
 
-// says WHICH check froze a move group, with the measured value against its limit (separation checker or collision filter)
+// says WHICH check froze a move group, with the measured value against its limit (separation checker or separation guard)
 std::string describeFreeze(const FreezeDecision& f, const SafetyParams& s, const std::vector<std::string>& names) {
   auto name = [&names](DroneId id) { return id >= 0 && id < static_cast<int>(names.size()) ? names[id] : std::string("?"); };
   char buf[200];
   switch (f.reason) {
     case FaultCode::TOO_CLOSE:
-      if (f.b >= 0)   // the separation checker: a pair of drones, centre distance in xy and the vertical offset below dz_layer
-        std::snprintf(buf, sizeof(buf), "TOO_CLOSE: %s and %s are %.3f m apart in xy (< d_stop %.2f m) and less than dz_layer %.2f m apart in z",
-                      name(f.a).c_str(), name(f.b).c_str(), f.value, s.d_stop, s.dz_layer);
-      else            // the collision filter is braking this mover: its velocity was cut because a neighbour is inside the filter zone
-        std::snprintf(buf, sizeof(buf), "TOO_CLOSE: the collision filter is braking %s (neighbour centre distance %.3f m, inside the filter zone)",
+      // the separation guard is braking this mover: its move group waits
+      std::snprintf(buf, sizeof(buf), "TOO_CLOSE: %s is braking for a neighbour (centre distance %.3f m XY), its move group waits",
                       name(f.a).c_str(), f.value);
       break;
     case FaultCode::OFF_PATH:
@@ -55,6 +52,7 @@ const char* toString(FormationStage s) {
     case FormationStage::FLY_MOVE_GROUP: return "FLY_MOVE_GROUP";
     case FormationStage::SETTLE: return "SETTLE";
     case FormationStage::HOLD: return "HOLD";
+    case FormationStage::GUARD_PAUSE: return "GUARD_PAUSE";
   }
   return "?";
 }
@@ -65,6 +63,8 @@ const char* toString(WaveStage s) {
     case WaveStage::CHECK: return "CHECK";
     case WaveStage::RUNNING: return "RUNNING";
     case WaveStage::HOLD: return "HOLD";
+    case WaveStage::GUARD_HOLD: return "GUARD_HOLD";
+    case WaveStage::GUARD_RETURN: return "GUARD_RETURN";
   }
   return "?";
 }
@@ -303,7 +303,19 @@ void MissionDecision::updateDrones(const SwarmSnapshot& snap, double now, Missio
 
 // the logic of the current swarm state: INIT -> PREFLIGHT, ARMING -> ARMED, and the update of take-off, formation and wave
 void MissionDecision::updateSwarm(double now, MissionOutput& out) {
+  if (!guardPaused()) {
+    guard_hold_pending_.clear();
+    guard_hold_z_ = -1.0;
+  }
+  if (state_ != SwarmState::HOVER) {   // the HOVER guard hold and its GOTO bookkeeping live only in HOVER
+    hover_pause_ = false;
+    paused_gotos_.clear();
+    goto_targets_.clear();
+  }
   switch (state_) {
+    case SwarmState::HOVER:
+      updateHoverGuard(now, out);
+      break;
     // INIT: goes to PREFLIGHT once no drone is DISCONNECTED
     case SwarmState::INIT: {
       bool all = !records_.empty();
@@ -629,7 +641,7 @@ bool MissionDecision::launchTakeoffGroup(size_t group, double now, MissionOutput
     changeFlight(r, FlightState::TAKING_OFF, why.c_str(), now, out);
   }
   if (group == 0) return true;
-  // proximity_land exemption: a drone of this wave and a hovering (or, after an early release, still climbing) drone it stood close
+  // emergency-landing exemption (separation_guard.emergency): a drone of this wave and a hovering (or, after an early release, still climbing) drone it stood close
   // to, until they are apart
   for (const DroneRecord& a : records_) {
     const bool up = a.flight == FlightState::HOVER || (a.flight == FlightState::TAKING_OFF && a.controller == ControllerState::ACTIVE);
@@ -728,49 +740,259 @@ bool MissionDecision::releaseShiftWave(double now, MissionOutput& out) {
   return true;
 }
 
-// two airborne drones (3-D centre distance) closer than proximity_land.distance: both land at once
+// separation_guard EMERGENCY: two airborne drones at about the same height (|dz| < same_layer_dz) whose XY centre distance stays below
+// emergency.land_xy for emergency.persist_time both land at once (a controlled landing)
 void MissionDecision::checkProximity(double now, MissionOutput& out) {
-  const auto& s = params_.safety;
-  if (!s.proximity_land_enabled) return;
+  const SeparationGuardParams& g = params_.safety.guard;
+  if (!g.enabled || !g.emergency_enabled) return;
   if (state_ != SwarmState::TAKING_OFF) takeoff_close_pairs_.clear();
   const size_t n = std::min(records_.size(), snap_.drones.size());
   for (size_t i = 0; i < n; ++i) {
     for (size_t j = i + 1; j < n; ++j) {
       DroneRecord& a = records_[i];
       DroneRecord& b = records_[j];
-      if (!isAirborne(a.flight) || !isAirborne(b.flight)) continue;
-      if (snap_.drones[i].stamp < 0.0 || snap_.drones[j].stamp < 0.0) continue;
-      if (!snap_.drones[i].odom_fresh || !snap_.drones[j].odom_fresh) continue;
+      const auto key = std::make_pair(static_cast<DroneId>(i), static_cast<DroneId>(j));
+      if (!isAirborne(a.flight) || !isAirborne(b.flight) || snap_.drones[i].stamp < 0.0 || snap_.drones[j].stamp < 0.0 ||
+          !snap_.drones[i].odom_fresh || !snap_.drones[j].odom_fresh) {
+        proximity_since_.erase(key);
+        continue;
+      }
       const bool a_down = a.flight == FlightState::LANDING, b_down = b.flight == FlightState::LANDING;
       if (a_down && b_down) continue;
-      const double d = (snap_.drones[i].position - snap_.drones[j].position).norm();
+      const Vec3& pa = snap_.drones[i].position;
+      const Vec3& pb = snap_.drones[j].position;
+      const double d = SeparationGuard::xy(pa, pb);
+      const bool layer = std::fabs(pa.z() - pb.z()) < g.same_layer_dz;
       bool exempt = false;
       for (size_t k = 0; k < takeoff_close_pairs_.size(); ++k) {
         const auto& p = takeoff_close_pairs_[k];
         if (!((p.first == a.id && p.second == b.id) || (p.first == b.id && p.second == a.id))) continue;
-        if (d >= s.proximity_land_distance) takeoff_close_pairs_.erase(takeoff_close_pairs_.begin() + k);   // apart: normal rules from here
+        if (d >= g.emergency_xy || !layer) takeoff_close_pairs_.erase(takeoff_close_pairs_.begin() + k);   // apart: normal rules from here
         else exempt = true;
         break;
       }
-      const auto key = std::make_pair(static_cast<DroneId>(i), static_cast<DroneId>(j));
-      if (exempt || d >= s.proximity_land_distance) {
+      // still closing in: the relative speed of the two along the line joining them (XY), measured. Two drones already stopped (or
+      // moving apart) below land_xy are left to the guard, which moves them apart
+      double closing = 0.0;
+      if (d > 1e-3) {
+        const Vec3 u((pb.x() - pa.x()) / d, (pb.y() - pa.y()) / d, 0.0);
+        closing = (snap_.drones[i].velocity - snap_.drones[j].velocity).dot(u);
+      }
+      if (exempt || !layer || d >= g.emergency_xy || closing <= g.emergency_speed) {
         proximity_since_.erase(key);
         continue;
       }
       auto it = proximity_since_.find(key);
       if (it == proximity_since_.end()) it = proximity_since_.emplace(key, now).first;
-      if (now - it->second < s.proximity_land_persist_time) continue;   // a short dip (noise, a swing) does not land two drones
+      if (now - it->second < g.emergency_persist) continue;   // a short dip (noise, a swing) does not land two drones
       proximity_since_.erase(key);
-      out.log_lines.push_back("ERROR [SAFETY] PROXIMITY: " + names_[i] + " and " + names_[j] + " are " + fmt("%.1f", 100.0 * d) +
-                              " cm apart for " + fmt("%.1f", s.proximity_land_persist_time) + " s (limit " +
-                              fmt("%.0f", 100.0 * s.proximity_land_distance) + " cm): landing");
-      report_.add("PROXIMITY " + names_[i] + "/" + names_[j] + " " + fmt("%.1f", 100.0 * d) + " cm");
-      const std::string why_a = "PROXIMITY: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[j];
-      const std::string why_b = "PROXIMITY: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[i];
+      out.log_lines.push_back("ERROR [GUARD] TOO CLOSE: " + names_[i] + " and " + names_[j] + " are " + fmt("%.1f", 100.0 * d) +
+                              " cm apart (XY centre to centre), still closing at " + fmt("%.2f", closing) + " m/s for " +
+                              fmt("%.1f", g.emergency_persist) + " s (limit " + fmt("%.0f", 100.0 * g.emergency_xy) + " cm, " +
+                              fmt("%.2f", g.emergency_speed) + " m/s): both land");
+      report_.add("TOO CLOSE " + names_[i] + "/" + names_[j] + " " + fmt("%.1f", 100.0 * d) + " cm");
+      const std::string why_a = "TOO CLOSE: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[j];
+      const std::string why_b = "TOO CLOSE: " + fmt("%.1f", 100.0 * d) + " cm from " + names_[i];
       if (!a_down && a.fault != FaultState::F2_EMERGENCY_STOP) landDrone(a, why_a.c_str(), now, out);
       if (!b_down && b.fault != FaultState::F2_EMERGENCY_STOP) landDrone(b, why_b.c_str(), now, out);
     }
   }
+}
+
+// ------------------------------------------------------------------------------ separation guard: swarm reactions
+
+bool MissionDecision::guardPaused() const {
+  return (inFormationState() && stage_ == FormationStage::GUARD_PAUSE) || (inWaveState() && wave_stage_ == WaveStage::GUARD_HOLD) ||
+         (state_ == SwarmState::HOVER && hover_pause_);
+}
+
+bool MissionDecision::guardBraking(const std::vector<DroneId>& drones, std::string* who) const {
+  if (!params_.safety.guard.enabled) return false;
+  for (DroneId id : drones) {
+    if (id < 0 || id >= static_cast<int>(guard_.size()) || !guard_[id].braking) continue;
+    const int o = guard_[id].nearest;
+    if (who) *who = names_[id] + " braked for " + (o >= 0 && o < static_cast<int>(names_.size()) ? names_[o] : std::string("?")) + ", " +
+                    fmt("%.1f", 100.0 * guard_[id].nearest_xy) + " cm apart";
+    return true;
+  }
+  return false;
+}
+
+bool MissionDecision::guardTooClose(const std::vector<DroneId>& drones, double max_xy, std::string* who) const {
+  if (!params_.safety.guard.enabled) return false;
+  for (DroneId id : drones) {
+    if (id < 0 || id >= static_cast<int>(guard_.size()) || guard_[id].nearest < 0 || guard_[id].nearest_xy > max_xy) continue;
+    const int o = guard_[id].nearest;
+    if (who) *who = names_[id] + " braked for " + (o < static_cast<int>(names_.size()) ? names_[o] : std::string("?")) + ", " +
+                    fmt("%.1f", 100.0 * guard_[id].nearest_xy) + " cm apart";
+    return true;
+  }
+  return false;
+}
+
+bool MissionDecision::guardSettled(double now) {
+  const SeparationGuardParams& g = params_.safety.guard;
+  bool ok = true;
+  const size_t n = std::min(records_.size(), snap_.drones.size());
+  for (size_t i = 0; i < n && ok; ++i) {
+    if (!isAirborne(records_[i].flight) || records_[i].flight == FlightState::LANDING) continue;
+    const Vec3& v = snap_.drones[i].velocity;   // XY only: in althold the hover bobs up and down at 0.3 m/s (Gazebo, 2 Dec 2026)
+    if (std::hypot(v.x(), v.y()) >= g.rest_speed) ok = false;
+    for (size_t j = i + 1; j < n && ok; ++j) {
+      if (!isAirborne(records_[j].flight) || records_[j].flight == FlightState::LANDING) continue;
+      const Vec3& a = snap_.drones[i].position;
+      const Vec3& b = snap_.drones[j].position;
+      if (std::fabs(a.z() - b.z()) < g.same_layer_dz && SeparationGuard::xy(a, b) < g.min_xy) ok = false;
+    }
+  }
+  if (!ok) {
+    guard_rest_since_ = -1.0;
+    return false;
+  }
+  if (guard_rest_since_ < 0.0) guard_rest_since_ = now;
+  return now - guard_rest_since_ >= g.settle_time;
+}
+
+// a guard brake during a formation move: the move stops, every drone holds where it is; GUARD_PAUSE re-plans once all are at rest
+void MissionDecision::guardPauseFormation(const std::string& who, double now, MissionOutput& out) {
+  if (high_.moveGroupActive()) high_.stopMoveGroup();
+  active_.clear();
+  guardHoldAll();
+  guard_pause_since_ = now;
+  guard_rest_since_ = -1.0;
+  warn("[GUARD] formation paused (" + who + "): every drone holds where it is, re-planning when all are at rest", out);
+  setStage(FormationStage::GUARD_PAUSE, "separation guard", now, out);
+}
+
+Vec3 MissionDecision::guardHoldPoint(DroneId id) const {
+  Vec3 p = snap_.drones[id].position;
+  Vec3 ref;
+  if (high_.lastReference(id, &ref)) p.z() = ref.z();
+  if (guard_hold_z_ >= 0.0) p.z() = guard_hold_z_;   // wave hold: every drone at the same hover height
+  return p;
+}
+
+void MissionDecision::guardPlace(DroneId id) {
+  const Vec3 target = guardHoldPoint(id);
+  Vec3 here = target;
+  Vec3 ref;
+  if (high_.lastReference(id, &ref)) here.z() = ref.z();
+  high_.setHold(id, here);   // ends its GOTO / path; x/y where it is, its own reference height
+  if (std::fabs(target.z() - here.z()) > 0.01) {   // to the common height: smooth, at the move-apart speed
+    std::string note;
+    high_.startMove(id, target, snap_, std::max(0.10, params_.safety.guard.separate_speed), std::max(0.10, params_.safety.guard.separate_accel),
+                    true, note);
+  }
+}
+
+void MissionDecision::guardHoldAll() {
+  guard_hold_pending_.clear();
+  for (const DroneRecord& r : records_) {
+    if (!isAirborne(r.flight) || r.controller != ControllerState::ACTIVE || r.fault != FaultState::NONE ||
+        r.id >= static_cast<int>(snap_.drones.size()))
+      continue;
+    guardPlace(r.id);   // ends its GOTO / take-off path; the hold point of a coasting one is set again at rest
+    if (r.id < static_cast<int>(guard_.size()) && guard_[r.id].braking) guard_hold_pending_.push_back(r.id);
+  }
+}
+
+bool MissionDecision::guardCoasting(DroneId id, int* other) const {
+  if (std::find(guard_hold_pending_.begin(), guard_hold_pending_.end(), id) == guard_hold_pending_.end()) return false;
+  if (other) *other = id < static_cast<int>(guard_.size()) ? guard_[id].nearest : -1;
+  return true;
+}
+
+void MissionDecision::guardHoldPending() {
+  const SeparationGuardParams& g = params_.safety.guard;
+  for (auto it = guard_hold_pending_.begin(); it != guard_hold_pending_.end();) {
+    const DroneId id = *it;
+    if (id < 0 || id >= static_cast<int>(snap_.drones.size()) || id >= static_cast<int>(records_.size()) ||
+        records_[id].controller != ControllerState::ACTIVE || records_[id].fault != FaultState::NONE) {
+      it = guard_hold_pending_.erase(it);
+      continue;
+    }
+    const GuardDrone gd = id < static_cast<int>(guard_.size()) ? guard_[id] : GuardDrone();
+    const Vec3& v = snap_.drones[id].velocity;
+    // held only once at rest (XY): held at the turn-around point it bounced out and flew back in against the brake (Gazebo 3 Dec 2026)
+    if (!gd.braking && std::hypot(v.x(), v.y()) < g.rest_speed) {
+      guardPlace(id);   // where it stopped: nothing pulls it back
+      it = guard_hold_pending_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+// HOVER: a brake of the separation guard holds the whole swarm where it is (a running GOTO is stopped); once every drone is at rest
+// and every same-layer pair at least min_xy apart for settle_time, each stopped GOTO is started again when its target is clear_xy
+// from every other drone (at most goto_resumes times per GOTO command), else it is cancelled. pause_timeout: everything cancelled.
+void MissionDecision::updateHoverGuard(double now, MissionOutput& out) {
+  const SeparationGuardParams& g = params_.safety.guard;
+  for (auto it = goto_targets_.begin(); it != goto_targets_.end();)   // finished GOTOs are forgotten
+    it = high_.gotoActive(it->first) ? std::next(it) : goto_targets_.erase(it);
+  if (!g.enabled) {
+    hover_pause_ = false;
+    return;
+  }
+  if (!hover_pause_) {
+    std::vector<DroneId> ids;
+    for (const DroneRecord& r : records_)
+      if (isAirborne(r.flight) && r.flight != FlightState::LANDING) ids.push_back(r.id);
+    std::string who;
+    if (!guardBraking(ids, &who)) return;
+    paused_gotos_.clear();
+    for (const auto& kv : goto_targets_) {
+      paused_gotos_.push_back(kv);
+      out.log_lines.push_back("[GUARD] GOTO of " + names_[kv.first] + " stopped (" + who + ")");
+    }
+    goto_targets_.clear();
+    guardHoldAll();   // every GOTO ends here; a braking drone coasts under the brake and is held where it comes to rest
+    hover_pause_ = true;
+    guard_pause_since_ = now;
+    guard_rest_since_ = -1.0;
+    warn("[GUARD] swarm holds (" + who + "): every drone holds where it is, resuming when all are at rest and apart", out);
+    return;
+  }
+  guardHoldPending();
+  const double held = now - guard_pause_since_;
+  const bool settled = guardSettled(now);
+  if (!settled && held < g.pause_timeout) return;
+  for (const auto& pg : paused_gotos_) {
+    const DroneId a = pg.first;
+    const Vec3& p = pg.second;
+    std::string why;
+    if (!settled) why = "the drones did not come to rest apart within " + fmt("%.0f", g.pause_timeout) + " s";
+    else if (goto_resumes_used_[a] >= g.goto_resumes) why = "resumes used up (" + std::to_string(g.goto_resumes) + ")";
+    else if (records_[a].flight != FlightState::HOVER || records_[a].controller != ControllerState::ACTIVE || records_[a].fault != FaultState::NONE)
+      why = names_[a] + " is not hovering";
+    else
+      for (const DroneRecord& r : records_) {
+        if (r.id == a || !isAirborne(r.flight) || r.id >= static_cast<int>(snap_.drones.size())) continue;
+        const Vec3& q = snap_.drones[r.id].position;
+        if (std::fabs(q.z() - p.z()) < g.same_layer_dz && SeparationGuard::xy(p, q) < g.clear_xy) {
+          why = "its target is " + fmt("%.0f", 100.0 * SeparationGuard::xy(p, q)) + " cm from " + names_[r.id] + " (clear_xy " +
+                fmt("%.0f", 100.0 * g.clear_xy) + " cm)";
+          break;
+        }
+      }
+    if (why.empty()) {
+      std::string note;
+      why = high_.startGoto(a, p, snap_, note);
+      if (why.empty()) {
+        ++goto_resumes_used_[a];
+        goto_targets_[a] = p;
+        out.log_lines.push_back("[GUARD] GOTO of " + names_[a] + " resumed (" + std::to_string(goto_resumes_used_[a]) + " of " +
+                                std::to_string(g.goto_resumes) + "): to (" + fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " +
+                                fmt("%.2f", p.z()) + ")");
+        continue;
+      }
+    }
+    warn("[GUARD] GOTO of " + names_[a] + " cancelled: " + why + "; it hovers where it is", out);
+  }
+  paused_gotos_.clear();
+  hover_pause_ = false;
+  if (settled) out.log_lines.push_back("[GUARD] swarm resumed (held " + fmt("%.1f", held) + " s): every drone at rest and apart");
+  else warn("[GUARD] swarm hold ended after " + fmt("%.0f", held) + " s: the drones did not come to rest apart", out);
 }
 
 // every tick of TAKING_OFF: on the hand-off sets the hold point (x0, y0, h) and makes the controller ACTIVE
@@ -981,6 +1203,10 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
         warn("GOTO refused: needs HOVER and valid drones", out);
         return;
       }
+      if (hover_pause_) {
+        warn("GOTO refused: the separation guard holds the swarm (it resumes when every drone is at rest and apart)", out);
+        return;
+      }
       if (records_[a].flight != FlightState::HOVER || records_[a].controller != ControllerState::ACTIVE || records_[a].fault != FaultState::NONE) {
         warn("GOTO refused: " + names_[a] + " not hovering", out);
         return;
@@ -998,12 +1224,29 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
                                 fmt("%.2f", asked.z()) + ") limited to (" + fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " +
                                 fmt("%.2f", p.z()) + "): height " + fmt("%.2f", pl.z_min) + " to " + fmt("%.2f", pl.z_max) +
                                 " m, x/y field_width inside the camera view");
+      // separation guard: a GOTO to a point inside clear_xy (XY) of another airborne drone at that height is refused. GOTO a b (fly at
+      // drone b) is NOT checked: it is the test of the guard (the drone is braked at min_xy, the GOTO ends there)
+      const SeparationGuardParams& gp = params_.safety.guard;
+      if (cmd.has_point && gp.enabled) {
+        for (const DroneRecord& r : records_) {
+          if (r.id == a || !isAirborne(r.flight) || r.id >= static_cast<int>(snap_.drones.size())) continue;
+          const Vec3& q = snap_.drones[r.id].position;
+          if (std::fabs(q.z() - p.z()) < gp.same_layer_dz && SeparationGuard::xy(p, q) < gp.clear_xy) {
+            warn("GOTO refused: the target is " + fmt("%.0f", 100.0 * SeparationGuard::xy(p, q)) + " cm from " + names_[r.id] +
+                     " (XY centre to centre, at least " + fmt("%.0f", 100.0 * gp.clear_xy) + " cm: separation_guard.clear_xy)",
+                 out);
+            return;
+          }
+        }
+      }
       std::string note;
       const std::string refusal = high_.startGoto(a, p, snap_, note);   // the high level plans the move (minimum jerk)
       if (!refusal.empty()) {
         warn("GOTO refused: " + refusal, out);
         return;
       }
+      goto_targets_[a] = p;
+      goto_resumes_used_[a] = 0;   // a new GOTO command: its resumes start again
       out.log_lines.push_back("[GOTO] " + names_[a] + " flies to " + (cmd.has_point ? std::string("the point") : "where " + names_[b] + " is") + " (" +
                               fmt("%.2f", p.x()) + ", " + fmt("%.2f", p.y()) + ", " + fmt("%.2f", p.z()) + "): " + note);
       return;
@@ -1206,6 +1449,7 @@ void MissionDecision::startFormation(const OperatorCommand& cmd, double now, Mis
 
   const bool circle = cmd.shape == "circle";
   const FlightState flight = circle ? FlightState::FORMATION_MAKING_CIRCLE : FlightState::FORMATION_MAKING_LINEAR;
+  formation_cmd_ = cmd;
   changeState(circle ? SwarmState::FORMATION_MAKING_CIRCLE : SwarmState::FORMATION_MAKING_LINEAR, "FORMATION command", now, out);
   for (DroneId id : participants_) changeFlight(records_[id], flight, "FORMATION command", now, out);
 
@@ -1349,14 +1593,6 @@ bool MissionDecision::enterNextGroup(double now, MissionOutput& out) {
   return false;
 }
 
-// every airborne drone whose controller is active holds where it is now (also ends GOTO moves)
-void MissionDecision::holdAirborneHere() {
-  for (DroneRecord& r : records_)
-    if (isAirborne(r.flight) && r.controller == ControllerState::ACTIVE && r.fault == FaultState::NONE &&
-        r.id < static_cast<int>(snap_.drones.size()))
-      high_.setHold(r.id, snap_.drones[r.id].position);
-}
-
 // plans again from the current positions; after max_replans the formation is abandoned
 void MissionDecision::replan(const std::string& why, double now, MissionOutput& out) {
   ++cursor_.replans;
@@ -1396,6 +1632,9 @@ void MissionDecision::stopCommand(double now, MissionOutput& out) {
       wave_stop_requested_ = true;
       high_.stopWave(now);   // the wave stops the way it should; the normal DONE path follows
       operatorStop("STOP typed by the operator: the wave is stopping (the amplitude ramps down; a circular wave also finishes its lap smoothly)", out);
+    } else if (wave_stage_ == WaveStage::GUARD_HOLD || wave_stage_ == WaveStage::GUARD_RETURN) {
+      operatorStop("STOP typed by the operator while the separation guard held the wave: wave ended, the drones hover", out);
+      endWave("STOP command", now, out);
     } else {
       out.log_lines.push_back("STOP: the wave is already stopping");
     }
@@ -1415,7 +1654,45 @@ void MissionDecision::stopCommand(double now, MissionOutput& out) {
 // every tick of a formation state: runs the current stage PLANNING -> PRECHECK -> FLY_MOVE_GROUP -> SETTLE (per group) -> HOLD
 void MissionDecision::updateFormation(double now, MissionOutput& out) {
   const MissionParams& m = params_.mission;
+  {   // separation guard during formation making (any stage). A brake that keeps the drones more than pause_xy (0.35 m)
+      // apart: the brake acts, the formation goes on (a braking drone's move group waits for it). A braked drone at pause_xy
+      // or closer: the formation stops: every drone's move ends, the braked drone coasts to rest under the brake, everyone holds;
+      // GUARD_PAUSE then re-plans from where the drones are and they move again (operator decision 3 Dec 2026)
+    std::string who;
+    if (stage_ != FormationStage::GUARD_PAUSE && guardTooClose(participants_, params_.safety.guard.pause_xy, &who)) {
+      guardPauseFormation(who, now, out);
+      return;
+    }
+  }
   switch (stage_) {
+    // GUARD_PAUSE: every drone at rest and every pair at least min_xy apart for settle_time -> plan again from here (a spread first
+    // when the starts are too close for the planner); pause_timeout -> the formation is dropped, the swarm hovers
+    case FormationStage::GUARD_PAUSE: {
+      guardHoldPending();
+      const SeparationGuardParams& g = params_.safety.guard;
+      const double paused = now - guard_pause_since_;
+      if (guardSettled(now)) {
+        ++cursor_.replans;
+        if (cursor_.replans > m.max_replans) {
+          warn("[GUARD] formation dropped (paused " + fmt("%.1f", paused) + " s): re-plans used up (" + std::to_string(m.max_replans) + ")", out);
+          clearExistingFormation("formation dropped by the separation guard", out);
+          endFormation("separation guard: re-plans used up", now, out);
+          break;
+        }
+        out.log_lines.push_back("[GUARD] formation resumed (paused " + fmt("%.1f", paused) + " s): re-planning " +
+                                std::to_string(cursor_.replans) + " of " + std::to_string(m.max_replans) + " from where the drones are");
+        cursor_.phase = 0;
+        cursor_.group = 0;
+        if (startSpread(now, out)) break;   // starts too close for the planner: pushed apart first, then PLANNING
+        if (spread_refused_) break;         // the formation was refused
+        startPlanning("separation guard: re-plan", now, out);
+      } else if (paused >= g.pause_timeout) {
+        warn("[GUARD] formation dropped (paused " + fmt("%.0f", paused) + " s): the drones did not come to rest apart", out);
+        clearExistingFormation("formation dropped by the separation guard", out);
+        endFormation("separation guard: pause timeout", now, out);
+      }
+      break;
+    }
     // SPREAD: the pushed drones fly to their targets; PLANNING once every start pair has stayed clear for spread_settle_time
     // (judged on the measured positions, half of spread_slack kept for the hover wobble), or after spread_timeout anyway
     case FormationStage::SPREAD: {
@@ -1656,6 +1933,8 @@ void MissionDecision::startWaveCommand(const OperatorCommand& cmd, double now, M
   participants_ = existing_drones_;
   wave_command_ = cmd;
   wave_command_.shape.clear();   // a formation wave: the solo waves are told apart by a shape
+  if (!guard_rewave_) wave_restarts_used_ = 0;   // the guard's own restart keeps its count (no endless restarts)
+  guard_rewave_ = false;
   enterWave(now, out);
   out.log_lines.push_back(std::string("[STAGE] WAVE: CHECK (") + std::to_string(participants_.size()) + " drones, " +
                           toString(wave_kind_) + " wave on the existing " + existing_shape_ + " formation)");
@@ -1804,12 +2083,122 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
       break;
     }
       // RUNNING: waits until the wave says it is done, then every drone holds its start point
-    case WaveStage::RUNNING:
+    case WaveStage::RUNNING: {
+      std::string who;
+      // separation guard: a brake that keeps the drones farther apart than pause_xy (0.35 m): only the brake, the wave goes on. A
+      // braked drone at pause_xy or closer: the wave stops, every drone holds where it is AT THE WAVE'S BASE HEIGHT (the height of
+      // its start points: all at the same hover height, not where the bob left them), then back to the start points and restart
+      if (participants_.size() > 1 && guardTooClose(participants_, params_.safety.guard.pause_xy, &who)) {
+        wave_guard_starts_ = high_.abortWave();
+        double h = 0.0;
+        int nh = 0;
+        for (const auto& st : wave_guard_starts_) {
+          h += st.second.z();
+          ++nh;
+        }
+        guard_hold_z_ = nh > 0 && params_.safety.guard.wave_hold_base ? h / nh : -1.0;   // wave_hold_height: base | stopped
+        guardHoldAll();
+        guard_pause_since_ = now;
+        guard_rest_since_ = -1.0;
+        warn("[GUARD] wave held (" + who + "): every drone holds where it is, " +
+                 (guard_hold_z_ >= 0.0 ? "all at the wave's base height " + fmt("%.2f", guard_hold_z_) + " m" : std::string("each at the height where it stopped")),
+             out);
+        setWaveStage(WaveStage::GUARD_HOLD, "separation guard", now, out);
+        break;
+      }
       if (high_.wavePhase() == WavePhase::DONE) {
         high_.finishWave();   // every drone holds its start point
         setWaveStage(WaveStage::HOLD, "wave done, back at the start points", now, out);
       }
       break;
+    }
+      // GUARD_HOLD: at rest and apart for settle_time -> back to the start points for a restart (wave_restarts), or the wave ends
+    case WaveStage::GUARD_HOLD: {
+      guardHoldPending();
+      const SeparationGuardParams& g = params_.safety.guard;
+      const double held = now - guard_pause_since_;
+      if (guardSettled(now)) {
+        if (wave_restarts_used_ >= g.wave_restarts) {
+          warn("[GUARD] wave stopped (held " + fmt("%.1f", held) + " s): restarts used up (" + std::to_string(g.wave_restarts) +
+                   "), the drones hover where they are",
+               out);
+          endWave("separation guard: wave stopped", now, out);
+          break;
+        }
+        ++wave_restarts_used_;
+        // wave_restart_from: here -> the new wave starts from where the drones are now, if they still form a clean line / circle (the
+        // wave check passes: the pattern is computed again from their positions, the amplitude ramps up from 0); otherwise, or with
+        // start_points, they fly back to the wave's start points first
+        if (g.wave_restart_here) {
+          const std::string bad = high_.checkWave(wave_kind_, participants_, snap_);
+          if (bad.empty()) {
+            checker_.reset();
+            out.log_lines.push_back("[GUARD] wave restart " + std::to_string(wave_restarts_used_) + " of " + std::to_string(g.wave_restarts) +
+                                    " (held " + fmt("%.1f", held) + " s): from where the drones are");
+            setWaveStage(WaveStage::CHECK, "separation guard: restart here", now, out);
+            break;
+          }
+          out.log_lines.push_back("[GUARD] wave restart here not possible (" + bad + ")");
+        }
+        // circular wave: the ring has turned, every start point may now be across the ring; straight lines back would cross each
+        // other (3 drones, ring turned 120 deg: about half the spacing on the way). Instead the circle formation is MADE AGAIN
+        // (the planner picks the nearest slots and checks every path against every drone), then the same wave starts as a new cycle
+        if (wave_kind_ == WaveKind::CIRCULAR) {
+          OperatorCommand form = formation_cmd_;
+          if (form.type != OperatorCommandType::FORMATION || form.shape != "circle") {
+            form = OperatorCommand();
+            form.type = OperatorCommandType::FORMATION;
+            form.shape = "circle";
+            form.radius = high_.waveRadius();
+          }
+          form.num_drones = static_cast<int>(participants_.size());
+          form.stamp = now;
+          OperatorCommand again = wave_command_;
+          again.type = OperatorCommandType::WAVE;
+          again.stamp = now;
+          out.log_lines.push_back("[GUARD] wave restart " + std::to_string(wave_restarts_used_) + " of " + std::to_string(g.wave_restarts) +
+                                  " (held " + fmt("%.1f", held) + " s): the circle formation is made again (new slots, planned paths), " +
+                                  "then the wave starts again");
+          high_.abortWave();
+          endWave("separation guard: formation again, then the wave", now, out);
+          guard_rewave_ = true;
+          pending_.push_front(again);
+          pending_.push_front(form);
+          break;
+        }
+        for (const auto& st : wave_guard_starts_)
+          if (isParticipant(st.first)) high_.setHold(st.first, st.second);
+        checker_.reset();
+        guard_pause_since_ = now;
+        out.log_lines.push_back("[GUARD] wave restart " + std::to_string(wave_restarts_used_) + " of " + std::to_string(g.wave_restarts) +
+                                " (held " + fmt("%.1f", held) + " s): back to the start points first");
+        setWaveStage(WaveStage::GUARD_RETURN, "separation guard: restart", now, out);
+      } else if (held >= g.pause_timeout) {
+        warn("[GUARD] wave stopped (held " + fmt("%.0f", held) + " s): the drones did not come to rest apart", out);
+        endWave("separation guard: hold timeout", now, out);
+      }
+      break;
+    }
+      // GUARD_RETURN: every drone settled on its start point (hover_hold_time) -> CHECK (the same wave starts again)
+    case WaveStage::GUARD_RETURN: {
+      std::vector<DroneId> who;
+      std::vector<Vec3> targets;
+      for (const auto& st : wave_guard_starts_)
+        if (isParticipant(st.first)) {
+          who.push_back(st.first);
+          targets.push_back(st.second);
+        }
+      const FormationCheck fc = checker_.checkWindow(who, targets, snap_, now, params_.mission.hover_hold_time);
+      if (fc.settled) {
+        setWaveStage(WaveStage::CHECK, "back at the start points: the wave starts again", now, out);
+      } else if (now - guard_pause_since_ >= params_.safety.guard.pause_timeout) {
+        warn("[GUARD] wave stopped: the drones did not get back to their start points in " +
+                 fmt("%.0f", params_.safety.guard.pause_timeout) + " s",
+             out);
+        endWave("separation guard: return timeout", now, out);
+      }
+      break;
+    }
       // HOLD: command_hold s at the start points, then the state ends
     case WaveStage::HOLD:
       if (now - stage_since_ >= params_.mission.command_hold) endWave("wave complete", now, out);
@@ -1979,6 +2368,7 @@ void MissionDecision::checkAllDown(double now, MissionOutput& out) {
   if (high_.waveActive()) high_.finishWave();
   participants_.clear();
   pending_.clear();
+  guard_rewave_ = false;
   changeState(SwarmState::LANDED, "every drone is down", now, out);
 }
 
