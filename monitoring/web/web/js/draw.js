@@ -76,7 +76,7 @@
 
   // the brand tile (home): app.js handles a click on any .js-home
   const brand = () => '<div class="panel brand js-home" role="link" tabindex="0" title="Pre-flight / flight">' +
-    '<span class="mk"><svg width="18" height="18" aria-hidden="true"><use href="#quad"/></svg></span><h1>Drona Aviation</h1></div>';
+    '<h1><img class="logo" src="assets/drona-logo.png" alt="Drona Aviation"></h1></div>';
 
   let ids = 0;
   // the attitude indicator: a round artificial horizon that rolls and pitches behind a fixed aircraft symbol
