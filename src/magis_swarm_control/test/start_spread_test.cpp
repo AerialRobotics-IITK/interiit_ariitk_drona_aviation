@@ -1,8 +1,8 @@
-// Start spread (stage SPREAD before PLANNING): pure geometry, no ROS.
+// Start spread (stage SPREAD before PLANNING, formation_transition/planning): pure geometry, no ROS.
 #include <gtest/gtest.h>
 
-#include "magis_swarm_control/safety/separation_checker.hpp"
-#include "magis_swarm_control/safety/start_spread.hpp"
+#include "magis_swarm_control/high_level_controller/formation_transition/separation_checker.hpp"
+#include "magis_swarm_control/high_level_controller/formation_transition/planning.hpp"
 
 using namespace magis_swarm_control;
 
@@ -25,13 +25,6 @@ PlannerParams planner() {   // high_level_controller.yaml values
   return p;
 }
 
-ArenaBounds arena() {
-  ArenaBounds a;
-  a.min = Vec3(-1.5, -1.5, 0.0);
-  a.max = Vec3(1.5, 1.5, 2.5);
-  return a;
-}
-
 double minMargin(const std::vector<Vec3>& p, const PlannerParams& pl) {
   double m = 1e9;
   for (size_t i = 0; i < p.size(); ++i)
@@ -46,7 +39,7 @@ TEST(StartSpread, RealRunDrone1Drone3PushedApart) {
   const PlannerParams pl = planner();
   const std::vector<Vec3> p = {{0.39, 0.15, 1.02}, {-0.16, 0.50, 1.01}, {0.60, 0.48, 1.02}, {-0.30, -0.09, 1.01}};
   ASSERT_LT(minMargin(p, pl), pl.ds);   // what the planner refused
-  const SpreadResult r = computeStartSpread(p, pl, arena());
+  const SpreadResult r = computeStartSpread(p, pl);
   EXPECT_TRUE(r.needed);
   EXPECT_TRUE(r.ok);
   EXPECT_FALSE(r.vertical);
@@ -64,7 +57,7 @@ TEST(StartSpread, RealRunDrone1Drone3PushedApart) {
 TEST(StartSpread, ClearStartsUntouched) {
   const PlannerParams pl = planner();
   const std::vector<Vec3> p = {{0.0, 0.0, 1.0}, {0.6, 0.0, 1.0}, {0.0, 0.6, 1.0}};
-  const SpreadResult r = computeStartSpread(p, pl, arena());
+  const SpreadResult r = computeStartSpread(p, pl);
   EXPECT_FALSE(r.needed);
   EXPECT_TRUE(r.ok);
   for (size_t i = 0; i < p.size(); ++i) EXPECT_FALSE(r.moved[i]);
@@ -74,7 +67,7 @@ TEST(StartSpread, ClearStartsUntouched) {
 TEST(StartSpread, ChainOfThree) {
   const PlannerParams pl = planner();
   const std::vector<Vec3> p = {{-0.30, 0.0, 1.0}, {0.0, 0.0, 1.0}, {0.30, 0.0, 1.0}};
-  const SpreadResult r = computeStartSpread(p, pl, arena());
+  const SpreadResult r = computeStartSpread(p, pl);
   EXPECT_TRUE(r.ok);
   EXPECT_FALSE(r.vertical);
   EXPECT_GE(minMargin(r.targets, pl), pl.ds + 0.5 * pl.spread_slack);
@@ -82,21 +75,11 @@ TEST(StartSpread, ChainOfThree) {
   EXPECT_NEAR(r.targets[1].x(), 0.0, 0.01);   // nearly symmetric: the middle stays (pairs are pushed one after another)
 }
 
-// a drone against the arena wall: the partner takes the whole push
-TEST(StartSpread, WallPartnerTakesThePush) {
-  const PlannerParams pl = planner();
-  const std::vector<Vec3> p = {{1.40, 0.0, 1.0}, {1.05, 0.0, 1.0}};
-  const SpreadResult r = computeStartSpread(p, pl, arena());
-  EXPECT_TRUE(r.ok);
-  EXPECT_LE(r.targets[0].x(), 1.5 - 0.5 * pl.drone_diameter + 1e-9);
-  EXPECT_GE(minMargin(r.targets, pl), pl.ds + 0.5 * pl.spread_slack);
-}
-
 // far too close (push longer than spread_max_move): the fallback steps one drone up
 TEST(StartSpread, VerticalFallback) {
   const PlannerParams pl = planner();
   const std::vector<Vec3> p = {{0.0, 0.0, 1.0}, {0.10, 0.0, 1.0}};
-  const SpreadResult r = computeStartSpread(p, pl, arena());
+  const SpreadResult r = computeStartSpread(p, pl);
   EXPECT_TRUE(r.needed);
   EXPECT_TRUE(r.ok);
   EXPECT_TRUE(r.vertical);
@@ -112,7 +95,7 @@ TEST(StartSpread, ImpossibleRefused) {
   pl.z_min = 0.9;
   pl.z_max = 1.1;
   const std::vector<Vec3> p = {{0.0, 0.0, 1.0}, {0.05, 0.0, 1.0}};
-  const SpreadResult r = computeStartSpread(p, pl, arena());
+  const SpreadResult r = computeStartSpread(p, pl);
   EXPECT_TRUE(r.needed);
   EXPECT_FALSE(r.ok);
   EXPECT_EQ(r.fail_a, 0);

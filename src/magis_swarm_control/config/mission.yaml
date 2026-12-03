@@ -8,13 +8,6 @@ swarm_control_node:
       swarm_ids: [1, 2, 3, 4] # drone id for comms
       id_offset: 0 # if comms id is different due to other cluster being run together
       namespace_format: "/drone%d"
-      # arena = a box (origin: floor centre) checked at ARM (a drone outside is not ready), TAKEOFF (height), FORMATION / WAVE / GOTO
-      # (targets and paths) and by the start spread and the take-off stagger (no point outside it).
-      # arena_enabled: false = the box is not used at all (the node opens it to +-1e6 m); the geofence is then the camera view only
-      # (safety.yaml camera_view). OFF since 1 Dec 2026 (operator decision: the camera view is the geofence for now).
-      arena_enabled: false
-      arena_min: [-10, -10, 0]   # m, used only with arena_enabled: true
-      arena_max: [10, 10, 4]     # m, used only with arena_enabled: true
 
     mission:
       control_rate: 50.0 # Hz
@@ -41,7 +34,7 @@ swarm_control_node:
                        # MEAN error of each drone over that window, not on every sample: 1 Dec 2026 a line sat 39 s in SETTLE because
                        # drone3 bobbed ~10 cm (never 2 s in a row inside 10 cm) although every drone was on its slot.
       takeoff_max_view_pull: 0.40 # m, TAKEOFF refused if a drone's take-off point needs moving more than this into the clear camera view
-                                  # (field_width inside the edge): it stands too far out. Up to this the hold point is moved in (logged).
+                                  # (camera_view.inside_margin inside the edge): it stands too far out. Up to this the hold point is moved in (logged).
                                   # 1 Dec 2026: pulls of 26-32 cm flew fine, a take-off pulled 85 cm crashed 1.1 s later.
       settle_peak_tol: 0.20 # m, ... and no sample of the window farther than this (a drone that really drifts off still blocks)
       command_hold: 2.5 # s, hold time after each command(formation and wave) for state to settle.

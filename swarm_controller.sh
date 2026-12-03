@@ -127,7 +127,7 @@ def load_settings():
     "display thresholds (magis_bringup/config/monitor.yaml) + the few controller numbers the pane shows (read-only)"
     c = dict(refresh_s=1.0, hold_red_s=3.0, odom_gap_s=0.15, odom_jump_m=0.10, camera_warn_s=0.20, camera_lost_s=0.50,
              radio_slow_s=0.50, battery_warn_v=3.55, off_target_m=0.25, off_target_s=0.5, limit_min_s=0.5,
-             persist_s=4.0, odom_lost_s=0.30, radio_lost_s=1.0, field_width=0.35,
+             persist_s=4.0, odom_lost_s=0.30, radio_lost_s=1.0,
              max_vel_xy=1.0, max_vel_z=1.2, max_tilt_deg=20.0, max_yaw_rate=1.0, drone_diameter=0.20)
     ws = os.environ.get("MAGIS_WS", ".")
     try:
@@ -152,9 +152,6 @@ def load_settings():
         c["radio_lost_s"] = float(s["link_lost"]["timeout"])
     except Exception:
         pass
-    v = read("src/magis_swarm_control/config/safety.yaml", "swarm_control_node", "ros__parameters", "safety", "view")
-    if isinstance(v, dict) and "field_width" in v:
-        c["field_width"] = float(v["field_width"])
     plan = read("src/magis_swarm_control/config/high_level_controller.yaml", "swarm_control_node", "ros__parameters", "planner")
     if isinstance(plan, dict) and "drone_diameter" in plan:
         c["drone_diameter"] = float(plan["drone_diameter"])
@@ -167,7 +164,7 @@ def load_settings():
 
 C = load_settings()
 FAULT_NAMES = {"LINK_LOST": "radio lost", "ODOM_LOST": "ODOM lost", "CRASH": "drone alarm: CRASH", "FCU_DISARMED": "drone disarmed itself",
-               "LOW_BATTERY": "battery low", "SIGNAL_LOSS": "drone alarm: SIGNAL LOSS", "ABOVE_CEILING": "above view ceiling"}
+               "LOW_BATTERY": "battery low", "SIGNAL_LOSS": "drone alarm: SIGNAL LOSS"}
 BACK_NAMES = {"LINK_LOST": "radio back", "ODOM_LOST": "ODOM back", "CRASH": "alarm cleared", "SIGNAL_LOSS": "alarm cleared"}
 LIMIT_NAMES = ["max speed %.1f m/s" % C["max_vel_xy"], "max climb %.1f m/s" % C["max_vel_z"], "max accel", "max jerk",
                "max tilt %.0f°" % C["max_tilt_deg"], "max turn %.1f rad/s" % C["max_yaw_rate"], "max throttle"]
@@ -179,7 +176,7 @@ def new_drone():
             "gaps": 0, "cam_t": None, "cam_lost_t": None, "relocks": None, "relock0": 0,
             "fcu_t": None, "fcu": None, "radio_slow_t": None, "volt": None, "batt_warned": False,
             "trk_t": None, "pe": None, "ve": None, "ye": None, "perr": None, "verr": None,
-            "view": None, "near": None, "near_d": None, "lim_hist": collections.deque(maxlen=200), "lim_pending": {}, "outside": False,
+            "near": None, "near_d": None, "lim_hist": collections.deque(maxlen=200), "lim_pending": {},
             "off_since": None, "off_t": None, "off_max": 0.0, "barrier": None, "barrier_t": None,
             "red_until": {}, "counts": collections.Counter()}
 
@@ -396,19 +393,6 @@ def handle_log(msg):
         for code, name in FAULT_NAMES.items():
             cause = cause.replace(code, name)
         event("landing: " + cause + (" (lasted %.0f s)" % C["persist_s"] if persisted else ""), ALERT, int(m.group(1)))
-        return
-    # ---- camera view (geofence)
-    m = re.match(r"\[SAFETY\] camera view: drone(\d+) is at the edge of the usable view \((-?\d+) cm inside\)", line)
-    if m:
-        event("near view edge %s cm" % m.group(2), YELLOW, int(m.group(1)), quiet=3)
-        return
-    m = re.match(r"\[SAFETY\] camera view: drone(\d+) has been ([\d.]+) m outside .*RETURN TO ORIGIN", line)
-    if m:
-        event("outside view %s · flying home to origin" % cm(m.group(2)), RED, int(m.group(1)))
-        return
-    m = re.match(r"\[SAFETY\] camera view: drone(\d+) (is back at the origin|return TIMED OUT)", line)
-    if m:
-        event("home · back in view" if "back" in m.group(2) else "home timed out", GREEN if "back" in m.group(2) else RED, int(m.group(1)))
         return
     # ---- separation guard (safety.yaml separation_guard): every distance is XY, centre to centre
     m = re.match(r"\[GUARD\] drone(\d+) braking for drone(\d+): ([\d.]+) cm apart", line)
@@ -644,11 +628,10 @@ for k in [] if LOGVIEW else ids if mine is None else [mine]:     # a drone pane 
         d["perr"] = math.dist(a[1:4], a[4:7])
         d["verr"] = math.dist(a[7:10], a[10:13])
         d["ye"] = math.degrees((a[14] - a[13] + math.pi) % (2.0 * math.pi) - math.pi)
-        if len(a) >= 19:                       # 15..18: view depth, nearest drone, its distance, limit flags
-            d["view"] = a[15] if math.isfinite(a[15]) else None
-            d["near"] = int(a[16]) if a[16] >= 0 else None
-            d["near_d"] = a[17] if math.isfinite(a[17]) else None
-            d["lim_hist"].append((d["trk_t"], int(a[18])))
+        if len(a) >= 18:                       # 15..17: nearest drone, its distance, limit flags
+            d["near"] = int(a[15]) if a[15] >= 0 else None
+            d["near_d"] = a[16] if math.isfinite(a[16]) else None
+            d["lim_hist"].append((d["trk_t"], int(a[17])))
 
     node.create_subscription(Odometry, "/drone%d/odom" % k, odom, qos_profile_sensor_data)
     node.create_subscription(Odometry, "/raw_aruco_detection/drone%d/odom" % k, camera, qos_profile_sensor_data)
@@ -716,13 +699,6 @@ def watch(k):
             if d["off_t"] is not None:
                 event("on target again (off for %.1f s, max %s)" % (now - d["off_t"], cm(d["off_max"])), GREEN, k)
             d.update(off_since=None, off_t=None, off_max=0.0)
-    if flying and d["view"] is not None:
-        if d["view"] < 0 and not d["outside"]:
-            d["outside"] = True
-            event("outside view %s" % cm(-d["view"]), RED, k)
-        elif d["view"] >= 0 and d["outside"]:
-            d["outside"] = False
-            event("back inside view", GREEN, k)
 
 
 def controller_text(k):
@@ -791,16 +767,7 @@ def drone_rows(k):
     flags = [name for name, on in (("CRASH flag", s.crash), ("SIGNAL LOSS flag", s.signal_loss)) if on] if s is not None else []
     if flags:
         rows.append((L("flight board", " · ".join(flags)), RED))
-    flown = d["trk_t"] is not None and now - d["trk_t"] < 1.5      # view / nearest come from the controller: only while it flies the drone
-    # camera view (geofence)
-    if d["view"] is None or not flown:
-        rows.append((L("camera view", "-"), GREY))
-    else:
-        v = steady((k, "view"), 100 * d["view"], 2)
-        if v < 0:
-            rows.append((L("camera view", "%.0f cm OUTSIDE edge" % -v), RED))
-        else:
-            rows.append((L("camera view", "%.0f cm inside edge" % v), YELLOW if v < 100 * C["field_width"] else PLAIN))
+    flown = d["trk_t"] is not None and now - d["trk_t"] < 1.5      # nearest comes from the controller: only while it flies the drone
     # nearest drone
     if d["near"] is None or d["near_d"] is None or not flown:
         rows.append((L("nearest drone", "-"), GREY))

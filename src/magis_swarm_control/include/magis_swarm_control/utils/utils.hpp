@@ -17,12 +17,6 @@ using Vec3 = Eigen::Vector3d;   // m, world ENU frame unless named *_body
 using DroneId = int;            // 0 .. num_drones-1, index into every vector
 using Path = std::vector<Vec3>; // polyline of straight segments, world frame
 
-struct ArenaBounds {  // mission.yaml: the flight arena box
-  Vec3 min;           // m
-  Vec3 max;           // m
-  bool enabled = true;   // swarm.arena_enabled: false = the box is not used (params.cpp opens it to +-1e6 m)
-};
-
 struct FcuStatus {  // copy of magisros_msgs/State
   bool connected = false;  // false -> LINK_LOST (F1)
   bool armed = false;
@@ -73,7 +67,6 @@ enum class FaultCode {  // WHAT was detected (the response is FaultState)
   FCU_DISARMED,                       // -> F1 FALLBACK (disarmed in the air)
   KILL_SWITCH,                        // -> F2 EMERGENCY_STOP
   LINK_LOST,                          // -> F1 (connected false / status too old)
-  ABOVE_CEILING,                      // -> F1, controlled landing at once (above the camera view's ceiling, still tracked)
   TOO_CLOSE, OFF_PATH, LAGGING        // freeze reasons only, never a fault state
 };
 
@@ -110,7 +103,6 @@ struct ControllerDebug {  // per drone per tick, for the publisher only
   double roll_deg = 0.0, pitch_deg = 0.0, tilt_deg = 0.0;
   double yaw_deg = 0.0;          // desired yaw the cascade steers to
   double yaw_rate_deg_s = 0.0;   // commanded turn rate
-  double view_depth = std::numeric_limits<double>::quiet_NaN();   // m inside the usable camera view (NaN: no camera view), for the monitor
 };
 
 // ---------------------------------------------------------------- parameters
@@ -120,7 +112,6 @@ struct SwarmParams {  // mission.yaml
   std::vector<int> swarm_ids;  // hardware ids
   int id_offset;               // name id = swarm_id + id_offset
   std::string namespace_format;
-  ArenaBounds arena;
 };
 
 // mission.yaml land_mode: who flies the LAND descent
@@ -296,27 +287,15 @@ struct SeparationGuardParams {  // safety.yaml: separation_guard (XY centre dist
   double emergency_persist;   // s, ... this long -> both land
 };
 
-struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in the field of view of the camera the EKF flies with)
-  bool enabled;            // false: nothing happens
-  bool pose_loaded;        // set by the launch file when it could read the camera pose below from the cameras file (false: the measure is off)
+struct CameraViewParams {  // safety.yaml: camera_view (where the camera the EKF flies with sees a drone; used by the take-off)
+  bool enabled;            // false: no camera view
+  bool pose_loaded;        // set by the launch file when it could read the camera pose below from the cameras file (false: no view)
   Vec3 position;           // m, camera centre in the world (the EKF's frame)
   std::vector<double> R_wc;   // 9 numbers, row-major: optical -> world rotation of the camera
   double fx, fy, cx, cy;   // px, intrinsics
   double width, height;    // px, picture size
   double margin_px;        // px, the usable view is the picture shrunk by this on every side (the whole marker must be in it)
-  double field_width;      // m, the backward force field starts this far inside an edge
-  double push_speed;       // m/s, its strength at the edge (and outside)
-  double stop_margin;      // m, the hard wall: the drone is stopped this far inside an edge
-  double a_brake;          // m/s^2, deceleration the stop is planned with
-  double lag;              // s, delay of the velocity loop before the deceleration starts
-  double outside_return_after;  // s, outside the usable view this long: return to the origin
-  std::vector<double> origin;   // m, x y the drone returns to (its own height is kept)
-  double return_speed;     // m/s, the horizontal speed of the return
-  double return_tolerance; // m, the return ends this close to the origin (and inside the force field zone)
-  // the TOP of the view (the ceiling): the same force field (downward) and hard wall (upward speed cut) as the four sides
-  bool ceiling_enabled = false;           // false: no ceiling (the old behaviour: height not limited by the view)
-  double ceiling_z = 1.6;                 // m, world z of the ceiling ...
-  double ceiling_min_below_camera = 1.0;  // m, ... but never closer than this below the camera (the view there is too small to fly in)
+  double inside_margin;    // m, take-off points are kept this far inside the usable view
 };
 
 // safety.yaml takeoff_stagger: drones standing closer than min_gap_xy never take off in the same wave (safety/takeoff_stagger.hpp)
@@ -357,8 +336,6 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   bool fcu_disarmed_enabled;  // FCU_DISARMED (disarmed in the air)
   bool low_battery_enabled;   // LOW_BATTERY (fcu.low_battery)
   bool signal_loss_enabled;   // SIGNAL_LOSS
-  bool above_ceiling_enabled = false;   // ABOVE_CEILING: above the camera view's ceiling for above_ceiling_persist s -> lands at once
-  double above_ceiling_persist = 1.0;   // s
   // freeze of a move group
   double dz_layer;            // m, vertical clearance the formation pre-check keeps between a planned path and a drone that is not moving
   bool off_path_enabled;      // OFF_PATH
