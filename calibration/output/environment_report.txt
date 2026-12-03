@@ -1,50 +1,44 @@
 
 === camera pose, BOARD IS THE WORLD: origin = grid centre of placement p1, +y = its top edge, z up ===
-  placement p11  (table, z 0.550 m): solved at x +0.040 y +0.020 m, heading +5.8 deg (1 sigma 0.4 0.5 mm, 0.06 deg); its own plane is 2.37 deg from the floor
-    [WARN] placement p11 does not look flat at its height (> 2 deg): a bent board, a sloped table or a wrong table height. Fix it or leave that placement out (delete its folder, --solve-only)
-  placement p13  (table, z 0.975 m): solved at x -0.119 y +0.390 m, heading +7.1 deg (1 sigma 0.7 0.9 mm, 0.06 deg); its own plane is 1.65 deg from the floor
-  placement p15  (table, z 1.310 m): solved at x -0.111 y +0.443 m, heading +3.5 deg (1 sigma 1.0 1.2 mm, 0.06 deg); its own plane is 0.91 deg from the floor
-  placement p2   (floor, z 0.010 m): solved at x -1.157 y -0.313 m, heading -111.0 deg (1 sigma 0.5 1.0 mm, 0.07 deg); its own plane is 0.55 deg from the floor
-  placement p3   (floor, z 0.010 m): solved at x +1.270 y -0.537 m, heading -34.4 deg (1 sigma 0.7 1.1 mm, 0.06 deg); its own plane is 0.40 deg from the floor
-  placement p4   (floor, z 0.010 m): solved at x +1.030 y +0.140 m, heading +32.9 deg (1 sigma 0.4 0.9 mm, 0.06 deg); its own plane is 1.34 deg from the floor
-  placement p5   (floor, z 0.010 m): solved at x -0.144 y -0.615 m, heading +0.7 deg (1 sigma 0.5 0.3 mm, 0.06 deg); its own plane is 2.07 deg from the floor
-    [WARN] placement p5 does not look flat at its height (> 2 deg): a bent board, a sloped table or a wrong table height. Fix it or leave that placement out (delete its folder, --solve-only)
-  placement p8   (table, z 0.250 m): solved at x +0.089 y +0.147 m, heading +4.2 deg (1 sigma 0.3 0.3 mm, 0.06 deg); its own plane is 1.83 deg from the floor
-  placement p10  (raised, solved from its own corners): centre x +0.040 y +0.022 z +0.539 m, tilted 2.4 deg, heading -174.3 deg (drone marker check only)
-  placement p12  (raised, solved from its own corners): centre x -0.119 y +0.392 z +0.970 m, tilted 1.6 deg, heading -173.0 deg (drone marker check only)
-  placement p14  (raised, solved from its own corners): centre x -0.111 y +0.448 z +1.315 m, tilted 1.1 deg, heading -171.8 deg (drone marker check only)
-  placement p6   (raised, solved from its own corners): centre x -0.144 y -0.615 z +0.018 m, tilted 2.0 deg, heading -179.2 deg (drone marker check only)
-  placement p7   (raised, solved from its own corners): centre x +0.089 y +0.147 z +0.255 m, tilted 1.9 deg, heading -175.6 deg (drone marker check only)
-  placement p9   (raised, solved from its own corners): centre x +0.089 y +0.146 z +0.255 m, tilted 1.9 deg, heading -175.6 deg (drone marker check only)
-cam1: position  x +0.106  y -0.517  z +3.366 m   (1 sigma: 2.4 3.1 1.0 mm)
-      looks 4.08 deg from straight down toward heading 92 deg (0 = +x, 90 = +y); image right side points to heading 2.5 deg; orientation 1 sigma 0.066 deg
-      board corners: 210 used (0 rejected), reprojection RMS 0.296 px (max 0.94); stations: p1 0.12 px, p10 0.11 px, p11 0.32 px, p12 0.19 px, p13 0.45 px, p14 0.25 px, p15 0.42 px, p2 0.26 px, p3 0.21 px, p4 0.28 px, p5 0.16 px, p6 0.08 px, p7 0.14 px, p8 0.26 px, p9 0.14 px
+  placement p2   (floor, z 0.010 m): solved at x +1.761 y -0.864 m, heading +49.2 deg (1 sigma 1.1 1.2 mm, 0.06 deg); its own plane is 0.52 deg from the floor
+  placement p3   (floor, z 0.010 m): solved at x +1.991 y +0.601 m, heading +130.2 deg (1 sigma 1.1 1.3 mm, 0.10 deg); its own plane is 0.61 deg from the floor
+  placement p4   (floor, z 0.010 m): solved at x -0.014 y +0.840 m, heading +179.8 deg (1 sigma 0.6 0.4 mm, 0.05 deg); its own plane is 0.78 deg from the floor
+  placement p5   (floor, z 0.010 m): solved at x -1.874 y -0.182 m, heading -90.8 deg (1 sigma 0.8 1.2 mm, 0.06 deg); its own plane is 0.77 deg from the floor
+  raised placements: the typed height is checked against an estimate from the board's own corners (floor-only camera pose), limit 40 mm; used ones help the camera pose (tilt solved)
+  placement   typed estimated      diff   tilt after fit        x        y  heading  used for the camera pose
+  p10         0.840     0.839     -1 mm   0.4°     -0 mm   -0.149   -0.238   +14.7°  yes
+  p11         0.580     0.577     -3 mm   2.4°     -1 mm   -0.078   -0.295    -1.6°  yes
+  p6          0.262     0.258     -4 mm   2.7°     -3 mm   -0.298   -0.021   -11.9°  yes
+  p7          0.520     0.512     -8 mm   0.8°     -6 mm   +0.311   +0.403    -6.7°  yes
+  p8          0.770     0.762     -8 mm   1.3°     -6 mm   +0.266   +0.381    +0.7°  yes
+  p9          1.390     1.354    -36 mm   1.8°    -34 mm   +0.324   -0.171    -0.5°  yes
+  cam1: floor only -> with the typed heights the camera moved 1.4 mm, rotated 0.01 deg
+cam1: position  x -0.254  y -0.231  z +2.825 m   (1 sigma: 1.3 2.5 0.9 mm)
+      looks 4.32 deg from straight down toward heading 18 deg (0 = +x, 90 = +y); image right side points to heading -2.1 deg; orientation 1 sigma 0.051 deg
+      board corners: 248 used (0 rejected), reprojection RMS 0.282 px (max 0.90); stations: p1 0.23 px, p10 0.23 px, p11 0.19 px, p2 0.41 px, p3 0.32 px, p4 0.29 px, p5 0.45 px, p6 0.19 px, p7 0.11 px, p8 0.21 px, p9 0.31 px
 
 === the drone marker (60 mm) seen by the calibrated cameras: pixels across its edge ===
-cam1  z=0.0: 19..21 px (8/9 spots seen)   z=0.5: 24..25 px (4/9 spots seen)   z=1.0: 29..29 px (3/9 spots seen)   z=1.5: 36..36 px (2/9 spots seen)
+cam1  z=0.0: 23..26 px (3/9 spots seen)   z=0.5: 27..32 px (3/9 spots seen)   z=1.0: 37..41 px (2/9 spots seen)   z=1.5: 52..52 px (1/9 spots seen)
       (the detector needs about 16 px; x, y in {-1.5, 0, 1.5} m)
 
-=== drone markers on the board (CUSTOM_3X3 ids 5,6,7,8,9,10, 60.0 mm): 88 readings from 15 placements (6 raised), ranges 2.21..3.69 m, heights -0.00..1.32 m ===
-   p1     floor  z +0.01 m  range 3.42 m  6 marker(s): edge 19.24 px detected vs 20.09 px true (loses +0.86 px)
-   p2     floor  z -0.00 m  range 3.62 m  6 marker(s): edge 19.73 px detected vs 20.23 px true (loses +0.50 px)  (2 thrown out)
-   p3     floor  z +0.02 m  range 3.56 m  6 marker(s): edge 19.76 px detected vs 20.51 px true (loses +0.75 px)
-   p4     floor  z +0.02 m  range 3.55 m  6 marker(s): edge 19.12 px detected vs 20.03 px true (loses +0.91 px)
-   p5     floor  z +0.02 m  range 3.38 m  6 marker(s): edge 19.72 px detected vs 20.50 px true (loses +0.78 px)
-   p6     raised z +0.02 m  range 3.38 m  6 marker(s): edge 19.69 px detected vs 20.49 px true (loses +0.81 px)
-   p7     raised z +0.26 m  range 3.20 m  6 marker(s): edge 20.38 px detected vs 21.47 px true (loses +1.09 px)
-   p8     floor  z +0.25 m  range 3.20 m  6 marker(s): edge 20.53 px detected vs 21.47 px true (loses +0.94 px)
-   p9     raised z +0.26 m  range 3.20 m  6 marker(s): edge 20.53 px detected vs 21.47 px true (loses +0.94 px)
-   p10    raised z +0.54 m  range 2.90 m  6 marker(s): edge 22.92 px detected vs 23.82 px true (loses +0.90 px)
-   p11    floor  z +0.54 m  range 2.90 m  6 marker(s): edge 22.93 px detected vs 23.82 px true (loses +0.89 px)
-   p12    raised z +0.97 m  range 2.60 m  6 marker(s): edge 26.71 px detected vs 27.61 px true (loses +0.90 px)
-   p13    floor  z +0.97 m  range 2.60 m  6 marker(s): edge 26.69 px detected vs 27.61 px true (loses +0.91 px)
-   p14    raised z +1.31 m  range 2.31 m  6 marker(s): edge 30.94 px detected vs 31.68 px true (loses +0.73 px)
-   p15    floor  z +1.31 m  range 2.31 m  6 marker(s): edge 30.96 px detected vs 31.71 px true (loses +0.75 px)
-=> corner_grow_px = 0.97   marker size scale = 1.0050   (fit rms 0.16 px over 88 readings)
-   the drone pipeline reads a 60.0 mm marker right with corner_grow_px 0.97 and marker size 60.30 mm: configure the drones' MEASURED marker size x 1.0050 (make camera / ekf_fusion do it from this file)
+=== drone markers on the board (CUSTOM_3X3 ids 5,6,7,8,9,10, 60.0 mm): 65 readings from 11 placements (6 raised), ranges 1.48..3.90 m, heights -0.00..1.36 m ===
+   p1     floor  z +0.02 m  range 2.85 m  6 marker(s): edge 23.71 px detected vs 24.10 px true (loses +0.39 px)
+   p2     floor  z +0.01 m  range 3.54 m  6 marker(s): edge 22.46 px detected vs 22.83 px true (loses +0.37 px)
+   p3     floor  z +0.01 m  range 3.71 m  6 marker(s): edge 21.76 px detected vs 22.24 px true (loses +0.48 px)
+   p4     floor  z +0.00 m  range 3.05 m  6 marker(s): edge 23.42 px detected vs 23.84 px true (loses +0.41 px)
+   p5     floor  z +0.00 m  range 3.28 m  6 marker(s): edge 25.50 px detected vs 25.97 px true (loses +0.47 px)
+   p6     raised z +0.26 m  range 2.60 m  6 marker(s): edge 26.00 px detected vs 26.72 px true (loses +0.72 px)
+   p7     raised z +0.51 m  range 2.49 m  6 marker(s): edge 27.91 px detected vs 28.60 px true (loses +0.68 px)
+   p8     raised z +0.76 m  range 2.24 m  6 marker(s): edge 31.17 px detected vs 32.03 px true (loses +0.85 px)
+   p9     raised z +1.36 m  range 1.62 m  6 marker(s): edge 44.50 px detected vs 44.65 px true (loses +0.15 px)  (1 thrown out)
+   p10    raised z +0.84 m  range 2.02 m  6 marker(s): edge 33.52 px detected vs 34.35 px true (loses +0.83 px)
+   p11    raised z +0.58 m  range 2.29 m  6 marker(s): edge 29.32 px detected vs 30.25 px true (loses +0.94 px)
+=> corner_grow_px = 0.47   marker size scale = 0.9960   (fit rms 0.27 px over 65 readings)
+   the drone pipeline reads a 60.0 mm marker right with corner_grow_px 0.47 and marker size 59.76 mm: configure the drones' MEASURED marker size x 0.9960 (the camera and EKF steps of ./swarm_up.sh do it from this file)
    x / y / z error a drone marker would have (world axes, mean +- sd, mm), before (grow 0, size as printed) -> after:
-     floor (< 0.2 m)  n  34   before x  +8.5+-32.3  y +11.6+-17.2  z -134.9+-33.4   after x  +2.8+- 8.1  y  +1.9+- 3.5  z +13.9+-30.9
-     0.2 - 0.6 m      n  30   before x  -2.2+-14.4  y +26.8+-10.8  z -125.5+-29.9   after x  -0.7+- 2.5  y  +2.0+- 4.2  z  -5.2+-20.0
-     0.6 - 1.0 m      n  12   before x  -7.8+-10.8  y +28.2+- 4.5  z  -75.7+- 5.0   after x  -0.8+- 1.0  y  -0.0+- 2.1  z  -1.3+- 4.7
-     above 1.0 m      n  12   before x  -4.4+- 6.5  y +17.7+- 2.8  z  -40.7+- 8.2   after x  +1.1+- 3.3  y  -7.2+- 4.6  z +12.3+- 8.2
-   range offset left after the fit: -5.4 mm (sd 25.4 mm); 3D error after: rms 26.0 mm (before 123.7 mm)
+     floor (< 0.2 m)  n  30   before x +11.7+-26.5  y  +5.5+-10.4  z  -38.5+-20.1   after x  -4.7+-17.3  y  -2.0+- 8.5  z +28.9+-18.9
+     0.2 - 0.6 m      n  18   before x  +2.6+- 5.0  y  +4.8+- 5.1  z  -34.0+-15.3   after x  -2.2+- 5.2  y  -0.6+- 3.3  z +15.8+-17.3
+     0.6 - 1.0 m      n  12   before x  +2.3+- 4.5  y  +5.3+- 5.3  z  -28.9+-13.3   after x  -3.6+- 4.7  y  -0.5+- 2.7  z  +8.5+-12.4
+     above 1.0 m      n   5   before x  +2.6+- 1.6  y  +1.1+- 1.0  z   -8.1+- 4.5   after x  -4.9+- 4.4  y  -0.2+- 0.9  z +13.2+- 4.6
+   range offset left after the fit: -22.6 mm (sd 21.2 mm); 3D error after: rms 31.1 mm (before 44.0 mm)
+   [WARN] a range offset above 1 cm is left: the board is not flat, a placement moved while capturing, or the lens (fx) is off: redo calibrate_intrinsics.py
