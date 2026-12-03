@@ -11,7 +11,8 @@
 #include "magis_swarm_control/low_level_controller/low_level_controller.hpp"
 #include "magis_swarm_control/mission/mission_decision.hpp"
 #include "magis_swarm_control/safety/safety_monitor.hpp"
-#include "magis_swarm_control/high_level_controller/formation_transition/separation_checker.hpp"
+#include "magis_swarm_control/safety/camera_view.hpp"
+#include "magis_swarm_control/safety/separation_checker.hpp"
 #include "magis_swarm_control/safety/separation_guard.hpp"
 #include "magis_swarm_control/ros/params.hpp"
 #include "magis_swarm_control/ros/publisher.hpp"
@@ -43,6 +44,10 @@ class SwarmControlNode : public rclcpp::Node {
   std::vector<double> guard_brake_min_;              // m, smallest XY distance during it
   std::vector<int> guard_brake_for_;                 // the neighbour it braked for
   std::map<std::pair<int, int>, double> separate_since_; // pair (a < b) inside min_xy at rest since (move apart after separate.after)
+  std::unique_ptr<CameraView> view_;                 // the force field at the edge of the camera's picture (safety.camera_view)
+  std::vector<CameraViewGuard> view_guard_;          // per drone: the force field, the outside timer and the return to the origin
+  std::vector<bool> prev_view_limited_;              // to log only when the wall of the view starts to act on a drone
+  std::vector<double> last_view_log_;                // s, last such line per drone
   std::vector<LowLevelController> low_level_;        // one per drone
   static constexpr int kLimits = 7;                  // LimitBit count
   std::vector<std::array<double, kLimits>> limit_since_;     // s, when a drone reached each limit (-1 = not at it)
