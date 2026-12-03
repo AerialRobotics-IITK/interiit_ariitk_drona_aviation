@@ -142,12 +142,19 @@ class Loader {
   std::vector<std::string> problems_;
 };
 
-// swarm.* keys: number of drones, ids, topic name format
+// swarm.* keys: number of drones, ids, topic name format, arena box
 void load(Loader& l, SwarmParams& p) {
   l.get("swarm.num_drones", p.num_drones);
   l.get("swarm.swarm_ids", p.swarm_ids);
   l.get("swarm.id_offset", p.id_offset);
   l.get("swarm.namespace_format", p.namespace_format);
+  l.get("swarm.arena_enabled", p.arena.enabled);
+  l.get("swarm.arena_min", p.arena.min);
+  l.get("swarm.arena_max", p.arena.max);
+  if (!p.arena.enabled) {   // arena switched off: the box is opened so wide that no check (ARM, TAKEOFF, FORMATION, WAVE, GOTO) ever acts
+    p.arena.min = Vec3(-1e6, -1e6, -1e6);
+    p.arena.max = Vec3(1e6, 1e6, 1e6);
+  }
 }
 
 // mission.* keys: rate, take-off height, timeouts, settle tolerances, holds, scripted steps
@@ -274,6 +281,8 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.fcu_disarmed.enabled", p.fcu_disarmed_enabled);
   l.get("safety.low_battery.enabled", p.low_battery_enabled);
   l.get("safety.signal_loss.enabled", p.signal_loss_enabled);
+  l.get("safety.above_ceiling.enabled", p.above_ceiling_enabled);
+  l.get("safety.above_ceiling.persist_time", p.above_ceiling_persist);
   {
     SeparationGuardParams& g = p.guard;
     const std::string k = "safety.separation_guard.";
@@ -332,7 +341,18 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.camera_view.width", cv.width);
   l.get("safety.camera_view.height", cv.height);
   l.get("safety.camera_view.margin_px", cv.margin_px);
-  l.get("safety.camera_view.inside_margin", cv.inside_margin);
+  l.get("safety.camera_view.field_width", cv.field_width);
+  l.get("safety.camera_view.push_speed", cv.push_speed);
+  l.get("safety.camera_view.stop_margin", cv.stop_margin);
+  l.get("safety.camera_view.a_brake", cv.a_brake);
+  l.get("safety.camera_view.lag", cv.lag);
+  l.get("safety.camera_view.outside_return_after", cv.outside_return_after);
+  l.get("safety.camera_view.origin", cv.origin);
+  l.get("safety.camera_view.return_speed", cv.return_speed);
+  l.get("safety.camera_view.return_tolerance", cv.return_tolerance);
+  l.get("safety.camera_view.ceiling.enabled", cv.ceiling_enabled);
+  l.get("safety.camera_view.ceiling.z", cv.ceiling_z);
+  l.get("safety.camera_view.ceiling.min_below_camera", cv.ceiling_min_below_camera);
   TakeoffStaggerParams& ts = p.stagger;
   l.get("safety.takeoff_stagger.enabled", ts.enabled);
   l.get("safety.takeoff_stagger.min_gap_xy", ts.min_gap_xy);

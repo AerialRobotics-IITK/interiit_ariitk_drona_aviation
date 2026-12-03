@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 
+#include "magis_swarm_control/safety/view_fit.hpp"
 
 namespace magis_swarm_control {
 
@@ -74,8 +75,12 @@ bool outside(const std::vector<Disc>& discs, const V2& q) {
   return true;
 }
 
+bool inArena(const StaggerScene& s, const V2& q) {
+  return q.x() >= s.arena.min.x() && q.x() <= s.arena.max.x() && q.y() >= s.arena.min.y() && q.y() <= s.arena.max.y();
+}
+
 bool inView(const StaggerScene& s, const V2& q, double z) {
-  return !viewOn(s) || s.view->depth(Vec3(q.x(), q.y(), z)) >= s.inside_margin;
+  return !viewOn(s) || s.view->depth(Vec3(q.x(), q.y(), z)) >= s.field_width;
 }
 
 V2 dir(double deg) { return V2(std::cos(deg * M_PI / 180.0), std::sin(deg * M_PI / 180.0)); }
@@ -110,12 +115,12 @@ struct Field {
     }
   }
   bool sideOk(const V2& q) const {
-    if (!inView(*scene, q, zs)) return false;
+    if (!inArena(*scene, q) || !inView(*scene, q, zs)) return false;
     for (size_t k = 0; k < side.size(); ++k)
       if ((q - side[k].c).squaredNorm() < reff[k] * reff[k]) return false;
     return true;
   }
-  bool finalOk(const V2& q) const { return inView(*scene, q, h) && outside(fin, q); }
+  bool finalOk(const V2& q) const { return inArena(*scene, q) && inView(*scene, q, h) && outside(fin, q); }
 };
 
 // first t along o + t u (t from t0 by `step` up to t_max) where finalOk holds, while sideOk holds all the way; kInf if none
@@ -418,12 +423,12 @@ std::vector<Vec3> placeFirstWave(const std::vector<Vec3>& spots, const StaggerSc
   for (size_t si = 0; si < spots.size(); ++si) {
     const Vec3& s = spots[si];
     const Vec3 above(s.x(), s.y(), scene.h);
-    const Vec3 t0 = viewOn(scene) ? pullIntoView(*scene.view, above, scene.inside_margin) : above;
+    const Vec3 t0 = viewOn(scene) ? pullIntoView(*scene.view, above, scene.field_width) : above;
     // never over a drone that still waits on the floor: a hold point is never closer (XY) to a floor drone than its own spot was,
     // up to downwash_radius (2 Dec 2026: a hold point moved 12 cm landed 7 cm above the drone of the next wave, which then could
     // not climb until that drone was moved away)
     auto ok = [&](const V2& q) {
-      if (!inView(scene, q, scene.h) || !outside(hide, q)) return false;
+      if (!inArena(scene, q) || !inView(scene, q, scene.h) || !outside(hide, q)) return false;
       for (const Vec3& o : out)
         if ((q - xy(o)).norm() < p.min_gap_xy) return false;
       for (const Vec3& g : scene.ground)
@@ -439,7 +444,7 @@ std::vector<Vec3> placeFirstWave(const std::vector<Vec3>& spots, const StaggerSc
     for (double a = 0.0; a < 360.0 - 1e-9; a += p.ray_step_deg)
       for (double t = step; t <= p.search_max_radius && t < best; t += step) {
         const V2 q = xy(t0) + t * dir(a);
-        if (!inView(scene, q, scene.h)) break;
+        if (!inArena(scene, q) || !inView(scene, q, scene.h)) break;
         if (ok(q)) {
           best = t;
           bq = q;
@@ -491,7 +496,7 @@ std::vector<StaggerPath> placeWave(const std::vector<Vec3>& spots, const Stagger
     if (!c.ok) {
       P.note = std::string("no point within ") + fmt("%.2f", p.search_max_radius) + " m: no " +
                (p.two_leg_enabled ? "straight or one-bend" : "straight") + " line the camera sees all the way to a point " +
-               fmt("%.2f", p.min_gap_xy) + " m from every drone, inside the view";
+               fmt("%.2f", p.min_gap_xy) + " m from every drone, inside the view and the arena";
       continue;
     }
     auto add = [&](const V2& q, double z) {
@@ -547,7 +552,7 @@ RoomMove makeRoom(const Vec3& spot, const std::vector<Vec3>& wave_spots, const S
       const Vec3 from = scene.airborne[k].hold;
       for (double a = 0.0; a < 360.0 - 1e-9; a += 30.0) {
         const V2 to = xy(from) + t * dir(a);
-        if (!inView(scene, to, from.z())) continue;
+        if (!inArena(scene, to) || !inView(scene, to, from.z())) continue;
         bool ok = true;
         for (size_t j = 0; j < scene.airborne.size() && ok; ++j) {   // its new point and its move keep the gap to the others
           if (static_cast<int>(j) == k) continue;
@@ -778,28 +783,6 @@ std::vector<Vec3> resumeStaggerPath(const std::vector<Vec3>& wp, const Vec3& at)
   for (size_t k = best_leg + 1; k < wp.size(); ++k)
     if ((wp[k] - out.back()).norm() > 1e-3) out.push_back(wp[k]);
   return out;
-}
-
-// ---------------------------------------------------------------- the take-off hold point inside the camera view
-
-Vec3 pullIntoView(const CameraView& view, const Vec3& p, double inside) {
-  if (!view.valid()) return p;
-  Vec3 q = p;
-  Vec3 best = p;
-  double best_depth = view.depth(p);
-  // step straight in through the nearest edge; near a corner the next edge is handled by the next step
-  for (int it = 0; it < 20; ++it) {
-    Vec3 out = Vec3::Zero();
-    const double d = view.depth(q, &out);
-    if (d > best_depth) {
-      best_depth = d;
-      best = q;
-    }
-    if (d >= inside - 1e-6) return q;
-    if (out.head<2>().norm() < 1e-9) break;
-    q.head<2>() -= out.head<2>().normalized() * (inside - d + 1e-4);
-  }
-  return view.depth(q) > best_depth ? q : best;
 }
 
 }  // namespace magis_swarm_control

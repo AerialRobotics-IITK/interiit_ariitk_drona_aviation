@@ -142,6 +142,13 @@ std::string HighLevelController::startMove(DroneId drone, const Vec3& target, co
   // from the measured position: x/y only; the height stays the reference height (the althold hover bobs 5-15 cm, taking the measured
   // z made the drones creep upward with every guard move, Gazebo 3 Dec 2026)
   if (from_measured && drone < static_cast<int>(last_ref_.size()) && last_ref_[drone].valid) start.z() = last_ref_[drone].point.z();
+  // the target must lie inside the arena in z
+  const ArenaBounds& a = params_.swarm.arena;
+  if (target.z() < a.min.z() || target.z() > a.max.z()) {
+    char text[160];
+    std::snprintf(text, sizeof(text), "target z %.2f m is outside the arena (%.2f to %.2f m)", target.z(), a.min.z(), a.max.z());
+    return text;
+  }
   const double L = (target - start).norm();
   if (L < 1e-3) return "the drone is already there";
   GotoReference& r = gotos_[drone];
@@ -401,6 +408,18 @@ std::string HighLevelController::startWave(const std::vector<DroneId>& drones, c
         refusal = text;
       }
     }
+    // the whole ring (radius R round the fitted centre, at the top and bottom of the bobbing) inside the arena
+    const Vec3& c = wave_centre_;
+    for (int i = 0; i < 72 && refusal.empty(); ++i) {
+      const double th = 6.283185307179586 * i / 72.0;
+      for (double dz : {-w.ring_amplitude, w.ring_amplitude}) {
+        const std::string bad = insideLimits(Vec3(c.x() + wave_radius_ * std::cos(th), c.y() + wave_radius_ * std::sin(th), c.z() + dz));
+        if (!bad.empty()) {
+          refusal = "wave refused: " + bad;
+          break;
+        }
+      }
+    }
   }
   if (!refusal.empty()) {
     dropWave();
@@ -413,6 +432,18 @@ std::string HighLevelController::startWave(const std::vector<DroneId>& drones, c
   if (linear_) linear_->start(wave_order_, snap, now);
   else circular_->start(wave_order_, snap, now);
   wave_started_ = true;
+  return "";
+}
+
+// inside the arena
+std::string HighLevelController::insideLimits(const Vec3& p) const {
+  const ArenaBounds& a = params_.swarm.arena;
+  char text[160];
+  if (p.x() < a.min.x() || p.x() > a.max.x() || p.y() < a.min.y() || p.y() > a.max.y() ||
+      p.z() < a.min.z() || p.z() > a.max.z()) {
+    std::snprintf(text, sizeof(text), "the path leaves the arena at (%.2f, %.2f, %.2f)", p.x(), p.y(), p.z());
+    return text;
+  }
   return "";
 }
 
@@ -443,6 +474,11 @@ std::string HighLevelController::startSoloWave(const std::string& shape, DroneId
   if (circle) {
     if (count * time < w.ramp_time) return "the circle is shorter than wave.ramp_time";
     const Vec3 centre = SoloCircle::centreFor(start, params_.high_level.formation.centre, size);
+    for (int i = 0; i < 72; ++i) {
+      const double th = 2.0 * M_PI * i / 72.0;
+      const std::string bad = insideLimits(Vec3(centre.x() + size * std::cos(th), centre.y() + size * std::sin(th), start.z()));
+      if (!bad.empty()) return bad;
+    }
     solo_ = std::make_unique<SoloCircle>();
     solo_->start(drone, start, centre, time, count, w.ramp_time, now);
     wave_kind_ = WaveKind::CIRCULAR;   // a fault in a moving circle lands the drone at once, like the formation circle
@@ -450,6 +486,10 @@ std::string HighLevelController::startSoloWave(const std::string& shape, DroneId
     std::snprintf(text, sizeof(text), "circle: radius %.2f m, %.1f s per lap, %d lap(s), %.2f m/s, centre (%.2f, %.2f), height %.2f m, %.0f s in total",
                   size, time, count, speed, centre.x(), centre.y(), start.z(), solo_->duration());
   } else {
+    for (double dz : {-size, size}) {
+      const std::string bad = insideLimits(start + Vec3(0.0, 0.0, dz));
+      if (!bad.empty()) return bad;
+    }
     WaveParams p = w;
     p.amplitude = size;
     p.period = time;

@@ -50,8 +50,8 @@ def _read_yaml(path):
 
 
 def _camera_view(params, cameras_file):
-    """safety.camera_view: the pose and intrinsics of camera 1 of the cameras file the EKF flies with, so the take-off (view and camera
-    shadows of the take-off stagger) uses the same camera. Any problem = pose_loaded stays false (no camera view)."""
+    """safety.camera_view: the pose and intrinsics of camera 1 of the cameras file the EKF flies with, so the force field at the edge of the
+    camera's picture is built from the same camera. Any problem = pose_loaded stays false (the measure is off, the node says so)."""
     params["safety.camera_view.pose_loaded"] = False
     if not cameras_file:
         return "no cameras_file given"
@@ -107,7 +107,7 @@ def _spawn(context):
     params["use_sim_time"] = arg("use_sim_time").lower() == "true"
     problem = _camera_view(params, arg("cameras_file"))
     if problem:
-        print("[swarm_control.launch] no camera view for the take-off: %s" % problem)
+        print("[swarm_control.launch] camera view force field OFF: %s" % problem)
 
     actions = [Node(package=PACKAGE, executable=NODE_NAME, name=NODE_NAME, output="screen",
                     respawn=False, emulate_tty=True, parameters=[params])]
@@ -130,6 +130,6 @@ def generate_launch_description():
         DeclareLaunchArgument("profile", default_value="", description="extra YAML layered on top"),
         DeclareLaunchArgument("bag", default_value="false", description="ros2 bag of tracking + state topics"),
         DeclareLaunchArgument("cameras_file", default_value="", description="cameras_*.yaml of the camera the EKF flies with: its field of view "
-                                                                            "is the camera_view of the take-off (empty: none)"),
+                                                                            "is the camera_view force field (empty: that measure is off)"),
         OpaqueFunction(function=_spawn),
     ])
