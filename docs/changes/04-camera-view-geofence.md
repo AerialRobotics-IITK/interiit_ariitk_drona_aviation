@@ -54,4 +54,4 @@ make test        # includes build/magis_swarm_control/camera_view_test: 12 tests
 * **Not flown, not simulated.** Test with one drone at low speed first (`testing/07_safety_protocols.md`).
 * It trusts the EKF: a wrong position (a snap to a look-alike marker) is not prevented, only the commanded exit.
 * A target outside the view can never be reached; a formation that needs it stalls for that drone.
-* The return goes straight to the origin and does not avoid other drones (the collision filter still acts).
+* The return goes straight to the origin and does not avoid other drones (the separation guard still acts; the collision filter of that time was removed on 3 Dec 2026).

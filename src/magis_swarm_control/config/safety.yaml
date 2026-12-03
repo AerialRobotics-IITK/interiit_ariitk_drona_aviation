@@ -11,16 +11,6 @@ swarm_control_node:
       link_lost: # magisros state message says not connected, or is too old
         enabled: true
         timeout: 1.0 # s, if latest magisros status age is older than this, then it is marked LINK_LOST
-      # proximity_land: two airborne drones whose centre-to-centre distance (3-D) is below `distance` both LAND at once (a controlled landing;
-      # logged in bright red). Formation spacing is at least drone_diameter + min_gap (0.35 m), so this only acts when something went wrong.
-      # A drone of a later take-off wave and its hovering neighbour (takeoff_stagger below) are exempt until they are apart.
-      proximity_land:
-        enabled: false # OFF since 1 Dec 2026 (operator decision): it landed two drones of a finished line at 29.6 cm. The collision
-                       # filter (below) still brakes drones that come close; distance / persist_time are kept for when it is switched on again
-        distance: 0.22 # m, centre to centre (3-D). 0.30 -> 0.22 on 1 Dec 2026: neighbouring line slots are 0.50 m apart, so 0.30 left only
-                       # 20 cm of combined hover error and landed drone1 + drone3 of a finished line (29.6 cm, normal +-10 cm swings).
-                       # 0.22 is just above drone_diameter 0.20: the props are about to touch.
-        persist_time: 0.3 # s, the pair must stay closer than `distance` this long (one noisy odometry sample does not land two drones)
       crash: # the FCU crash flag
         enabled: true
       fcu_disarmed: # the FCU reports disarmed while the drone is airborne
@@ -44,10 +34,8 @@ swarm_control_node:
       # ---- freeze of a formation move group (the move stops, the drones hold; after t_freeze_max the plan is made again)
       freeze:
         t_freeze_max: 5.0 # s, maximum time for which drone is frozen at a place before replanning is triggered
-        too_close: # two drones closer than d_stop (horizontal, centre to centre) and dz_layer (vertical)
-          enabled: true
-          d_stop: 0.28 # m, freezing horizontal distance(distance between centers of drones)
-          dz_layer: 0.30 # m, freezing vertical distance(distance between centers of drones)
+        dz_layer: 0.30 # m, the formation pre-check: a planned path must stay this far in height (centre to centre) from a drone
+                       # that is not moving, or else farther than drone_diameter + min_gap in XY
         off_path: # a mover farther from its planned path than tol_path
           enabled: true
           tol_path: 0.30 # m, maximum allowed distance from assigned path
@@ -131,9 +119,9 @@ swarm_control_node:
         plan_time_budget: 2.0 # s, shift_early: longest time spent at TAKEOFF trying other wave orders when the first has no plan
                               # (the control loop is paused while planning; all drones are still on the floor then)
         # ---- waves
-        min_gap_xy: 0.40 # m, XY centre-to-centre distance: two drones closer than this on the floor never take off in the same wave; every
-                         # point chosen for a later-wave drone also keeps this distance from every other drone (0.40 = drone 0.20 + 0.20
-                         # between the propeller tips; operator choice 1 Dec 2026, was 0.50)
+        min_gap_xy: 0.45 # m, XY centre-to-centre distance: two drones closer than this on the floor never take off in the same wave; every
+                         # point chosen for a later-wave drone also keeps this distance from every other drone. = separation_guard.clear_xy,
+                         # so the drones hover outside the guard's 0.40 m brake line (0.40 -> 0.45 on 2 Dec 2026)
         exact_max_drones: 16 # up to this many drones the fewest-waves split is exact (all splits tried, milliseconds for 10 drones);
                              # more: the DSATUR heuristic (nearly always the fewest too). At most 20.
         outer_first: true # in a close pair the drone farther from the point under the camera flies first: its camera shadow falls outward,
@@ -172,29 +160,111 @@ swarm_control_node:
         make_room_enabled: true # no path at all: the nearest hovering drones are moved (at the hover height) to make room, shortest move first
         make_room_max_move: 0.60 # m, farthest a hovering drone is moved to make room
 
-      # ---- collision filter
-      # drone-to-drone brake of ONE drone per pair: the one approaching faster has its closing speed brought to zero (the other drone is
-      # not touched), at the latest when the gap between the circumferences is target_gap. Two channels, braked the same way: along the
-      # horizontal line joining the two drones (xy velocity) and along z (z velocity, when they approach vertically). A pair that is
-      # clear of each other in the other channel (one diameter + the planned gap apart) is not braked in this one.
-      # The brake is a jerk-limited ramp that starts as late as the stop allows, so planned motion (planner clearance 0.35 m centre to
-      # centre) is never touched. It works on the velocity setpoint of the low level, so it also acts in HOVER and in waves.
-      collision_filter:
-        enabled: true
-        target_gap: 0.04 # m, the closing speed (horizontal line, or z) is zero at the latest at this gap between circumferences
-        stop_margin: 0.04 # m, extra gap planned for odometry error and hover wobble (2 to 4 cm in Gazebo): the stop is planned at target_gap + stop_margin (horizontal channel)
-        z_stop_margin: 0.12 # m, the same for the vertical channel: the z hover error is much larger (hover range 6 to 15 cm in Gazebo), rough value
-        z_tau: 0.30 # s, time constant of the vertical velocity loop, ROUGH (not fitted: the z climb is not a clean first order response)
-        z_t_delay: 0.30 # s, dead time of the vertical velocity loop, ROUGH
-        a_brake: 2.0 # m/s^2, largest braking deceleration used (the drone must be able to reach it: measure with a velocity step test)
-        max_jerk: 10.0 # m/s^3, largest change of the braking acceleration (smaller = gentler brake, starts earlier)
-        tau: 0.15 # s, velocity response time constant of the drone (time to 63% of a commanded speed step); fitted to the 1 m/s acceleration step of three Gazebo runs
-        t_delay: 0.35 # s, dead time from odometry to the drone responding to a velocity command. 0.20 s was fitted for speeding up; the brake response measured in Gazebo is slower (the drone has to pitch back through level, about 0.4 s), so this is the braking value
-        approach_fraction: 0.5 # 0..1, after a stop the drone may creep on at the speed whose stop uses this part of the room left: 1 = right up to the planned gap, smaller = stays further away (more conservative)
-        neighbour_accel: 0.5 # m/s^2, how fast the neighbour (which is not braked) may speed up toward the braking drone while it stops; its measured acceleration is used, up to this
-        stale_speed: 0.10 # m/s, a neighbour with stale odometry is assumed to fly straight at the other drone at this speed
-        passes: 5 # sweeps over the limits of all neighbours (3 or more drones close together)
-        retreat_enabled: true # in HOVER only: a drone the filter has held for retreat_after s is moved back from its neighbour, along the joining line
-        retreat_after: 1.0 # s, the filter has braked the same drone this long without a break (it is stuck against its neighbour)
-        retreat_distance: 0.45 # m, centre to centre distance the drone is moved back to (>= planner 0.35 + ds 0.05, so a formation can be planned from there)
-        block_min_change: 0.03 # m/s, the filter only counts as braking (and freezes a formation move) when it changes a drone's setpoint by more than this
+      # ---- XY SEPARATION GUARD (2 Dec 2026, version 2). Code: safety/separation_guard.{hpp,cpp}, its use in ros/swarm_control_node.cpp
+      # and mission/mission_decision.cpp; tests test/separation_guard_test.cpp. THE ONLY drone-to-drone avoidance (the old collision filter and freeze.too_close were removed on 3 Dec 2026).
+      # ALWAYS ON, every tick (50 Hz), take-off included, for EVERY PAIR of drones at about the same height. Every distance here is XY
+      # (horizontal), CENTRE TO CENTRE (drone_diameter 0.20 m: centres 0.20 m apart = props touching). HORIZONTAL ONLY: the guard never
+      # changes a z speed and never moves a drone up or down.
+      #
+      #   distance (XY, centre to centre)      what happens
+      #   ---------------------------------    ------------------------------------------------------------------------------------
+      #   > brake start                        nothing. The brake start is min_xy (0.40 m) for a slow drone and further out for a fast
+      #                                        one, just far enough that it stops by brake.stop_xy (0.28 m): stop_xy + the stopping
+      #                                        travel (reaction lag + S-curve) of BOTH drones' closing speeds (3 Dec 2026, operator):
+      #                                          0.10 m/s -> 40 cm, 0.25 -> 41 cm, 0.40 -> about 50 cm, head-on 0.25 + 0.25 -> about 54 cm
+      #   brake start .. firm_xy (0.35 m)      1. BRAKE (gentle): only if the drone is closing in faster than brake.on_speed (smoothed);
+      #                                           hover wobble, vertical speed and sideways speed are ignored, so the brake never
+      #                                           flickers on/off or changes direction. The closing speed is brought to 0 along an
+      #                                           S-curve: the deceleration rises smoothly (max_jerk) toward a_gentle, and fades to 0
+      #                                           exactly when the speed reaches 0 (no jolt at the start or at the end). When that
+      #                                           would not stop the drone by brake.stop_xy (0.28 m), it brakes harder, up to a_max.
+      #                                           The drone's task ENDS at the brake (GOTO cancelled, formation move / wave stopped):
+      #                                           inside the zone its target is wrong. It COASTS: it keeps only the speed it has toward
+      #                                           the other drone, which the brake ramps to 0, and holds where it comes to rest.
+      #                                           TAKE-OFF: brake only, the take-off goes on. HOVER wobble: inside the dead band, ignored.
+      #   < firm_xy (0.35 m)                      the same brake aims at a_firm (stronger). Measured before the speed-dependent start:
+      #                                             Gazebo 3 Dec 2026 (brake from 0.40 only, before the speed-dependent start): crossing at
+      #                                             0.19 m/s -> closest 25 cm; 0.45 m/s -> 16 cm; head-on 0.50 -> 12 cm (landed)
+      #                                           After the stop the drone may not close in again while inside min_xy (moving apart is
+      #                                           never limited).
+      #   at rest inside min_xy                2. MOVE APART: after separate.after both drones fly straight apart (half each, own height,
+      #                                           kept inside the camera view) on a smooth minimum-jerk move, arriving AT REST at
+      #                                           separate.to_xy (0.42 m), just outside the zone. In HOVER and while the guard holds the
+      #                                           swarm (never during take-off: there it is brake only).
+      #   any brake                            3. SWARM HOLD: every drone holds where it is, then what was running resumes once every drone is
+      #                                           at rest and every pair >= min_xy for resume.settle_time:
+      #                                             HOVER + GOTO -> the GOTO starts again if its target is clear_xy from every drone
+      #                                                             (goto_resumes times), else it is cancelled
+      #                                             FORMATION    -> brake staying above resume.pause_xy (0.35 m): only the
+      #                                                             brake, the formation making goes on; at 0.35 m or closer: the
+      #                                                             formation stops, all hover, then it is re-planned from where the
+      #                                                             drones are and they move again (counts in mission.max_replans)
+      #                                             WAVE         -> brake staying above resume.pause_xy (0.35 m): only the brake, the
+      #                                                             wave goes on; at 0.35 m or closer: the wave stops, all hover at the
+      #                                                             wave's base height, then fly back to their start points and the
+      #                                                             wave starts again (wave_restarts times; then the swarm HOVERs)
+      #                                             TAKE-OFF     -> brake only, the take-off goes on
+      #   < emergency.land_xy (0.20 m)         4. EMERGENCY, LAST RESORT (a landed drone ends its mission): prop tips touching and still
+      #      and still closing in                 closing in faster than emergency.closing_speed for persist_time -> BOTH drones land.
+      #                                           Two drones resting close are moved apart instead, never landed.
+      separation_guard:
+        enabled: true # false: no brake, no move apart, no swarm hold, no emergency landing: NO drone-to-drone protection at all
+        min_xy: 0.40 # m, XY centre to centre: the brake line of a SLOW drone (a fast one starts earlier, see stop_xy); also the
+                     # "too close" line of the move apart and of the swarm resume
+        firm_xy: 0.35 # m, below this the brake aims at brake.a_firm instead of brake.a_gentle (must be > emergency.land_xy, <= min_xy)
+        clear_xy: 0.45 # m, a GOTO target (or a resumed GOTO) closer than this to another drone is refused; pairs this close are watched
+        same_layer_dz: 0.10 # m, a brake STARTS only for two drones whose heights are within this of each other (other planes: ignored)
+        release_dz: 0.15 # m, a started brake lets go only when the heights are MORE than this apart (the althold hover bobs 6-15 cm in
+                         # z; one number made the brake switch on and off, Gazebo 2 Dec 2026). Must be >= same_layer_dz
+        brake:
+          a_gentle: 1.0 # m/s^2, deceleration the S-curve aims at between min_xy and firm_xy
+          a_firm: 2.0 # m/s^2, deceleration it aims at below firm_xy (the drone must be able to reach it)
+          a_max: 3.0 # m/s^2, the brake goes up to this ONLY when a_gentle / a_firm would not stop the drone by stop_xy (a fast
+                     # approach). 20 deg tilt (low level max_tilt_deg) allows g tan(20) = 3.6 m/s^2
+          stop_xy: 0.28 # m, XY centre to centre: the brake aims to have the drone stopped by here at the latest. A fast drone (or two
+                        # closing head-on) starts braking further out than min_xy so that it still stops here (above land_xy)
+          max_jerk: 10.0 # m/s^3, how fast the deceleration may change (smaller = smoother, longer stop). Rise to 1.0 m/s^2 takes 0.1 s
+          lag: 0.35 # s, the drone keeps its speed this long after the brake is commanded (Gazebo braking response); ONLY used for the
+                    # stopping distances printed at start, the brake itself does not use it
+          on_speed: 0.06 # m/s, dead band: a drone closing in slower than this is not braked (Gazebo hover wobble: XY up to 0.04 m/s).
+                         # Below firm_xy half of it (0.03), so a slow steady creep is still stopped there
+          speed_filter: 0.20 # s, time constant of the low-pass on the measured closing speed (odometry noise does not start a brake)
+          stale_speed: 0.10 # m/s, a neighbour with stale odometry is assumed to fly straight at the other drone this fast
+        separate:
+          to_xy: 0.42 # m, XY centre to centre, where the move apart ends (at rest). Must be > min_xy
+          speed: 0.10 # m/s, top speed of the move apart (slow: the drones are close)
+          accel: 0.10 # m/s^2, top acceleration of the move apart
+          after: 0.5 # s, a pair resting inside min_xy this long (and neither braking) is moved apart (one noisy sample does nothing)
+        resume:
+          rest_speed: 0.05 # m/s, XY speed below which a drone is at rest (XY only: the althold hover bobs in z at about 0.3 m/s)
+          settle_time: 1.0 # s, every drone at rest and every same-layer pair >= min_xy this long -> what was running resumes
+          pause_timeout: 15.0 # s, never settled in this time -> the GOTO is cancelled / the formation dropped / the wave ended (HOVER)
+          wave_restarts: 1 # a wave held by the guard starts again this often; another hold after that ends it (swarm HOVER)
+          goto_resumes: 1 # a GOTO stopped by the guard starts again this often (only if its target is clear_xy from every drone)
+          wave_hold_height: base # base | stopped. When the guard stops a wave: base = all drones hover at the same height, the
+                                 # wave's base height (they fly there smoothly); stopped = each drone hovers at the height where the
+                                 # wave left it
+          wave_restart_from: start_points # start_points | here. How a stopped wave starts again:
+                                          # start_points = CIRCULAR wave: the circle formation is made again (the
+                                          # planner gives every drone a new slot and checks every path against every
+                                          # drone, so nobody crosses), then the same wave starts again as a new cycle
+                                          # (flying straight back to the old start points could cross: the ring has
+                                          # turned). LINE wave: straight back to its start points (it only moves up and
+                                          # down, the start points are right below / above), then the wave again.
+                                          # here = it starts from where the drones are now, but only if they still form
+                                          # a clean line / circle (the wave check); the pattern is worked out again from
+                                          # their positions and the wave ramps up from zero, so it starts properly. Not
+                                          # clean (e.g. after a move apart) -> as start_points
+          pause_xy: 0.35 # m, XY centre to centre, for FORMATION MAKING and the WAVE. If a drone brakes but stays farther than
+                         # this from the other drone (around 40 cm), only the brake acts and the formation making / the wave goes on
+                         # (in a formation, that drone's move group waits until its brake is done). If it gets this close or closer,
+                         # it stops for all: every drone's move ends, the braked drone's speed is braked to 0, all hover in place
+                         # (in a wave, all at the same hover height: the wave's base height), and once all are at rest and apart a
+                         # formation is planned again from where they are and they start moving again, a wave flies back to its
+                         # start points and starts again (operator decision 3 Dec 2026)
+        emergency:
+          enabled: true # false: no landing however close (the brake and the move apart still act)
+          land_xy: 0.20 # m, XY centre to centre (same layer): closer than this (= drone_diameter: the prop tips touch) ... LAST RESORT,
+                        # a landed drone ends its mission (0.25 -> 0.20 on 3 Dec 2026, operator: landing only to save the drone)
+          closing_speed: 0.10 # m/s, ... and the two still closing in faster than this (relative speed along the line joining them) ...
+          persist_time: 0.1 # s, ... this long in a row -> BOTH drones make a controlled landing

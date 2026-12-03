@@ -40,7 +40,7 @@ It works on the **velocity setpoint of every ACTIVE drone, in every state** (HOV
 changes a mission: a drone is simply held inside while the mission carries on. Only the horizontal velocity is touched.
 
 ```
-nominal velocity (position loop)  ->  collision filter  ->  CameraViewGuard  ->  sweeps of the hard limits  ->  low level
+nominal velocity (position loop)  ->  separation guard  ->  CameraViewGuard  ->  sweeps of the hard limits  ->  low level
                                                             force field  OR      view wall, camera cone,
                                                             return to origin     arena wall (3 sweeps)
 ```
@@ -100,7 +100,7 @@ edge, and the force field adds a gentle push back from 35 cm.
 
 `src/ros/swarm_control_node.cpp`, `controlTick()`, step 7a. For every ACTIVE drone with a valid odometry:
 
-1. the nominal velocity of the low level goes through the collision filter;
+1. the nominal velocity of the low level goes through the separation guard;
 2. `CameraViewGuard::apply()` adds the force field, or replaces the horizontal velocity during a return, and reports the events;
 3. up to 3 sweeps apply, in turn, `CameraView::limit()`, the camera cone and the arena wall until none of them changes the velocity;
 4. the result is the velocity override of the low level.
@@ -183,4 +183,4 @@ camera view force field OFF: enabled in config/safety.yaml, but no camera pose w
 * The edges ignore lens distortion; `margin_px` covers it.
 * The region is horizontal only. Height limits are the arena's (`swarm.arena_min/max`).
 * A formation or wave that needs a point outside the usable view cannot complete for that drone; the formation's freeze and replan logic applies.
-* The return goes straight to the origin; it does not avoid other drones (the collision filter still acts on the setpoint).
+* The return goes straight to the origin; it does not avoid other drones (the separation guard still acts on the setpoint).

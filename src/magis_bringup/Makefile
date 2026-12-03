@@ -79,6 +79,7 @@ DOCKER_RUN = docker --context $(CONTEXT) run --rm --init -i $(TTY) \
 	$(if $(filter 1,$(GPU)),-e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia,) \
 	--user $$(id -u):$$(id -g) -e HOME=/home/magis \
 	-e ROS_DOMAIN_ID=$(ROS_DOMAIN_ID) \
+	$(if $(ROS_LOCALHOST_ONLY),-e ROS_LOCALHOST_ONLY=$(ROS_LOCALHOST_ONLY) -e GAZEBO_IP=127.0.0.1 -e GAZEBO_MASTER_URI=http://127.0.0.1:11345,) \
 	-e MAGIS_WS=$(WS) -e MAGIS_FW=$(FW) -e MAGIS_SITL_BIN=$(SITL_FOXY_BIN) \
 	-v $(WS):$(WS) -v $(FW):$(FW) -v $(RUN_DIR):/home/magis/.magis/sitl \
 	-v $(CAM_DIR):/home/magis/.magis/cameras -v $(EVAL_DIR):/home/magis/.magis/aruco_eval \
@@ -337,7 +338,7 @@ test: ws-check
 		(cd $(WS)/src/magisros/magisros && python3 -m pytest -q -p no:cacheprovider test); MAGISROS=$$?; \
 		build/ekf_fusion/ekf_fusion_tests; FUSION=$$?; \
 		build/magis_swarm_control/camera_view_test && build/magis_swarm_control/yaw_lock_test && \
-		build/magis_swarm_control/fault_hold_test && build/magis_swarm_control/start_spread_test && build/magis_swarm_control/view_fit_test && build/magis_swarm_control/formation_settle_test && build/magis_swarm_control/retreat_test && build/magis_swarm_control/takeoff_stagger_test; SWARM=$$?; \
+		build/magis_swarm_control/fault_hold_test && build/magis_swarm_control/start_spread_test && build/magis_swarm_control/view_fit_test && build/magis_swarm_control/formation_settle_test && build/magis_swarm_control/takeoff_stagger_test && build/magis_swarm_control/separation_guard_test; SWARM=$$?; \
 		test $$ARUCO -eq 0 && test $$CAMERA -eq 0 && test $$EVALP -eq 0 && test $$MOCAP -eq 0 && test $$MAGISROS -eq 0 && test $$FUSION -eq 0 && test $$SWARM -eq 0'
 
 dev: ws-check
