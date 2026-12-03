@@ -100,7 +100,6 @@ std::vector<std::string> validate(const HighLevelParams& p) {
   positive(o, "takeoff.speed_xy", p.takeoff.speed_xy);
   positive(o, "takeoff.accel_z", p.takeoff.accel_z);
   positive(o, "takeoff.accel_xy", p.takeoff.accel_xy);
-  positive(o, "takeoff.floor_height", p.takeoff.floor_height);
   return o;
 }
 
@@ -140,15 +139,42 @@ std::vector<std::string> validate(const SafetyParams& p) {
   Problems o;
   positive(o, "t_lost", p.t_lost);
   positive(o, "fcu_timeout", p.fcu_timeout);
-  positive(o, "d_stop", p.d_stop);
   positive(o, "dz_layer", p.dz_layer);
   positive(o, "tol_path", p.tol_path);
   positive(o, "max_lead", p.max_lead);
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
   nonNegative(o, "fault_return_max_xy", p.fault_return_max_xy);
-  positive(o, "proximity_land.distance", p.proximity_land_distance);
-  nonNegative(o, "proximity_land.persist_time", p.proximity_land_persist_time);
+  {
+    const SeparationGuardParams& g = p.guard;
+    positive(o, "separation_guard.min_xy", g.min_xy);
+    positive(o, "separation_guard.same_layer_dz", g.same_layer_dz);
+    if (g.release_dz < g.same_layer_dz) o.push_back("separation_guard.release_dz must be at least same_layer_dz");
+    if (!(g.emergency_xy < g.firm_xy && g.firm_xy <= g.min_xy)) o.push_back("separation_guard: emergency.land_xy < firm_xy <= min_xy is required");
+    if (g.separate_to_xy <= g.min_xy) o.push_back("separation_guard.separate.to_xy must be above min_xy (the drones must end outside the brake line)");
+    if (g.clear_xy < g.min_xy) o.push_back("separation_guard.clear_xy must be at least min_xy");
+    positive(o, "separation_guard.brake.a_gentle", g.a_gentle);
+    positive(o, "separation_guard.brake.a_firm", g.a_firm);
+    if (!(g.a_max >= g.a_firm && g.a_firm >= g.a_gentle)) o.push_back("separation_guard: brake.a_gentle <= a_firm <= a_max is required");
+    if (!(g.emergency_xy < g.stop_xy && g.stop_xy < g.firm_xy)) o.push_back("separation_guard: emergency.land_xy < brake.stop_xy < firm_xy is required");
+    positive(o, "separation_guard.brake.max_jerk", g.max_jerk);
+    nonNegative(o, "separation_guard.brake.lag", g.lag);
+    nonNegative(o, "separation_guard.brake.on_speed", g.on_speed);
+    nonNegative(o, "separation_guard.brake.speed_filter", g.speed_filter);
+    nonNegative(o, "separation_guard.brake.stale_speed", g.stale_speed);
+    positive(o, "separation_guard.separate.speed", g.separate_speed);
+    positive(o, "separation_guard.separate.accel", g.separate_accel);
+    nonNegative(o, "separation_guard.separate.after", g.separate_after);
+    positive(o, "separation_guard.resume.rest_speed", g.rest_speed);
+    nonNegative(o, "separation_guard.resume.settle_time", g.settle_time);
+    positive(o, "separation_guard.resume.pause_timeout", g.pause_timeout);
+    if (!(g.emergency_xy < g.pause_xy && g.pause_xy <= g.min_xy))
+      o.push_back("separation_guard: emergency.land_xy < resume.pause_xy <= min_xy is required");
+    if (g.wave_restarts < 0 || g.goto_resumes < 0) o.push_back("separation_guard.resume.wave_restarts / goto_resumes must be 0 or more");
+    positive(o, "separation_guard.emergency.land_xy", g.emergency_xy);
+    nonNegative(o, "separation_guard.emergency.closing_speed", g.emergency_speed);
+    nonNegative(o, "separation_guard.emergency.persist_time", g.emergency_persist);
+  }
   const CameraViewParams& v = p.view;
   nonNegative(o, "camera_view.margin_px", v.margin_px);
   nonNegative(o, "camera_view.field_width", v.field_width);
@@ -184,23 +210,6 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "takeoff_stagger.search_step", ts.search_step);
   positive(o, "takeoff_stagger.search_max_radius", ts.search_max_radius);
   nonNegative(o, "takeoff_stagger.make_room_max_move", ts.make_room_max_move);
-  const CollisionFilterParams& c = p.collision;
-  nonNegative(o, "collision_filter.target_gap", c.target_gap);
-  nonNegative(o, "collision_filter.stop_margin", c.stop_margin);
-  nonNegative(o, "collision_filter.z_stop_margin", c.z_stop_margin);
-  nonNegative(o, "collision_filter.z_tau", c.z_tau);
-  nonNegative(o, "collision_filter.z_t_delay", c.z_t_delay);
-  positive(o, "collision_filter.a_brake", c.a_brake);
-  positive(o, "collision_filter.max_jerk", c.max_jerk);
-  nonNegative(o, "collision_filter.tau", c.tau);
-  nonNegative(o, "collision_filter.t_delay", c.t_delay);
-  if (c.approach_fraction <= 0.0 || c.approach_fraction > 1.0) o.push_back("collision_filter.approach_fraction must be in (0, 1]");
-  nonNegative(o, "collision_filter.neighbour_accel", c.neighbour_accel);
-  nonNegative(o, "collision_filter.stale_speed", c.stale_speed);
-  if (c.passes < 1) o.push_back("collision_filter.passes must be >= 1");
-  positive(o, "collision_filter.retreat_after", c.retreat_after);
-  positive(o, "collision_filter.retreat_distance", c.retreat_distance);
-  nonNegative(o, "collision_filter.block_min_change", c.block_min_change);
   return o;
 }
 

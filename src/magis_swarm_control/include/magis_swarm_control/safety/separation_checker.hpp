@@ -21,8 +21,7 @@ class SeparationChecker {
   // Uses rh = drone_diameter + min_gap and rv = SafetyParams::dz_layer (the run-time vertical separation).
   PrecheckResult precheck(const MoveGroup& group, const SwarmSnapshot& snap) const;
 
-  // Every tick during a group: TOO_CLOSE (live pair gap < d_stop at similar height), OFF_PATH (a mover is
-  // farther than tol_path from its path) or LAGGING (a mover is more than max_lead behind its reference).
+  // Every tick during a group: OFF_PATH (a mover is farther than tol_path from its path) or LAGGING (a mover is more than max_lead behind its reference).
   // reference_positions: the current reference of each mover, same order as group.movers.
   FreezeDecision freezeDecision(const MoveGroup& group, const std::vector<Vec3>& reference_positions,
                                 const SwarmSnapshot& snap) const;
