@@ -2,9 +2,9 @@
 
 This is Team ABC's solution to the Drona Aviation Synchronized Multi-Drone Swarm Execution Problem Statement. It flies four Pluto drones with MagisV2 firmware in a 3 x 3 x 3 m room in two tasks, a line formation with a travelling wave and a circle formation with vertical oscillation. One roof camera and ArUco markers give the positions. The system is scalable upto ten drones.
 
-| [Take-off](docs/videos/takeoff.mp4) | [Line formation](docs/videos/line_formation.mp4) | [Line wave](docs/videos/line_wave.mp4) | [Landing](docs/videos/landing.mp4) |
+| [Take-off](docs/videos/Kittens_Talking_480p.mp4) | [Line formation](docs/videos/Kittens_Talking_480p.mp4) | [Line wave](docs/videos/Kittens_Talking_480p.mp4) | [Landing](docs/videos/Kittens_Talking_480p.mp4) |
 |:---:|:---:|:---:|:---:|
-| [Circle formation](docs/videos/circle_formation.mp4) | [Circle wave](docs/videos/circle_wave.mp4) | [Collision test](docs/videos/collision_test.mp4) | [Geofence](docs/videos/geofence.mp4) |
+| [Circle formation](docs/videos/Kittens_Talking_480p.mp4) | [Circle wave](docs/videos/Kittens_Talking_480p.mp4) | [Collision test](docs/videos/Kittens_Talking_480p.mp4) | [Geofence](docs/videos/Kittens_Talking_480p.mp4) |
 
 ```
 roof camera ─► ArUco detector ─► Kalman filter (+ drone IMU) ─┬─► /droneK/odom ─► swarm controller (50 Hz)
