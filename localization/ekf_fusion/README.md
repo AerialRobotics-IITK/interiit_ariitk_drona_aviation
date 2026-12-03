@@ -178,6 +178,11 @@ typed key stops the node with one message listing them all.
 | `camera.marker_dz` | 0.032 m | marker centre above `base_link` |
 | `camera.use_z_bias` / `z_bias_noise` / `z_bias_init` | true / 0.002 m/s / 0.05 m | camera height bias (learned against the ToF) |
 | `camera.use_velocity` / `vel_noise` / `vel_gate` | false / 0.1 m/s / 5 σ | camera velocity (gazebo input only) |
+| `camera_velocity.enabled` | true | velocity from two consecutive camera positions that both passed the position gate (since 2 Dec 2026); `false` gives the filter as before. In a replay of a real flight against the mocap it did not change the velocity accuracy |
+| `camera_velocity.min_dt` / `max_dt` | 0.02 s / 0.2 s | a pair of frames closer or further apart than this is skipped |
+| `camera_velocity.noise` / `noise_scale` | 0.30 m/s / 8 | smallest measurement σ, and a factor on the σ from the two positions (the positions are already fused, so the velocity is weak on purpose) |
+| `camera_velocity.gate_probability` / `gate_z_separately` / `max_residual` | 0.99 / true / 1.0 m/s | chi-square gate on the residual against the predicted velocity (covariance of the filter plus the measurement σ; xy and z checked on their own), and a hard cap on the residual |
+| `camera_velocity.warn_reject_rate` | 0.3 | `ekf2_node` warns when more than this share of the updates is rejected over 5 s; the counters `cam_vel_diff` and `test_ratio_vel` are in `/ekf2/droneK/diag` |
 | `camera.rate_limit` / `cov_scale` | 0 (all) / 1.0 | |
 | `fc_attitude.enabled` / `noise` ★ / `gate` | true / 0.056 rad / 5 σ | FC roll and pitch |
 | `tof.enabled` / `noise` ★ / `noise_scale` / `gate` | true / 7 mm / 1 % of range / 3 σ | ToF (EKF2_RNG_NOISE, EKF2_RNG_SFE) |
