@@ -1,4 +1,4 @@
-#include "magis_swarm_control/safety/separation_checker.hpp"
+#include "magis_swarm_control/high_level_controller/formation_transition/separation_checker.hpp"
 
 #include <algorithm>
 #include <cmath>

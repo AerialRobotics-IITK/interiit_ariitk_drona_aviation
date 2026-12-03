@@ -19,10 +19,6 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
   separation_ = std::make_unique<SeparationChecker>(params_.safety, params_.high_level.planner);
   high_level_ = std::make_unique<HighLevelController>(params_, *separation_);
   mission_ = std::make_unique<MissionDecision>(params_, *high_level_, *separation_);
-  view_ = std::make_unique<CameraView>(params_.safety.view);
-  for (int i = 0; i < params_.swarm.num_drones; ++i) view_guard_.emplace_back(*view_, params_.safety.view);
-  prev_view_limited_.assign(static_cast<size_t>(params_.swarm.num_drones), false);
-  last_view_log_.assign(static_cast<size_t>(params_.swarm.num_drones), -1e9);
   guard_ = std::make_unique<SeparationGuard>(params_.safety.guard, 1.0 / params_.mission.control_rate);
   prev_guard_brake_.assign(params_.swarm.num_drones, false);
   guard_brake_since_.assign(params_.swarm.num_drones, -1.0);
@@ -52,35 +48,9 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
     RCLCPP_INFO(get_logger(),
                 "take-off stagger %s: pairs closer than %.0f cm (XY) take off in different waves (the fewest), later waves fly climb -> "
                 "sideways at %.2f m -> climb, %.0f cm from every drone, never under one (%.0f cm), seen by the camera %s; next wave lifts off "
-                "when the one before is %.2f m up (0 = hovers); arena box %s",
+                "when the one before is %.2f m up (0 = hovers)",
                 on(t.enabled), 100.0 * t.min_gap_xy, t.side_height, 100.0 * t.min_gap_xy, 100.0 * t.downwash_radius,
-                t.occlusion_check ? "(shadows checked)" : "(shadows NOT checked)", t.release_height,
-                params_.swarm.arena.enabled ? "on" : "OFF (the camera view is the geofence)");
-  }
-  {
-    const CameraViewParams& v = params_.safety.view;
-    if (view_->valid()) {
-      const auto c = view_->cornersAt(1.0);
-      RCLCPP_INFO(get_logger(),
-                  "camera view force field ON: usable view at z = 1.0 m is x %.2f..%.2f, y %.2f..%.2f m (picture shrunk by %.0f px); field %.0f cm wide "
-                  "(%.2f m/s push at the edge), hard wall %.0f cm inside the edge; outside it for %.1f s -> return to the origin (%.2f, %.2f) at %.2f m/s",
-                  std::min({c[0].x(), c[1].x(), c[2].x(), c[3].x()}), std::max({c[0].x(), c[1].x(), c[2].x(), c[3].x()}),
-                  std::min({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), std::max({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), v.margin_px,
-                  100.0 * v.field_width, v.push_speed, 100.0 * v.stop_margin, v.outside_return_after, v.origin[0], v.origin[1], v.return_speed);
-      if (view_->ceilingOn()) {
-        RCLCPP_INFO(get_logger(), "camera view ceiling ON: z %.2f m (camera at %.2f m); downward push from %.2f m, hard wall at %.2f m; above it for "
-                                  "%.1f s -> ABOVE_CEILING, controlled landing (%s)",
-                    view_->ceilingZ(), view_->centre().z(), view_->ceilingZ() - v.field_width, view_->ceilingZ() - v.stop_margin,
-                    params_.safety.above_ceiling_persist, params_.safety.above_ceiling_enabled ? "on" : "OFF in safety.yaml");
-        if (params_.high_level.planner.z_max > view_->ceilingZ() - v.field_width)
-          RCLCPP_WARN(get_logger(), "planner.z_max %.2f m is above where the ceiling's force field starts (%.2f m): a target up there is pushed down "
-                                    "and never reached",
-                      params_.high_level.planner.z_max, view_->ceilingZ() - v.field_width);
-      }
-    } else if (v.enabled) {
-      RCLCPP_WARN(get_logger(), "camera view force field OFF: enabled in config/safety.yaml, but no camera pose was loaded (swarm_control.launch.py cameras_file:=...), "
-                                "so the edge of the camera's picture is not known: drones are NOT held inside the view");
-    }
+                t.occlusion_check ? "(shadows checked)" : "(shadows NOT checked)", t.release_height);
   }
   {
     const SeparationGuardParams& g = params_.safety.guard;
@@ -206,57 +176,8 @@ void SwarmControlNode::controlTick() {
   std::vector<GuardDrone> guard = guard_->apply(agents);
   const bool use_guard = params_.safety.guard.enabled;
   std::vector<Vec3> vel_out(n);
-  for (size_t i = 0; i < n; ++i) {
-    vel_out[i] = guard[i].velocity;
-    const bool view_on = view_->valid();
-    const bool eligible = i < records.size() && records[i].controller == ControllerState::ACTIVE && agents[i].valid;
-    if (!eligible) {   // not flown by the controller: the view's clocks start again when it is
-      view_guard_[i].reset();
-      prev_view_limited_[i] = false;
-    }
-    if (!view_on || !eligible) continue;
-    const Vec3 p = snap.drones[i].position;
-    bool view_hit = false;
-    double view_depth = 0.0;
-    if (view_on) {
-      // the camera view (CameraViewGuard, unit tested): the BACKWARD FORCE FIELD pushes the velocity setpoint back in; a drone outside the usable
-      // view for outside_return_after flies back to the origin; the hard wall below (in the sweeps) always stops the drone inside the edge
-      const CameraViewParams& vp = params_.safety.view;
-      const int id = params_.swarm.swarm_ids[i] + params_.swarm.id_offset;
-      const CameraViewGuard::Result r = view_guard_[i].apply(now, p, snap.drones[i].odom_fresh, vel_out[i]);
-      vel_out[i] = r.velocity;
-      char buf[400];
-      if (r.event == CameraViewGuard::Event::RETURN_STARTED) {
-        std::snprintf(buf, sizeof(buf),
-                      "[SAFETY] camera view: drone%d has been %.2f m outside the usable view for %.1f s (at %.2f, %.2f, %.2f): RETURN TO ORIGIN (%.2f, %.2f), the mission "
-                      "for this drone is overridden until it is back",
-                      id, -r.depth, r.outside_for, p.x(), p.y(), p.z(), vp.origin[0], vp.origin[1]);
-        out.log_lines.push_back(buf);
-      } else if (r.event == CameraViewGuard::Event::RETURN_DONE || r.event == CameraViewGuard::Event::RETURN_TIMEOUT) {
-        std::snprintf(buf, sizeof(buf), "[SAFETY] camera view: drone%d %s (%.2f m from the origin, %.2f m inside the view): the mission has it back", id,
-                      r.event == CameraViewGuard::Event::RETURN_DONE ? "is back at the origin" : "return TIMED OUT after 30 s", r.distance_to_origin, r.depth);
-        out.log_lines.push_back(buf);
-      }
-    }
-    for (int sweep = 0; sweep < 3; ++sweep) {
-      bool changed = false;
-      if (view_on) {
-        bool lim = false;
-        const Vec3 v = view_->limit(p, vel_out[i], &lim, &view_depth);
-        if (lim) { changed = view_hit = true; vel_out[i] = v; }
-      }
-      if (!changed) break;
-    }
-    if (view_hit && !prev_view_limited_[i] && now - last_view_log_[i] > 2.0) {   // log only when the wall of the view starts to act
-      last_view_log_[i] = now;
-      char buf[300];
-      std::snprintf(buf, sizeof(buf), "[SAFETY] camera view: drone%d is at the edge of the usable view (%.0f cm inside): its outward speed is cut, the force field pushes it back in",
-                    params_.swarm.swarm_ids[i] + params_.swarm.id_offset, 100.0 * view_depth);
-      out.log_lines.push_back(buf);
-    }
-    prev_view_limited_[i] = view_hit;
-  }
-  const bool use_override = use_guard || view_->valid();
+  for (size_t i = 0; i < n; ++i) vel_out[i] = guard[i].velocity;
+  const bool use_override = use_guard;
   std::vector<bool> blocked(n, false);
   double blocked_distance = 0.0;
   const int id_off = params_.swarm.id_offset;
@@ -317,8 +238,7 @@ void SwarmControlNode::controlTick() {
       if (records[pr.b].controller == ControllerState::ACTIVE) high_level_->lastReference(pr.b, &rb);
       Vec3 ta, tb;
       const bool sa = steerable(pr.a), sb = steerable(pr.b);
-      if (!guard_->separateTargets(pa, ra, sa, pb, rb, sb, *view_, params_.safety.view.field_width, params_.high_level.planner.z_min,
-                               params_.high_level.planner.z_max, &ta, &tb))
+      if (!guard_->separateTargets(pa, ra, sa, pb, rb, sb, &ta, &tb))
         continue;
       std::string note_a, note_b;
       if (sa) high_level_->startMove(pr.a, ta, snap, gp.separate_speed, gp.separate_accel, true, note_a);
@@ -367,7 +287,6 @@ void SwarmControlNode::controlTick() {
       LowLevelController::Output o = low_level_[i].update(snap.drones[i], d, now, dt, override_velocity);
       sticks[i] = o.command;
       debug[i] = o.debug;
-      if (view_->valid()) debug[i].view_depth = view_->depth(snap.drones[i].position);   // shown in the drone pane (tracking topic)
       reportLimits(i, o.debug.limits, now, out);
       for (const auto& m : o.messages) out.log_lines.push_back(m);
       active[i] = true;

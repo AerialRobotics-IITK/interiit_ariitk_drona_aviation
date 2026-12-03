@@ -26,8 +26,8 @@ enum class SwarmState {
 
 enum class FlightState {
   DISCONNECTED,             // no fcu.connected yet
-  NOT_READY,                // connected, but not ok_to_arm / outside arena / odom stale
-  READY_DISARMED,           // ok_to_arm AND inside arena AND odom fresh
+  NOT_READY,                // connected, but not ok_to_arm / odom stale
+  READY_DISARMED,           // ok_to_arm AND odom fresh
   READY_ARMED,              // ARM = true accepted
   TAKING_OFF,
   HOVER,                    // flying, no command running

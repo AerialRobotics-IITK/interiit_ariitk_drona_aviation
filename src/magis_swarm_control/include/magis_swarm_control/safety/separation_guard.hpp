@@ -18,7 +18,6 @@
 // Works on the velocity setpoint handed to the low level (the low-level controller itself is not touched). Plain C++ + Eigen, no ROS.
 #include <vector>
 
-#include "magis_swarm_control/safety/camera_view.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
 
 namespace magis_swarm_control {
@@ -61,11 +60,9 @@ class SeparationGuard {
 
   // SEPARATE: targets separate_to_xy apart (XY) along the line joining the two drones, each at its own reference height (horizontal only).
   // Both steerable: both move, half each, about the middle of their measured positions. Only one: it moves away from the other.
-  // A target that the camera view pulls back in is made up for by the other drone. false: nothing to do (the references are already
-  // separate_to_xy apart: the drones are on their way apart; or neither drone can be moved). ra / rb: hold point of a drone this node
-  // flies, else its measured position. z_min / z_max are not used (no vertical move).
-  bool separateTargets(const Vec3& pa, const Vec3& ra, bool steer_a, const Vec3& pb, const Vec3& rb, bool steer_b, const CameraView& view,
-                   double view_inside, double z_min, double z_max, Vec3* ta, Vec3* tb) const;
+  // false: nothing to do (the references are already separate_to_xy apart: the drones are on their way apart; or neither drone can be
+  // moved). ra / rb: hold point of a drone this node flies, else its measured position.
+  bool separateTargets(const Vec3& pa, const Vec3& ra, bool steer_a, const Vec3& pb, const Vec3& rb, bool steer_b, Vec3* ta, Vec3* tb) const;
 
   // m, from crossing min_xy at closing speed v to rest: reaction lag + S-curve (gentle, firm below firm_xy). For the start-up log.
   double stopDistance(double closing_speed) const;
