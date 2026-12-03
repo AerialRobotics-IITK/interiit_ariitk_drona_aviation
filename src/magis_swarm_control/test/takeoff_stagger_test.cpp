@@ -1,6 +1,7 @@
 // Take-off stagger (safety/takeoff_stagger): the waves (fewest, largest first, outer first) and the points and straight-line paths of
 // the later waves (gap to every drone, never under an airborne drone, seen by the camera the whole way, inside the view). No ROS.
-// The camera is the Jetson pole camera of calibration/output/cameras_calibrated.yaml (30 Nov), as in view_fit_test.cpp.
+// Also the take-off hold point pulled into the camera view (pullIntoView). The camera is the Jetson pole camera of
+// calibration/output/cameras_calibrated.yaml (30 Nov, the one the 1 Dec flights used).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -28,8 +29,7 @@ CameraViewParams jetson() {
   p.fx = 1137.57221; p.fy = 1137.775149; p.cx = 957.856265; p.cy = 601.086591;
   p.width = 1920.0; p.height = 1080.0;
   p.margin_px = 90.0;
-  p.field_width = 0.35; p.push_speed = 0.5; p.stop_margin = 0.10; p.a_brake = 1.5; p.lag = 0.5;
-  p.outside_return_after = 1.0; p.origin = {0.0, 0.0}; p.return_speed = 0.6; p.return_tolerance = 0.15;
+  p.inside_margin = 0.35;
   return p;
 }
 
@@ -43,19 +43,10 @@ TakeoffStaggerParams params() {   // safety.yaml values
   return p;
 }
 
-ArenaBounds openArena() {   // arena_enabled false: opened to +-1e6 m
-  ArenaBounds a;
-  a.min = Vec3(-1e6, -1e6, -1e6);
-  a.max = Vec3(1e6, 1e6, 1e6);
-  a.enabled = false;
-  return a;
-}
-
 StaggerScene scene(const CameraView* view) {
   StaggerScene s;
   s.view = view;
-  s.field_width = 0.35;
-  s.arena = openArena();
+  s.inside_margin = 0.35;
   s.h = 1.0;
   s.floor_z = 0.0;
   return s;
@@ -430,7 +421,7 @@ TEST(TakeoffStaggerRealRun, TheDroneBetweenTwoHoveringOnesGetsAPath) {
   ASSERT_TRUE(P.ok) << P.note;
   EXPECT_FALSE(P.start_hidden) << "its own climb is checked up to its own side height";
   for (const AirborneDrone& a : s.airborne) EXPECT_GE(dxy(P.final_point, a.hold), p.min_gap_xy - 1e-9);
-  EXPECT_GE(view.depth(P.final_point), s.field_width - 1e-6) << "the final point is inside the clear view";
+  EXPECT_GE(view.depth(P.final_point), s.inside_margin - 1e-6) << "the final point is inside the clear view";
   expectSeenAllTheWay(view.centre(), kD1, P, s.airborne, p);
   p.downwash_slack = 0.0;   // strictly "only away": boxed in, no direction moves away from both
   EXPECT_FALSE(placeWave({kD1}, s, p)[0].ok);
@@ -473,7 +464,7 @@ std::vector<Vec3> segmentPoints(const Vec3& a, const Vec3& b, double step) {
 }
 
 void expectValidShiftPlan(const std::vector<Vec3>& spots, const ShiftPlan& P, const CameraView& view, const TakeoffStaggerParams& p,
-                          double h, double field_width) {
+                          double h, double inside_margin) {
   ASSERT_TRUE(P.ok) << P.note;
   const size_t n = spots.size();
   std::vector<int> wave_of(n, -1);
@@ -485,7 +476,7 @@ void expectValidShiftPlan(const std::vector<Vec3>& spots, const ShiftPlan& P, co
   const Vec3 C = view.centre();
   const double keep = std::max(p.min_gap_xy, p.downwash_radius);
   for (size_t i = 0; i < n; ++i) {
-    EXPECT_GE(view.depth(P.final_point[i]), field_width - 1e-6) << "final point of " << i << " inside the clear view";
+    EXPECT_GE(view.depth(P.final_point[i]), inside_margin - 1e-6) << "final point of " << i << " inside the clear view";
     EXPECT_NEAR(P.final_point[i].z(), h, 1e-9);
     if (wave_of[i] == last) EXPECT_TRUE(P.waypoints[i].empty()) << i << " is in the last wave: straight up";
     else EXPECT_FALSE(P.waypoints[i].empty()) << i << " flies early: it has a path";
@@ -503,8 +494,9 @@ void expectValidShiftPlan(const std::vector<Vec3>& spots, const ShiftPlan& P, co
       for (const Vec3& col : {spots[l], P.final_point[l]})
         for (double z = spots[l].z(); z < h - 0.04; z += 0.02)
           for (const Vec3& o : climb_i)
-            if (o.z() > z + 0.03)
+            if (o.z() > z + 0.03) {
               EXPECT_FALSE(staggerHiddenBy(C, Vec3(col.x(), col.y(), z), o, p)) << i << " at z " << o.z() << " hides " << l << " at z " << z;
+            }
     }
     // its sideways path (all legs at the side height): away from every earlier drone's climb, never in its shadow
     std::vector<Vec3> path;
@@ -686,4 +678,57 @@ TEST(TakeoffStaggerShiftEarly, ResumeKeepsThePlannedPath) {
   r = resumeStaggerPath(wp, Vec3(0.31, 0.30, 0.70));
   ASSERT_EQ(r.size(), 1u);
   EXPECT_NEAR((r[0] - wp[3]).norm(), 0.0, 1e-9);
+}
+
+// ---------------------------------------------------------------- the take-off hold point inside the camera view (pullIntoView)
+// at z = 1 m the usable view is x -1.64..1.84, y -1.08..0.83 (the controller's start-up line of 1 Dec 2026), inside_margin 0.35 m.
+constexpr double kInside = 0.35;
+
+TEST(TakeoffHoldPointInView, TheViewOfTheLastFlightIsWhatTheTestsAssume) {
+  const CameraView v(jetson());
+  ASSERT_TRUE(v.valid());
+  // the controller's start-up line prints the bounding box of the corners at 1 m: x -1.64..1.84, y -1.08..0.83
+  double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const Vec3& c : v.cornersAt(1.0)) {
+    x0 = std::min(x0, c.x()); x1 = std::max(x1, c.x());
+    y0 = std::min(y0, c.y()); y1 = std::max(y1, c.y());
+  }
+  EXPECT_NEAR(x0, -1.64, 0.02);
+  EXPECT_NEAR(x1, 1.84, 0.02);
+  EXPECT_NEAR(y0, -1.08, 0.02);
+  EXPECT_NEAR(y1, 0.83, 0.02);
+}
+
+// 1 Dec 2026: drone3 took off at (-0.09, 0.77): 6 cm inside the edge. Its hold point moves in to 0.35 m deep.
+TEST(TakeoffHoldPointInView, TakeOffSpotAtTheEdgeIsPulledIntoTheClearView) {
+  const CameraView v(jetson());
+  const Vec3 spot(-0.09, 0.77, 1.0);
+  const Vec3 q = pullIntoView(v, spot, kInside);
+  EXPECT_GE(v.depth(q), kInside - 1e-6);
+  EXPECT_NEAR(q.z(), 1.0, 1e-12);                        // height untouched
+  EXPECT_LT(q.y(), spot.y());                            // moved in (toward -y), not sideways
+  EXPECT_NEAR(q.x(), spot.x(), 0.03);
+  EXPECT_LT((q - spot).norm(), kInside);                  // the shortest way, not to the centre
+}
+
+TEST(TakeoffHoldPointInView, ASpotAlreadyClearIsNotMoved) {
+  const CameraView v(jetson());
+  const Vec3 spot(0.04, -0.11, 1.0);                     // drone1 of the same flight
+  EXPECT_TRUE(pullIntoView(v, spot, kInside).isApprox(spot));
+  EXPECT_GE(v.depth(spot), kInside);
+}
+
+TEST(TakeoffHoldPointInView, AnInvalidViewChangesNothing) {
+  CameraViewParams p = jetson();
+  p.pose_loaded = false;
+  const CameraView v(p);
+  ASSERT_FALSE(v.valid());
+  const Vec3 spot(5.0, 5.0, 1.0);
+  EXPECT_TRUE(pullIntoView(v, spot, kInside).isApprox(spot));
+}
+
+TEST(TakeoffHoldPointInView, OutsideTheViewNearACornerComesBackIn) {
+  const CameraView v(jetson());
+  const Vec3 q = pullIntoView(v, Vec3(2.5, 1.5, 1.0), kInside);
+  EXPECT_GE(v.depth(q), kInside - 1e-6);
 }

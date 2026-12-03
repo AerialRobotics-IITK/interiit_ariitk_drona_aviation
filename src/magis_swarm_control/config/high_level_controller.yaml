@@ -17,8 +17,7 @@ swarm_control_node:
       e_z: 0.05 # m, noise assumed for each drone while planning
       dz_safe: 0.20 # m, minimum vertical distance between the circumferences of drones
       z_min: 0.5 # m, minimum height layer in z
-      z_max: 1.25 # m, maximum height layer in z (2.3 -> 1.25 on 2 Dec 2026: = safety camera_view.ceiling.z 1.60 - field_width 0.35,
-                  # where the ceiling's downward push starts; a target above it would never be reached)
+      z_max: 1.25 # m, maximum height layer in z (2.3 -> 1.25 on 2 Dec 2026: higher up the camera picture around a drone gets too small)
       K_max: 30  # Maximum number of trajectories computed or Number of combinations of trajectories or Queue size after Hungarian algorithm Murty candidates
       alpha: 0.3 # trajectory rejection is done by 1+alpha times distance of best
       W_max: 10 # max drones per move group (also the most movers flying at the same time)

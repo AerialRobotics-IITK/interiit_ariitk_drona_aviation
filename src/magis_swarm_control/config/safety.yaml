@@ -1,6 +1,6 @@
 # Every safety measure has its own named section with `enabled: true | false` (false = the check is not made at all).
 # At start the node logs which measures are on. Not switchable here: the KILL switch (F2) and the arming checks
-# (ARM needs every drone ready: connected, ok_to_arm, inside the arena, fresh odometry).
+# (ARM needs every drone ready: connected, ok_to_arm, fresh odometry).
 swarm_control_node:
   ros__parameters:
     safety:
@@ -20,10 +20,6 @@ swarm_control_node:
         enabled: true
       signal_loss: # the FCU signal-loss flag
         enabled: true
-      above_ceiling: # above the camera view's ceiling (camera_view.ceiling) although its field and wall push it down: the firmware's
-                     # altitude hold is not following. Response: a controlled landing AT ONCE (still tracked, like low_battery).
-        enabled: true
-        persist_time: 1.0 # s, above the ceiling this long in a row (a noisy odometry sample does not land a drone)
       fault_handling:
         fault_persist_time: 4.0 # s, time for which fault exists continuously at which fault_response is carried out (2 -> 4 s: link stalls of 1 to 3.5 s were measured).
         fault_response: land_drone # land_drone (the others carry on) | swarm_hover
@@ -43,37 +39,13 @@ swarm_control_node:
           enabled: true
           max_lead: 0.40 # m, maximum distance to moving reference point
 
-      # ---- camera view geofence: keeps every flying drone inside the field of view of the camera the EKF flies with.
-      # Full description, behaviour and test procedure: docs/GEOFENCE.md.  Code: safety/camera_view.{hpp,cpp}.
-      # How it acts (on the velocity setpoint of every ACTIVE drone, in every state: HOVER, formation, wave, GOTO):
-      #   1. force field   from field_width inside the edge a speed pushes the drone back in, up to push_speed at the edge and beyond
-      #   2. hard wall     the outward speed is cut so the drone always stops stop_margin inside the edge (closer or outside: pushed back in)
-      #   3. return        outside the usable view for outside_return_after seconds in a row -> the horizontal setpoint flies to `origin`
-      #                    at return_speed (the drone's own height is kept) until it is back, then the mission has the drone again
-      # A drone whose odometry is stale is not acted on (its position is not known; ODOM_LOST lands it).
+      # ---- camera view: where the camera the EKF flies with can see a drone (code: safety/camera_view.{hpp,cpp}). Used ONLY by the
+      # take-off: its points are kept inside the view (inside_margin), a drone standing too far outside is refused (mission.yaml
+      # takeoff_max_view_pull), and the take-off stagger avoids the camera shadows. It does NOT act on a flying drone (no geofence).
       camera_view:
-        enabled: true # false: the measure is not made at all
-        # ---- region
+        enabled: true # false: no camera view (take-off points not kept inside it, no camera shadows)
         margin_px: 90.0 # px, the usable view is the picture shrunk by this on every side (marker half size ~15 px + detector margin + tilt)
-        # ---- backward force field and hard wall
-        field_width: 0.35 # m, the force field starts this far inside an edge (must be >= stop_margin)
-        push_speed: 0.5 # m/s, push-back speed at the edge and outside; zero at field_width
-        stop_margin: 0.10 # m, the hard wall: the drone is stopped this far inside the edge
-        a_brake: 1.5 # m/s^2, deceleration the stop is planned with (below what the drone reaches)
-        lag: 0.5 # s, delay of the velocity loop before the deceleration starts
-        # ---- return to the origin
-        outside_return_after: 1.0 # s, outside the usable view this long in a row -> return to the origin
-        origin: [0.0, 0.0] # m, x y of the origin, in the camera's world (the frame of cameras_calibrated.yaml)
-        return_speed: 0.6 # m/s, horizontal speed of the return
-        return_tolerance: 0.15 # m, the return ends this close to the origin (and field_width inside the edge); at the latest after 30 s
-        # ---- the TOP of the view (ceiling): the higher a drone, the smaller the picture around it (and the closer it gets to the camera).
-        # Same rules as the four sides, vertically: from field_width below the ceiling a DOWNWARD push (up to push_speed), the upward
-        # speed is cut so it stops stop_margin below it, above it it is pushed down. Above it for above_ceiling.persist_time (below):
-        # ABOVE_CEILING fault, controlled landing. 2 Dec 2026: drone3 climbed from its 1.0 m hold to 1.5 m+ and out of the picture.
-        ceiling:
-          enabled: true # false: the height is not limited by the camera view (the old behaviour)
-          z: 1.60 # m, world z of the ceiling (push from 1.25 m, wall at 1.50 m; flying heights 0.55-1.15 m, planner.z_max 1.25)
-          min_below_camera: 1.0 # m, the ceiling is never closer than this below the camera (camera at 3.22 m real, 3.0 m Gazebo)
+        inside_margin: 0.35 # m, take-off points (and the take-off stagger's points) are kept this far inside the usable view
         # ---- camera pose: written by swarm_control.launch.py from the cameras file (cameras_file:=..., given by `make controller`).
         # Do not edit. pose_loaded: false (no camera file, or it could not be read) = the measure is OFF and the node says so at start.
         pose_loaded: false
@@ -96,7 +68,7 @@ swarm_control_node:
       #        * Every wave except the last: climbs at its spot to the side height (side_height), slides sideways to a new point,
       #          climbs there to the take-off height h. The last wave climbs straight up from where it stands.
       #        * The new point of an early drone is the SHORTEST sideways move (ray casting, every ray_step_deg, every search_step)
-      #          to a point that is: inside the camera view (field_width inside its edge) and below the ceiling; min_gap_xy from every
+      #          to a point that is: inside the camera view (inside_margin inside its edge); min_gap_xy from every
       #          other drone's final point; never over a drone that still has to climb (max(min_gap_xy, downwash_radius) from its
       #          spot); never hiding a later drone from the camera on its whole climb; and its sideways line never passes under an
       #          earlier drone, never in an earlier drone's camera shadow, never hiding a drone on the floor.
@@ -110,7 +82,7 @@ swarm_control_node:
       #        its points chosen right before it lifts off (release_height, release_retry_period, make_room_*). Its later drones often
       #        sat in the camera shadow of the hovering ones, which is why shift_early was made.
       # The shadow model needs the camera pose (cameras_file, as for camera_view); with the mocap there are no shadows and no view: only
-      # the gaps (and the arena, when it is on) are kept.
+      # the gaps are kept.
       takeoff_stagger:
         enabled: true # false: every drone takes off together, straight up above its spot (no waves, nothing moved)
         mode: shift_early # shift_early = early waves slide aside, the last wave goes straight up (planned at TAKEOFF) |
@@ -148,7 +120,7 @@ swarm_control_node:
                              # hovering drone). 0 = strictly away. 2 Dec 2026: drone1 stood 0.28 and 0.36 m from two hovering drones;
                              # no direction moved away from both, the way out first came 1 cm closer, so it had no path at all.
         # ---- the camera must see the drone the whole way (an airborne drone hides what is below it, shifted outward from the camera)
-        occlusion_check: true # false: shadows are not considered (gaps, view and arena still are)
+        occlusion_check: true # false: shadows are not considered (gaps and view still are)
         occlusion_radius: 0.13 # m, drone radius 0.10 + marker half size 0.03: how much of the camera's sight one drone covers
         occlusion_margin: 0.05 # m, extra clearance around every shadow (hover wobble, EKF error)
         # ---- the search (ray casting from the spot)

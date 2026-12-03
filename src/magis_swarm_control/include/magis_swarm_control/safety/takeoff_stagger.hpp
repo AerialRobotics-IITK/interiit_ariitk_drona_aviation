@@ -16,9 +16,9 @@
 // 3. LATER WAVES (placeWave), computed right before the wave lifts off from the live positions. Each drone flies three straight lines:
 //    climb at its spot to the side height, sideways at that height to (f, zs), climb at f to the take-off height. f and the line are
 //    BUILT by ray casting from the spot: along every ray the drone may go as far as nothing blocks the sideways line (shadows of the
-//    airborne drones at the side height, their downwash discs, the camera view, the arena, the paths of the drones of the same wave),
+//    airborne drones at the side height, their downwash discs, the camera view, the paths of the drones of the same wave),
 //    and the first point on it where a final point is allowed (min_gap_xy from every drone, the climb at f seen by the camera at every
-//    height, it hides no drone on the floor, inside the view and the arena) is its candidate. The shortest candidate wins. No straight
+//    height, it hides no drone on the floor, inside the view) is its candidate. The shortest candidate wins. No straight
 //    line: a path with one bend (two_leg_enabled). Several drones of one wave: the one with the fewest allowed directions first; its
 //    final point and its lines are then obstacles of the others.
 //
@@ -51,8 +51,7 @@ struct AirborneDrone {
 };
 struct StaggerScene {
   const CameraView* view = nullptr;   // nullptr or not valid: no view limit and no shadows
-  double field_width = 0.0;           // m, points are kept this far inside the usable view
-  ArenaBounds arena;                  // the arena box (opened to +-1e6 m when swarm.arena_enabled is false)
+  double inside_margin = 0.0;         // m, points are kept this far inside the usable view (camera_view.inside_margin)
   double h = 1.0;                     // m, absolute z of the hover layer (the take-off height)
   double floor_z = 0.0;               // m, z of the floor
   std::vector<AirborneDrone> airborne;   // every drone in the air
@@ -102,7 +101,7 @@ RoomMove makeRoom(const Vec3& spot, const std::vector<Vec3>& wave_spots, const S
 //    straight line (or one bend) to a new point f, and climbs to h at f. The LAST wave climbs straight up from its spots. So the
 //    drones in the air make the room, and the drones that take off last have nothing to plan.
 //    f of a drone of wave j is the shortest move from its spot (ray casting, as in placeWave) such that:
-//      * f is inside the clear camera view at h (and the arena), the sideways line inside the view at the side height;
+//      * f is inside the clear camera view at h, the sideways line inside the view at the side height;
 //      * f keeps min_gap_xy from every other final point and max(min_gap_xy, downwash_radius) from the climb of every later drone;
 //      * hovering at f (and climbing there) it never hides a later drone anywhere on that drone's climb (the last wave: up to h);
 //      * its sideways line never passes under, and is never in the shadow of, a drone of an earlier wave (at any height of that
@@ -156,6 +155,13 @@ struct ReleaseDrone {
 // true when release_height > 0 and every drone of the wave that is still taking off without a fault is active and at least
 // release_height above its spot (at least one such drone). False otherwise: the next wave waits for hover.
 bool staggerWaveReleased(const std::vector<ReleaseDrone>& wave, double release_height);
+
+// ---- the take-off hold point inside the camera view (used for every take-off point, also with the stagger off)
+// A drone near the edge of the picture is not seen well and its take-off does not settle (1 Dec 2026: drone3 took off at y 0.77,
+// view edge 0.83, and sat 18 cm off for the whole flight). p moved horizontally (z kept) the shortest way to at least `inside` m
+// (camera_view.inside_margin) inside the usable view at p's height. p itself when the view is not valid or p is already there. If
+// the view at that height is too small to be `inside` deep anywhere, the deepest point found.
+Vec3 pullIntoView(const CameraView& view, const Vec3& p, double inside);
 
 // ---- geometry, exposed for the tests
 // true when a drone at o hides the marker of a drone at q from the camera at `camera` (o above q)

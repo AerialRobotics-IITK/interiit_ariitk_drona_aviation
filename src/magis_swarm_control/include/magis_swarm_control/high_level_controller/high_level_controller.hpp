@@ -14,7 +14,7 @@
 #include "magis_swarm_control/high_level_controller/wave/circular_wave.hpp"
 #include "magis_swarm_control/high_level_controller/wave/linear_wave.hpp"
 #include "magis_swarm_control/high_level_controller/wave/solo_circle.hpp"
-#include "magis_swarm_control/safety/separation_checker.hpp"
+#include "magis_swarm_control/high_level_controller/formation_transition/separation_checker.hpp"
 #include "magis_swarm_control/utils/mission_types.hpp"
 #include "magis_swarm_control/utils/utils.hpp"
 
@@ -81,8 +81,7 @@ class HighLevelController {
   // from it (the althold hover bobs 5-15 cm; the measured z put that bob into the start points and refused waves near z_max)
   SwarmSnapshot referenceHeights(const SwarmSnapshot& snap) const;
   // ONE drone alone, no formation: shape "bob" (the linear sine: size = height m, time = s per cycle, count = cycles) or
-  // "circle" (size = radius m, time = s per lap, count = laps). Checks speed, limits and that the whole path stays in the
-  // arena, then starts it. "" = started (note = what is flown, for the log), otherwise the refusal.
+  // "circle" (size = radius m, time = s per lap, count = laps). Checks speed and limits, then starts it. "" = started (note = what is flown, for the log), otherwise the refusal.
   std::string startSoloWave(const std::string& shape, DroneId drone, double size, double time, int count,
                             const SwarmSnapshot& snap, double now, std::string& note);
   void stopWave(double now);       // the wave ends the way it should: the amplitude ramps down to zero
@@ -167,7 +166,6 @@ class HighLevelController {
   std::unique_ptr<LinearWave> linear_;
   std::unique_ptr<CircularWave> circular_;
   std::unique_ptr<SoloCircle> solo_;     // WAVE circle of one drone
-  std::string insideLimits(const Vec3& p) const;   // "" or why a drone may not be at p
   std::vector<DroneId> wave_drones_;     // the drones of the wave
   std::vector<DroneId> wave_order_;      // along the line / around the ring, from check()
   std::vector<Vec3> wave_start_;         // start point of each wave drone (same order as wave_drones_)

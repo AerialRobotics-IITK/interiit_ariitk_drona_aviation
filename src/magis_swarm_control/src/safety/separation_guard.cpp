@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "magis_swarm_control/safety/view_fit.hpp"
 
 namespace magis_swarm_control {
 
@@ -203,9 +202,7 @@ std::vector<GuardDrone> SeparationGuard::apply(const std::vector<GuardAgent>& ag
 }
 
 bool SeparationGuard::separateTargets(const Vec3& pa, const Vec3& ra, bool steer_a, const Vec3& pb, const Vec3& rb, bool steer_b,
-                                  const CameraView& view, double view_inside, double z_min, double z_max, Vec3* ta, Vec3* tb) const {
-  (void)z_min;   // HORIZONTAL ONLY: every target keeps the drone's own reference height
-  (void)z_max;
+                                      Vec3* ta, Vec3* tb) const {
   if (!steer_a && !steer_b) return false;
   const double D = p_.separate_to_xy;
   // the references are already far enough apart: the drones are on their way apart, the position loop separates them
@@ -218,18 +215,12 @@ bool SeparationGuard::separateTargets(const Vec3& pa, const Vec3& ra, bool steer
   Vec3 a = ra, b = rb;
   if (steer_a && steer_b) {
     const Vec3 m = 0.5 * (pa + pb);
-    a = pullIntoView(view, Vec3(m.x() + 0.5 * D * u.x(), m.y() + 0.5 * D * u.y(), ra.z()), view_inside);
-    b = pullIntoView(view, Vec3(m.x() - 0.5 * D * u.x(), m.y() - 0.5 * D * u.y(), rb.z()), view_inside);
-    if (xy(a, b) < D - 0.005) {   // the view edge took part of one move: the other drone makes up for it
-      const Vec3 a2 = pullIntoView(view, Vec3(b.x() + D * u.x(), b.y() + D * u.y(), ra.z()), view_inside);
-      const Vec3 b2 = pullIntoView(view, Vec3(a.x() - D * u.x(), a.y() - D * u.y(), rb.z()), view_inside);
-      if (xy(a2, b) >= xy(a, b2)) a = a2;
-      else b = b2;
-    }
+    a = Vec3(m.x() + 0.5 * D * u.x(), m.y() + 0.5 * D * u.y(), ra.z());   // each at its own reference height (horizontal only)
+    b = Vec3(m.x() - 0.5 * D * u.x(), m.y() - 0.5 * D * u.y(), rb.z());
   } else if (steer_a) {
-    a = pullIntoView(view, Vec3(pb.x() + D * u.x(), pb.y() + D * u.y(), ra.z()), view_inside);
+    a = Vec3(pb.x() + D * u.x(), pb.y() + D * u.y(), ra.z());
   } else {
-    b = pullIntoView(view, Vec3(pa.x() - D * u.x(), pa.y() - D * u.y(), rb.z()), view_inside);
+    b = Vec3(pa.x() - D * u.x(), pa.y() - D * u.y(), rb.z());
   }
   *ta = a;
   *tb = b;

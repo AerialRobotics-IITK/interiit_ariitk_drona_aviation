@@ -246,8 +246,8 @@ void Publisher::record(const SwarmSnapshot& snap, const std::vector<DesiredState
                   ref.velocity.x(), ref.velocity.y(), ref.velocity.z(),
                   s.velocity.x(), s.velocity.y(), s.velocity.z(),
                   ref.yaw, s.yaw};
-      // 15..18, for the drone pane of swarm_controller.sh: m inside the camera view (NaN: none), the nearest other drone (its id,
-      // -1: none) and its centre distance (m, 3-D), the low level's limit flags (LimitBit). analyze.py reads only 0..14.
+      // 15..17, for the drone pane of swarm_controller.sh: the nearest other drone (its id, -1: none) and its centre distance
+      // (m, 3-D), the low level's limit flags (LimitBit). analyze.py reads only 0..14.
       double nearest = -1.0, gap = std::numeric_limits<double>::quiet_NaN();
       for (size_t j = 0; j < snap.drones.size() && j < names_.size(); ++j) {
         if (j == i || snap.drones[j].stamp < 0.0) continue;
@@ -259,9 +259,8 @@ void Publisher::record(const SwarmSnapshot& snap, const std::vector<DesiredState
           nearest = k == std::string::npos ? static_cast<double>(j) : std::stod(nm.substr(k));
         }
       }
-      const double view = i < debug.size() ? debug[i].view_depth : std::numeric_limits<double>::quiet_NaN();
       const double limits = i < debug.size() ? static_cast<double>(debug[i].limits) : 0.0;
-      msg.data.insert(msg.data.end(), {view, nearest, gap, limits});
+      msg.data.insert(msg.data.end(), {nearest, gap, limits});
       clients_[i].tracking->publish(msg);
     }
 
