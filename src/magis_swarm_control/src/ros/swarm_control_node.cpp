@@ -1,8 +1,8 @@
 #include "magis_swarm_control/ros/swarm_control_node.hpp"
+#include "magis_swarm_control/safety/retreat.hpp"
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 
@@ -23,13 +23,12 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
   for (int i = 0; i < params_.swarm.num_drones; ++i) view_guard_.emplace_back(*view_, params_.safety.view);
   prev_view_limited_.assign(static_cast<size_t>(params_.swarm.num_drones), false);
   last_view_log_.assign(static_cast<size_t>(params_.swarm.num_drones), -1e9);
-  guard_ = std::make_unique<SeparationGuard>(params_.safety.guard, 1.0 / params_.mission.control_rate);
-  prev_guard_brake_.assign(params_.swarm.num_drones, false);
-  guard_brake_since_.assign(params_.swarm.num_drones, -1.0);
-  guard_brake_min_.assign(params_.swarm.num_drones, 0.0);
-  guard_brake_for_.assign(params_.swarm.num_drones, -1);
+  collision_ = std::make_unique<CollisionFilter>(params_.safety.collision, 0.5 * params_.high_level.planner.drone_diameter,
+                                              1.0 / params_.mission.control_rate);
   for (int i = 0; i < params_.swarm.num_drones; ++i) low_level_.emplace_back(params_.low_level);
   prev_controller_.assign(params_.swarm.num_drones, ControllerState::IDLE);
+  prev_blocked_.assign(params_.swarm.num_drones, false);
+  blocked_since_.assign(params_.swarm.num_drones, -1.0);
   limit_since_.assign(params_.swarm.num_drones, std::array<double, kLimits>{-1, -1, -1, -1, -1, -1, -1});
   limit_reported_ = limit_since_;
   limit_last_report_.assign(params_.swarm.num_drones, -1e9);
@@ -44,10 +43,10 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
     auto on = [](bool b) { return b ? "on" : "OFF"; };
     RCLCPP_INFO(get_logger(),
                 "safety measures: ODOM_LOST %s | LINK_LOST %s | CRASH %s | FCU_DISARMED %s | LOW_BATTERY %s | SIGNAL_LOSS %s | "
-                "freeze OFF_PATH %s, LAGGING %s | separation guard %s",
+                "freeze TOO_CLOSE %s, OFF_PATH %s, LAGGING %s | collision filter %s",
                 on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.crash_enabled),
-                on(s.fcu_disarmed_enabled), on(s.low_battery_enabled), on(s.signal_loss_enabled),
-                on(s.off_path_enabled), on(s.lagging_enabled), on(s.guard.enabled));
+                on(s.fcu_disarmed_enabled), on(s.low_battery_enabled), on(s.signal_loss_enabled), on(s.too_close_enabled),
+                on(s.off_path_enabled), on(s.lagging_enabled), on(s.collision.enabled));
     const TakeoffStaggerParams& t = s.stagger;
     RCLCPP_INFO(get_logger(),
                 "take-off stagger %s: pairs closer than %.0f cm (XY) take off in different waves (the fewest), later waves fly climb -> "
@@ -82,22 +81,13 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                                 "so the edge of the camera's picture is not known: drones are NOT held inside the view");
     }
   }
-  {
-    const SeparationGuardParams& g = params_.safety.guard;
-    if (g.enabled)
-      RCLCPP_INFO(get_logger(),
-                  "separation guard ON: pairs whose heights are within %.0f cm (kept until %.0f cm), XY centre to centre: a drone closing in "
-                  "faster than %.2f m/s is braked to stop by %.0f cm (S-curve, %.1f m/s2, %.1f below %.0f cm, up to %.1f); the brake starts at "
-                  "%.0f cm for a slow drone, earlier for a fast one: %.0f cm at 0.25 m/s, %.0f cm at 0.40, %.0f cm head-on 0.25 + 0.25; its "
-                  "task ends (GOTO cancelled), it coasts to rest and holds; then both move apart to %.0f cm; the swarm holds and resumes; "
-                  "emergency landing below %.0f cm still closing faster than %.2f m/s (last resort, %s)",
-                  100.0 * g.same_layer_dz, 100.0 * g.release_dz, g.on_speed, 100.0 * g.stop_xy, g.a_gentle, g.a_firm, 100.0 * g.firm_xy,
-                  g.a_max, 100.0 * g.min_xy, 100.0 * guard_->brakeStart(0.25, 0.0), 100.0 * guard_->brakeStart(0.40, 0.0),
-                  100.0 * guard_->brakeStart(0.25, 0.25), 100.0 * g.separate_to_xy, 100.0 * g.emergency_xy, g.emergency_speed,
-                  g.emergency_enabled ? "on" : "OFF");
-    else
-      RCLCPP_WARN(get_logger(), "separation guard OFF (safety.yaml separation_guard.enabled false): drones are NOT kept %.0f cm apart",
-                  100.0 * g.min_xy);
+  if (params_.safety.collision.enabled) {
+    const CollisionFilterParams& c = params_.safety.collision;
+    RCLCPP_INFO(get_logger(),
+                "collision filter: one drone per pair brakes along the joining line to a stop at a %.1f cm surface gap (target %.1f cm + margin %.1f cm), "
+                "a_brake %.1f m/s^2, jerk %.1f m/s^3; from 0.25 m/s it starts at a %.1f cm gap, from 1.0 m/s at %.1f cm",
+                100.0 * collision_->stopGap(), 100.0 * c.target_gap, 100.0 * c.stop_margin, c.a_brake, c.max_jerk,
+                100.0 * (collision_->stopGap() + collision_->stopDistance(0.25)), 100.0 * (collision_->stopGap() + collision_->stopDistance(1.0)));
   }
 }
 
@@ -172,8 +162,8 @@ void SwarmControlNode::controlTick() {
   std::vector<ControllerState> controller(n, ControllerState::IDLE);
   std::vector<FlightState> flights(n, FlightState::DISCONNECTED);
 
-  // 7a: the velocity every ACTIVE drone would be asked to fly, then the separation guard looks at all pairs together
-  std::vector<GuardAgent> agents(n);
+  // 7a: the velocity every ACTIVE drone would be asked to fly, then the collision filter looks at all pairs together
+  std::vector<CollisionAgent> agents(n);
   for (size_t i = 0; i < n && i < records.size(); ++i) {
     const bool is_active = records[i].controller == ControllerState::ACTIVE;
     if (is_active && prev_controller_[i] == ControllerState::IDLE) low_level_[i].activate(snap.drones[i], now);
@@ -184,30 +174,12 @@ void SwarmControlNode::controlTick() {
     agents[i].has_measured = snap.drones[i].odom_fresh;
     agents[i].controlled = is_active;
     agents[i].velocity = is_active ? low_level_[i].nominalVelocity(snap.drones[i], desired[i], now) : snap.drones[i].velocity;
-    // separation guard COAST: after a brake the drone's task has ended (GOTO cancelled: inside the zone its target is wrong). It keeps
-    // only the speed it already has toward the other drone (measured), which the brake ramps to 0; no sideways speed, no pull back to
-    // where the brake began. Its height is still held. Held where it comes to rest (mission guardHoldPending).
-    int other = -1;
-    if (is_active && params_.safety.guard.enabled && mission_->guardCoasting(static_cast<DroneId>(i), &other)) {
-      double toward = 0.0;
-      Vec3 u = Vec3::Zero();
-      if (other >= 0 && static_cast<size_t>(other) < snap.drones.size()) {
-        const Vec3 to = snap.drones[other].position - snap.drones[i].position;
-        const double len = std::hypot(to.x(), to.y());
-        if (len > 1e-3) {
-          u = Vec3(to.x() / len, to.y() / len, 0.0);
-          toward = std::max(0.0, snap.drones[i].velocity.x() * u.x() + snap.drones[i].velocity.y() * u.y());
-        }
-      }
-      agents[i].velocity = Vec3(toward * u.x(), toward * u.y(), agents[i].velocity.z());
-    }
   }
-  // the XY separation guard (safety.separation_guard): the only drone-to-drone avoidance
-  std::vector<GuardDrone> guard = guard_->apply(agents);
-  const bool use_guard = params_.safety.guard.enabled;
+  const std::vector<CollisionResult> filtered = collision_->apply(agents);
+  const bool use_filter = params_.safety.collision.enabled;
   std::vector<Vec3> vel_out(n);
   for (size_t i = 0; i < n; ++i) {
-    vel_out[i] = guard[i].velocity;
+    vel_out[i] = filtered[i].velocity;
     const bool view_on = view_->valid();
     const bool eligible = i < records.size() && records[i].controller == ControllerState::ACTIVE && agents[i].valid;
     if (!eligible) {   // not flown by the controller: the view's clocks start again when it is
@@ -256,90 +228,66 @@ void SwarmControlNode::controlTick() {
     }
     prev_view_limited_[i] = view_hit;
   }
-  const bool use_override = use_guard || view_->valid();
+  const bool use_override = use_filter || view_->valid();
   std::vector<bool> blocked(n, false);
   double blocked_distance = 0.0;
-  const int id_off = params_.swarm.id_offset;
-  auto nameOf = [&](int k) { return params_.swarm.swarm_ids[static_cast<size_t>(k)] + id_off; };
-  // guard brake: one line when it starts and one when it ends (the mission holds the swarm and stops a GOTO on the next tick)
   for (size_t i = 0; i < n; ++i) {
-    const bool b = use_guard && guard[i].braking;
-    if (b && !prev_guard_brake_[i]) {
-      guard_brake_since_[i] = now;
-      guard_brake_min_[i] = guard[i].nearest_xy;
-      guard_brake_for_[i] = guard[i].nearest;
-      char buf[256];
-      std::snprintf(buf, sizeof(buf), "[GUARD] drone%d braking for drone%d: %.1f cm apart (XY centre to centre, brake line %.0f cm)", nameOf(i),
-                    nameOf(std::max(0, guard[i].nearest)), 100.0 * guard[i].nearest_xy, 100.0 * params_.safety.guard.min_xy);
+    blocked[i] = use_filter && filtered[i].blocked;
+    if (blocked[i] && !prev_blocked_[i]) {   // log only when the braking starts
+      char buf[512];
+      std::snprintf(buf, sizeof(buf),
+                    "[SAFETY] barrier ON drone%d: too close to drone%d (gap %.1f cm), braking to stop at %.1f cm",
+                    params_.swarm.swarm_ids[i] + params_.swarm.id_offset,
+                    params_.swarm.swarm_ids[std::max(0, filtered[i].nearest)] + params_.swarm.id_offset, 100.0 * filtered[i].nearest_gap,
+                    100.0 * collision_->stopGap());
       out.log_lines.push_back(buf);
     }
-    if (b) guard_brake_min_[i] = std::min(guard_brake_min_[i], guard[i].nearest_xy);
-    if (!b && prev_guard_brake_[i]) {
-      char buf[200];
-      std::snprintf(buf, sizeof(buf), "[GUARD] drone%d stopped (braked %.1f s, closest %.1f cm to drone%d)", nameOf(i), now - guard_brake_since_[i],
-                    100.0 * guard_brake_min_[i], nameOf(std::max(0, guard_brake_for_[i])));
+    if (!blocked[i] && prev_blocked_[i]) {   // and when it lets go
+      char buf[128];
+      std::snprintf(buf, sizeof(buf), "[SAFETY] barrier OFF drone%d: clear of its neighbours", params_.swarm.swarm_ids[i] + params_.swarm.id_offset);
       out.log_lines.push_back(buf);
-      guard_brake_since_[i] = -1.0;
     }
-    prev_guard_brake_[i] = b;
+    if (blocked[i]) blocked_distance = filtered[i].nearest_gap + 2.0 * (0.5 * params_.high_level.planner.drone_diameter);
+    prev_blocked_[i] = blocked[i];
   }
-  // guard SEPARATE: two drones at rest inside min_xy for separate.after (both at rest all that time) move straight apart to separate.to_xy on a minimum-jerk move
-  // (zero speed at both ends: they arrive at rest just outside the brake line). Only where the hold point is the drone's reference: swarm
-  // HOVER, or while the guard holds a formation / wave (never during the take-off, whose drones keep their planned points). A drone that
-  // is landing, released, stale, moving or already on a move is not moved (the other one moves alone).
-  if (use_guard) {
-    const SeparationGuardParams& gp = params_.safety.guard;
-    const bool may_move = mission_->state() == SwarmState::HOVER || mission_->guardPaused();
-    std::map<std::pair<int, int>, double> still;
-    for (const GuardPair& pr : guard_->closePairs()) {
-      if (pr.xy >= gp.min_xy || !may_move || guard[pr.a].braking || guard[pr.b].braking) continue;
-      // both at rest (XY: the althold hover bobs in z); a drone this node does not fly counts as at rest
-      auto resting = [&](int k) {
-        return static_cast<size_t>(k) >= records.size() || records[k].controller != ControllerState::ACTIVE ||
-               std::hypot(snap.drones[k].velocity.x(), snap.drones[k].velocity.y()) < gp.rest_speed;
-      };
-      if (!resting(pr.a) || !resting(pr.b)) continue;   // the timer starts again once both are at rest
-      const auto key = std::make_pair(pr.a, pr.b);
-      auto it = separate_since_.find(key);
-      const double since = it == separate_since_.end() ? now : it->second;
-      still[key] = since;
-      if (now - since < gp.separate_after) continue;
-      auto steerable = [&](int k) {
-        return static_cast<size_t>(k) < records.size() && records[k].controller == ControllerState::ACTIVE && records[k].fault == FaultState::NONE &&
-               records[k].flight != FlightState::LANDING && records[k].flight != FlightState::TAKING_OFF && snap.drones[k].odom_fresh &&
-               !high_level_->gotoActive(static_cast<DroneId>(k)) &&
-               std::hypot(snap.drones[k].velocity.x(), snap.drones[k].velocity.y()) < gp.rest_speed;   // XY: the althold hover bobs in z
-      };
-      if (high_level_->gotoActive(pr.a) || high_level_->gotoActive(pr.b)) continue;   // a move apart (or GOTO) is still running
-      const Vec3 pa = snap.drones[pr.a].position, pb = snap.drones[pr.b].position;
-      Vec3 ra = pa, rb = pb;   // the hold point of a drone this node flies, else where it is
-      if (records[pr.a].controller == ControllerState::ACTIVE) high_level_->lastReference(pr.a, &ra);
-      if (records[pr.b].controller == ControllerState::ACTIVE) high_level_->lastReference(pr.b, &rb);
-      Vec3 ta, tb;
-      const bool sa = steerable(pr.a), sb = steerable(pr.b);
-      if (!guard_->separateTargets(pa, ra, sa, pb, rb, sb, *view_, params_.safety.view.field_width, params_.high_level.planner.z_min,
-                               params_.high_level.planner.z_max, &ta, &tb))
-        continue;
-      std::string note_a, note_b;
-      if (sa) high_level_->startMove(pr.a, ta, snap, gp.separate_speed, gp.separate_accel, true, note_a);
-      if (sb) high_level_->startMove(pr.b, tb, snap, gp.separate_speed, gp.separate_accel, true, note_b);
-      char buf[400];
-      std::snprintf(buf, sizeof(buf), "[GUARD] moving apart drone%d and drone%d: %.1f cm -> %.0f cm (XY centre to centre, arriving at rest)%s",
-                    nameOf(pr.a), nameOf(pr.b), 100.0 * pr.xy, 100.0 * SeparationGuard::xy(sa ? ta : pa, sb ? tb : pb),
-                    sa && sb ? "" : sa ? " (only the first moves)" : " (only the second moves)");
-      out.log_lines.push_back(buf);
-      still[key] = now;   // tried again only after separate.after
-    }
-    separate_since_.swap(still);
-  }
+  // retreat: in HOVER a drone the filter keeps braking is stuck against its neighbour (a setpoint inside it); move its hold point back
+  const CollisionFilterParams& cf = params_.safety.collision;
   for (size_t i = 0; i < n; ++i) {
-    blocked[i] = use_guard && guard[i].braking;
-    if (use_guard && guard[i].braking) blocked_distance = guard[i].nearest_xy;
+    if (!blocked[i] || mission_->state() != SwarmState::HOVER) {
+      blocked_since_[i] = -1.0;
+      continue;
+    }
+    if (blocked_since_[i] < 0.0) blocked_since_[i] = now;
+    const int j = filtered[i].nearest;
+    if (!cf.retreat_enabled || j < 0 || now - blocked_since_[i] < cf.retreat_after) continue;
+    const Vec3 pi = snap.drones[i].position, pj = snap.drones[j].position;
+    // the retreat target (safety/retreat.hpp): only when closer than retreat_distance, at the drone's own reference height, only ever
+    // away from the neighbour, inside the planner height range and the clear camera view
+    Vec3 reference = pi;
+    high_level_->lastReference(static_cast<DroneId>(i), &reference);
+    RetreatLimits lim;
+    lim.distance = cf.retreat_distance;
+    lim.z_min = params_.high_level.planner.z_min;
+    lim.z_max = params_.high_level.planner.z_max;
+    lim.view_inside = params_.safety.view.field_width;
+    Vec3 target = pi;
+    if (!retreatTarget(pi, reference, pj, lim, *view_, &target)) {
+      blocked_since_[i] = -1.0;   // braked at range: not stuck, start counting again
+      continue;
+    }
+    const Vec3 r = pi - pj;
+    high_level_->setHold(static_cast<DroneId>(i), target);
+    char buf[400];
+    std::snprintf(buf, sizeof(buf),
+                  "[SAFETY] collision retreat: drone%d held %.1f s against drone%d (%.2f m apart), hold point moves to (%.2f, %.2f, %.2f)",
+                  params_.swarm.swarm_ids[i] + params_.swarm.id_offset, now - blocked_since_[i],
+                  params_.swarm.swarm_ids[j] + params_.swarm.id_offset, r.norm(), target.x(), target.y(), target.z());
+    out.log_lines.push_back(buf);
+    blocked_since_[i] = -1.0;
   }
-  high_level_->setGuardBlocked(blocked, blocked_distance);   // used by the next tick's move group
-  mission_->setGuardStatus(use_guard ? guard : std::vector<GuardDrone>(n));   // the mission's next step pauses a formation / holds a wave
+  high_level_->setCollisionBlocked(blocked, blocked_distance);   // used by the next tick's move group
 
-  // 7b: the low level of every ACTIVE drone, with the guarded velocity setpoint
+  // 7b: the low level of every ACTIVE drone, with the filtered velocity setpoint
   for (size_t i = 0; i < n && i < records.size(); ++i) {
     controller[i] = records[i].controller;
     flights[i] = records[i].flight;
@@ -351,19 +299,6 @@ void SwarmControlNode::controlTick() {
       DesiredState d = desired[i];
       d.yaw_hold = records[i].flight == FlightState::TAKING_OFF &&
                    snap.drones[i].position.z() - records[i].start_position.z() < params_.low_level.yaw_lock_start_height;
-      // separation guard: the guard caps the velocity setpoint, but the low level also adds the reference's acceleration feed-forward
-      // (a GOTO still speeding up toward the other drone pushed it on for 0.5 s past the brake line, Gazebo 3 Dec 2026). While the
-      // guard brakes or limits this drone, the part of that feed-forward toward the other drone is dropped (sideways part kept).
-      // Only the reference handed to the low level changes; the low-level controller itself is untouched.
-      if (use_guard && (guard[i].braking || guard[i].limited) && guard[i].nearest >= 0 && static_cast<size_t>(guard[i].nearest) < n) {
-        const Vec3 to = snap.drones[guard[i].nearest].position - snap.drones[i].position;
-        const double len = std::hypot(to.x(), to.y());
-        if (len > 1e-3) {
-          const Vec3 u(to.x() / len, to.y() / len, 0.0);
-          const double toward = d.ref.acceleration.dot(u);
-          if (toward > 0.0) d.ref.acceleration -= toward * u;
-        }
-      }
       LowLevelController::Output o = low_level_[i].update(snap.drones[i], d, now, dt, override_velocity);
       sticks[i] = o.command;
       debug[i] = o.debug;

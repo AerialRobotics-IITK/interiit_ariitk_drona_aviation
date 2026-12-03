@@ -32,6 +32,13 @@ class HighLevelController {
   // within go_to. Position, velocity and acceleration are sent every tick; at the end the target becomes the hold point.
   // "" = started (note = what is flown, for the log), otherwise the refusal (target outside the rest lines, GOTO already running, ...).
   std::string startGoto(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, std::string& note);
+  // TAKE-OFF climb: after magisros' hand-off the drone flies from `from` (its measured position) to `target` = (x0, y0, h) on a minimum-jerk
+  // move: peak climb speed takeoff.speed_z, horizontal speed capped at takeoff.speed_xy (the caps go to the velocity loop with every
+  // reference), peak accelerations takeoff.accel_z / accel_xy. The duration is the longest of the z and xy times (never below T_MIN).
+  // Returns what is flown (for the log). At the end the target is the hold point.
+  // Until the measured z is takeoff.floor_height above `from`.z the reference x/y is the target's x/y (no velocity, no acceleration) and
+  // DesiredState::on_floor is set: the low level then pulls the drone back to it with an exponentially growing force (low_level.floor_hold).
+  std::string startTakeoffClimb(DroneId drone, const Vec3& from, const Vec3& target);
   // TAKE-OFF PATH of a later take-off wave (safety.takeoff_stagger): straight lines through `waypoints` from `from`. The first one (the
   // climb at the spot to the side height) lifts off like wave 1: the side height is the hold point AT ONCE (a full climb request, so the
   // drone is through the low zone of the spin-up kick fast); when the measured z is within path_reach_tol of it, the next lines follow as
@@ -39,13 +46,10 @@ class HighLevelController {
   // a new path end it. Returns what is flown (for the log).
   std::string startTakeoffPath(DroneId drone, const Vec3& from, const std::vector<Vec3>& waypoints);
   bool gotoActive(DroneId drone) const;
-  // the same minimum-jerk move as GOTO with its own peak speed / acceleration; from_measured: it starts at the measured position
-  // (not the hold point). Used by the separation guard to move two drones apart, arriving at rest.
-  std::string startMove(DroneId drone, const Vec3& target, const SwarmSnapshot& snap, double speed, double accel, bool from_measured,
-                        std::string& note);
-  // from the separation guard (last tick): a mover with blocked[id] true freezes the move group like a TOO_CLOSE;
+  // from the collision filter (last tick): a mover with blocked[id] true freezes the move group like a TOO_CLOSE;
   // distance is the centre-to-centre distance of the closest pair, only for the log line
-  void setGuardBlocked(const std::vector<bool>& blocked, double distance);
+  void setCollisionBlocked(const std::vector<bool>& blocked, double distance);
+  void holdAll(const SwarmSnapshot& snap);   // every drone holds its current measured position
   void clearHold(DroneId drone);             // no reference for this drone (DesiredState.valid = false); also ends a landing
   // the last valid reference position step() gave this drone (hold, move group, wave or landing); false if it never had one
   bool lastReference(DroneId drone, Vec3* position) const;
@@ -77,9 +81,6 @@ class HighLevelController {
   std::string checkWave(WaveKind kind, const std::vector<DroneId>& drones, const SwarmSnapshot& snap);
   // startWave: "" = started, otherwise the refusal text (e.g. the peak speed would exceed wave.max_speed).
   std::string startWave(const std::vector<DroneId>& drones, const SwarmSnapshot& snap, double now);
-  // a copy of snap where every drone with a reference has its REFERENCE height instead of the measured one: the waves check and start
-  // from it (the althold hover bobs 5-15 cm; the measured z put that bob into the start points and refused waves near z_max)
-  SwarmSnapshot referenceHeights(const SwarmSnapshot& snap) const;
   // ONE drone alone, no formation: shape "bob" (the linear sine: size = height m, time = s per cycle, count = cycles) or
   // "circle" (size = radius m, time = s per lap, count = laps). Checks speed, limits and that the whole path stays in the
   // arena, then starts it. "" = started (note = what is flown, for the log), otherwise the refusal.
@@ -101,9 +102,6 @@ class HighLevelController {
   double ringOmegaFollowable(double k, int n) const;              // rad/s, z_track_speed / (A k n/2) (infinite when A is 0)
   bool waveActive() const { return wave_started_; }
   void finishWave();               // setHold at every wave drone's start point, drop the wave
-  // separation guard: the wave is dropped AT ONCE without any hold point (the mission then holds every drone where it is);
-  // returns each wave drone's start point, for the restart
-  std::vector<std::pair<DroneId, Vec3>> abortWave();
   void dropWaveDrone(DroneId drone);   // a faulty / killed drone leaves the running wave: no reference for it any more;
                                        // the wave keeps running for the others (finishWave does not hold it either)
 
@@ -121,8 +119,10 @@ class HighLevelController {
     Vec3 target = Vec3::Zero();   // m
     double t0 = 0.0;              // s, clock of the first tick that sampled it (-1 = not yet)
     double T = 1.0;               // s, duration of the move
-    double cap_xy = 0.0;          // m/s, horizontal speed cap sent with the reference while it runs (0 = none): the take-off lines
+    double cap_xy = 0.0;          // m/s, horizontal speed cap sent with the reference while it runs (0 = none): the take-off climb
     double cap_z = 0.0;           // m/s, vertical speed cap (0 = none)
+    bool climb = false;           // the take-off climb: x/y held at the start point until the drone is off the floor
+    bool off_floor = false;       // latched once the measured z passed start.z + takeoff.floor_height
     bool valid = false;
   };
 
@@ -151,7 +151,7 @@ class HighLevelController {
   std::vector<std::vector<Vec3>> paths_;     // the waypoints still to fly after the current take-off segment (takeoff_stagger)
   std::vector<char> path_lift_;              // the drone holds its first waypoint (the lift-off) and waits to reach it
   static constexpr double kPathReachTol = 0.05;   // m, the lift-off counts as done this close to the side height (z)
-  void startTakeoffSegment(DroneId drone, const Vec3& from, const Vec3& target);   // one line of a take-off path
+  void startTakeoffSegment(DroneId drone, const Vec3& from, const Vec3& target, bool climb);   // one line of a take-off path
   std::vector<HoldReference> last_ref_;      // the last valid reference position of every drone (lastReference)
 
   std::future<FormationPlan> plan_;
@@ -159,8 +159,8 @@ class HighLevelController {
   std::vector<ActiveGroup> groups_;
   int next_key_ = 0;
   std::vector<std::pair<int, int>> mover_loc_;   // per DroneId: (index into groups_, mover index in its transition), (-1, -1) if not a mover
-  std::vector<bool> guard_blocked_;   // per drone, from the separation guard of the last tick
-  double guard_distance_ = 0.0;       // m, centre-to-centre distance of the closest blocked pair
+  std::vector<bool> collision_blocked_;   // per drone, from the collision filter of the last tick
+  double collision_distance_ = 0.0;       // m, centre-to-centre distance of the closest blocked pair
 
   // wave state: exactly one of linear_ / circular_ / solo_ exists between checkWave (startSoloWave) and finishWave
   void dropWave();
