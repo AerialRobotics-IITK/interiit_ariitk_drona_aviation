@@ -49,6 +49,7 @@
       tracking: (k) => `/drone${k}/controller/tracking`,
       fcu: (k) => `/drone${k}/magisros/state`,
       battery: (k) => `/drone${k}/magisros/battery`,
+      imu: (k) => `/drone${k}/magisros/imu/data`,
       disarmService: (k) => `/drone${k}/arm`,
       // the single-frame camera pose without the filter, for the report; null where there is no camera filter
       rawOdom: setup.rawOdom && setup.position === 'camera' && !mocap ? topic(setup.rawOdom) : null,
@@ -79,7 +80,19 @@
     // median 0.7-0.9 cm, p99 1.3-1.8 cm over 3 s. Once the step has passed it only fails again above
     // jitterCm * jitterHoldFactor (so a reading at the limit does not flip between Passed and Failed), and only when that
     // lasts jitterKeepS seconds (a late message or a short gap in the data does not drop a passed step)
-    checklist: { jitterCm: 2.0, jitterWindowS: 3, jitterHoldFactor: 1.5, jitterKeepS: 1.5 },
+    // the arm, sensor and abort test: the drones are armed on the ground and every sensor is read for senseS seconds together.
+    // A reading beyond these is not physically possible for a drone standing still (a yaw of 800 deg/s, say) and fails the test.
+    checklist: {
+      jitterCm: 2.0, jitterWindowS: 3, jitterHoldFactor: 1.5, jitterKeepS: 1.5,
+      sensors: {
+      senseS: 3, minOdom: 10, minImu: 5, // seconds read; the least position and IMU messages in that time
+      yawRateDps: 200, tiltRateDps: 300, // from the position messages: yaw, and roll or pitch, changing this fast
+      gyroDps: 400, // the IMU's angular rate, any axis
+      accelMin: 6, accelMax: 14, // m/s^2, the length of the IMU's acceleration at rest (g = 9.8; a real drone read 9.15)
+      tiltDeg: 30, speedMps: 1, jumpM: 0.3, // roll or pitch; speed; the position jumping between two messages
+      voltMin: 3, voltMax: 4.5, // V, one cell
+      },
+    },
 
     // pass / fail limits of the flight report (the separation limit is the controller's own, from limits.js)
     report: {

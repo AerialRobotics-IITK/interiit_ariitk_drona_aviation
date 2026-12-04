@@ -62,6 +62,12 @@ test('WAVE of the formation and of one drone: later values need the earlier ones
   assert.strictEqual(sent('WAVE', { kind: 'circle', size: '0.5' }), 'WAVE circle 0.5');
   assert.match(sent('WAVE', { kind: 'circle', time: '8' }), /^error: Give the radius/);
   assert.match(sent('WAVE', { kind: 'bob', size: '0.2', time: '4', count: '1.5' }), /^error/);
+  assert.strictEqual(sent('WAVE', { kind: 'spin' }), 'WAVE spin');
+  assert.strictEqual(sent('WAVE', { kind: 'spin', v: '0.8' }), 'WAVE spin 0.8');
+  assert.strictEqual(sent('WAVE', { kind: 'spin', v: '1', laps: '2' }), 'WAVE spin 1 2');
+  assert.match(sent('WAVE', { kind: 'spin', laps: '2' }), /^error: Give the speed factor/);
+  assert.match(sent('WAVE', { kind: 'spin', v: '1', laps: '1.5' }), /^error/);
+  assert.match(sent('WAVE', { kind: 'spin', v: '0' }), /^error/);
 });
 
 test('GOTO a point or another drone', () => {

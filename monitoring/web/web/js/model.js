@@ -44,7 +44,7 @@
 
   function emptyDrone(id) {
     return {
-      id, odom: null, track: null, fcu: null, battery: null,
+      id, odom: null, track: null, fcu: null, battery: null, imu: null, imuLog: [],
       flight: null, fault: 'NONE', cause: '', truth: null, mocapSpeed: null, evalError: null,
       // safety events from the log: frozen (reason), collision { t, other, on }, wallLimit { t, on },
       // pyramidLimit { t }, retreat { t }, proximity { t, other, cm, limitCm }, landing { t, code, reason }
@@ -229,6 +229,18 @@
       const mean = ['x', 'y', 'z'].map((k) => list.reduce((a, p) => a + p[k], 0) / list.length);
       const sq = list.reduce((a, p) => a + (p.x - mean[0]) ** 2 + (p.y - mean[1]) ** 2 + (p.z - mean[2]) ** 2, 0);
       return 100 * Math.sqrt(sq / list.length);
+    }
+
+    // the IMU of the flight controller: angular rate in deg/s, acceleration in m/s^2 (kept for the sensor check)
+    onImu(id, msg, now) {
+      const d = this.drones.get(id);
+      if (!d || !msg) return;
+      const w = msg.angular_velocity || {};
+      const a = msg.linear_acceleration || {};
+      const k = 180 / Math.PI;
+      d.imu = { t: now, gx: w.x * k, gy: w.y * k, gz: w.z * k, ax: a.x, ay: a.y, az: a.z };
+      d.imuLog.push(d.imu);
+      this.trim(d.imuLog, now);
     }
 
     onBattery(id, msg, now) {

@@ -92,6 +92,7 @@
       }
       ros.subscribe(T.fcu(k), 'magisros_msgs/msg/State', (m) => model.onFcu(k, m, now()), { throttle: 100, queue: 1 });
       ros.subscribe(T.battery(k), 'sensor_msgs/msg/BatteryState', (m) => model.onBattery(k, m, now()), { throttle: 500, queue: 1 });
+      ros.subscribe(T.imu(k), 'sensor_msgs/msg/Imu', (m) => model.onImu(k, m, now()), { throttle: 100, queue: 1 });
     }
     const C = cfg.camera;
     if (!C) return;
