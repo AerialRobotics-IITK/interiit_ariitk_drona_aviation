@@ -229,6 +229,10 @@ svg text { font-family: var(--font); }
 .r3 .fence { fill: none; stroke: var(--line2); stroke-width: 1.2; }
 .r3 .pyr { fill: none; stroke: var(--amber-line); stroke-width: 1; stroke-dasharray: 5 4; }
 .r3 .cview { fill: var(--amber-soft); stroke: var(--amber); stroke-width: 1.2; stroke-dasharray: 6 4; }
+.r3 .cam3d rect { fill: var(--bg); stroke: var(--line2); }
+.r3 .cam3d circle { fill: none; stroke: var(--g); stroke-width: 1.3; }
+.r3 .cam3d text { fill: var(--mute); }
+.r3 .cam3d .drop { fill: none; stroke: var(--line2); stroke-width: 1; stroke-dasharray: 2 4; }
 .r3 .cview.lo { fill: none; stroke: var(--amber-line); stroke-width: 0.8; stroke-dasharray: 2 4; }
 .r3 .tj { fill: none; stroke: var(--tj); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .r3 .tr { fill: none; stroke: var(--mute); stroke-width: 1.3; stroke-dasharray: 3 3; }

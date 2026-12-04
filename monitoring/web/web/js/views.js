@@ -268,6 +268,17 @@
     const size = clamp(Math.min(W, H) / 50, 8.5, 12.5);
     const P = orbitProjector(view, box, W, H, size * 2.4);
     let s = frame3d(P, box, { size }) + fence(P, L, DW.boundaries.altitude(model));
+    // the roof camera where the controller's pose puts it, with a drop line to the floor; nothing without a loaded pose
+    const cv = L.cameraView;
+    if (model.config.position === 'camera' && cv && cv.poseLoaded && cv.position) {
+      const [px, py, pz] = cv.position;
+      const [x, y] = P(px, py, pz);
+      const [fx, fy] = P(px, py, 0);
+      const k = size * 0.85;
+      s += `<g class="cam3d"><path class="drop" d="M${f1(x)} ${f1(y)}L${f1(fx)} ${f1(fy)}"/>` +
+        `<rect x="${f1(x - k)}" y="${f1(y - k)}" width="${f1(2 * k)}" height="${f1(2 * k)}"/><circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(k * 0.45)}"/>` +
+        `<text x="${f1(x + k + 5)}" y="${f1(y + size * 0.36)}" font-size="${f1(size)}">CAM ${pz.toFixed(2)} m</text></g>`;
+    }
     const drones = [...model.drones.values()].filter((d) => d.odom);
     const trail = (list, cls) => {
       let d = '';
