@@ -119,7 +119,7 @@ void Ekf2::reintegrate(double now, Quat& q, Vec3& v, Vec3& p) const {
     q = (q * quatExp(w * dt)).normalized();
     t = tb;
   }
-  if (now > t) p += v * (now - t);  // IMU gap: constant velocity (status() goes LOST after imu.timeout)
+  if (now > t) p += v * (now - t);  // IMU gap: constant velocity (camera only up to imu.camera_only_time, then LOST)
 }
 
 std::optional<Output> Ekf2::output(double now) const {
