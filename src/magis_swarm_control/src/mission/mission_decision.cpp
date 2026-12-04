@@ -1643,6 +1643,11 @@ void MissionDecision::startWaveCommand(const OperatorCommand& cmd, double now, M
       return;
     }
   }
+  if (cmd.spin && (existing_shape_ != "circle" || params_.wave.circle_mode != CircleMode::CONTINUOUS)) {
+    warn(existing_shape_ != "circle" ? "WAVE spin refused: the formation is a " + existing_shape_ + " (FORMATION <n> circle first)"
+                                     : std::string("WAVE spin refused: needs wave.circle_mode continuous"), out);
+    return;
+  }
   wave_kind_ = existing_shape_ == "circle" ? WaveKind::CIRCULAR : WaveKind::LINEAR;
   // WAVE k v: the linear wave (phase step, period) and the continuous circular wave (omega_z, ring speed); not rotate_once
   if ((cmd.z_k != 1.0 || cmd.speed != 1.0) && wave_kind_ == WaveKind::CIRCULAR && params_.wave.circle_mode != CircleMode::CONTINUOUS) {
@@ -1732,7 +1737,8 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
         break;
       }
       // WAVE k v: shape omega_z = k (N/2) omega, ring speed v x the fastest the drones follow (both 1 when not given)
-      high_.setRingWave(wave_command_.z_k, wave_command_.speed, static_cast<int>(participants_.size()));
+      if (wave_command_.spin) high_.setSpinWave(wave_command_.speed, wave_command_.spin_laps);
+      else high_.setRingWave(wave_command_.z_k, wave_command_.speed, static_cast<int>(participants_.size()));
       // line: phase step k x, period / v; anything else flies the yaml line values (rotate_once uses them too)
       if (wave_kind_ == WaveKind::LINEAR) high_.setLineWave(wave_command_.z_k, wave_command_.speed, static_cast<int>(participants_.size()));
       else high_.setLineWave(1.0, 1.0, static_cast<int>(participants_.size()));
@@ -1761,6 +1767,14 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
                                 " / v), peak speed " + fmt("%.3f", 6.283185307179586 * lw.amplitude / lw.period) +
                                 " m/s, " + std::to_string(w.cycles) + " cycles, phase step " + fmt("%.3f", lw.phaseStepFor(static_cast<int>(participants_.size()))) +
                                 " rad, ramp " + fmt("%.1f", w.ramp_time) + " s, max speed " + fmt("%.2f", w.max_speed) + " m/s");
+      } else if (wave_command_.spin) {
+        const WaveParams& sw = high_.waveParams();
+        const double om = high_.ringOmega(), r = high_.waveRadius();
+        out.log_lines.push_back("[WAVE] spin: N=" + std::to_string(high_.waveDrones()) + ", R=" + fmt("%.3f", r) + " m, omega " +
+                                fmt("%.3f", om) + " rad/s (speed v " + fmt("%.3g", wave_command_.speed) + ", " +
+                                fmt("%.1f", 6.283185307179586 / om) + " s per lap, " + std::to_string(sw.ring_laps) +
+                                " lap(s)), speed " + fmt("%.2f", r * om) + " m/s, heights fixed, whole wave " +
+                                fmt("%.1f", high_.waveDuration()) + " s");
       } else if (w.circle_mode == CircleMode::CONTINUOUS) {
         const int n = high_.waveDrones();
         const double kTwoPi = 6.283185307179586;
@@ -1847,6 +1861,7 @@ void MissionDecision::landDrone(DroneRecord& d, const char* caller, double now, 
                             (d.fault != FaultState::NONE ? std::string(toString(d.fault_cause)) + " (" + caller + ")" : std::string(caller)));
   changeFlight(d, FlightState::LANDING, caller, now, out);
   d.disarm_sent_at = -1.0;
+  d.land_stall = LandStall();
   if (!controlled) {
     firmwareLand(d, m.land_mode == LandMode::FIRMWARE ? std::string("land_mode firmware")
                                                       : std::string("no fresh odometry / FCU link, cannot hold x/y"), now, out);
@@ -1926,16 +1941,22 @@ void MissionDecision::updateLanding(double now, MissionOutput& out) {
     }
     if (r.land_controlled && r.disarm_sent_at < 0.0) {
       const double height = d.position.z() - r.start_position.z();
+      // standing on something above the disarm height: it no longer goes down although the reference stays below it
+      const bool stalled = d.odom_fresh && landingStalled(r.land_stall, now, d.position.z(), m.land_stall_drop, m.land_stall_time) &&
+                           height <= m.land_stall_height;
       if (!d.odom_fresh || !d.fcu.connected) {
         firmwareLand(r, !d.fcu.connected ? "FCU link lost during the controlled landing" : "odometry lost during the controlled landing",
                      now, out);
-      } else if (height <= m.land_disarm_height) {
+      } else if (height <= m.land_disarm_height || stalled) {
         r.controller = ControllerState::IDLE;   // release the sticks; magisros holds the throttle low once disarmed
         high_.clearHold(r.id);
         r.disarm_sent_at = now;
         out.actions.push_back({r.id, DroneAction::DISARM, 0.0});
-        out.log_lines.push_back(names_[r.id] + ": controlled landing: " + fmt("%.2f", height) + " m above the floor (<= " +
-                                fmt("%.2f", m.land_disarm_height) + " m), x/y error " +
+        out.log_lines.push_back(names_[r.id] + ": controlled landing: " + fmt("%.2f", height) + " m above the floor (" +
+                                (height <= m.land_disarm_height
+                                     ? "<= " + fmt("%.2f", m.land_disarm_height) + " m"
+                                     : "touched down: no further descent for " + fmt("%.1f", m.land_stall_time) + " s") +
+                                "), x/y error " +
                                 fmt("%.1f", 100.0 * (d.position.head<2>() - r.start_position.head<2>()).norm()) +
                                 " cm from the take-off point, DISARM");
       } else if (timeout) {
@@ -2001,7 +2022,7 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
                       f == FlightState::FORMATION_MAKING_LINEAR || f == FlightState::WAVE;
   if (!in_air || d.fault == FaultState::F2_EMERGENCY_STOP) return;   // on the ground / landing / killed: nothing to fall back from
   const std::string what = names_[d.id] + ": " + toString(ev.code) + (ev.detail.empty() ? "" : " (" + ev.detail + ")");
-  if (d.fault == FaultState::F1_FALLBACK) {   // one more cause while already in F1: keep the clock, note the cause
+  if (d.fault == FaultState::F1_FALLBACK && ev.code != FaultCode::OUT_OF_VIEW) {   // one more cause while already in F1: keep the clock, note the cause
     d.fault_cause = ev.code;
     out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        already in F1_FALLBACK: the cause changed, the fault_persist_time clock keeps running");
     return;
@@ -2017,13 +2038,15 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   // nobody holding x/y, out of the camera view, and two came down on the firmware alone.
   // ABOVE_CEILING: the same (still tracked); the force field and the wall of the ceiling did not bring it down, so the firmware's
   // altitude hold is not following the controller (2 Dec 2026: drone3 climbed from 1.0 to 1.5 m+ at 0.9 m/s while asked to descend).
-  const bool land_now = ev.code == FaultCode::LOW_BATTERY || ev.code == FaultCode::ABOVE_CEILING;
+  const bool land_now = ev.code == FaultCode::LOW_BATTERY || ev.code == FaultCode::ABOVE_CEILING ||
+                        ev.code == FaultCode::OUT_OF_VIEW;
   if (land_now) {
     out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: controlled landing at once from where it is (the drone is still tracked: the "
                             "controller is not released)");
   } else {
     d.controller = ControllerState::IDLE;   // rpty released: the firmware holds level and altitude
-    d.fault_hold_valid = high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
+    // a second dropout during the gentle return: the point it was returning to, not the point on the way
+    d.fault_hold_valid = high_.recoveryTarget(d.id, &d.fault_hold) || high_.lastReference(d.id, &d.fault_hold);   // where it should be: resumed when the fault clears (clearF1)
     high_.clearHold(d.id);
     out.log_lines.push_back("WARN [SAFETY] FAULT " + what + "\n        response: F1_FALLBACK: controller released (rpty off, the firmware holds level and altitude), hold point cleared;" +
                             "\n        the drone lands if the cause lasts " + fmt("%.1f", params_.safety.fault_persist_time) +
@@ -2047,8 +2070,10 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
     }
   }
   if (land_now)
-    landDrone(d, ev.code == FaultCode::LOW_BATTERY ? "low battery: controlled landing at once" : "above the ceiling: controlled landing at once", now,
-              out);
+    landDrone(d, ev.code == FaultCode::LOW_BATTERY    ? "low battery: controlled landing at once"
+                 : ev.code == FaultCode::OUT_OF_VIEW ? "outside the camera view: controlled landing at once"
+                                                     : "above the ceiling: controlled landing at once",
+              now, out);
   else if (circular_wave) landDrone(d, "fault in a circular wave: descends first", now, out);
 }
 
@@ -2097,7 +2122,7 @@ void MissionDecision::clearF1(const FaultEvent& ev, double now, MissionOutput& o
                 " cm), x/y kept: drifted " + fmt("%.0f", 100.0 * std::hypot(now_at.x() - d.fault_hold.x(), now_at.y() - d.fault_hold.y())) +
                 " cm > fault_return_max_xy";
     }
-    high_.setHold(d.id, hold);
+    high_.startRecovery(d.id, now_at, hold);   // from where it is, slowly, tilt limited: never a step it jumps at
   }
   d.fault_hold_valid = false;
   d.controller = ControllerState::ACTIVE;

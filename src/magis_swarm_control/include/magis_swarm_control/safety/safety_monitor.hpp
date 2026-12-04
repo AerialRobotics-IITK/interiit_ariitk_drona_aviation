@@ -29,6 +29,7 @@ class SafetyMonitor {
   std::vector<FaultCode> last_;   // cause reported last for each drone (NONE = no open fault)
   CameraView view_;               // for the ceiling of the camera view (ABOVE_CEILING)
   std::vector<double> above_since_;   // s, since when each drone is above the ceiling (-1 = below)
+  std::vector<double> out_since_, out_last_;   // s, first and latest fresh position past the view limit (-1 = inside)
 };
 
 }  // namespace magis_swarm_control

@@ -13,8 +13,8 @@ swarm_control_node:
                     # No inner velocity loop exists for z in althold mode (see thrust.cpp altHold), so this is the only
                     # damping there is; added 27 Nov after a real drone's altitude oscillated (~0.2 m, never settled).
                     # 28 Nov: kept 0.6 (0.6 to 1.0 equal in the simulation, 0.6 more robust to a higher plant gain).
-      max_vel_xy: 1.0 # m/s, maximum velocity in xy plane (ring wave needs R omega = 0.785 at R 1.5 + room to correct)
-      max_vel_z: 1.2 # m/s, maximum velocity along z axis (the clip of the z velocity set point, feed-forward + correction).
+      max_vel_xy: 0.5 # m/s, maximum velocity in xy plane (ring wave needs R omega = 0.785 at R 1.5 + room to correct)
+      max_vel_z: 0.7 # m/s, maximum velocity along z axis (the clip of the z velocity set point, feed-forward + correction).
                      # 29 Nov: 0.4 -> 1.2 for the ring wave (A 1.0 m, N 4, omega pi/6 needs 1.047 m/s + room to correct).
                      # In althold the stick clamp 1150..1980 us caps the request at +0.30 / -0.22 m/s anyway (thrust.hpp).
       # velocity PID (inner loop) -> acceleration
@@ -34,7 +34,7 @@ swarm_control_node:
         a0: 0.3 # m/s^2, acceleration scale
         r0: 0.15 # m, distance in which the pull grows by a factor e
         damping: 0.8 # 1/s, brake on the horizontal velocity (stops the pull from oscillating)
-      drag_ff_xy: 0.85 # 1/s, acceleration feed-forward = drag_ff_xy * velocity setpoint
+      drag_ff_xy: 0.35 # 1/s, acceleration feed-forward = drag_ff_xy * velocity setpoint
       # attitude
       max_tilt_deg: 20.0 # firmware limit is 20 deg, ~22 measured
       stick_per_deg: 14.0 # us per degree, only if the tilt map is empty

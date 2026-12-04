@@ -59,6 +59,9 @@ swarm_control_node:
                                  # ground effect can make the descent float, land_timeout then falls back to the firmware LAND;
                                  # the rocking drone's body origin rises < 3 cm, so still no false trigger)
       land_max_lead: 0.10        # m, the z reference stays at most this far below the measured z (it cannot wind up if the drone stalls)
+      land_stall_time: 1.5       # s, touchdown above land_disarm_height (the floor reads differently from spot to spot): no further
+      land_stall_drop: 0.03      #    descent (this much below the lowest z so far) for this long ...
+      land_stall_height: 0.25    #    ... at most this far above the take-off floor z -> DISARM (time 0 = off)
       script_arm_wait: 10.0 # s, scripted ARM waits this long after the node started, so every drone is READY_DISARMED first (typed ARM is not delayed)
       script_enabled: false # true: run the steps below in order, each one starts when the previous one is finished (ARM needs PREFLIGHT, TAKEOFF needs ARMED, FORMATION / WAVE / LAND need HOVER)
       script: ["ARM", "TAKEOFF", "FORMATION 4 line", "WAVE", "FORMATION 4 circle", "WAVE", "LAND"]   # "<COMMAND>", no times

@@ -57,11 +57,12 @@ struct SwarmSnapshot {  // one consistent copy of every drone per tick
 struct ReferencePoint {  // where a drone should be at time t
   Vec3 position = Vec3::Zero();      // m
   Vec3 velocity = Vec3::Zero();      // m/s, feed-forward
-  Vec3 acceleration = Vec3::Zero();  // m/s^2, feed-forward (project sends 0)
+  Vec3 acceleration = Vec3::Zero();  // m/s^2, feed-forward (GOTO and the circle waves)
   double yaw = 0.0;                  // rad
   double yaw_rate = 0.0;             // rad/s (project sends 0)
   double max_vel_xy = 0.0;           // m/s, extra horizontal speed cap while this reference is flown (0 = only low_level.max_vel_xy)
   double max_vel_z = 0.0;            // m/s, extra vertical speed cap (0 = only low_level.max_vel_z); set by the take-off climb
+  double max_tilt_deg = 0.0;         // deg, extra tilt limit (0 = only low_level.max_tilt_deg); the gentle return after a fault
 };
 
 enum class ZModeSetting { ALTHOLD, DIRECT };  // low_level_controller.yaml z_mode
@@ -74,6 +75,7 @@ enum class FaultCode {  // WHAT was detected (the response is FaultState)
   KILL_SWITCH,                        // -> F2 EMERGENCY_STOP
   LINK_LOST,                          // -> F1 (connected false / status too old)
   ABOVE_CEILING,                      // -> F1, controlled landing at once (above the camera view's ceiling, still tracked)
+  OUT_OF_VIEW,                         // -> controlled landing at once; F2 (kill) when no controlled landing is possible
   TOO_CLOSE, OFF_PATH, LAGGING        // freeze reasons only, never a fault state
 };
 
@@ -152,6 +154,10 @@ struct MissionParams {  // mission.yaml
   double land_speed;        // m/s, controlled descent rate (velocity feed-forward and the slope of the z reference)
   double land_disarm_height;  // m above the take-off floor z (start_position.z): at or below it the drone is disarmed
   double land_max_lead;     // m, the z reference is never further than this below the measured z (no wind-up when it stalls)
+  // controlled landing, the drone stands on something above the disarm height (floor reading differs from spot to spot)
+  double land_stall_time = 1.5;     // s, no further descent for this long -> DISARM; 0 = off
+  double land_stall_drop = 0.03;    // m, "further" = this much below the lowest z so far
+  double land_stall_height = 0.25;  // m above the take-off floor z, only at or below this
   bool script_enabled;                // run `script` after start
   double script_arm_wait;             // s, a scripted ARM is not sent before this long after the node started (drones need time to become ready)
   std::vector<std::string> script;    // "<seconds> <COMMAND...>", e.g. "40 FORMATION 4 circle"
@@ -306,6 +312,11 @@ struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in t
   bool ceiling_enabled = false;           // false: no ceiling (the old behaviour: height not limited by the view)
   double ceiling_z = 1.6;                 // m, world z of the ceiling ...
   double ceiling_min_below_camera = 1.0;  // m, ... but never closer than this below the camera (the view there is too small to fly in)
+  // the allowed area: four vertical walls at |x| = box_half_x, |y| = box_half_y around the world origin, treated like view edges
+  bool box_enabled = false;
+  double box_half_x = 1.30;               // m
+  double box_half_y = 1.30;               // m
+  double box_taper = 0.0;                 // m of half width lost per m of height (the half widths are at z = 0)
 };
 
 // safety.yaml takeoff_stagger: drones standing closer than min_gap_xy never take off in the same wave (safety/takeoff_stagger.hpp)
@@ -348,6 +359,9 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   bool signal_loss_enabled;   // SIGNAL_LOSS
   bool above_ceiling_enabled = false;   // ABOVE_CEILING: above the camera view's ceiling for above_ceiling_persist s -> lands at once
   double above_ceiling_persist = 1.0;   // s
+  bool out_of_view_enabled = false;     // OUT_OF_VIEW: more than out_of_view_distance past the camera view's edge for out_of_view_persist s
+  double out_of_view_distance = 0.10;   // m, horizontal
+  double out_of_view_persist = 0.3;     // s
   bool proximity_land_enabled;   // two airborne drones closer than proximity_land_distance both land
   double proximity_land_distance;   // m, centre to centre (3-D)
   double proximity_land_persist_time;   // s, the pair must stay closer than that this long before both land
@@ -362,6 +376,12 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   double t_freeze_max;        // s, frozen longer -> replan
   double fault_persist_time;  // s, F1 still present -> LANDING
   double fault_return_max_xy = 0.30;  // m, F1 cleared: x/y go back to the pre-fault reference within this (z always)
+  // F1 cleared: that way back is a gentle minimum-jerk move from where the drone is now, with its speed and tilt limited
+  double recover_speed = 0.20;        // m/s
+  double recover_accel = 0.30;        // m/s^2
+  double recover_min_time = 2.0;      // s, the limits last at least this long; 0 = off (the old step to the point)
+  double recover_max_vel_xy = 0.25;   // m/s, cap of the horizontal velocity set point meanwhile
+  double recover_max_tilt_deg = 8.0;  // deg, tilt limit meanwhile (not while the collision filter or camera view acts)
   FaultResponse fault_response;
   CollisionFilterParams collision;
   CameraViewParams view;

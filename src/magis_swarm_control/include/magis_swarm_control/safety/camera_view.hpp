@@ -10,6 +10,8 @@
 //   limit(p, v)    the hard wall: the outward speed through each edge is cut so the drone can always stop stop_margin inside it
 //                  (deceleration a_brake, lag of the velocity loop); closer than that, or outside, it is pushed back in. Idempotent,
 //                  like CameraCone::limit and GeofenceLimit::limit, so the node can sweep it together with the other limits.
+// THE ALLOWED AREA (box_enabled): four walls around the world origin (half widths at z = 0, narrowing by box_taper per m of height) count as edges too, so every method works on whichever
+// of the view and the area is nearer. Only with a valid view; cornersAt stays the view's own.
 // THE CEILING (ceiling_enabled): the top of the usable view, a horizontal plane at ceilingZ() = min(ceiling_z, camera z -
 // ceiling_min_below_camera). The higher a drone, the smaller the picture around it, and closer to the camera nothing fits: so it
 // gets the same field (a DOWNWARD push from field_width below the ceiling) and hard wall (the upward speed is cut so it stops
@@ -46,7 +48,8 @@ class CameraView {
 
  private:
   struct Edge {
-    Vec3 n = Vec3::Zero();    // unit normal of the plane through the camera centre, pointing OUT of the pyramid
+    Vec3 n = Vec3::Zero();    // unit normal of the plane, pointing OUT
+    Vec3 o = Vec3::Zero();    // a point of the plane (the camera centre for a view edge)
     double nxy = 0.0;         // length of its horizontal part
     Vec3 nh = Vec3::Zero();   // horizontal unit vector pointing out
     bool ok = false;          // false: the plane is nearly horizontal, the horizontal distance to it is meaningless
@@ -57,7 +60,7 @@ class CameraView {
   bool valid_ = false;
   Vec3 c_ = Vec3::Zero();      // camera centre
   Eigen::Matrix3d R_ = Eigen::Matrix3d::Identity();  // optical -> world
-  std::array<Edge, 4> edges_;
+  std::array<Edge, 8> edges_;   // 0..3 the view, 4..7 the walls of the allowed area (box)
   std::array<Vec3, 4> rays_;   // the corner rays (world axes), for cornersAt
 };
 
