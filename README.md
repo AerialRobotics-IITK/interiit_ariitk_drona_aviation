@@ -6,9 +6,9 @@ with vertical oscillation. One roof camera tracks an ArUco marker on each drone,
 The system has been tested in real life with **4** drones, the videos show **3**, and it scales up to **10** drones.
 
 <table>
-<tr><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Take-off"></a><br>Take-off</td><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Close take-off"></a><br>Close take-off</td><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Landing"></a><br>Landing</td></tr>
-<tr><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Line formation"></a><br>Line formation</td><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Line wave"></a><br>Line wave</td><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Circle formation"></a><br>Circle formation</td></tr>
-<tr><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Circle wave"></a><br>Circle wave</td><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Collision test"></a><br>Collision test</td><td align="center"><a href="docs/videos/Kittens_Talking_480p.mp4"><img src="docs/videos/Kittens_Talking.gif" width="260" alt="Geofence"></a><br>Geofence</td></tr>
+<tr><td align="center"><a href="docs/videos/takeoff.mp4"><img src="docs/videos/takeoff.gif" width="260" alt="Take-off"></a><br>Take-off</td><td align="center"><a href="docs/videos/close_takeoff.mp4"><img src="docs/videos/close_takeoff.gif" width="260" alt="Close take-off"></a><br>Close take-off</td><td align="center"><a href="docs/videos/landing.mp4"><img src="docs/videos/landing.gif" width="260" alt="Landing"></a><br>Landing</td></tr>
+<tr><td align="center"><a href="docs/videos/line_formation.mp4"><img src="docs/videos/line_formation.gif" width="260" alt="Line formation"></a><br>Line formation</td><td align="center"><a href="docs/videos/line_wave.mp4"><img src="docs/videos/line_wave.gif" width="260" alt="Line wave"></a><br>Line wave</td><td align="center"><a href="docs/videos/circle_formation.mp4"><img src="docs/videos/circle_formation.gif" width="260" alt="Circle formation"></a><br>Circle formation</td></tr>
+<tr><td align="center"><a href="docs/videos/circle_wave.mp4"><img src="docs/videos/circle_wave.gif" width="260" alt="Circle wave"></a><br>Circle wave</td><td align="center"><a href="docs/videos/drift_correction_1.mp4"><img src="docs/videos/drift_correction_1.gif" width="260" alt="Drift correction 1"></a><br>Drift correction 1</td><td align="center"><a href="docs/videos/drift_correction_2.mp4"><img src="docs/videos/drift_correction_2.gif" width="260" alt="Drift correction 2"></a><br>Drift correction 2</td></tr>
 </table>
 
 <p align="center">
@@ -46,6 +46,7 @@ Mocap can replace the camera, detector and filter. In Gazebo, the firmware built
 ├── logs/           output of runs (not committed)
 ├── report/         technical and performance reports
 ├── docs/           guides, images and videos
+├── *.sh            launchers run from here: swarm_up, swarm_controller, swarm_commands, vision_compare, analyze, console
 └── Dockerfile      application image and dependencies
 ```
 
@@ -139,7 +140,7 @@ sudo ufw allow 5600/udp
 roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM IP> udp_port:=-1 target_ip:=<this PC> drones:=1,2,3,4
 ```
 
-**Console from a second computer.** Open the address printed by `monitoring/web/run.sh`. Starting and stopping the swarm from
+**Console from a second computer.** Open the address printed by `./console.sh`. Starting and stopping the swarm from
 it needs the access code shown in the console pane. With `ufw`, run
 `sudo ufw allow from <its IP> to any port 8000,9090 proto tcp`. Anyone who reaches port 9090 can command the drones, so use a
 private network.
@@ -150,10 +151,10 @@ After the setup of section 3, start a four-drone simulation:
 
 ```bash
 sudo sysctl -w net.core.rmem_max=4194304 net.core.wmem_max=4194304   # buffers for the simulated camera
-./docker/scripts/swarm_up.sh gazebo_camera 1,2,3,4   # terminal 1: wait for the green READY bar
-./docker/scripts/swarm_controller.sh                 # terminal 2: controller and live status
-./docker/scripts/swarm_commands.sh                   # terminal 3: one pane per command
-./docker/scripts/swarm_up.sh stop                    # when finished
+./swarm_up.sh gazebo_camera 1,2,3,4   # terminal 1: wait for the green READY bar
+./swarm_controller.sh                 # terminal 2: controller and live status
+./swarm_commands.sh                   # terminal 3: one pane per command
+./swarm_up.sh stop                    # when finished
 ```
 
 ## 6. Run Simulations
@@ -165,7 +166,7 @@ Start the simulation as in section 5. Each command is sent after the previous on
 | 1. Line with wave | `ARM`, `TAKEOFF`, `FORMATION 4 line`, `WAVE`, `LAND` | 0.25 m, 5 s sine travelling along the line, quarter-cycle shift between neighbours, 3 cycles |
 | 2. Circle with oscillation | `ARM`, `TAKEOFF`, `FORMATION 4 circle`, `WAVE`, `LAND` | 2 turns of 12 s each, with 0.15 m up and down |
 
-Spacing is 0.60 m at 1.0 m height. `./docker/scripts/analyze.sh gazebo_camera` plots set point against actual position and
+Spacing is 0.60 m at 1.0 m height. `./analyze.sh gazebo_camera` plots set point against actual position and
 drone separation.
 
 ## 7. Real Drone Setup and Usage
@@ -184,9 +185,9 @@ Before each session, then fly either task with the sequences of section 6:
 make cam_check                             # camera sees the markers
 make drones_check                          # drones reachable
 make drones_live IDS=1,2,3,4               # propellers off: connected and allowed to arm
-./docker/scripts/swarm_up.sh real_camera 1,2,3,4     # terminal 1 (real_mocap for motion capture)
-./docker/scripts/swarm_controller.sh                 # terminal 2
-./docker/scripts/swarm_commands.sh                   # terminal 3
+./swarm_up.sh real_camera 1,2,3,4     # terminal 1 (real_mocap for motion capture)
+./swarm_controller.sh                 # terminal 2
+./swarm_commands.sh                   # terminal 3
 ```
 
 Start drones level with the nose along +x and keep the `KILL` pane open. With motion capture there is no camera view; set
@@ -198,8 +199,8 @@ The web console starts the same scripts and sends the same commands. Build it on
 http://localhost:8000:
 
 ```bash
-monitoring/web/run.sh build
-monitoring/web/run.sh
+./console.sh build
+./console.sh
 ```
 
 The screenshots below are from a Gazebo simulation run with two drones: line formation, wave and landing (4 December 2026).
@@ -242,8 +243,8 @@ Pressing a command key opens its box; pressing it again sends the command with t
 
 | Symptom | Action |
 |---|---|
-| `STOPPED at <step>` on start-up | read the log in `logs/system/`, run `./docker/scripts/swarm_up.sh stop`, start again |
-| container or session already running | `./docker/scripts/swarm_up.sh stop` or `make stop` |
+| `STOPPED at <step>` on start-up | read the log in `logs/system/`, run `./swarm_up.sh stop`, start again |
+| container or session already running | `./swarm_up.sh stop` or `make stop` |
 | no topics visible | use the run scripts' domain: `ROS_DOMAIN_ID=21 make dev` |
 | drone not reachable | check the router Wi-Fi and the address with `make drones_check`; only one program may hold port 23 |
 | marker not detected | check print size, white margin, light, focus and that the drone is in the picture |
