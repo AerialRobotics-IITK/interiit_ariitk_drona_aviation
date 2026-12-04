@@ -202,7 +202,7 @@ monitoring/web/run.sh build
 monitoring/web/run.sh
 ```
 
-The screenshots below show the console with its built-in demo data.
+The screenshots below are from a Gazebo simulation run with two drones: line formation, wave and landing (4 December 2026).
 
 **Pre-flight checklist** with the state of each drone:
 
@@ -212,7 +212,7 @@ The screenshots below show the console with its built-in demo data.
 
 <p align="center"><img src="docs/images/console_flight.png" width="900" alt="Flight screen with 3D view, swarm state, plots and command buttons"></p>
 
-**Flight report** with a replay of each round:
+**Flight report** with a replay of each round; its verdict for this run counts one exceeded limit:
 
 <p align="center"><img src="docs/images/console_report.png" width="900" alt="Report screen with pass verdict and spatial replay"></p>
 
@@ -258,6 +258,7 @@ Pressing a command key opens its box; pressing it again sends the command with t
 |---|---|---|
 | Software | `make build`, `make test` | 19 packages built; 87 pytest tests and 133 gtests passed |
 | Simulation | filter against Gazebo truth, four drones | 3.6 mm RMS position error |
+| Simulation | two drones, line formation and wave (4 December) | 2.8 to 3.4 cm RMS position error in hover, formation and wave |
 | Real drone, mocap | one drone, 60 s hover | 0.03 m RMS error per axis |
 | Real drone, mocap | one drone, up-down wave  | 0.02 m RMS height error |
 
