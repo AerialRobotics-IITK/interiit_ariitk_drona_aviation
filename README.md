@@ -46,7 +46,7 @@ Mocap can replace the camera, detector and filter. In Gazebo, the firmware built
 ├── logs/           output of runs (not committed)
 ├── report/         technical and performance reports
 ├── docs/           guides, images and videos
-├── *.sh            launchers run from here: swarm_up, swarm_controller, swarm_commands, vision_compare, analyze, console
+├── *.sh            launchers run from here: swarm_up, swarm_controller, swarm_commands, vision_compare, analyze, run
 └── Dockerfile      application image and dependencies
 ```
 
@@ -140,7 +140,7 @@ sudo ufw allow 5600/udp
 roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM IP> udp_port:=-1 target_ip:=<this PC> drones:=1,2,3,4
 ```
 
-**Console from a second computer.** Open the address printed by `./console.sh`. Starting and stopping the swarm from
+**Console from a second computer.** Open the address printed by `./run.sh`. Starting and stopping the swarm from
 it needs the access code shown in the console pane. With `ufw`, run
 `sudo ufw allow from <its IP> to any port 8000,9090 proto tcp`. Anyone who reaches port 9090 can command the drones, so use a
 private network.
@@ -199,8 +199,8 @@ The web console starts the same scripts and sends the same commands. Build it on
 http://localhost:8000:
 
 ```bash
-./console.sh build
-./console.sh
+./run.sh build
+./run.sh
 ```
 
 The screenshots below are from a Gazebo simulation run with two drones: line formation, wave and landing (4 December 2026).
