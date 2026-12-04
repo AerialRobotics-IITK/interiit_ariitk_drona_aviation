@@ -205,7 +205,8 @@
         const known = d.fcu && model.connected && now - d.fcu.t <= 1.5;
         const low = known && d.fcu.low_battery;
         setClass(q('.batt'), `batt ${known ? (low ? 'bad' : 'good') : ''}`);
-        setText(q('.batt b'), known ? (low ? 'LOW' : 'OK') : '—');
+        const volts = d.battery && d.battery.voltage > 0 ? ` - ${d.battery.voltage.toFixed(1)}V` : '';
+        setText(q('.batt b'), known ? `${low ? 'LOW' : 'OK'}${volts}` : '—');
         q('.batt').title = d.battery && d.battery.voltage > 0 ? `${d.battery.voltage.toFixed(2)} V` : 'no voltage reading';
         setText(q('.state'), st.label);
         const o = d.odom;
