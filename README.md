@@ -62,37 +62,48 @@ Mocap can replace the camera, detector and filter. In Gazebo, the firmware built
 
 ## 2. Requirements
 
-| Component | Where | Minimum version | Other versions |
-|---|---|---|---|
-| Ubuntu with a desktop | host | 24.04 | |
-| Docker, usable without `sudo` | host | 29.10 | newer (29.10+) |
-| tmux | host | 3.4 | newer (3.4+) |
-| ROS 2 | image | Foxy | Foxy only |
-| Gazebo | image | 11 | 11.x only (11.11.0 used) |
-| Ubuntu inside the image | image | 20.04 | 20.04 only |
-| CMake | image | 3.10 | 3.10+ (3.16.3 used) |
-| C++ compiler | image | C++17 | GCC 9.4.0 used |
-| Python | image, host | 3.8 | 3.8+ (3.12.3 on the host) |
-| OpenCV with `aruco` | image, host | 4.2 | 4.2+ (4.6.0 on the host) |
-| NumPy | image, host | 1.17.4 | up to 1.x (1.26.4 on the host); not 2.x |
-| SciPy (camera calibration) | host | 1.11.4 | newer (1.11.4+) |
-| PyYAML | image, host | 5.3.1 | 5.3.1+ (6.0.1 on the host) |
-| Matplotlib (plots) | image | 3.1.2 | 3.1.2+ |
-| Eigen | image | 3.3.7 | 3.3.7+ |
-| Node.js (console tests only) | host | 18 | 18+ (22 used) |
-| `gcc-arm-none-eabi` (drone firmware only) | host | distribution package | |
+Only these are installed on your computer. ROS 2 Foxy, Gazebo 11, OpenCV, Eigen and the rest are inside the Docker
+image (`make docker`), so their versions don't matter on the host.
 
-The image versions are fixed by the `Dockerfile` and need no installation. Host minimums are the versions tested.
+| On your computer | Version tested | Needed for |
+|---|---|---|
+| Linux with a desktop (X11) | Ubuntu 24.04 | everything |
+| Docker, usable without `sudo` | 29.10 | everything |
+| tmux | 3.4 | `./run.sh`, `./swarm_up.sh` |
+| Python 3 with NumPy, PyYAML, OpenCV (with `aruco`) | 3.12, NumPy 1.26, PyYAML 6.0, OpenCV 4.6 | helper scripts, camera checks |
+| SciPy | 1.11 | camera calibration only |
+| `v4l-utils` | distribution package | USB camera only |
+| Node.js | 18+ | `./run.sh test` only |
+| `gcc-arm-none-eabi` | distribution package | building drone firmware only |
 
-Hardware: Pluto 1.2 drones with a 6 cm ArUco marker each, an Arducam camera on a Jetson Orin Nano mounted at the roof, and a
-Wi-Fi router. A Qualisys motion-capture system is optional. An internet connection is needed to build the image.
+```bash
+sudo apt-get install tmux v4l-utils python3-numpy python3-yaml python3-opencv python3-scipy
+```
+
+**Other Linux distributions** (Debian, Fedora, Arch, ...) should work: install the same packages with your package manager.
+Only Ubuntu 24.04 has been tested.
+
+**Windows** is not supported natively: the scripts are bash, and the containers use host networking and X11. WSL2 with
+Ubuntu (and Docker inside WSL or Docker Desktop with the WSL backend) can run the simulation (WSLg shows Gazebo), but this
+is untested. For real drones use a Linux PC: the drone TCP links, the camera UDP stream and USB cameras don't reach the
+containers reliably through WSL2. **macOS** is not supported for the same reasons.
+
+Hardware:
+
+* Pluto 1.2 drones, each with a 6 cm ArUco marker.
+* One roof camera, looking straight down from the room centre, either:
+  * an Arducam camera on a Jetson Orin Nano, streaming over Ethernet (the setup used for the results), or
+  * a USB webcam, such as a Logitech C920, plugged into this computer with an active USB cable (`MODE=usb`, section 7.3).
+* A Wi-Fi router for the drones.
+* Optional: a Qualisys motion-capture system.
+
+An internet connection is needed to build the image.
 
 ## 3. Setup and Configurations
 
 Commands run from the repository root.
 
 ```bash
-sudo apt-get install tmux v4l-utils
 make docker && make build        # image, then workspace and PC firmware
 make test                        # unit tests
 ```
@@ -114,7 +125,7 @@ on `/swarm/command`.
 | Link | Address or port |
 |---|---|
 | drones, over the Wi-Fi router | TCP 23 on each drone, addresses in `config/drones.yaml` |
-| roof camera, over Ethernet | Jetson `192.168.10.2` to computer `192.168.10.1`, UDP 5600 |
+| roof camera, Jetson over Ethernet | Jetson `192.168.10.2` to computer `192.168.10.1`, UDP 5600 (a USB webcam needs no network) |
 | motion capture, from the lab PC | UDP 5555 |
 | web console | ports 8000 and 9090 |
 
@@ -122,7 +133,8 @@ on `/swarm/command`.
 `+++AT STA <ssid> <password>`, power-cycle it, and enter its `ip` and `mac` in `config/drones.yaml`. Reserve each address
 in the router.
 
-**Camera.** Set up the Ethernet port once, replacing `enp2s0` with its name:
+**Camera (Jetson + Arducam over Ethernet only; a USB webcam needs none of this).** Set up the Ethernet port once,
+replacing `enp2s0` with its name (`ip link` lists the ports):
 
 ```bash
 sudo nmcli con add type ethernet ifname enp2s0 con-name pole ipv4.method manual \
@@ -146,66 +158,167 @@ private network.
 
 ## 5. Quick Start
 
-After the setup of section 3, start a four-drone simulation:
+Everything runs from the repository root. The first time only (needs internet):
 
 ```bash
-./run.sh   # for using Dashboard, for stopping the simulation, use ./run.sh stop
+sudo apt-get install tmux v4l-utils python3-numpy python3-yaml python3-opencv python3-scipy
+make docker          # the Docker image
+make build           # the code and the PC firmware (again after every git pull)
+./run.sh build       # the web console image
 ```
 
-or alternatively,
+Then fly a simulated swarm from the web page:
+
+```bash
+./run.sh             # opens a tmux session and the console; open http://localhost:8000
+```
+
+1. On the page choose the use case **gazebo_camera** and the drones (for example `1,2,3,4`), press **Start**, and wait
+   until every pre-flight check is green.
+2. Press `A` (arm), `T` (take off), `N` (line) or `C` (circle), `W` (wave), `L` (land). Each key opens a box; press it
+   again to send. `K` is the emergency stop.
+3. When finished:
+
+```bash
+./run.sh stop                   # stops the swarm, the console and the tmux session
+./analyze.sh gazebo_camera      # graphs of the run you just flew (section 6.2)
+```
+
+| Command | What it does |
+|---|---|
+| `./run.sh build` | builds the web console image (once) |
+| `./run.sh` | starts the console and the swarm panes in tmux; run it again to come back to the session |
+| `./run.sh stop` | stops everything (for real drones it asks first) |
+| `./run.sh demo` | the web page only, with made-up data, to try the buttons |
+| `./run.sh test` | tests of the console |
+| `./analyze.sh <use case>` | graphs of the newest recorded run of that use case |
+| `./swarm_up.sh`, `./swarm_controller.sh`, `./swarm_commands.sh` | the same system without the web page, one terminal each (section 6.1) |
+
+The use cases, chosen on the web page or given to `./swarm_up.sh`:
+
+| Use case | Position from | Flies? |
+|---|---|---|
+| `gazebo_camera` | the simulated roof camera (1 to 10 drones) | yes, in Gazebo |
+| `real_camera` | the real roof camera and the ArUco markers | yes |
+| `real_mocap` | the lab motion capture | yes |
+| `real_mocap_camera` | the camera flies, the mocap only records for comparison | yes |
+| `vision_test` | camera compared with mocap | no |
+
+Drone number K always means ArUco marker K on the drone, the entry `aruco_id: K` in `config/drones.yaml` and `/droneK` in ROS.
+
+## 6. Run Simulations
+
+### 6.1 The two tasks
+
+Start as in section 5 (`./run.sh`, use case `gazebo_camera`) or, without the web page, in three terminals:
 
 ```bash
 sudo sysctl -w net.core.rmem_max=4194304 net.core.wmem_max=4194304   # buffers for the simulated camera
 ./swarm_up.sh gazebo_camera 1,2,3,4   # terminal 1: wait for the green READY bar
 ./swarm_controller.sh                 # terminal 2: controller and live status
-./swarm_commands.sh                   # terminal 3: one pane per command
+./swarm_commands.sh                   # terminal 3: one pane per command, type it and press Enter
 ./swarm_up.sh stop                    # when finished
 ```
 
-## 6. Run Simulations
-
-Start the simulation as in section 5. Each command is sent after the previous one has finished.
+Send each command after the previous one has finished:
 
 | Task | Command sequence | Motion |
 |---|---|---|
 | 1. Line with wave | `ARM`, `TAKEOFF`, `FORMATION 4 line`, `WAVE`, `LAND` | 0.25 m, 5 s sine travelling along the line, quarter-cycle shift between neighbours, 3 cycles |
 | 2. Circle with oscillation | `ARM`, `TAKEOFF`, `FORMATION 4 circle`, `WAVE`, `LAND` | 2 turns of 12 s each, with 0.15 m up and down |
 
-Spacing is 0.60 m at 1.0 m height. `./analyze.sh gazebo_camera` plots set point against actual position and
-drone separation.
+Spacing is 0.60 m at 1.0 m height. Give a run a name with `./swarm_up.sh gazebo_camera 1,2 RUN_NAME=test_one`.
+
+### 6.2 Analyse a run
+
+Every run started by `./run.sh` or `./swarm_up.sh` is recorded by itself into
+`logs/<simulation|hardware>/<use case>/<time>[_<name>]/`. After the run:
+
+```bash
+./analyze.sh gazebo_camera              # newest run of that use case
+./analyze.sh real_camera test_one       # the run whose folder name contains test_one
+./analyze.sh real_camera T=10:40        # only seconds 10 to 40
+./analyze.sh real_camera drones=2       # only drone 2
+./analyze.sh list                       # every recorded run
+```
+
+The graphs (set point against actual position, commands, paths, sensors, EKF against mocap, and the separation between
+drones) go to `<run folder>/plots/`, with the RMS and maximum errors in `plots/summary.txt`.
 
 ## 7. Real Drone Setup and Usage
 
-Prepare once, after the network setup of section 4. Put the marker flat on each drone, top edge toward the nose. The
-calibration boards are in `localization/calibration/boards/`.
+Do steps 7.1 to 7.4 once, after the network setup of section 4. Then do 7.5 to 7.7 every session.
+
+### 7.1 Drones
+
+1. Flash the firmware: `make fw && make flash`.
+2. Put each drone on the router (section 4, **Drones**) and write its `ip` and `mac` under its `aruco_id` in
+   `config/drones.yaml`. Set `enabled: true` for the drones you use by default.
+3. Check: `make drones_check` reports every drone reachable and warns if an address moved.
+
+### 7.2 Markers
+
+1. Print `localization/calibration/boards/drone_markers_3x3_6cm_A4.pdf` at 100 % (no "fit to page").
+2. Glue marker K flat on drone K, top edge toward the nose.
+3. Measure the black square with calipers and write it into `config/markers.yaml` (`drone_marker_cm`, default `6.0`).
+   A size that is 2 % wrong puts the drone about 6 cm off in height.
+
+### 7.3 Camera
+
+Mount the camera flat on the roof centre, lens straight down.
+
+* **Jetson camera over Ethernet** (default): set up the Ethernet port as in section 4, power the Jetson, wait 40 s,
+  then `ping 192.168.10.2`.
+* **USB camera (C920)**: plug it in with an active USB cable and add `MODE=usb` to the camera commands, or set
+  `mode: usb` in `config/localization/camera_driver/camera_driver.yaml`.
+
+With `mode: auto` (the default) the Jetson is used if its frames arrive, else the USB camera. Check the picture and the
+markers with `make cam_check`.
+
+### 7.4 Calibrate the camera
+
+Print the boards in `localization/calibration/boards/` at 100 % and glue them flat on something stiff. Then:
 
 ```bash
-make fw && make flash                      # firmware
-make calibrate && make calibration_ext     # camera lens, then camera pose (first board placement = room origin)
+make stop                 # nothing else may hold the camera
+make calibrate            # lens: move the chessboard (chessboard_10x7_25mm_A4) until all bars are green,
+                          #       then CALIBRATE, SAVE, close the window   (USB camera: make calibrate MODE=usb)
+make calibration_ext      # pose in the room: lay the ChArUco board (charuco_7x5_85mm_drone_A1) flat on the
+                          #       floor at the centre, then near the four picture corners, then raised; type done
 ```
 
-Before each session, then fly either task with the sequences of section 6:
+On a new PC with the same camera you can skip the lens step:
+`mkdir -p ~/.magis/cameras && cp config/localization/calibration/lens/cam1_*.yaml ~/.magis/cameras/`.
+Repeat `make calibration_ext` whenever the camera moves. Details: `localization/calibration/README.md`.
+
+### 7.5 Checks before each session
 
 ```bash
-make cam_check                             # camera sees the markers
-make drones_check                          # drones reachable
-make drones_live IDS=1,2,3,4               # propellers off: connected and allowed to arm
-./swarm_up.sh real_camera 1,2,3,4     # terminal 1 (real_mocap for motion capture)
-./swarm_controller.sh                 # terminal 2
-./swarm_commands.sh                   # terminal 3
+make cam_check                  # camera sees the markers
+make drones_check               # drones reachable
+make drones_live IDS=1,2,3,4    # propellers off: connected and allowed to arm
 ```
 
-Start drones level with the nose along +x and keep the `KILL` pane open.
+### 7.6 Fly
+
+Place the drones level on the floor in the camera view, nose along +x, spread apart. Then either:
+
+* **Web console:** `./run.sh`, open http://localhost:8000, choose `real_camera` (or `real_mocap`) and the drones,
+  press **Start**, go through the pre-flight checklist and fly with the keys of section 8.
+* **Terminals:** `./swarm_up.sh real_camera 1,2,3,4`, `./swarm_controller.sh`, `./swarm_commands.sh`, then the command
+  sequences of section 6.1.
+
+Keep the `KILL` pane (or the `K` key) ready. Stop with `./run.sh stop` or `./swarm_up.sh stop`.
+
+### 7.7 Analyse
+
+```bash
+./analyze.sh real_camera        # or real_mocap, real_mocap_camera, vision_test
+```
 
 ## 8. Dashboard and Controls
 
-The web console starts the same scripts and sends the same commands. Build it once, then start it and open
-http://localhost:8000:
-
-```bash
-./run.sh build
-./run.sh
-```
+The web console (`./run.sh`, then http://localhost:8000) starts the same scripts and sends the same commands.
 
 The screenshots below are from a Gazebo simulation run with two drones: line formation, wave and landing (4 December 2026).
 
