@@ -128,6 +128,7 @@ Ekf2Params readEkf2Params(ParamReader& r) {
   r.get("imu.nominal_rate", imu.nominal_rate);
   r.get("imu.timeout", imu.timeout);
   r.get("imu.max_gap", imu.max_gap);
+  r.get("imu.restart_gap", imu.restart_gap);
 
   CameraParams& c = p.camera;
   r.get("camera.rate_limit", c.rate_limit);

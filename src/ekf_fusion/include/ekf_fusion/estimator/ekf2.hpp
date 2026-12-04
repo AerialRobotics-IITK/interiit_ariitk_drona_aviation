@@ -84,6 +84,7 @@ class Ekf2 {
   // ---- ekf2.cpp: queueing, initialisation, prediction, lifecycle
   void push(Event e);
   void tryInit(double t_target);
+  void restart();  // back to INIT, as new (counters and the camera delay horizon are kept)
   void imuAt(double t, Vec3& gyro, Vec3& accel) const;
   bool imuGap(double ta, double tb) const;  // no IMU sample around [ta, tb] for longer than imu.max_gap
   void predictTo(double t_end);
