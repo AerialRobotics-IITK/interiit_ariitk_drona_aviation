@@ -95,7 +95,6 @@ Commands run from the repository root.
 sudo apt-get install tmux v4l-utils
 make docker && make build        # image, then workspace and PC firmware
 make test                        # unit tests
-make docker_app                  # standalone image with the application built in
 ```
 
 | Setting | File in `config/` |
@@ -150,6 +149,12 @@ private network.
 After the setup of section 3, start a four-drone simulation:
 
 ```bash
+./run.sh   # for using Dashboard, for stopping the simulation, use ./run.sh stop
+```
+
+or alternatively,
+
+```bash
 sudo sysctl -w net.core.rmem_max=4194304 net.core.wmem_max=4194304   # buffers for the simulated camera
 ./swarm_up.sh gazebo_camera 1,2,3,4   # terminal 1: wait for the green READY bar
 ./swarm_controller.sh                 # terminal 2: controller and live status
@@ -190,8 +195,7 @@ make drones_live IDS=1,2,3,4               # propellers off: connected and allow
 ./swarm_commands.sh                   # terminal 3
 ```
 
-Start drones level with the nose along +x and keep the `KILL` pane open. With motion capture there is no camera view; set
-`swarm.arena_enabled: true` in `config/safety/arena.yaml` and its limits to keep a boundary.
+Start drones level with the nose along +x and keep the `KILL` pane open.
 
 ## 8. Dashboard and Controls
 
@@ -239,6 +243,11 @@ Pressing a command key opens its box; pressing it again sends the command with t
 
 `KILL` (all drones) or `KILL <id>`, typed in the `KILL` pane, is the emergency stop: it cuts the motors, so flying drones fall.
 
+Other features of the console:
+* Pre-flight step 9 arms the drones, reads every sensor of every drone together for 3 s (yaw and tilt rates, gyro, accelerometer, speed, battery voltage), aborts and checks that every drone disarms. A reading no standing drone can give disarms at once and fails the step; the operator can then rerun it or choose **Force continue**.
+* The Wave popup has a **Circle formation: turn the ring** option, which sends `WAVE spin`.
+* The drone cards show the battery voltage next to OK or LOW.
+
 ## 9. Troubleshooting
 
 | Symptom | Action |
@@ -259,7 +268,7 @@ Pressing a command key opens its box; pressing it again sends the command with t
 |---|---|---|
 | Software | `make build`, `make test` | 19 packages built; 87 pytest tests and 137 gtests passed |
 | Simulation | filter against Gazebo truth, four drones | 3.6 mm RMS position error |
-| Simulation | two drones, line formation and wave (4 December) | 2.8 to 3.4 cm RMS position error in hover, formation and wave |
+| Simulation | two drones, line and circle tasks with waves, current code (5 December) | 2.3 to 2.4 cm RMS position error in hover, 1.2 to 2.3 cm in formations, 3.1 to 3.5 cm in waves; closest centre distance 0.55 m |
 | Real drone, mocap | one drone, 60 s hover | 0.03 m RMS error per axis |
 | Real drone, mocap | one drone, up-down wave  | 0.02 m RMS height error |
 
