@@ -155,7 +155,18 @@ void Ekf2::fuseCamera(const Event& e) {
     innov(0) = wrapPi(s.yaw - yawFromQuat(q_));
     Eigen::MatrixXd Ry(1, 1);
     Ry(0, 0) = std::max(c.yaw_noise * c.yaw_noise, s.var_yaw);
-    fuse(counters_.cam_yaw, ratio_yaw_, Hy, innov, Ry, c.yaw_gate);  // 3 sigma: catches the 180 deg flips
+    if (fuse(counters_.cam_yaw, ratio_yaw_, Hy, innov, Ry, c.yaw_gate)) {  // 3 sigma: catches the 180 deg flips
+      t_first_yaw_reject_ = -1.0;
+      yaw_rejected_.clear();
+    } else {
+      // the yaw rescue (like the xy reject timeout): rejected for yaw_reject_timeout, the innovations agree with each
+      // other -> the estimate is wrong, not the camera (a 180 deg flip is a single frame or alternates)
+      if (t_first_yaw_reject_ < 0.0) t_first_yaw_reject_ = s.t;
+      yaw_rejected_.push_back(innov(0));
+      if (yaw_rejected_.size() > 60) yaw_rejected_.erase(yaw_rejected_.begin(), yaw_rejected_.begin() + 30);
+      double median = 0.0;
+      if (s.t - t_first_yaw_reject_ > prm_.lifecycle.yaw_reject_timeout && consistentYaw(median)) resetYaw(median, Ry(0, 0));
+    }
   }
   if (c.use_velocity && s.has_velocity) {
     Eigen::MatrixXd Hv = Eigen::MatrixXd::Zero(3, kStates);
@@ -247,6 +258,37 @@ bool Ekf2::consistentMedian(const std::vector<CameraSample>& frames, size_t n_ma
   median.position = m;
   median.has_velocity = false;
   return true;
+}
+
+// median of the latest (<= 15) rejected yaw innovations, if >= 5 and >= 80 % lie within yaw_reset_spread of it
+bool Ekf2::consistentYaw(double& median) const {
+  const size_t n = std::min<size_t>(yaw_rejected_.size(), 15);
+  if (n < 5) return false;
+  std::vector<double> v(yaw_rejected_.end() - static_cast<long>(n), yaw_rejected_.end());
+  const double ref = v.back();
+  for (double& x : v) x = ref + wrapPi(x - ref);  // unwrap around the newest (no jump across +-pi)
+  std::vector<double> sorted = v;
+  std::nth_element(sorted.begin(), sorted.begin() + static_cast<long>(n / 2), sorted.end());
+  const double m = sorted[n / 2];
+  size_t close = 0;
+  for (double x : v)
+    if (std::fabs(x - m) < prm_.lifecycle.yaw_reset_spread) close++;
+  if (close * 10 < n * 8) return false;
+  median = wrapPi(m);
+  return true;
+}
+
+// rotate the attitude about the world z by the median innovation (the same global error the updates inject); the yaw
+// variance from the camera, its cross-covariances cleared (ekf2 resetQuatStateYaw)
+void Ekf2::resetYaw(double delta, double r_yaw) {
+  q_ = (quatExp(Vec3(0.0, 0.0, delta)) * q_).normalized();
+  P_.row(kAtt + 2).setZero();
+  P_.col(kAtt + 2).setZero();
+  P_(kAtt + 2, kAtt + 2) = 4.0 * r_yaw;
+  t_first_yaw_reject_ = -1.0;
+  yaw_rejected_.clear();
+  counters_.yaw_resets++;
+  resetOutput();
 }
 
 // Position (and, after a LOST track, velocity) reset to the camera; attitude and biases kept, cross-covariances

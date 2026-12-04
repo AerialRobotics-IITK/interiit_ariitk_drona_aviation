@@ -25,6 +25,13 @@ ekf2_node:
       max_gap: 0.1                      # s
       restart_gap: 5.0                  # s, IMU back after a longer silence (battery change): drop the whole state and
                                         # initialise again from the camera (the old tilt / biases are not true any more)
+      # IMU silent > timeout but the camera fresh (<= lifecycle.coast_warn old): keep publishing on the camera alone
+      # (constant velocity + camera fusion, status COASTING) up to this long, then LOST. Real flights 4 Dec: the drone's
+      # TCP link stalls ~1.0 s (IMU, attitude, state) while the camera runs on -> ODOM_LOST every time. <= timeout = off.
+      camera_only_time: 2.0             # s
+      # yaw random walk while the IMU is silent: the drone may keep turning on its last yaw command (5 Dec, drone2: the
+      # yaw stayed frozen at -17 deg while the camera saw it turn to +33 deg, every camera yaw then failed the gate)
+      gap_yaw_rate: 1.0                 # rad/s (= max_yaw_rate of the controller)
 
     camera:
       rate_limit: 0.0                   # Hz, 0 = every sample
@@ -134,3 +141,8 @@ ekf2_node:
       # camera xy keeps failing the gate while frames arrive (the estimate drifted away, e.g. after outliers): reset
       # the position to the camera after this long (PX4: position fusion timeout -> reset). Found by the fault campaign.
       reject_timeout: 0.3                # s
+      # the same rescue for the yaw: camera yaw rejected this long but consistent (>= 80 % of the innovations within
+      # yaw_reset_spread of their median, so not 180 deg flips) -> yaw reset to the camera. 5 Dec, drone4: a gyro glitch
+      # at spin-up (on the floor) put the yaw 50 deg off, the 3-sigma gate then refused every camera yaw, the drone flew off.
+      yaw_reject_timeout: 0.3            # s
+      yaw_reset_spread: 0.17             # rad (10 deg)

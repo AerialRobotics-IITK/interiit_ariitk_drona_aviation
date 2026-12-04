@@ -71,8 +71,79 @@ TEST(Faults, CameraOffForGoodStopsTheOutput) {
 }
 
 TEST(Faults, ImuOffStopsTheOutput) {
+  // camera only (COASTING) up to imu.camera_only_time (2.0 s), then LOST and silent
   const FaultRun r = fly({"faults.imu.off_after=10.0"}, {}, 20.0);
-  EXPECT_LT(r.out.back().t, 10.0 + 0.5 + 0.1);  // imu.timeout
+  EXPECT_GT(r.out.back().t, 10.0 + 1.5);
+  EXPECT_LT(r.out.back().t, 10.0 + 2.0 + 0.1);
+  const FaultRun off = fly({"faults.imu.off_after=10.0"}, {"imu.camera_only_time=0.0"}, 20.0);  // off: imu.timeout
+  EXPECT_LT(off.out.back().t, 10.0 + 0.5 + 0.1);
+}
+
+TEST(Faults, ImuStallKeepsPublishingOnTheCamera) {
+  // the real failure of 4 Dec: the drone's TCP link stalls ~1 s (no IMU) while the camera runs on
+  const FaultRun r = fly({"faults.imu.dropouts=[10.0,11.0]"}, {}, 20.0);
+  double worst_gap = 0.0;
+  for (size_t i = 1; i < r.out.size(); ++i)
+    if (r.out[i].t > 9.0 && r.out[i].t < 13.0) worst_gap = std::max(worst_gap, r.out[i].t - r.out[i - 1].t);
+  EXPECT_LT(worst_gap, 0.1);  // no hole in the odometry (the controller's ODOM_LOST is 0.30 s)
+  EXPECT_EQ(r.counters.resets, 0);
+  EXPECT_LT(r.err.pos.norm(), 0.03) << r.err.pos.transpose();
+}
+
+namespace {
+double yawError(const Truth& truth, const Output& o) {
+  return std::fabs(wrapPi(o.yaw - yawFromQuat(truth.q[truth.index(o.t)])));
+}
+}  // namespace
+
+// 5 Dec, drone4: a gyro glitch at spin-up (on the floor) put the EKF yaw 50 deg off; the 3-sigma camera yaw gate then
+// refused every frame, the controller steered with a wrong yaw and the drone flew off. The yaw rescue resets it.
+TEST(Faults, GyroGlitchYawIsResetToTheCamera) {
+  FlightOptions o;
+  o.duration = 25.0;
+  Flight f = makeFlight(o);
+  for (Sample& s : f.samples)
+    if (s.kind == Sample::Kind::kImu && s.imu.t >= 10.0 && s.imu.t < 10.4) s.imu.gyro.z() += 2.0;  // ~46 deg phantom turn
+  auto worst_after = [&](const std::vector<std::string>& params) {
+    Ekf2 ekf(loadParams("px4", params));
+    const auto out = run(ekf, f);
+    double worst = 0.0;
+    for (const Output& x : out)
+      if (x.t > 11.5) worst = std::max(worst, yawError(f.truth, x));
+    return std::make_pair(worst * kDeg, ekf.counters().yaw_resets);
+  };
+  const auto fixed = worst_after({});
+  EXPECT_LT(fixed.first, 3.0);
+  EXPECT_GE(fixed.second, 1);
+  const auto old = worst_after({"lifecycle.yaw_reject_timeout=1000"});  // no rescue: the yaw stays wrong
+  EXPECT_GT(old.first, 20.0);
+}
+
+// 5 Dec, drone2: during a link stall (no IMU) the drone kept turning on its last yaw command; the EKF yaw stayed frozen
+// and refused the camera. With the gap random walk the camera yaw is followed through the gap.
+TEST(Faults, ImuGapWhileTurningFollowsTheCameraYaw) {
+  FlightOptions o;
+  o.duration = 20.0;
+  o.still = true;
+  Flight f = makeFlight(o);
+  std::vector<Sample> kept;
+  for (Sample s : f.samples) {
+    if (s.kind == Sample::Kind::kImu && s.imu.t >= 10.0 && s.imu.t < 11.0) continue;  // the stall
+    if (s.kind == Sample::Kind::kCamera && s.camera.t >= 10.0 && s.camera.t < 11.0)
+      s.camera.yaw += 0.6 * (s.camera.t - 10.0);  // turning at 0.6 rad/s, seen only by the camera
+    kept.push_back(s);
+  }
+  f.samples = kept;
+  auto error_at_end_of_gap = [&](const std::vector<std::string>& params) {
+    Ekf2 ekf(loadParams("px4", params));
+    const auto out = run(ekf, f);
+    double worst = 0.0;
+    for (const Output& x : out)
+      if (x.t > 10.6 && x.t < 11.0) worst = std::max(worst, std::fabs(wrapPi(x.yaw - 0.6 * (x.t - 10.0))));
+    return worst * kDeg;
+  };
+  EXPECT_LT(error_at_end_of_gap({}), 6.0);
+  EXPECT_GT(error_at_end_of_gap({"imu.gap_yaw_rate=0", "lifecycle.yaw_reject_timeout=1000"}), 15.0);  // old: frozen
 }
 
 TEST(Faults, ToFOffFallsBackToCameraHeight) {
