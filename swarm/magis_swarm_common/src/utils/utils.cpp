@@ -69,6 +69,10 @@ std::vector<std::string> validate(const MissionParams& p) {
   positive(o, "land_disarm_height", p.land_disarm_height);
   if (p.land_disarm_height > 0.3) o.push_back("land_disarm_height must be <= 0.3 m (higher = a hard drop)");
   positive(o, "land_max_lead", p.land_max_lead);
+  nonNegative(o, "land_stall_time", p.land_stall_time);
+  positive(o, "land_stall_drop", p.land_stall_drop);
+  nonNegative(o, "land_stall_height", p.land_stall_height);
+  if (p.land_stall_height > 0.3) o.push_back("land_stall_height must be <= 0.3 m (higher = a hard drop)");
   return o;
 }
 
@@ -149,6 +153,11 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "t_freeze_max", p.t_freeze_max);
   nonNegative(o, "fault_persist_time", p.fault_persist_time);
   nonNegative(o, "fault_return_max_xy", p.fault_return_max_xy);
+  positive(o, "recovery.speed", p.recover_speed);
+  positive(o, "recovery.accel", p.recover_accel);
+  nonNegative(o, "recovery.min_time", p.recover_min_time);
+  positive(o, "recovery.max_vel_xy", p.recover_max_vel_xy);
+  positive(o, "recovery.max_tilt_deg", p.recover_max_tilt_deg);
   positive(o, "proximity_land.distance", p.proximity_land_distance);
   nonNegative(o, "proximity_land.persist_time", p.proximity_land_persist_time);
   const CameraViewParams& v = p.view;
@@ -306,6 +315,7 @@ const char* toString(FaultCode v) {
     case FaultCode::KILL_SWITCH: return "KILL_SWITCH";
     case FaultCode::LINK_LOST: return "LINK_LOST";
     case FaultCode::ABOVE_CEILING: return "ABOVE_CEILING";
+    case FaultCode::OUT_OF_VIEW: return "OUT_OF_VIEW";
     case FaultCode::TOO_CLOSE: return "TOO_CLOSE";
     case FaultCode::OFF_PATH: return "OFF_PATH";
     case FaultCode::LAGGING: return "LAGGING";

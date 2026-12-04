@@ -92,6 +92,7 @@ struct Counters {
   SensorCounters cam_dvel;  // camera_velocity: one count per fused / rejected axis group (xy, z) of a frame pair
   long imu_samples = 0, imu_out_of_order = 0, imu_restamped = 0, imu_gaps = 0;
   long resets = 0;  // position resets after a lost track
+  long yaw_resets = 0;  // yaw reset to the camera (consistent camera yaw rejected for yaw_reject_timeout)
 };
 
 struct Diagnostics {
@@ -123,6 +124,11 @@ struct ImuParams {               // ekf2.yaml: imu
   double nominal_rate;           // Hz, = magisros imu_rate (per-sample sigma -> noise density)
   double timeout;                // s, no IMU this long -> LOST
   double max_gap;                // s, longer gaps are bridged with held values and counted
+  double restart_gap;            // s, no IMU for longer than this (drone power cycled): the filter starts again
+  double gap_yaw_rate;           // rad/s, yaw random walk while the IMU is silent (> max_gap): the drone may be turning
+                                 // unseen, so the camera yaw must be able to pull the estimate (it was frozen, 5 Dec)
+  double camera_only_time;       // s, IMU silent (> timeout) but the camera fresh: still published (constant velocity
+                                 // + camera, COASTING) up to this long, then LOST; <= timeout = off (LOST at timeout)
 };
 
 struct CameraParams {            // ekf2.yaml: camera (+ modes.yaml per mode)
@@ -217,6 +223,9 @@ struct LifecycleParams {         // ekf2.yaml: lifecycle
   bool reacquire_reset;          // reset position / velocity on re-acquisition
   double reject_timeout;         // s, camera xy rejected continuously this long while frames arrive -> reset the
                                  // position to the camera (PX4: position fusion timeout -> reset)
+  double yaw_reject_timeout;     // s, camera yaw rejected this long, its innovations consistent (not 180 deg flips)
+                                 // -> the yaw is reset to the camera (5 Dec: a spin-up gyro glitch left it 50 deg off)
+  double yaw_reset_spread;       // rad, >= 80 % of those innovations within this of their median
 };
 
 struct Ekf2Params {

@@ -184,6 +184,9 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.land_speed", p.land_speed);
   l.get("mission.land_disarm_height", p.land_disarm_height);
   l.get("mission.land_max_lead", p.land_max_lead);
+  l.get("mission.land_stall_time", p.land_stall_time);
+  l.get("mission.land_stall_drop", p.land_stall_drop);
+  l.get("mission.land_stall_height", p.land_stall_height);
   l.get("mission.script_enabled", p.script_enabled);
   l.get("mission.script_arm_wait", p.script_arm_wait);
   l.get("mission.script", p.script);
@@ -285,6 +288,9 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.signal_loss.enabled", p.signal_loss_enabled);
   l.get("safety.above_ceiling.enabled", p.above_ceiling_enabled);
   l.get("safety.above_ceiling.persist_time", p.above_ceiling_persist);
+  l.get("safety.out_of_view.enabled", p.out_of_view_enabled);
+  l.get("safety.out_of_view.distance", p.out_of_view_distance);
+  l.get("safety.out_of_view.persist_time", p.out_of_view_persist);
   l.get("safety.proximity_land.enabled", p.proximity_land_enabled);
   l.get("safety.proximity_land.distance", p.proximity_land_distance);
   l.get("safety.proximity_land.persist_time", p.proximity_land_persist_time);
@@ -298,6 +304,11 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.freeze.t_freeze_max", p.t_freeze_max);
   l.get("safety.fault_handling.fault_persist_time", p.fault_persist_time);
   l.get("safety.fault_handling.fault_return_max_xy", p.fault_return_max_xy);
+  l.get("safety.fault_handling.recovery.speed", p.recover_speed);
+  l.get("safety.fault_handling.recovery.accel", p.recover_accel);
+  l.get("safety.fault_handling.recovery.min_time", p.recover_min_time);
+  l.get("safety.fault_handling.recovery.max_vel_xy", p.recover_max_vel_xy);
+  l.get("safety.fault_handling.recovery.max_tilt_deg", p.recover_max_tilt_deg);
   l.getEnum<FaultResponse>("safety.fault_handling.fault_response", p.fault_response,
                            {{"land_drone", FaultResponse::LAND_DRONE},
                             {"swarm_hover", FaultResponse::SWARM_HOVER}});
@@ -323,6 +334,10 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.camera_view.origin", cv.origin);
   l.get("safety.camera_view.return_speed", cv.return_speed);
   l.get("safety.camera_view.return_tolerance", cv.return_tolerance);
+  l.get("safety.camera_view.box.enabled", cv.box_enabled);
+  l.get("safety.camera_view.box.half_x", cv.box_half_x);
+  l.get("safety.camera_view.box.half_y", cv.box_half_y);
+  l.get("safety.camera_view.box.taper", cv.box_taper);
   l.get("safety.camera_view.ceiling.enabled", cv.ceiling_enabled);
   l.get("safety.camera_view.ceiling.z", cv.ceiling_z);
   l.get("safety.camera_view.ceiling.min_below_camera", cv.ceiling_min_below_camera);

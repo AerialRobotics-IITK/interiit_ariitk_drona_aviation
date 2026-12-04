@@ -6,7 +6,7 @@ swarm_control_node:
       line_axis: x_axis # x_axis | y_axis: the direction a line formation is made along (theta then rotates it); x_axis since 2 Dec 2026: the one camera sees x +-0.70 h but y only +-0.40 h, so a line of 3+ drones at 0.5 m along y did not fit and was refused; not plain y/n: the ROS parameter parser reads those as booleans
       centre: [0.0, 0.0, 1.0] # m, z = formation height (0, 0: under the Gazebo camera; the lab arena used -2, 2)
       theta: 0.0 # rad, rotation about z
-      spacing: 0.50 # m between neighbours (>= d_safe 0.35 + ds 0.05 with slack; 0.40 sat exactly on the limit)
+      spacing: 0.60 # m between neighbours (>= d_safe 0.35 + ds 0.05 with slack; 0.40 sat exactly on the limit)
       yaw: 0.0 # rad, every drone's heading
 
     planner:

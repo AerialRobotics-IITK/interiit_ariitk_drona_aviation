@@ -920,6 +920,38 @@ def fit_marker(rows, test_size_m):
     return out
 
 
+def view_centre(cam, height, margin_px):
+    """(x, y) of the middle of the usable picture (shrunk by margin_px, pinhole, as the geofence does) on the plane z = height:
+    the mean of its four corners. cam: one `cameras:` entry of the output."""
+    K, c, R = cam["intrinsics"], np.array(cam["position"]), np.array(cam["R_wc"]).reshape(3, 3)
+    pts = []
+    for u in (margin_px, K["width"] - margin_px):
+        for v in (margin_px, K["height"] - margin_px):
+            ray = R @ np.array([(u - K["cx"]) / K["fx"], (v - K["cy"]) / K["fy"], 1.0])
+            pts.append(c + ray * (height - c[2]) / ray[2])
+    return np.mean(pts, axis=0)[:2]
+
+
+def recentre_world(out, height, margin_px=90.0):
+    """Moves the world frame of the OUTPUT (camera poses and placements) so that nothing has to be aligned by hand: (0, 0) = the
+    middle of cam1's usable view at z = height, +x = the picture's right side (levelled), z and the floor unchanged.
+    Returns (old x y of the new origin, old heading of the new +x [deg])."""
+    cam = out["cameras"][0]
+    origin = view_centre(cam, height, margin_px)
+    R = np.array(cam["R_wc"]).reshape(3, 3)
+    psi = math.atan2(R[1, 0], R[0, 0])
+    rot = np.array([[math.cos(psi), math.sin(psi), 0.0], [-math.sin(psi), math.cos(psi), 0.0], [0.0, 0.0, 1.0]])
+    shift = np.array([origin[0], origin[1], 0.0])
+    for k in out["cameras"]:
+        k["position"] = [float(v) for v in rot @ (np.array(k["position"]) - shift)]
+        k["R_wc"] = [float(v) for v in (rot @ np.array(k["R_wc"]).reshape(3, 3)).ravel()]
+    for p in out.get("placements", []):
+        xy = rot @ (np.array([p["board_xy"][0], p["board_xy"][1], 0.0]) - shift)
+        p["board_xy"] = [float(xy[0]), float(xy[1])]
+        p["board_yaw_deg"] = float((p["board_yaw_deg"] - math.degrees(psi) + 180.0) % 360.0 - 180.0)
+    return origin, math.degrees(psi)
+
+
 def finish(args, results, marker_rows, stations, board, test, log, drone_rows=None, drone_meta=None):
     lines = []
 
@@ -1166,6 +1198,18 @@ def finish(args, results, marker_rows, stations, board, test, log, drone_rows=No
                           "own_tilt_deg": float(s.get("own_tilt_deg", 0.0)),
                           "capture_time": [float(v) for v in s["capture_time"]] if s.get("capture_time") else None}
                          for s in stations]
+    height = getattr(args, "center_height", None)
+    if free_mode and height is not None:      # board is the world: the board did not have to be aligned, the frame moves to the view
+        origin, psi = recentre_world(out, height, getattr(args, "view_margin_px", 90.0))
+        cam = out["cameras"][0]
+        out["calibration"]["world_origin"] = {"view_centre_height_m": float(height), "in_board_frame_xy": [float(v) for v in origin],
+                                              "x_heading_in_board_frame_deg": float(psi)}
+        say("")
+        say("=== WORLD MOVED TO THE CAMERA VIEW (the written file; everything above is in the frame of the first board) ===")
+        say("  (0, 0) = middle of the usable view at z = %.2f m: it was at x %+.3f y %+.3f m of the board frame; +x = the "
+            "picture's right side (was heading %+.1f deg); the floor stays z = 0" % (height, origin[0], origin[1], psi))
+        say("  %s now at x %+.3f  y %+.3f  z %.3f m. Mark the new origin: the floor point at x %+.3f y %+.3f m from the first "
+            "board's centre (board axes)" % (cam["name"], *cam["position"], origin[0], origin[1]))
     os.makedirs(args.out, exist_ok=True)
     # the pose file goes where the profiles read it (config/localization/calibration/); with an explicit --out (the tests, a trial)
     # it stays next to the report

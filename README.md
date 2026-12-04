@@ -162,10 +162,10 @@ Start the simulation as in section 5. Each command is sent after the previous on
 
 | Task | Command sequence | Motion |
 |---|---|---|
-| 1. Line with wave | `ARM`, `TAKEOFF`, `FORMATION 4 line`, `WAVE`, `LAND` | 0.15 m, 4 s sine travelling along the line, 3 cycles |
+| 1. Line with wave | `ARM`, `TAKEOFF`, `FORMATION 4 line`, `WAVE`, `LAND` | 0.25 m, 5 s sine travelling along the line, quarter-cycle shift between neighbours, 3 cycles |
 | 2. Circle with oscillation | `ARM`, `TAKEOFF`, `FORMATION 4 circle`, `WAVE`, `LAND` | 2 turns of 12 s each, with 0.15 m up and down |
 
-Spacing is 0.50 m at 1.0 m height. `./docker/scripts/analyze.sh gazebo_camera` plots set point against actual position and
+Spacing is 0.60 m at 1.0 m height. `./docker/scripts/analyze.sh gazebo_camera` plots set point against actual position and
 drone separation.
 
 ## 7. Real Drone Setup and Usage
@@ -256,7 +256,7 @@ Pressing a command key opens its box; pressing it again sends the command with t
 
 | Setting | Test | Result |
 |---|---|---|
-| Software | `make build`, `make test` | 19 packages built; 87 pytest tests and 133 gtests passed |
+| Software | `make build`, `make test` | 19 packages built; 87 pytest tests and 137 gtests passed |
 | Simulation | filter against Gazebo truth, four drones | 3.6 mm RMS position error |
 | Simulation | two drones, line formation and wave (4 December) | 2.8 to 3.4 cm RMS position error in hover, formation and wave |
 | Real drone, mocap | one drone, 60 s hover | 0.03 m RMS error per axis |

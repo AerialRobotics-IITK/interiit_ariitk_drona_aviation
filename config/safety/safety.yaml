@@ -34,12 +34,26 @@ swarm_control_node:
                      # altitude hold is not following. Response: a controlled landing AT ONCE (still tracked, like low_battery).
         enabled: true
         persist_time: 1.0 # s, above the ceiling this long in a row (a noisy odometry sample does not land a drone)
+      out_of_view: # a flying drone more than `distance` past the edge of the usable camera view (horizontal) for persist_time.
+                   # Response: a controlled landing AT ONCE where it is. If no controlled landing is possible (odometry or FCU link
+                   # lost out there) the drone is KILLED (motors off, it falls). Needs the camera pose (camera_view).
+        enabled: true
+        distance: 0.10 # m past the usable view's edge
+        persist_time: 0.3 # s
       fault_handling:
         fault_persist_time: 4.0 # s, time for which fault exists continuously at which fault_response is carried out (2 -> 4 s: link stalls of 1 to 3.5 s were measured).
         fault_response: land_drone # land_drone (the others carry on) | swarm_hover
         fault_return_max_xy: 0.30 # m, F1 cleared in time: the drone goes back to the reference it had when the fault started
                                   # (z always; x/y only if it drifted at most this far horizontally, else x/y stay where it is).
                                   # Before 1 Dec 2026 it held where it had drifted to, so each dropout moved the hover point.
+
+        recovery: # that way back is a gentle minimum-jerk move from where the drone is now (4 Dec 2026: a step gave 16 deg of tilt
+                  # while the radio was still stalling, and the drone overshot 57 cm towards its neighbour)
+          speed: 0.20 # m/s
+          accel: 0.30 # m/s^2
+          min_time: 2.0 # s, the limits below last at least this long (0 = off)
+          max_vel_xy: 0.25 # m/s, horizontal velocity set point cap meanwhile
+          max_tilt_deg: 8.0 # tilt limit meanwhile (the collision filter and the camera view keep the full tilt)
 
       # ---- freeze of a formation move group (the move stops, the drones hold; after t_freeze_max the plan is made again)
       freeze:
@@ -68,7 +82,7 @@ swarm_control_node:
         # ---- region
         margin_px: 90.0 # px, the usable view is the picture shrunk by this on every side (marker half size ~15 px + detector margin + tilt)
         # ---- backward force field and hard wall
-        field_width: 0.35 # m, the force field starts this far inside an edge (must be >= stop_margin)
+        field_width: 0.15 # m, the force field starts this far inside an edge (must be >= stop_margin)
         push_speed: 0.5 # m/s, push-back speed at the edge and outside; zero at field_width
         stop_margin: 0.10 # m, the hard wall: the drone is stopped this far inside the edge
         a_brake: 1.5 # m/s^2, deceleration the stop is planned with (below what the drone reaches)
@@ -82,9 +96,18 @@ swarm_control_node:
         # Same rules as the four sides, vertically: from field_width below the ceiling a DOWNWARD push (up to push_speed), the upward
         # speed is cut so it stops stop_margin below it, above it it is pushed down. Above it for above_ceiling.persist_time (below):
         # ABOVE_CEILING fault, controlled landing. 2 Dec 2026: drone3 climbed from its 1.0 m hold to 1.5 m+ and out of the picture.
+        # ---- the ALLOWED AREA: a square around the world origin that narrows with height (as the narrow, y, side of the picture does).
+        # half_x / half_y are for the drone CENTRE at z = 0, taper is lost per metre of height: +-1.40 at the floor, +-0.90 at 1 m,
+        # +-0.525 at 1.75 m. Its walls act like view edges (push, wall, return, out_of_view). The camera view above still applies too:
+        # the nearer of the two limits (the view is off-centre: at 1 m its +y edge is at 0.65, inside the square's 0.90).
+        box:
+          enabled: true
+          half_x: 1.40 # m
+          half_y: 1.40 # m
+          taper: 0.50 # m per m of height
         ceiling:
           enabled: true # false: the height is not limited by the camera view (the old behaviour)
-          z: 1.60 # m, world z of the ceiling (push from 1.25 m, wall at 1.50 m; flying heights 0.55-1.15 m, planner.z_max 1.25)
+          z: 1.75 # m, world z of the ceiling (push from 1.60 m, wall at 1.65 m; planner.z_max 1.25)
           min_below_camera: 1.0 # m, the ceiling is never closer than this below the camera (camera at 3.22 m real, 3.0 m Gazebo)
         # ---- camera pose: written by swarm_control.launch.py from the cameras file (cameras_file:=..., given by `make controller`).
         # Do not edit. pose_loaded: false (no camera file, or it could not be read) = the measure is OFF and the node says so at start.

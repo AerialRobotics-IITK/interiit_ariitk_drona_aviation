@@ -36,7 +36,7 @@ install(TARGETS magis_safety EXPORT export_magis_safety
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  foreach(t camera_view_test start_spread_test retreat_test takeoff_stagger_test)
+  foreach(t camera_view_test start_spread_test retreat_test takeoff_stagger_test out_of_view_test)
     ament_add_gtest(${t} test/${t}.cpp)
     target_link_libraries(${t} magis_safety)
   endforeach()

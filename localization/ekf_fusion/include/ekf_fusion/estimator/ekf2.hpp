@@ -56,6 +56,8 @@ class Ekf2 {
   std::optional<Output> output(double now) const;
 
   Status status(double now) const;
+  // IMU silent longer than imu.timeout, but still published on the camera alone (status COASTING)
+  bool cameraOnly(double now) const;
   Diagnostics diagnostics(double now) const;
   bool initialised() const { return initialised_; }
   const Counters& counters() const { return counters_; }
@@ -84,7 +86,10 @@ class Ekf2 {
   // ---- ekf2.cpp: queueing, initialisation, prediction, lifecycle
   void push(Event e);
   void tryInit(double t_target);
+  void restart();  // back to INIT, as new (counters and the camera delay horizon are kept)
   void imuAt(double t, Vec3& gyro, Vec3& accel) const;
+  bool consistentYaw(double& median) const;
+  void resetYaw(double delta, double r_yaw);
   bool imuGap(double ta, double tb) const;  // no IMU sample around [ta, tb] for longer than imu.max_gap
   void predictTo(double t_end);
   void predictStep(double ta, double tb);
@@ -148,6 +153,8 @@ class Ekf2 {
   double t_last_camera_ = -1.0, t_last_tof_ = -1.0;  // last ACCEPTED camera xy / ToF (measurement time)
   double t_first_reject_ = -1.0;                      // start of the current run of rejected camera xy
   std::vector<CameraSample> rejected_;                // the frames of that run (robust reset)
+  double t_first_yaw_reject_ = -1.0;                  // start of the current run of rejected camera yaw
+  std::vector<double> yaw_rejected_;                  // their innovations (rad)
   bool lost_ = false;
   Counters counters_;
   double ratio_cam_ = 0.0, ratio_yaw_ = 0.0, ratio_tof_ = 0.0, ratio_other_ = 0.0, ratio_vel_ = 0.0;

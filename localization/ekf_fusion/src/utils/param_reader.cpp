@@ -128,6 +128,9 @@ Ekf2Params readEkf2Params(ParamReader& r) {
   r.get("imu.nominal_rate", imu.nominal_rate);
   r.get("imu.timeout", imu.timeout);
   r.get("imu.max_gap", imu.max_gap);
+  r.get("imu.restart_gap", imu.restart_gap);
+  r.get("imu.camera_only_time", imu.camera_only_time);
+  r.get("imu.gap_yaw_rate", imu.gap_yaw_rate);
 
   CameraParams& c = p.camera;
   r.get("camera.rate_limit", c.rate_limit);
@@ -209,6 +212,8 @@ Ekf2Params readEkf2Params(ParamReader& r) {
   r.get("lifecycle.coast_time", p.lifecycle.coast_time);
   r.get("lifecycle.reacquire_reset", p.lifecycle.reacquire_reset);
   r.get("lifecycle.reject_timeout", p.lifecycle.reject_timeout);
+  r.get("lifecycle.yaw_reject_timeout", p.lifecycle.yaw_reject_timeout);
+  r.get("lifecycle.yaw_reset_spread", p.lifecycle.yaw_reset_spread);
 
   r.addProblems(validate(p), "ekf2: ");
   return p;

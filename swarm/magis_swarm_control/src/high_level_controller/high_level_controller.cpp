@@ -23,7 +23,9 @@ HighLevelController::HighLevelController(const SwarmControlParams& params, const
       mover_loc_(static_cast<size_t>(params.swarm.num_drones), std::make_pair(-1, -1)),
       base_period_(params.wave.period),
       base_phase_step_(params.wave.phase_step),
-      base_ring_omega_(params.wave.ring_omega) {}
+      base_ring_omega_(params.wave.ring_omega),
+      base_ring_amplitude_(params.wave.ring_amplitude),
+      base_ring_laps_(params.wave.ring_laps) {}
 
 // the ring speed at which the bobbing asks for exactly z_track_speed: A k (N/2) omega = z_track_speed
 double HighLevelController::ringOmegaFollowable(double k, int n) const {
@@ -33,9 +35,20 @@ double HighLevelController::ringOmegaFollowable(double k, int n) const {
 }
 
 void HighLevelController::setRingWave(double k, double v, int n) {
+  params_.wave.ring_amplitude = base_ring_amplitude_;
+  params_.wave.ring_laps = base_ring_laps_;
   params_.wave.z_omega_k = k;
   params_.wave.ring_speed_factor = v;
   params_.wave.ring_omega = v * std::min(base_ring_omega_, ringOmegaFollowable(k, n));
+}
+
+// no bobbing, so nothing but max_speed_xy and the ring acceleration limits the speed
+void HighLevelController::setSpinWave(double v, int laps) {
+  params_.wave.z_omega_k = 1.0;
+  params_.wave.ring_speed_factor = v;
+  params_.wave.ring_amplitude = 0.0;
+  params_.wave.ring_omega = v * base_ring_omega_;
+  params_.wave.ring_laps = laps > 0 ? laps : base_ring_laps_;
 }
 
 // always set from the yaml values, so a k / v of one wave never carries over to the next (or to the rotate_once circle,
@@ -97,6 +110,32 @@ bool HighLevelController::gotoActive(DroneId drone) const {
   return drone >= 0 && drone < static_cast<int>(gotos_.size()) && gotos_[drone].valid;
 }
 
+void HighLevelController::startRecovery(DroneId drone, const Vec3& from, const Vec3& target) {
+  if (drone < 0 || drone >= static_cast<int>(gotos_.size())) return;
+  const SafetyParams& s = params_.safety;
+  setHold(drone, target);
+  if (s.recover_min_time <= 0.0) return;
+  const double L = (target - from).norm();
+  GotoReference& r = gotos_[drone];
+  r.start = from;
+  r.target = target;
+  r.T = L > 0.0 ? std::max(s.recover_min_time, duration(L, s.recover_speed, s.recover_accel)) : s.recover_min_time;
+  r.t0 = -1.0;
+  r.cap_xy = s.recover_max_vel_xy;
+  r.cap_z = 0.0;
+  r.climb = false;
+  r.off_floor = false;
+  r.recovery = true;
+  r.valid = true;
+  holds_[drone].valid = false;
+}
+
+bool HighLevelController::recoveryTarget(DroneId drone, Vec3* target) const {
+  if (!gotoActive(drone) || !gotos_[drone].recovery) return false;
+  if (target) *target = gotos_[drone].target;
+  return true;
+}
+
 // the take-off climb: minimum jerk from the measured position at the hand-off to (x0, y0, h), speed caps sent with the reference
 // one straight line of a take-off: minimum jerk, duration from the take-off speeds and accelerations, speed caps sent with the reference
 void HighLevelController::startTakeoffSegment(DroneId drone, const Vec3& from, const Vec3& target, bool climb) {
@@ -113,6 +152,7 @@ void HighLevelController::startTakeoffSegment(DroneId drone, const Vec3& from, c
   r.t0 = -1.0;
   r.cap_xy = t.speed_xy;
   r.cap_z = t.speed_z;
+  r.recovery = false;
   r.climb = climb;
   r.off_floor = false;
   r.valid = true;
@@ -173,6 +213,7 @@ std::string HighLevelController::startGoto(DroneId drone, const Vec3& target, co
   r.t0 = -1.0;   // the clock starts with the first tick that samples it
   r.cap_xy = 0.0;
   r.cap_z = 0.0;
+  r.recovery = false;
   r.climb = false;
   r.valid = true;
   paths_[drone].clear();
@@ -592,10 +633,12 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
       const ReferencePoint r = linear_ ? linear_->reference(id, now) : circular_ ? circular_->reference(id, now) : solo_->reference(id, now);
       d.ref.position = r.position;
       d.ref.velocity = r.velocity;
+      d.ref.acceleration = r.acceleration;
     } else if (gi >= 0 && gi < static_cast<int>(groups_.size()) && k >= 0) {
       const auto s = groups_[gi].transition->sample(k, groups_[gi].progress.tau, groups_[gi].progress.scale);
       d.ref.position = s.position;
       d.ref.velocity = s.velocity;
+      d.ref.acceleration = s.acceleration;
     } else if (gotos_[i].valid) {   // GOTO: a minimum-jerk move, position + velocity + acceleration feed-forward
       GotoReference& G = gotos_[i];
       if (G.t0 < 0.0) G.t0 = now;
@@ -607,6 +650,7 @@ std::vector<DesiredState> HighLevelController::step(const SwarmSnapshot& snap,
       d.ref.acceleration = (m.dds / (G.T * G.T)) * delta;
       d.ref.max_vel_xy = G.cap_xy;   // the take-off climb limits the speed of the velocity loop too (0 for a GOTO)
       d.ref.max_vel_z = G.cap_z;
+      if (G.recovery) d.ref.max_tilt_deg = params_.safety.recover_max_tilt_deg;
       if (G.climb) {
         if (!G.off_floor && i < snap.drones.size() && snap.drones[i].position.z() >= G.start.z() + params_.high_level.takeoff.floor_height)
           G.off_floor = true;   // latched: a bounce does not put it back on the floor
