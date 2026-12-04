@@ -64,7 +64,15 @@ camera_driver:
     width: 1920
     height: 1080
     fps: 30
-    latency_s: 0.060                  # exposure -> frame at this PC: the Jetson team's default; NOT measured yet (the log shows arrival - sender)
+    latency_s: 0.055                  # exposure -> frame at this PC, MEASURED 4 Dec (0.060 Jetson team's default -> 0.040 -> 0.055):
+                                      #   HAND TEST 23:15 (drone disarmed, twisted under the camera for 5 min; analysis:
+                                      #   camera yaw vs integrated gyro, 103 windows of 6 s): camera +10.0 +- 1.7 ms late vs the IMU
+                                      #   stamps at 0.040, + imu.delay 0.005 -> 0.055. Parts measured: Jetson stamp (after cv2 read)
+                                      #   -> complete frame here 27 ms (clocks matched over the cable < 1 ms) + ~8 ms half the
+                                      #   rolling-shutter readout (sensor 60 fps, kernel stamp = end of frame); the other ~17 ms is
+                                      #   most likely one 60 fps frame waiting in the v4l2/GStreamer queue on the Jetson.
+                                      #   Flight-only checks (camera yaw RATE vs gyro) scatter +-40 ms: use the hand test.
+                                      #   The Jetson clock is NOT synchronised (2 days off): keep stamp: arrival.
     exposure_s: 0.003
 
   # ---- mode jetson_http: the earlier test server of the Jetson, MJPEG over HTTP on the USB cable ------------------------------
