@@ -48,8 +48,10 @@ Regenerate or make others with `generate_charuco.py`, `generate_chessboard.py`, 
 
 ### 1.3 Mark the room frame
 
-World = ENU: origin on the floor, x east, y north (image up), z up. For `make calibration_ext` the **first board placement defines it**
-(its grid centre = origin, its top edge = +y), so tape a cross and an arrow toward +y on the floor where you want it.
+World = ENU: origin on the floor, x east, y north (image up), z up. **Nothing has to be aligned for `make calibration_ext`:** after the
+solve, (0, 0) is moved to the middle of the camera's usable view at 1 m (picture shrunk by 90 px) and +x to the picture's right side;
+the floor stays z = 0. The report's last section says where that point is from the first board's centre.
+`ARGS="--center-height 0.8"` centres at another height; `ARGS=--keep-board-origin` gives the old behaviour (first board = origin, top edge = +y).
 
 ### 1.4 Measure the drones' markers
 
@@ -125,7 +127,7 @@ First it asks the **board thickness** (the height of the printed surface above t
 
 | # | Answer | What to do | Why |
 |---|---|---|---|
-| 1 | (Enter) | flat on the floor near the room centre, top edge toward +y | defines origin, axes and floor |
+| 1 | (Enter) | flat on the floor near the room centre, any heading | defines the floor (origin and axes are moved to the camera view afterwards, 1.3) |
 | 2 to 5 | `floor` (the default) | flat on the floor near the **four corners of the picture**, any heading; move the board each time | these give the camera's tilt and height |
 | 6 to 11 | `raised` (the default after five floor placements) | on boxes, a chair, a stand: about **0.25, 0.5, 0.8, 1.0, 1.3, 1.5 m**, spread over the picture, a little tilt is fine | the drone-marker calibration at the heights the drones fly; optional check of the camera height |
 | last | `done` | | solves |
