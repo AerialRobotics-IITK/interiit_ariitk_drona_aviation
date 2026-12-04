@@ -126,6 +126,7 @@ test('a healthy swarm completes the list; the test arms, reads every sensor for 
   assert.strictEqual(list.complete, true);
   assert.strictEqual(list.testing, false);
   assert.strictEqual(results[5].detail, 'SIM CAM | 10 fps | 1920×1080');
+  assert.match(results[4].detail, / battery OK - 3\.9V$/);
   assert.deepStrictEqual(words(sim), ['ARM', 'ABORT']);
   const armedFor = sim.sent[1][1] - sim.sent[0][1];
   assert.ok(armedFor >= 3 && armedFor < 4, `aborted after ${armedFor} s`);

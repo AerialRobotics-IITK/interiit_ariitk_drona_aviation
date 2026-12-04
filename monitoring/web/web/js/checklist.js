@@ -123,7 +123,13 @@
         check: (m, now) => {
           if (!m.connected) return offline;
           const c = count(m, (d) => fcuFresh(m, d, now) && !d.fcu.low_battery);
-          if (c.ok) return { ok: true, detail: `${range(config.drones)} battery OK` };
+          if (c.ok) {
+            // the voltage each drone reports (one decimal); the lowest one is shown when they differ
+            const volts = all(m).map((d) => (d.battery && d.battery.voltage > 0 ? d.battery.voltage : null));
+            const known = volts.filter((v) => v !== null);
+            const shown = known.length ? `${Math.min(...known).toFixed(1)}V` : 'no voltage reading';
+            return { ok: true, detail: `${range(config.drones)} battery OK - ${shown}` };
+          }
           const low = c.bad.filter((d) => fcuFresh(m, d, now));
           const unknown = c.bad.filter((d) => !fcuFresh(m, d, now));
           const why = [low.length && `Low battery: ${names(low)}`, unknown.length && `No battery state: ${names(unknown)}`];

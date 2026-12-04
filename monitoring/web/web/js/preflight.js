@@ -185,7 +185,8 @@
         if (card.title !== title) card.title = title;
         setAttitude(q('.adi'), odom, tone);
         setRP(q('.rp'), odom, tone);
-        setText(q('.bat'), fcu ? (fcu.low_battery ? 'LOW' : 'OK') : '—');
+        const reading = d.battery && d.battery.voltage > 0 ? ` - ${d.battery.voltage.toFixed(1)}V` : '';
+        setText(q('.bat'), fcu ? `${fcu.low_battery ? 'LOW' : 'OK'}${reading}` : '—');
         setClass(q('.bat'), `bat${fcu ? (fcu.low_battery ? ' lo' : '') : ' dim'}`);
         const volts = d.battery && d.battery.voltage > 0 ? `${d.battery.voltage.toFixed(2)} V` : 'no voltage reading';
         if (q('.bat').title !== volts) q('.bat').title = volts;
