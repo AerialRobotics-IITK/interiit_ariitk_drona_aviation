@@ -212,9 +212,9 @@ The screenshots below are from a Gazebo simulation run with two drones: line for
 
 <p align="center"><img src="docs/images/console_flight.png" width="900" alt="Flight screen with 3D view, swarm state, plots and command buttons"></p>
 
-**Flight report** with a replay of each round; its verdict for this run counts one exceeded limit:
+**Flight replay** from the report screen, showing the drones' paths and height traces:
 
-<p align="center"><img src="docs/images/console_report.png" width="900" alt="Report screen with pass verdict and spatial replay"></p>
+<p align="center"><img src="docs/images/console_report.png" width="900" alt="Spatial replay and height trace from the report screen"></p>
 
 Pressing a command key opens its box; pressing it again sends the command with the values shown.
 
