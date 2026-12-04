@@ -60,13 +60,17 @@ VelocityLoop::Output VelocityLoop::update(const DroneState& state, const Referen
     vel_sp = limitNormXY(*vel_override, capXY(ref));
     vel_sp.z() = clamp(vel_override->z(), -capZ(ref), capZ(ref));
   }
-  // acceleration feed-forward of the reference
-  double a_ff[2] = {ref.acceleration.x(), ref.acceleration.y()};
+  // acceleration feed-forward of the reference; dropped while the collision filter has changed the velocity setpoint, or it
+  // would keep pushing along the planned path against the brake
+  const bool filtered = vel_override && (*vel_override - velocitySetpoint(state, ref)).head<2>().norm() > 1e-6;
+  double a_ff[2] = {filtered ? 0.0 : ref.acceleration.x(), filtered ? 0.0 : ref.acceleration.y()};
   out.vel_sp = vel_sp;
   if (std::hypot(vel_sp.x(), vel_sp.y()) >= p_.max_vel_xy * AT_LIMIT) out.limits |= LIMIT_VEL_XY;
   if (std::fabs(vel_sp.z()) >= p_.max_vel_z * AT_LIMIT) out.limits |= LIMIT_VEL_Z;
 
-  const double a_max = std::min(p_.max_accel_xy, GRAVITY * std::tan(p_.max_tilt_deg * M_PI / 180.0));
+  // the reference's own tilt limit (the gentle return after a fault) does not hold back a brake of the filter or camera view
+  const double tilt = ref.max_tilt_deg > 0.0 && !filtered ? std::min(p_.max_tilt_deg, ref.max_tilt_deg) : p_.max_tilt_deg;
+  const double a_max = std::min(p_.max_accel_xy, GRAVITY * std::tan(tilt * M_PI / 180.0));
   const double ex = vel_sp.x() - state.velocity.x();
   const double ey = vel_sp.y() - state.velocity.y();
 

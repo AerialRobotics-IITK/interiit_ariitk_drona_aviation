@@ -466,3 +466,24 @@ def test_board_is_world_single_placement_warns(tmp_path):
     env.solve(a, log=lines.append)
     text = "\n".join(lines)
     assert "[WARN] one placement only" in text
+
+
+def test_recentre_world_puts_the_view_centre_at_the_origin():
+    import math
+    import numpy as np
+    import calibrate_environment as env
+    a = math.radians(30.0)   # a level camera at 3 m, picture right side at heading 30 deg, anywhere in the board frame
+    R = np.array([[math.cos(a), math.sin(a), 0], [math.sin(a), -math.cos(a), 0], [0, 0, -1.0]])
+    cam = dict(name="cam1", position=[0.4, -0.7, 3.0], R_wc=list(R.ravel()),
+               intrinsics=dict(fx=1000.0, fy=1000.0, cx=960.0, cy=600.0, width=1920, height=1080))
+    out = dict(cameras=[cam], placements=[dict(board_xy=[0.0, 0.0], board_yaw_deg=0.0)])
+    before = env.view_centre(cam, 1.0, 90.0)
+    p = np.array(cam["position"][:2])
+    origin, psi = env.recentre_world(out, 1.0)
+    np.testing.assert_allclose(origin, before)
+    np.testing.assert_allclose(env.view_centre(cam, 1.0, 90.0), [0.0, 0.0], atol=1e-9)
+    assert abs(psi - 30.0) < 1e-9 and abs(cam["R_wc"][3]) < 1e-9        # +x is the picture's right side
+    assert cam["position"][2] == 3.0
+    pl = out["placements"][0]                                            # board and camera keep their relative pose
+    assert abs(np.linalg.norm(np.array(pl["board_xy"]) - cam["position"][:2]) - np.linalg.norm(p)) < 1e-9
+    assert abs(pl["board_yaw_deg"] + 30.0) < 1e-9

@@ -23,6 +23,8 @@ ekf2_node:
       nominal_rate: 100.0               # Hz, = magisros imu_rate (the launch file overrides it with the same value)
       timeout: 0.5                      # s
       max_gap: 0.1                      # s
+      restart_gap: 5.0                  # s, IMU back after a longer silence (battery change): drop the whole state and
+                                        # initialise again from the camera (the old tilt / biases are not true any more)
 
     camera:
       rate_limit: 0.0                   # Hz, 0 = every sample

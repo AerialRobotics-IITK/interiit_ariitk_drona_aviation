@@ -19,8 +19,10 @@ Measure each board centre with a tape (+-2 mm) and keep the sheet FLAT and still
 
 BOARD IS THE WORLD (--board-is-world): nothing to measure but the board thickness (and a table height if you use one).
     python3 -I locate_roof_camera.py --board-is-world --board boards/charuco_8x6_85mm_A1.yaml --device /dev/video2
-  1. the board flat on the floor, roughly at the room centre, its top edge (of the print) toward where you want +y. Its grid
-     centre BECOMES the origin, its top edge +y, the floor under it z = 0 (its surface is at z = the board thickness).
+  1. the board flat on the floor, roughly at the room centre, any position and heading that is easy: the floor under it is
+     z = 0 (its surface is at z = the board thickness). After the solve the written file's origin is moved to the middle of the
+     camera's usable view at --center-height and +x to the picture's right side (--keep-board-origin: the board's centre and top
+     edge define origin and +y instead).
   2.. more floor placements ANYWHERE, any heading, nothing typed: put them near the 4 corners of the picture (fully visible).
      They are solved together with the camera and pin its tilt.
   +   (recommended) RAISED ones (a box, a table, a stand; any tilt): answer `raised`, then the height of the printed surface at
@@ -98,6 +100,11 @@ def main():
     env.add_height_arguments(ap)
     ap.add_argument("--board-is-world", action="store_true",
                     help="no positions to measure: placement 1 defines the frame, the others are solved (see above)")
+    ap.add_argument("--center-height", type=float, default=1.0,
+                    help="--board-is-world: (0, 0) of the written file is moved to the middle of the usable view at this height [m], "
+                         "+x to the picture's right side, so the first board need not be aligned (default %(default)s)")
+    ap.add_argument("--view-margin-px", type=float, default=90.0, help="the usable view (safety.yaml camera_view.margin_px)")
+    ap.add_argument("--keep-board-origin", action="store_true", help="the first board defines origin and axes (the old behaviour)")
     ap.add_argument("--out", default=cc.OUT_DIR)
     a = ap.parse_args()
     given = lambda flag: any(x == flag or x.startswith(flag + "=") for x in sys.argv[1:])
@@ -143,6 +150,8 @@ def main():
             if n >= 3 and ask("another placement? (y/n)", "y" if n < 4 else "n").lower() != "y":
                 break
     sol = argparse.Namespace(board=a.board, out=a.out, session=a.session, cameras_file=a.cameras_file,
+                             center_height=None if a.keep_board_origin or not a.board_is_world else a.center_height,
+                             view_margin_px=a.view_margin_px,
                              intrinsics_dir=["~/.magis/cameras", cc.OUT_DIR], square_mm=a.square_mm, marker_mm=a.marker_mm,
                              charuco_marker_mm=a.charuco_marker_mm,
                              marker_size=a.marker_size, height_tol_mm=a.height_tol_mm,

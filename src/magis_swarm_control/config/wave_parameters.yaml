@@ -2,6 +2,8 @@
 # The wave type is NOT set here: it follows the existing formation (made with FORMATION <n> circle|line):
 #   line   -> linear wave   (uses the 'linear' parameters; WAVE k v: phase step k x phase_step (or 2 pi / n), period / v)
 #   circle -> circular wave (uses the 'circular' parameters; the linear sine is part of it)
+# WAVE spin [v] [laps] (circle formation, circle_mode continuous): the ring only turns, heights fixed, omega = v x ring_omega,
+#   laps default ring_laps.
 # Without an existing formation WAVE is refused ("no existing formation").
 # ONE drone alone (exactly one in the air, no formation): WAVE bob [height] [s per cycle] [cycles]  (up and down, the linear sine)
 #                                                         WAVE circle [radius] [s per lap] [laps]   (horizontal circle, height fixed)
@@ -9,9 +11,9 @@ swarm_control_node:
   ros__parameters:
     wave:
       # linear: vertical sine travelling along the line
-      amplitude: 0.15 # m
-      period: 4.0 # s
-      phase_step: 0.0 # rad between neighbours; 0 = automatic 2 pi / n (n = drones in the wave: 2 -> pi, 3 -> 2.094, 4 -> pi/2)
+      amplitude: 0.25 # m
+      period: 5.0 # s
+      phase_step: 1.571 # rad between neighbours; 0 = automatic 2 pi / n (n = drones in the wave: 2 -> pi, 3 -> 2.094, 4 -> pi/2)
       cycles: 3 # full cycles at full amplitude
       ramp_time: 2.0 # s, quarter wave time(from 0 to A)
       line_tol: 0.20 # m, largest distance drone is from line before the wave is refused due to not being in formation.

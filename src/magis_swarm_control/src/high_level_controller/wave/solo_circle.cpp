@@ -66,13 +66,16 @@ ReferencePoint SoloCircle::reference(DroneId d, double now) const {
   if (d != drone_) return ref;
   ref.position = start_;
   if (phase_ == WavePhase::IDLE || phase_ == WavePhase::DONE) return ref;
-  double phi = 0.0, omega = 0.0;
-  angle(now - t0_, phi, omega);
+  const RingAngle r = constantSpeedRing(now - t0_, kTwoPi / lap_time_, ramp_, kTwoPi * laps_);
+  const double phi = r.phi, omega = r.omega, alpha = r.alpha;
   const double th = theta0_ + phi;
   ref.position.x() = centre_.x() + radius_ * std::cos(th);
   ref.position.y() = centre_.y() + radius_ * std::sin(th);
   ref.velocity.x() = -radius_ * omega * std::sin(th);
   ref.velocity.y() = radius_ * omega * std::cos(th);
+  // centripetal + tangential feed-forward: without it the feedback alone has to bend the path and the circle comes out too wide
+  ref.acceleration.x() = -radius_ * (alpha * std::sin(th) + omega * omega * std::cos(th));
+  ref.acceleration.y() = radius_ * (alpha * std::cos(th) - omega * omega * std::sin(th));
   return ref;
 }
 

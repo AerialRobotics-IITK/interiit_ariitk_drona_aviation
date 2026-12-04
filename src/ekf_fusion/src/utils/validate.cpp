@@ -18,6 +18,7 @@ std::vector<std::string> validate(const Ekf2Params& p) {
   need(v, p.imu.gyro_noise > 0.0 && p.imu.accel_noise > 0.0, "imu noises must be > 0");
   need(v, p.imu.gyro_bias_noise >= 0.0 && p.imu.accel_bias_noise >= 0.0, "imu bias noises must be >= 0");
   need(v, p.imu.timeout > 0.0 && p.imu.max_gap > 0.0, "imu.timeout and imu.max_gap must be > 0");
+  need(v, p.imu.restart_gap > p.imu.timeout, "imu.restart_gap must be above imu.timeout");
   need(v, p.camera.pos_noise_xy > 0.0 && p.camera.pos_noise_z > 0.0, "camera.pos_noise_* must be > 0");
   need(v, p.camera.yaw_noise > 0.0 && p.camera.vel_noise > 0.0, "camera.yaw_noise / vel_noise must be > 0");
   need(v, p.camera.pos_gate > 0.0 && p.camera.yaw_gate > 0.0 && p.camera.vel_gate > 0.0, "camera gates must be > 0");

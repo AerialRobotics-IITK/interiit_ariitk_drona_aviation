@@ -123,6 +123,7 @@ struct ImuParams {               // ekf2.yaml: imu
   double nominal_rate;           // Hz, = magisros imu_rate (per-sample sigma -> noise density)
   double timeout;                // s, no IMU this long -> LOST
   double max_gap;                // s, longer gaps are bridged with held values and counted
+  double restart_gap;            // s, no IMU for longer than this (drone power cycled): the filter starts again
 };
 
 struct CameraParams {            // ekf2.yaml: camera (+ modes.yaml per mode)

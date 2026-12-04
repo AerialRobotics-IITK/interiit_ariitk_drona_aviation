@@ -47,6 +47,7 @@ SynchronisedTransition::Sample SynchronisedTransition::sample(int mover_index, d
   Sample out;
   out.position = pointAt(path, m.s * L);
   out.velocity = (L * m.ds / T_ * rate) * directionAt(path, m.s * L);
+  out.acceleration = (L * m.dds / (T_ * T_) * rate * rate) * directionAt(path, m.s * L);
   return out;
 }
 

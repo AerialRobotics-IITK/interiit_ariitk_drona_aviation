@@ -105,6 +105,8 @@ std::string toString(const OperatorCommand& c) {
       if (!std::isnan(c.angle_deg)) o << ' ' << c.angle_deg;
       break;
     case OperatorCommandType::WAVE:
+      if (c.spin) o << " spin " << c.speed;
+      if (c.spin && c.spin_laps > 0) o << ' ' << c.spin_laps;
       if (!c.shape.empty()) o << ' ' << c.shape;
       for (double v : c.values) o << ' ' << v;
       break;

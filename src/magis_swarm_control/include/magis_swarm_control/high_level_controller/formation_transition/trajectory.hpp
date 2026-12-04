@@ -31,6 +31,7 @@ class SynchronisedTransition {
   struct Sample {
     Vec3 position;   // m,   pointAt(path, s L)
     Vec3 velocity;   // m/s, (L ds / T * rate) * directionAt(path, s L)
+    Vec3 acceleration;   // m/s^2, (L dds / T^2 * rate^2) * directionAt(path, s L)
   };
 
   // Movers whose path is <= 1e-6 m long are dropped (they hold). T = longest duration of the real movers.

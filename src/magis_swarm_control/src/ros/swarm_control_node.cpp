@@ -66,6 +66,10 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                   std::min({c[0].x(), c[1].x(), c[2].x(), c[3].x()}), std::max({c[0].x(), c[1].x(), c[2].x(), c[3].x()}),
                   std::min({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), std::max({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), v.margin_px,
                   100.0 * v.field_width, v.push_speed, 100.0 * v.stop_margin, v.outside_return_after, v.origin[0], v.origin[1], v.return_speed);
+      if (v.box_enabled)
+        RCLCPP_INFO(get_logger(), "allowed area ON (also limits the view above): drone centre inside x +-%.2f, y +-%.2f m at z 0, narrowing %.2f m per m of height "
+                                  "(z = 1.0 m: x +-%.2f, y +-%.2f); push from %.2f m inside it, wall %.2f m inside",
+                    v.box_half_x, v.box_half_y, v.box_taper, v.box_half_x - v.box_taper, v.box_half_y - v.box_taper, v.field_width, v.stop_margin);
       if (view_->ceilingOn()) {
         RCLCPP_INFO(get_logger(), "camera view ceiling ON: z %.2f m (camera at %.2f m); downward push from %.2f m, hard wall at %.2f m; above it for "
                                   "%.1f s -> ABOVE_CEILING, controlled landing (%s)",

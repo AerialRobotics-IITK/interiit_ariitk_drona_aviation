@@ -29,6 +29,7 @@ Ekf2::Ekf2(const Ekf2Params& params) : prm_(params) {
 
 void Ekf2::addImu(const ImuSample& s_in) {
   ImuSample s = s_in;
+  if (last_imu_t_ >= 0.0 && s.t - last_imu_t_ > prm_.imu.restart_gap) restart();
   if (last_imu_t_ >= 0.0 && s.t <= last_imu_t_) {
     // magisros stamps on arrival with the ROS clock; in simulation /clock ticks every 5 ms, so two replies can share
     // a stamp. Keep such a sample 1 ms after the previous one; drop it only if it is really out of order.
@@ -45,6 +46,15 @@ void Ekf2::addImu(const ImuSample& s_in) {
   last_imu_arrival_ = s.arrival;
   counters_.imu_samples++;
   if (initialised_) outputPredict(s.t, s.gyro, s.accel);
+}
+
+void Ekf2::restart() {
+  Ekf2 fresh{Ekf2Params(prm_)};
+  fresh.counters_ = counters_;
+  fresh.counters_.resets++;
+  fresh.camera_delays_ = camera_delays_;
+  fresh.horizon_ = horizon_;
+  *this = std::move(fresh);
 }
 
 void Ekf2::addCamera(const CameraSample& s) {

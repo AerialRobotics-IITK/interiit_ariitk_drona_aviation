@@ -27,7 +27,8 @@ std::string fmt(const char* format, double a, double b) {
 SafetyMonitor::SafetyMonitor(const SwarmControlParams& params)
     : swarm_(params.swarm), safety_(params.safety),
       last_(static_cast<size_t>(params.swarm.num_drones), FaultCode::NONE), view_(params.safety.view),
-      above_since_(static_cast<size_t>(params.swarm.num_drones), -1.0) {}
+      above_since_(static_cast<size_t>(params.swarm.num_drones), -1.0),
+      out_since_(static_cast<size_t>(params.swarm.num_drones), -1.0), out_last_(static_cast<size_t>(params.swarm.num_drones), -1.0) {}
 
 // finds the one cause that applies to a drone, in this order
 // One cause per drone, by priority:
@@ -69,6 +70,8 @@ std::vector<FaultEvent> SafetyMonitor::check(const SwarmSnapshot& snap, const st
   if (last_.size() < n) last_.resize(n, FaultCode::NONE);
   if (above_since_.size() < n) above_since_.resize(n, -1.0);
 
+  if (out_since_.size() < n) { out_since_.resize(n, -1.0); out_last_.resize(n, -1.0); }
+
   for (size_t i = 0; i < n; ++i) {
     const DroneRecord& r = records[i];
     if (r.fault == FaultState::F2_EMERGENCY_STOP) continue;   // killed: nothing more to monitor
@@ -82,8 +85,39 @@ std::vector<FaultEvent> SafetyMonitor::check(const SwarmSnapshot& snap, const st
     }
     const double above_for = above_since_[i] >= 0.0 ? now - above_since_[i] : 0.0;
 
+    // past the view limit: a stale position keeps the clock running (a drone that leaves and then goes blind is still caught)
+    if (!safety_.out_of_view_enabled || !view_.valid() || !isAirborne(r.flight)) {
+      out_since_[i] = -1.0;
+    } else if (d.odom_fresh && d.stamp >= 0.0) {
+      if (view_.depth(d.position) < -safety_.out_of_view_distance) {
+        if (out_since_[i] < 0.0) out_since_[i] = now;
+        out_last_[i] = now;
+      } else {
+        out_since_[i] = -1.0;
+      }
+    }
+    // blind: two positions at least 0.1 s apart must have been out, so one bad sample before a dropout kills nothing
+    const bool out = out_since_[i] >= 0.0 && now - out_since_[i] >= safety_.out_of_view_persist &&
+                     (d.odom_fresh || out_last_[i] - out_since_[i] >= 0.1);
+
     Found found;
     if (isAirborne(r.flight)) found = evaluate(d, now, above_for);
+    if (out) {
+      const bool can_land = d.odom_fresh && d.fcu.connected;
+      found = {FaultCode::OUT_OF_VIEW, fmt("more than %.0f cm past the camera view's edge for %.1f s", 100.0 * safety_.out_of_view_distance,
+                                           now - out_since_[i]) + (can_land ? "" : "; no controlled landing possible: KILL")};
+      if (!can_land) {
+        FaultEvent k;
+        k.drone = static_cast<DroneId>(i);
+        k.emergency_stop = true;
+        k.stamp = now;
+        k.code = found.code;
+        k.detail = found.detail;
+        events.push_back(k);
+        last_[i] = found.code;
+        continue;
+      }
+    }
     if (found.code == last_[i]) continue;                      // no change: no event
 
     FaultEvent e;
