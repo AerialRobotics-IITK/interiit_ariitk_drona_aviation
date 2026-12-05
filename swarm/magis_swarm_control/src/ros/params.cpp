@@ -383,6 +383,10 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.collision_filter.retreat_after", c.retreat_after);
   l.get("safety.collision_filter.retreat_distance", c.retreat_distance);
   l.get("safety.collision_filter.block_min_change", c.block_min_change);
+  l.get("safety.collision_filter.push_enabled", c.push_enabled);
+  l.get("safety.collision_filter.push_gap", c.push_gap);
+  l.get("safety.collision_filter.push_speed", c.push_speed);
+  l.get("safety.collision_filter.push_dz", c.push_dz);
 }
 
 // low_level.* keys: all gains, limits, tilt map and throttle settings

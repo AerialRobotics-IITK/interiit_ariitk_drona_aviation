@@ -221,3 +221,13 @@ swarm_control_node:
         retreat_after: 1.0 # s, the filter has braked the same drone this long without a break (it is stuck against its neighbour)
         retreat_distance: 0.45 # m, centre to centre distance the drone is moved back to (>= planner 0.35 + ds 0.05, so a formation can be planned from there)
         block_min_change: 0.03 # m/s, the filter only counts as braking (and freezes a formation move) when it changes a drone's setpoint by more than this
+        # ---- active push (5 Dec 2026: a drone pushed by hand into its hovering neighbour overlapped it by 6.5 cm: the brake only slows the
+        # approaching drone, the approached one never moved away). Both drones of a pair at about the same height that are closer than
+        # push_gap (surface to surface) are pushed apart along the horizontal line joining them: push_speed at contact, 0 at push_gap.
+        # TUNED NOT TO TOUCH PLANNED FLIGHT: the planner never brings two drones closer than min_gap 0.15 m (centre 0.35 m: take-off stagger,
+        # start spread); formations and waves are >= 0.40 m apart (spacing 0.60); formation layers are >= 0.40 m apart in z (dz_safe
+        # 0.20 + diameter). push_gap 0.10 leaves 5 cm for hover wobble below the closest planned gap; push_dz 0.20 skips other layers.
+        push_enabled: true
+        push_gap: 0.10 # m, surface gap where the push starts (centre distance 0.30 m); keep below planner.min_gap 0.15
+        push_speed: 0.5 # m/s, push at contact (gap <= 0); = low_level max_vel_xy, the setpoint is clipped there anyway
+        push_dz: 0.20 # m, only pairs whose centres are closer than this in z are pushed (one drone diameter; layers are >= 0.40 apart)

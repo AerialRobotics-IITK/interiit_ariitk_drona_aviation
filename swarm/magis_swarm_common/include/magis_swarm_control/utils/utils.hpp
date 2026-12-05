@@ -290,6 +290,13 @@ struct CollisionFilterParams {  // safety.yaml: collision_filter (drone-to-drone
   double retreat_after;     // s
   double retreat_distance;  // m, centre to centre
   double block_min_change;  // m/s, a setpoint change smaller than this does not count as braking (does not freeze a move group)
+  // active push: two drones at about the same height closer than push_gap (surface to surface) are BOTH pushed apart along the
+  // horizontal line joining them, push_speed at contact (gap <= 0), zero at push_gap. push_gap is below every planned clearance, so
+  // formations, waves and take-off never trigger it; it acts when something (a hand, a gust, a drift) brings a drone in.
+  bool push_enabled;
+  double push_gap;          // m, surface gap where the push starts
+  double push_speed;        // m/s, push at contact
+  double push_dz;           // m, only pairs whose centres are closer than this vertically (same layer) are pushed
 };
 
 struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in the field of view of the camera the EKF flies with)

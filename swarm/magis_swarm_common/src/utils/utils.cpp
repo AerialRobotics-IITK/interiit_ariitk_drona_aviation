@@ -212,6 +212,11 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "collision_filter.retreat_after", c.retreat_after);
   positive(o, "collision_filter.retreat_distance", c.retreat_distance);
   nonNegative(o, "collision_filter.block_min_change", c.block_min_change);
+  if (c.push_enabled) {
+    positive(o, "collision_filter.push_gap", c.push_gap);
+    nonNegative(o, "collision_filter.push_speed", c.push_speed);
+    positive(o, "collision_filter.push_dz", c.push_dz);
+  }
   return o;
 }
 

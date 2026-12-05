@@ -138,7 +138,39 @@ std::vector<CollisionResult> CollisionFilter::apply(const std::vector<CollisionA
     results[b].velocity = v;
     results[b].blocked = (agents[b].velocity - v).norm() > p_.block_min_change;
   }
+  if (p_.push_enabled) push(agents, results);
   return results;
+}
+
+// active push: every controlled, tracked drone is pushed away from every neighbour at about its height that is closer than
+// push_gap. The push only opens the gap, so it never undoes the brake above.
+void CollisionFilter::push(const std::vector<CollisionAgent>& agents, std::vector<CollisionResult>& results) const {
+  const size_t n = agents.size();
+  for (size_t i = 0; i < n; ++i) {
+    if (!agents[i].valid || !agents[i].controlled || agents[i].stale) continue;
+    Vec3 total = Vec3::Zero();
+    for (size_t j = 0; j < n; ++j) {
+      if (j == i || !agents[j].valid) continue;
+      const Vec3 d = agents[i].position - agents[j].position;   // from the neighbour to this drone
+      if (std::fabs(d.z()) >= p_.push_dz) continue;              // another layer: the planner keeps layers apart, nothing to push
+      const double dh = std::hypot(d.x(), d.y());
+      if (dh < MIN_H) continue;                                  // stacked: no horizontal direction
+      const double gap = d.norm() - 2.0 * radius_;
+      if (gap >= p_.push_gap) continue;
+      const double s = std::min(1.0, (p_.push_gap - gap) / p_.push_gap);
+      total += p_.push_speed * s * Vec3(d.x() / dh, d.y() / dh, 0.0);
+      if (results[i].push_from < 0 || gap < results[i].push_gap) {
+        results[i].push_from = static_cast<int>(j);
+        results[i].push_gap = gap;
+      }
+    }
+    const double mag = total.norm();
+    if (mag <= 0.0) continue;
+    if (mag > p_.push_speed) total *= p_.push_speed / mag;       // several neighbours: never faster than push_speed
+    results[i].push = total;
+    results[i].velocity += total;
+    results[i].pushed = true;
+  }
 }
 
 // One channel of one pair. horizontal: the line joining the two centres in the xy plane; vertical: the z axis.

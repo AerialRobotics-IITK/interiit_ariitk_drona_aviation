@@ -28,6 +28,7 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
   for (int i = 0; i < params_.swarm.num_drones; ++i) low_level_.emplace_back(params_.low_level);
   prev_controller_.assign(params_.swarm.num_drones, ControllerState::IDLE);
   prev_blocked_.assign(params_.swarm.num_drones, false);
+  prev_pushed_.assign(params_.swarm.num_drones, false);
   blocked_since_.assign(params_.swarm.num_drones, -1.0);
   limit_since_.assign(params_.swarm.num_drones, std::array<double, kLimits>{-1, -1, -1, -1, -1, -1, -1});
   limit_reported_ = limit_since_;
@@ -253,6 +254,19 @@ void SwarmControlNode::controlTick() {
     }
     if (blocked[i]) blocked_distance = filtered[i].nearest_gap + 2.0 * (0.5 * params_.high_level.planner.drone_diameter);
     prev_blocked_[i] = blocked[i];
+    const bool pushed = use_filter && filtered[i].pushed && i < prev_pushed_.size();
+    if (i < prev_pushed_.size() && pushed != prev_pushed_[i]) {   // log only when the push starts and ends
+      char buf[256];
+      if (pushed)
+        std::snprintf(buf, sizeof(buf), "[SAFETY] push ON drone%d: drone%d is %.1f cm away (surface gap), pushed away at %.2f m/s",
+                      params_.swarm.swarm_ids[i] + params_.swarm.id_offset,
+                      params_.swarm.swarm_ids[std::max(0, filtered[i].push_from)] + params_.swarm.id_offset, 100.0 * filtered[i].push_gap,
+                      filtered[i].push.norm());
+      else
+        std::snprintf(buf, sizeof(buf), "[SAFETY] push OFF drone%d: clear of its neighbours", params_.swarm.swarm_ids[i] + params_.swarm.id_offset);
+      out.log_lines.push_back(buf);
+      prev_pushed_[i] = pushed;
+    }
   }
   // retreat: in HOVER a drone the filter keeps braking is stuck against its neighbour (a setpoint inside it); move its hold point back
   const CollisionFilterParams& cf = params_.safety.collision;
