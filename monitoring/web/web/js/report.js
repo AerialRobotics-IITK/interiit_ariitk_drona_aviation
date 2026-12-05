@@ -750,7 +750,7 @@
     }
 
     function goView(i) {
-      fadeVolume(i === 2 ? 0 : 1); // end-on in Height × Speed the volume would cover the whole plane
+      fadeVolume(VIEWS[i].name === 'Height × Speed' ? 0 : 1); // end-on in Height × Speed the volume would cover the whole plane
       st.view = i;
       st.toYaw = VIEWS[i].yaw + 360 * Math.round((st.toYaw - VIEWS[i].yaw) / 360);
       st.toPitch = VIEWS[i].pitch;
