@@ -642,7 +642,7 @@ start camera_test:
 	@echo "make $@ is gone: start an experiment with ./docker/scripts/swarm_up.sh <experiment> <drones>; the camera alone: make cam_check"; exit 1
 
 # _view (internal): the camera picture with the detected markers drawn in (rqt_image_view on the detector's debug image, topic given: nothing to
-# select). ./docker/scripts/swarm_up.sh opens it by itself after the camera step, as its own window (make cam_check opens its own). The detector publishes it at debug_image_hz (2 Hz).
+# select). ./docker/scripts/swarm_up.sh opens it by itself after the camera step, as its own window, unless IMAGE_VIEW=0 (./run.sh sets that; make cam_check opens its own). The detector publishes it at debug_image_hz (2 Hz).
 VIEW_TOPIC = $(if $(filter gazebo,$(STEP_ENV)),/gazebo/camera/debug_image,/real/camera/debug_image)
 _view: ws-check
 	@test -n "$(DISPLAY)" || { echo "no display (DISPLAY is empty): run it from the desktop session"; exit 1; }

@@ -57,6 +57,7 @@ case $role in
     args=(./docker/scripts/swarm_up.sh "$1" "$2")
     [ "$3" = - ] || args+=("GUI=$3")
     export NO_ATTACH=1
+    export IMAGE_VIEW=0   # no rqt_image_view window: the web page shows the camera
     run up "${args[@]}" || idle "swarm_up.sh stopped with an error (see above)."
     show "$UP"
     idle "The swarm screen is closed." ;;
