@@ -72,11 +72,12 @@ test('the arena is for arming only, unless the controller has the geofence fault
   assert.deepStrictEqual([out.held, out.value], [['fence'], '2×2']);
 });
 
-test('the height: the flying drones, else the take-off height', () => {
+test('the height: the flying drones, else every drone with a position, else the take-off height', () => {
   const L = limits();
   const drone = (flight, z) => ({ flight, odom: { z } });
   const model = (list) => ({ limits: { ...L, takeoffHeight: 1.2 }, drones: new Map(list.map((d, i) => [i + 1, d])) });
-  assert.strictEqual(B.altitude(model([drone('READY_ARMED', 0), drone('LANDED', 0)])), 1.2);
+  assert.strictEqual(B.altitude(model([drone('READY_ARMED', 0.1), drone('LANDED', 0.3)])), 0.2); // on the floor: their own height
+  assert.strictEqual(B.altitude(model([{ flight: 'READY_ARMED' }])), 1.2); // no position yet
   assert.strictEqual(B.altitude(model([drone('HOVER', 1.0), drone('WAVE', 1.4), drone('LANDED', 0)])), 1.2);
 });
 

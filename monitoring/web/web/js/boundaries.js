@@ -115,10 +115,13 @@
 
   const range = (corners, i) => [Math.min(...corners.map((c) => c[i])), Math.max(...corners.map((c) => c[i]))];
 
-  // the height the swarm is at now: the mean height of the drones that fly, else the take-off height
+  // the height the swarm is at now: the mean height of the drones that fly, else of every drone with a position (also
+  // disarmed on the floor), else the take-off height
   function altitude(model) {
     const up = [...model.drones.values()].filter((d) => d.odom && d.flight && !['READY_DISARMED', 'READY_ARMED', 'NOT_READY', 'LANDED', 'DISCONNECTED'].includes(d.flight));
     if (up.length) return up.reduce((a, d) => a + d.odom.z, 0) / up.length;
+    const placed = [...model.drones.values()].filter((d) => d.odom);
+    if (placed.length) return placed.reduce((a, d) => a + d.odom.z, 0) / placed.length;
     return model.limits.takeoffHeight || 1.0;
   }
 
