@@ -187,7 +187,7 @@
       scope: null, // the round of that flight shown, null: the whole flight
       key: '', round: null, data: null,
       cursor: 0, playing: null, az: HOME.az, el: HOME.el,
-      drone: drones[0], view: 0, zoom: 1, fade: 0, fadeTo: 0, yaw: VIEWS[0].yaw, pitch: VIEWS[0].pitch, toYaw: VIEWS[0].yaw, toPitch: VIEWS[0].pitch,
+      drone: drones[0], view: 0, zoom: 1, fade: 1, fadeTo: 1, yaw: VIEWS[0].yaw, pitch: VIEWS[0].pitch, toYaw: VIEWS[0].yaw, toPitch: VIEWS[0].pitch,
       trace: null, odrone: drones[0], hover: null, over: null,
     };
 
@@ -528,7 +528,7 @@
       pieces.sort((p, q) => q.z - p.z);
       const grey = 'rgba(141, 150, 146, 0.08)';
       const fills = [grey, tint('accent', 0.08), tint('accent', 0.13), grey];
-      ctx.globalAlpha = st.fade; // the volume is hidden in a snapped view and fades in while the cube is turned by hand
+      ctx.globalAlpha = st.fade; // the volume is hidden only in the Height × Speed view
       for (const piece of pieces) {
         if (st.fade <= 0.005) break;
         ctx.fillStyle = fills[piece.k];
@@ -731,7 +731,7 @@
       raf = requestAnimationFrame(step);
     }
 
-    // the volume under the trace: gone (quick fade) when the cube snaps to a view, back (quick fade) when it is turned away
+    // the volume under the trace: shown in Time × Height and Time × Speed, gone (quick fade) in Height × Speed, back (quick fade) when turned by hand
     const FADE_S = 0.15;
     let fadeRaf = 0;
     let fadeAt = 0;
@@ -750,7 +750,7 @@
     }
 
     function goView(i) {
-      fadeVolume(0);
+      fadeVolume(i === 2 ? 0 : 1); // end-on in Height × Speed the volume would cover the whole plane
       st.view = i;
       st.toYaw = VIEWS[i].yaw + 360 * Math.round((st.toYaw - VIEWS[i].yaw) / 360);
       st.toPitch = VIEWS[i].pitch;
