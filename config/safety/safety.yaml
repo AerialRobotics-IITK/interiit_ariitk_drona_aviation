@@ -41,7 +41,7 @@ swarm_control_node:
         distance: 0.10 # m past the usable view's edge
         persist_time: 0.3 # s
       fault_handling:
-        fault_persist_time: 4.0 # s, time for which fault exists continuously at which fault_response is carried out (2 -> 4 s: link stalls of 1 to 3.5 s were measured).
+        fault_persist_time: 2.0 # s, time for which fault exists continuously at which fault_response is carried out (2 -> 4 s: link stalls of 1 to 3.5 s were measured; 4 -> 2 s on 5 Dec 2026: Wi-Fi fixed, a lost marker drifted the drone for 4 s first).
         fault_response: land_drone # land_drone (the others carry on) | swarm_hover
         fault_return_max_xy: 0.30 # m, F1 cleared in time: the drone goes back to the reference it had when the fault started
                                   # (z always; x/y only if it drifted at most this far horizontally, else x/y stay where it is).
