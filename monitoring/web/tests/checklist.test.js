@@ -493,7 +493,7 @@ test('each sensor on its own: gyro, accelerometer, tilt, battery voltage', () =>
     [{ gyroZ: 900 }, /D2: gyro reads 900 °\/s/],
     [{ accel: 2 }, /D2: accelerometer reads 2\.\d m\/s²/],
     [{ accel: 30 }, /D2: accelerometer reads 30\.\d m\/s²/],
-    [{ volt: 1.2 }, /D2: battery reads 1\.20 V/],
+    [{ volt: 1.2 }, /D2: battery reads 1\.2 V/],
   ];
   for (const [change, expect] of cases) {
     let on = false;

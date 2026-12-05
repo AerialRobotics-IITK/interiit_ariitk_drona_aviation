@@ -54,6 +54,7 @@
     body('scene').innerHTML = `
       <svg id="scene" class="r3" role="img" aria-label="Drone positions in 3D. Drag to rotate, scroll to zoom"></svg>
       <div class="segc zoom" role="group" aria-label="Perspective view zoom">
+        <button type="button" data-z="rays" aria-pressed="true" title="Dotted lines from the camera to the detected region">Rays</button>
         <button type="button" data-z="out" aria-label="Zoom out">−</button><span id="zoomLevel">100%</span>
         <button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="reset" class="reset" title="Reset view">Reset</button>
       </div>`;
@@ -82,16 +83,21 @@
       // over a small view in a page that scrolls, the wheel keeps scrolling the page
       wheel: () => !(isSmall('scene') && scrolls()),
     });
+    let showRays = true;
     const zoomBar = panels.scene.querySelector('.zoom');
     zoomBar.addEventListener('click', (e) => {
       e.stopPropagation();
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.z === 'reset') orbit.reset();
+      if (b.dataset.z === 'rays') {
+        showRays = !showRays;
+        b.setAttribute('aria-pressed', String(showRays));
+        drawScene(clock());
+      } else if (b.dataset.z === 'reset') orbit.reset();
       else orbit.zoom(b.dataset.z === 'in' ? 1.2 : 1 / 1.2);
     });
     function drawScene(now) {
-      V.perspective($('scene'), model, now, orbit.view);
+      V.perspective($('scene'), model, now, orbit.view, { rays: showRays });
       const z = orbit.view.zoom;
       setText($('zoomLevel'), `${Math.round(z * 100)}%`);
       zoomBar.querySelector('[data-z="out"]').disabled = z <= orbit.limits[0] + 1e-3;

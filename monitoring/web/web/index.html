@@ -162,7 +162,8 @@
         <div class="panel phase">
           <div class="phase-head">
             <h2 class="phase-title"><span id="phaseRound"></span><i id="phaseSep" hidden>›</i><span id="phaseTitle" hidden></span></h2>
-            <span class="phase-buttons"><button id="seeEvents" type="button" class="btn sm" aria-haspopup="dialog">Events <b id="eventCount"></b></button>
+            <span class="phase-buttons"><button id="scriptBtn" type="button" class="btn sm" aria-haspopup="dialog">Script</button>
+              <button id="seeEvents" type="button" class="btn sm" aria-haspopup="dialog">Events <b id="eventCount"></b></button>
               <button id="seeReport" type="button" class="btn sm">See report</button></span>
           </div>
           <ol id="segments" class="segments" aria-label="Flight steps"></ol>
@@ -231,6 +232,22 @@
     </form>
   </dialog>
 
+  <!-- the whole-flight scripts (js/script.js) -->
+  <dialog id="scriptDialog" class="cfm cmd" aria-labelledby="scriptTitle">
+    <form id="scriptForm" novalidate>
+      <div class="row">
+        <button id="scriptRun" class="btn danger" type="submit">Run script</button>
+        <button id="scriptCancel" class="btn" type="button">Cancel</button>
+      </div>
+      <h2 id="scriptTitle">Script</h2>
+      <p>A whole flight, step by step. The motors spin: keep the arena clear. Land and Abort stay available.</p>
+      <div id="scriptPicks" class="cmd-fields script-picks" role="radiogroup" aria-label="Script"></div>
+      <div class="cmd-preview"><span>Sends on /swarm/command, in this order</span><code id="scriptSteps"></code></div>
+      <p id="scriptError" class="cmd-error" aria-live="polite"></p>
+      <p class="cmd-tip">Terminal: ./docker/scripts/swarm_script.sh [line|circle|combined]</p>
+    </form>
+  </dialog>
+
   <!-- BEGIN SHARED: confirm dialog (app.js ask()) and scripts -->
   <dialog id="dialog" class="cfm">
     <h2 id="dialogTitle"></h2>
@@ -256,6 +273,8 @@
   <script src="js/feed.js"></script>
   <script src="js/views.js"></script>
   <script src="js/commandbar.js"></script>
+  <script src="js/scripts.js"></script>
+  <script src="js/script.js"></script>
   <script src="js/launch.js"></script>
   <script src="js/preflight.js"></script>
   <script src="js/flight.js"></script>

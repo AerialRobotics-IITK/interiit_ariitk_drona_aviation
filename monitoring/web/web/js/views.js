@@ -24,6 +24,9 @@
   // Red stays the controller's own decision; "Outside fence" that only the page sees (the position against the
   // controller's limits) is amber.
   function flightStatus(model, d, now) {
+    return model.settle(d, rawFlightStatus(model, d, now), now, 'flight');
+  }
+  function rawFlightStatus(model, d, now) {
     const st = model.status(d, now);
     if (model.config.kind === 'vision' || !model.connected) return st;
     const make = (level, label) => ({
@@ -258,7 +261,7 @@
   }
 
   // view: { az, el, zoom } (createOrbit().view)
-  function perspective(svg, model, now, view = HOME) {
+  function perspective(svg, model, now, view = HOME, opts = {}) {
     const W = svg.clientWidth;
     const H = svg.clientHeight;
     if (W < 60 || H < 60) return;
@@ -278,6 +281,13 @@
       s += `<g class="cam3d"><path class="drop" d="M${f1(x)} ${f1(y)}L${f1(fx)} ${f1(fy)}"/>` +
         `<rect x="${f1(x - k)}" y="${f1(y - k)}" width="${f1(2 * k)}" height="${f1(2 * k)}"/><circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(k * 0.45)}"/>` +
         `<text x="${f1(x + k + 5)}" y="${f1(y + size * 0.36)}" font-size="${f1(size)}">CAM ${pz.toFixed(2)} m</text></g>`;
+    }
+    // dotted rays from the camera to the four corners of the detected region on the floor (colour of the view box)
+    if (opts.rays && model.config.position === 'camera' && cv) {
+      const base = DW.boundaries.viewCorners(cv, 0);
+      if (base && cv.position) {
+        s += `<path class="cview ray" d="${base.map((c) => `M${P.path([cv.position, [c[0], c[1], 0]]).join('L')}`).join('')}"/>`;
+      }
     }
     const drones = [...model.drones.values()].filter((d) => d.odom);
     const trail = (list, cls) => {

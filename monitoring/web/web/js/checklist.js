@@ -64,7 +64,7 @@
         add('accel', `accelerometer reads ${(lo < L.accelMin ? lo : hi).toFixed(1)} m/s² at rest (expected ${L.accelMin} to ${L.accelMax})`);
       }
       const volts = d.battery && d.battery.voltage > 0 && now - d.battery.t <= 1.5 ? d.battery.voltage : null; // the battery is sent about twice a second
-      if (volts !== null && (volts < L.voltMin || volts > L.voltMax)) add('volt', `battery reads ${volts.toFixed(2)} V (expected ${L.voltMin} to ${L.voltMax})`);
+      if (volts !== null && (volts < L.voltMin || volts > L.voltMax)) add('volt', `battery reads ${volts.toFixed(1)} V (expected ${L.voltMin} to ${L.voltMax})`);
       if (final) {
         if (odom.length < L.minOdom) add('nodata', `only ${odom.length} position messages in ${L.senseS} s (need ${L.minOdom})`);
         if (imu.length < L.minImu) add('noimu', `only ${imu.length} IMU messages in ${L.senseS} s (need ${L.minImu})`);

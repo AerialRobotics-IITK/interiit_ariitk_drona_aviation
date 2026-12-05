@@ -5,6 +5,7 @@
   const DW = (root.DW = root.DW || {});
 
   const GROUND = ['DISCONNECTED', 'NOT_READY', 'READY_DISARMED', 'LANDED'];
+  const IMMEDIATE = /^(Killed|Fault|Crash|Disarmed|Low battery|Controller lost|Landing|Landed|Disconnected|No link to the page|Outside pyramid|Geofence)/;
   const PASSING = ['TAKING_OFF', 'LANDING']; // the set point is far from the drone by design: no "Off path" warning
   // states in which the controller flies the drones and publishes their tracking topic all the time
   const flown = (s) => Boolean(s) && (s === 'HOVER' || s === 'WAVE' || s.startsWith('FORMATION'));
@@ -588,6 +589,23 @@
       if (!d.flight && d.fcu && d.fcu.armed) return { level: 'caution', label: 'Armed, no state', text: 'Armed, no state' };
       if (!d.flight) return { level: 'idle', label: 'No state', text: 'Waiting for state' };
       return { level: 'ok', label: nice(d.flight), text: nice(d.flight) };
+    }
+
+    // The status as the screens show it. An error (amber or red) that comes and goes within config.tShowS seconds is not
+    // shown: the card keeps its last good status until the error has been there, without a break, for tShowS. Errors
+    // that are known to stay (kill, low battery, fault, crash, landing, disarmed, controller lost) show at once.
+    // channel: one memory per screen (their raw statuses differ).
+    settle(d, st, now, channel = 'card') {
+      const mem = (d.shown = d.shown || {});
+      const m = (mem[channel] = mem[channel] || { since: null, good: null });
+      if (st.level !== 'critical' && st.level !== 'caution') {
+        m.since = null;
+        m.good = st;
+        return st;
+      }
+      if (m.since === null) m.since = now;
+      if (IMMEDIATE.test(st.label) || now - m.since >= (this.config.tShowS ?? 1) - 1e-9 || !m.good) return st;
+      return m.good;
     }
 
     evalRunning(d, now) {

@@ -73,6 +73,9 @@
     // flight median 4-6 cm, p95 6-13 cm, max 14.9 cm; |roll|, |pitch| max 3.9°, 5.2°; no odometry gap over 0.2 s while flying.
     caution: { offPathCm: 15, dataAgeS: 0.2, tiltDeg: 10, offMocapCm: 5 }, // offPathCm: 5 -> 15 (5 was below the median error)
     // offMocapCm: vision test, camera estimate against the mocap body (not tuned: it was offPathCm, 5 cm)
+    // an error shows on the cards and views only after it has lasted this long (s), so one that clears and returns
+    // at once does not flicker red / green. Kill, low battery, faults, landing and similar show immediately.
+    tShowS: 1.0,
     noDataS: 1.0, // odometry older than this in the browser is shown as "No data"
 
     // pre-flight checklist: a drone has a position lock when its position moves less than jitterCm (3D rms over

@@ -44,7 +44,7 @@
     $('checkList').innerHTML = steps.map((s) => `
       <li data-id="${s.id}">
         <span class="node" aria-hidden="true"></span>
-        <p class="step-title">${esc(s.title)}${s.manual ? ' <em>Manual</em>' : ''}</p>
+        <p class="step-title">${esc(s.title)}${s.manual || s.test ? ' <em>Manual</em>' : ''}</p>
         <span class="tag status"></span>
       </li>`).join('');
     const rows = [...$('checkList').children];
@@ -170,7 +170,7 @@
         // state messages arrive and say not connected, and the drone has had no link yet
         const pairing = !fcu && !pairFailed && Boolean(heard) && !everPaired.has(d.id);
         const unsteady = Boolean(fcu) && failed('lock', d.id);
-        const status = model.status(d, now);
+        const status = model.settle(d, model.status(d, now), now, 'preflight');
         // after the abort test (or any abort on the ground) the controller keeps the kill until the next ARM: that
         // drone is simply disarmed here
         const grounded = Boolean(fcu) && !fcu.armed && d.fault === 'F2_EMERGENCY_STOP' && [null, 'PREFLIGHT', 'LANDED'].includes(model.swarm.state);
@@ -188,7 +188,7 @@
         const reading = d.battery && d.battery.voltage > 0 ? ` - ${d.battery.voltage.toFixed(1)}V` : '';
         setText(q('.bat'), fcu ? `${fcu.low_battery ? 'LOW' : 'OK'}${reading}` : '—');
         setClass(q('.bat'), `bat${fcu ? (fcu.low_battery ? ' lo' : '') : ' dim'}`);
-        const volts = d.battery && d.battery.voltage > 0 ? `${d.battery.voltage.toFixed(2)} V` : 'no voltage reading';
+        const volts = d.battery && d.battery.voltage > 0 ? `${d.battery.voltage.toFixed(1)} V` : 'no voltage reading';
         if (q('.bat').title !== volts) q('.bat').title = volts;
       }
       return linked;
