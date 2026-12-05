@@ -5,6 +5,7 @@
   const DW = (root.DW = root.DW || {});
 
   const GROUND = ['DISCONNECTED', 'NOT_READY', 'READY_DISARMED', 'LANDED'];
+  const IMMEDIATE = /^(Killed|Fault|Crash|Disarmed|Low battery|Controller lost|Landing|Landed|Disconnected|No link to the page|Outside pyramid|Geofence)/;
   const PASSING = ['TAKING_OFF', 'LANDING']; // the set point is far from the drone by design: no "Off path" warning
   // states in which the controller flies the drones and publishes their tracking topic all the time
   const flown = (s) => Boolean(s) && (s === 'HOVER' || s === 'WAVE' || s.startsWith('FORMATION'));
@@ -44,7 +45,7 @@
 
   function emptyDrone(id) {
     return {
-      id, odom: null, track: null, fcu: null, battery: null,
+      id, odom: null, track: null, fcu: null, battery: null, imu: null, imuLog: [],
       flight: null, fault: 'NONE', cause: '', truth: null, mocapSpeed: null, evalError: null,
       // safety events from the log: frozen (reason), collision { t, other, on }, wallLimit { t, on },
       // pyramidLimit { t }, retreat { t }, proximity { t, other, cm, limitCm }, landing { t, code, reason }
@@ -229,6 +230,18 @@
       const mean = ['x', 'y', 'z'].map((k) => list.reduce((a, p) => a + p[k], 0) / list.length);
       const sq = list.reduce((a, p) => a + (p.x - mean[0]) ** 2 + (p.y - mean[1]) ** 2 + (p.z - mean[2]) ** 2, 0);
       return 100 * Math.sqrt(sq / list.length);
+    }
+
+    // the IMU of the flight controller: angular rate in deg/s, acceleration in m/s^2 (kept for the sensor check)
+    onImu(id, msg, now) {
+      const d = this.drones.get(id);
+      if (!d || !msg) return;
+      const w = msg.angular_velocity || {};
+      const a = msg.linear_acceleration || {};
+      const k = 180 / Math.PI;
+      d.imu = { t: now, gx: w.x * k, gy: w.y * k, gz: w.z * k, ax: a.x, ay: a.y, az: a.z };
+      d.imuLog.push(d.imu);
+      this.trim(d.imuLog, now);
     }
 
     onBattery(id, msg, now) {
@@ -576,6 +589,23 @@
       if (!d.flight && d.fcu && d.fcu.armed) return { level: 'caution', label: 'Armed, no state', text: 'Armed, no state' };
       if (!d.flight) return { level: 'idle', label: 'No state', text: 'Waiting for state' };
       return { level: 'ok', label: nice(d.flight), text: nice(d.flight) };
+    }
+
+    // The status as the screens show it. An error (amber or red) that comes and goes within config.tShowS seconds is not
+    // shown: the card keeps its last good status until the error has been there, without a break, for tShowS. Errors
+    // that are known to stay (kill, low battery, fault, crash, landing, disarmed, controller lost) show at once.
+    // channel: one memory per screen (their raw statuses differ).
+    settle(d, st, now, channel = 'card') {
+      const mem = (d.shown = d.shown || {});
+      const m = (mem[channel] = mem[channel] || { since: null, good: null });
+      if (st.level !== 'critical' && st.level !== 'caution') {
+        m.since = null;
+        m.good = st;
+        return st;
+      }
+      if (m.since === null) m.since = now;
+      if (IMMEDIATE.test(st.label) || now - m.since >= (this.config.tShowS ?? 1) - 1e-9 || !m.good) return st;
+      return m.good;
     }
 
     evalRunning(d, now) {

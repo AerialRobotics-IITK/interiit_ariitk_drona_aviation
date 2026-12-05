@@ -60,7 +60,7 @@ install(TARGETS swarm_control_node DESTINATION lib/${PROJECT_NAME})
 # tests (gtest, no ROS): mission and high level. The low level and the safety rules have their tests in their own packages.
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  foreach(t fault_hold_test view_fit_test formation_settle_test park_spots_test command_queue_test)
+  foreach(t fault_hold_test view_fit_test formation_settle_test park_spots_test command_queue_test solo_wave_test recovery_test)
     ament_add_gtest(${t} test/${t}.cpp)
     target_link_libraries(${t} magis_swarm_core)
   endforeach()

@@ -2,6 +2,7 @@
    The page scrolls. Narrow layouts use container queries on the report's own width, not on the window's, so that
    printing (always 1440 px wide) gets the wide layout from any window. SVG pictures take their colours from the
    theme variables here, or from DW.ui.C in report.js. */
+#report .top .brand { justify-content: center; }   /* the logo in the middle of its tile, as on the flight screen */
 #report .wrap { container: report / inline-size; }
 #report #rBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
 
@@ -214,7 +215,7 @@
   #report .r-error .ph-h .sub2 { min-width: 0; }
   #report .ov-meta { font-size: 11px; white-space: normal; }
   #report .top { grid-template-columns: minmax(0, 1fr) auto; }
-  #report .top .brand h1 { white-space: normal; }
+  #report .top .brand .logo { max-width: 100%; height: auto; max-height: 32px; }
   #report .r-buttons .btn { padding: 8px 10px; font-size: 11px; }
   #report .r-title #rRounds { max-width: 100%; }
   #report .panel.r-verdict dl { grid-template-columns: 72px minmax(0, 1fr); width: 100%; white-space: normal; }

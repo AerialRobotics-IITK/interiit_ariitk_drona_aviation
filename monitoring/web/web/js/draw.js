@@ -76,7 +76,7 @@
 
   // the brand tile (home): app.js handles a click on any .js-home
   const brand = () => '<div class="panel brand js-home" role="link" tabindex="0" title="Pre-flight / flight">' +
-    '<span class="mk"><svg width="18" height="18" aria-hidden="true"><use href="#quad"/></svg></span><h1>Drona Aviation</h1></div>';
+    '<h1><img class="logo" src="assets/drona-logo.png" alt="Drona Aviation"></h1></div>';
 
   let ids = 0;
   // the attitude indicator: a round artificial horizon that rolls and pitches behind a fixed aircraft symbol
@@ -282,7 +282,11 @@
   // height) and down to the floor, the geofence rectangle on the floor and the geofence pyramid, when on
   function fence(P, L, z = L.takeoffHeight || 1) {
     let s = '';
-    const view = DW.boundaries && DW.boundaries.viewCorners(L.cameraView, z);
+    let view = DW.boundaries && DW.boundaries.viewCorners(L.cameraView, z);
+    if (view) { // the box stays inside the room
+      const [[x0, x1], [y0, y1]] = roomBox(L);
+      view = view.map((c) => [Math.max(x0, Math.min(x1, c[0])), Math.max(y0, Math.min(y1, c[1]))]);
+    }
     if (view) {
       const at = (h) => view.map((c) => [c[0], c[1], h]);
       s += `<path class="cview lo" d="M${P.path(at(0)).join('L')}Z${view.map((c) => `M${P.path([[c[0], c[1], 0], [c[0], c[1], z]]).join('L')}`).join('')}"/>` +

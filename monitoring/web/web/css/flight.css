@@ -5,6 +5,7 @@
 
 /* ---------------------------------------------------------------- header: brand, phase bar, Takeoff / Land, Abort */
 #flight .top { grid-template-columns: 164px minmax(0, 1fr) 360px 220px; }
+#flight .top .brand { justify-content: center; }   /* the logo in the middle of its tile */
 html.vision #flight .top { grid-template-columns: 180px minmax(0, 1fr) 220px; }
 /* the command buttons, two rows of four: Formation is two cells wide (its key badge reads "C / N") */
 #flight .cmds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 6px; min-width: 0; }

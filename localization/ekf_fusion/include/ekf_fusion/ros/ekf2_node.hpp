@@ -52,6 +52,7 @@ class Ekf2Node : public rclcpp::Node {
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub, pnp_pub;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub;
     Status last_status = Status::kInit;
+    long last_yaw_resets = 0;
     long published = 0;
     // camera_velocity: the rejection rate over a 5 s window (WARN above camera_velocity.warn_reject_rate)
     double vel_window_t0 = -1.0;

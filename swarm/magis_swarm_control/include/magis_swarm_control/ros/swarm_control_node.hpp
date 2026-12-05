@@ -45,6 +45,7 @@ class SwarmControlNode : public rclcpp::Node {
   std::vector<LowLevelController> low_level_;        // one per drone
   std::vector<double> blocked_since_;                // s, when the filter started braking a drone without a break (-1 none)
   std::vector<bool> prev_blocked_;                   // to log only when the filter starts braking a drone
+  std::vector<bool> prev_pushed_;                    // to log only when the active push starts / ends on a drone
   static constexpr int kLimits = 7;                  // LimitBit count
   std::vector<std::array<double, kLimits>> limit_since_;     // s, when a drone reached each limit (-1 = not at it)
   std::vector<std::array<double, kLimits>> limit_reported_;  // s, the limit start that was printed (-1 = none)

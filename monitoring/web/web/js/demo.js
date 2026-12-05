@@ -30,7 +30,7 @@
   // kind (id = drone number, else null) and msg:
   //   'odom', 'raw'  nav_msgs/Odometry shape: msg.pose.pose.position / .orientation, msg.twist.twist.linear ('raw': pose only)
   //   'track'        { data: [t, set x, y, z, x, y, z, set vx, vy, vz, vx, vy, vz, 0, 0.03] }
-  //   'fcu'          { connected, armed, low_battery, crash, signal_loss }      'battery'  { voltage, percentage }
+  //   'fcu'          { connected, armed, low_battery, crash, signal_loss }      'battery'  { voltage, percentage }     'imu'  { angular_velocity, linear_acceleration }
   //   'log'          a controller log line (string)      'command'  a command word seen on /swarm/command (string)
   //   'camera'       { src }: null = no picture this time     'markers'  [{ id, corners }] seen by the camera
   //   'nodes'        the ROS node names (leave out the controller to take it away)
@@ -206,6 +206,7 @@
           send('fcu', id, { connected: true, armed: !dead && (armedAt(t) || (groundArmed && t === null)), low_battery: id === (ids[3] || -1) && t !== null && t > WAVE_AT && t < END, crash: false, signal_loss: false },
             (m) => model.onFcu(id, m, at));
           send('battery', id, { voltage: 3.9, percentage: 0.7 }, (m) => model.onBattery(id, m, at));
+          send('imu', id, { angular_velocity: { x: 0.01, y: -0.01, z: 0.02 }, linear_acceleration: { x: 0.05, y: 0.02, z: 9.7 } }, (m) => model.onImu(id, m, at));
         }
       }
       if (tick % 5 === 0) frame(t, time, at);

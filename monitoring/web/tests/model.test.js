@@ -418,3 +418,23 @@ test('the kills of the checklist\'s abort test leave the drones as in pre-flight
   feed(m, ['ERROR KILL: drone1 disarmed (F2_EMERGENCY_STOP, KILL command)']);
   assert.strictEqual(d.fault, 'F2_EMERGENCY_STOP');
 });
+
+test('settle: an error shows only after tShowS, known constant ones at once', () => {
+  const m = fresh();
+  const d = m.drones.get(4);
+  const ok = { level: 'ok', label: 'On path', text: 'On path' };
+  const bad = { level: 'caution', label: 'Off path 20.0 cm', text: 'Off path 20.0 cm' };
+  assert.strictEqual(DW.config.tShowS, 1);
+  assert.strictEqual(m.settle(d, ok, 0), ok);
+  assert.strictEqual(m.settle(d, bad, 1), ok); // just started: still the good status
+  assert.strictEqual(m.settle(d, bad, 1.6), ok);
+  assert.strictEqual(m.settle(d, ok, 1.8), ok); // gone before a second: never shown
+  assert.strictEqual(m.settle(d, bad, 2), ok); // and the clock starts again
+  assert.strictEqual(m.settle(d, bad, 3.01), bad); // persistent for 1 s: shown
+  const killed = { level: 'critical', label: 'Killed', text: 'Killed' };
+  assert.strictEqual(m.settle(d, ok, 4), ok);
+  assert.strictEqual(m.settle(d, killed, 4.01), killed); // kill: at once
+  const low = { level: 'caution', label: 'Low battery', text: 'Low battery' };
+  assert.strictEqual(m.settle(d, ok, 5), ok);
+  assert.strictEqual(m.settle(d, low, 5.01), low);
+});

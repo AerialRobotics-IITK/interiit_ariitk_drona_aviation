@@ -6,6 +6,10 @@
 // the stop) is not braked in the other channel. The brake is a jerk-limited ramp (S-curve): the braking acceleration rises and falls at max_jerk, never above
 // a_brake, and it starts as late as the stop at the planned gap allows, so planned motion at the planner's clearances is
 // never touched. It works on the velocity setpoint of the low level, so it also acts in HOVER and in waves.
+// After the brake, the ACTIVE PUSH (push_enabled): every controlled drone closer than push_gap (surface to surface) to a neighbour at
+// about the same height (|dz| < push_dz) gets a velocity away from it along the horizontal joining line, linear from 0 at push_gap to
+// push_speed at contact. Both drones of a pair are pushed, so the one that is approached moves out of the way even when the other is
+// pushed by hand. push_gap is below the planner's clearance (min_gap), so planned motion is never pushed.
 // Plain C++ + Eigen, no ROS.
 //   planned stop gap = target_gap + stop_margin               (m, surface to surface)
 //   distance used    = closing speed * (t_delay + tau + one tick)   (the lag of the drone's velocity loop)
@@ -33,6 +37,10 @@ struct CollisionResult {
   bool blocked = false;           // a limit changed the setpoint by more than block_min_change this tick
   int nearest = -1;               // neighbour this drone is braking for (-1 none)
   double nearest_gap = 0.0;       // m, surface gap to it
+  bool pushed = false;            // the active push moved this drone away from a neighbour this tick
+  int push_from = -1;             // the closest neighbour it is pushed away from (-1 none)
+  double push_gap = 0.0;          // m, surface gap to it
+  Vec3 push = Vec3::Zero();       // m/s, the push added to the setpoint
 };
 
 class CollisionFilter {
@@ -70,6 +78,7 @@ class CollisionFilter {
     double hist[HN] = {};
     int hpos = 0, hcount = 0;
   };
+  void push(const std::vector<CollisionAgent>& agents, std::vector<CollisionResult>& results) const;   // the active push, after the brake
   void startRamp(PairState& ps, double c0) const;
   double rampSpeed(const PairState& ps, double t) const;             // m/s, c(t) of the ramp
   double rampDuration(const PairState& ps) const;                    // s, until rest

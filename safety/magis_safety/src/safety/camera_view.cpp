@@ -30,6 +30,7 @@ CameraView::CameraView(const CameraViewParams& params) : p_(params) {
     if (n.dot(axis) > 0.0) n = -n;                                // the normal points out of the pyramid, away from the inside ray
     Edge e;
     e.n = n;
+    e.o = c_;
     e.nxy = std::hypot(n.x(), n.y());
     e.ok = e.nxy >= MIN_NXY;
     if (e.ok) e.nh = Vec3(n.x() / e.nxy, n.y() / e.nxy, 0.0);
@@ -37,11 +38,23 @@ CameraView::CameraView(const CameraViewParams& params) : p_(params) {
     any = any || e.ok;
   }
   valid_ = any;
+  if (valid_ && p_.box_enabled) {
+    const Vec3 dirs[4] = {Vec3::UnitX(), -Vec3::UnitX(), Vec3::UnitY(), -Vec3::UnitY()};
+    for (size_t i = 0; i < 4; ++i) {
+      Edge e;
+      e.nh = dirs[i];
+      e.n = Vec3(dirs[i].x(), dirs[i].y(), p_.box_taper).normalized();   // leans inward with height
+      e.nxy = std::hypot(e.n.x(), e.n.y());
+      e.o = dirs[i] * (i < 2 ? p_.box_half_x : p_.box_half_y);
+      e.ok = true;
+      edges_[4 + i] = e;
+    }
+  }
 }
 
 // d3 = perpendicular distance to the plane (positive inside); moving horizontally by s along the outward horizontal direction changes the
 // plane equation by s * |n_xy|, so the horizontal distance to the plane at p's height is d3 / |n_xy|
-double CameraView::edgeDepth(const Edge& e, const Vec3& p) const { return -e.n.dot(p - c_) / e.nxy; }
+double CameraView::edgeDepth(const Edge& e, const Vec3& p) const { return -e.n.dot(p - e.o) / e.nxy; }
 
 double CameraView::depth(const Vec3& p, Vec3* outward) const {
   double best = 1e9;

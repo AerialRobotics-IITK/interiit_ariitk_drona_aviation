@@ -307,8 +307,8 @@ aruco_extrinsics: ws-check
 # until X/Y/Size/Skew are green, CALIBRATE, SAVE (the file is written when you close the window).
 CALIB_SIZE   ?= $(or $(SIZE),9x6)
 CALIB_SQUARE ?= $(or $(SQUARE),0.025)
-CALIB_MODE   := $(if $(filter usb USB,$(MODE)),usb,udp)
-CALIB_FILE   := $(if $(filter usb,$(CALIB_MODE)),cam1_c920.yaml,cam1_pole.yaml)
+CALIB_MODE    = $(if $(filter usb USB,$(MODE)),usb,udp)
+CALIB_FILE    = $(if $(filter usb,$(CALIB_MODE)),cam1_c920.yaml,cam1_pole.yaml)
 calibrate: ws-check
 	@xhost +local: >/dev/null 2>&1 || true
 	@test -n "$(DISPLAY)" || { echo "no display (DISPLAY is empty): run it from the desktop session"; exit 1; }
@@ -550,7 +550,8 @@ _gazebo_ekf_fusion: ws-check
 # ---- profile real-vision-test and the evaluation (localization/localization_eval) -------------------------------------------------------------
 # the camera pose file of the profile (relative to the repo): given to make aruco (raw detection) and make ekf_fusion; if it does not exist yet
 # the nominal one is used and a warning says so
-CAMFILE      = $(call PCFG,cameras_file,)
+# looked up once, on first use (it is used ~170 times per make)
+CAMFILE      = $(eval CAMFILE := $(call PCFG,cameras_file,))$(CAMFILE)
 CAMFILE_PATH = $(if $(CAMFILE),$(if $(filter /%,$(CAMFILE)),$(CAMFILE),$(WS)/$(CAMFILE)))
 CAMFILE_USE  = $(if $(CAMFILE_PATH),$(if $(wildcard $(CAMFILE_PATH)),$(CAMFILE_PATH)))
 CAMFILE_CHECK = @$(if $(CAMFILE_PATH),$(if $(wildcard $(CAMFILE_PATH)),echo "camera pose: $(CAMFILE_PATH)",echo "WARNING: $(CAMFILE_PATH) does not exist yet: the NOMINAL camera pose is used. First: make record NAME=calib, then make mocap_extrinsics RUN=calib_..."),true)
@@ -641,7 +642,7 @@ start camera_test:
 	@echo "make $@ is gone: start an experiment with ./docker/scripts/swarm_up.sh <experiment> <drones>; the camera alone: make cam_check"; exit 1
 
 # _view (internal): the camera picture with the detected markers drawn in (rqt_image_view on the detector's debug image, topic given: nothing to
-# select). ./docker/scripts/swarm_up.sh opens it by itself after the camera step, as its own window (make cam_check opens its own). The detector publishes it at debug_image_hz (2 Hz).
+# select). ./docker/scripts/swarm_up.sh opens it by itself after the camera step, as its own window, unless IMAGE_VIEW=0 (./run.sh sets that; make cam_check opens its own). The detector publishes it at debug_image_hz (2 Hz).
 VIEW_TOPIC = $(if $(filter gazebo,$(STEP_ENV)),/gazebo/camera/debug_image,/real/camera/debug_image)
 _view: ws-check
 	@test -n "$(DISPLAY)" || { echo "no display (DISPLAY is empty): run it from the desktop session"; exit 1; }

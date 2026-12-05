@@ -57,11 +57,12 @@ struct SwarmSnapshot {  // one consistent copy of every drone per tick
 struct ReferencePoint {  // where a drone should be at time t
   Vec3 position = Vec3::Zero();      // m
   Vec3 velocity = Vec3::Zero();      // m/s, feed-forward
-  Vec3 acceleration = Vec3::Zero();  // m/s^2, feed-forward (project sends 0)
+  Vec3 acceleration = Vec3::Zero();  // m/s^2, feed-forward (GOTO and the circle waves)
   double yaw = 0.0;                  // rad
   double yaw_rate = 0.0;             // rad/s (project sends 0)
   double max_vel_xy = 0.0;           // m/s, extra horizontal speed cap while this reference is flown (0 = only low_level.max_vel_xy)
   double max_vel_z = 0.0;            // m/s, extra vertical speed cap (0 = only low_level.max_vel_z); set by the take-off climb
+  double max_tilt_deg = 0.0;         // deg, extra tilt limit (0 = only low_level.max_tilt_deg); the gentle return after a fault
 };
 
 enum class ZModeSetting { ALTHOLD, DIRECT };  // low_level_controller.yaml z_mode
@@ -74,6 +75,7 @@ enum class FaultCode {  // WHAT was detected (the response is FaultState)
   KILL_SWITCH,                        // -> F2 EMERGENCY_STOP
   LINK_LOST,                          // -> F1 (connected false / status too old)
   ABOVE_CEILING,                      // -> F1, controlled landing at once (above the camera view's ceiling, still tracked)
+  OUT_OF_VIEW,                         // -> controlled landing at once; F2 (kill) when no controlled landing is possible
   TOO_CLOSE, OFF_PATH, LAGGING        // freeze reasons only, never a fault state
 };
 
@@ -153,6 +155,10 @@ struct MissionParams {  // mission.yaml
   double land_speed;        // m/s, controlled descent rate (velocity feed-forward and the slope of the z reference)
   double land_disarm_height;  // m above the take-off floor z (start_position.z): at or below it the drone is disarmed
   double land_max_lead;     // m, the z reference is never further than this below the measured z (no wind-up when it stalls)
+  // controlled landing, the drone stands on something above the disarm height (floor reading differs from spot to spot)
+  double land_stall_time = 1.5;     // s, no further descent for this long -> DISARM; 0 = off
+  double land_stall_drop = 0.03;    // m, "further" = this much below the lowest z so far
+  double land_stall_height = 0.25;  // m above the take-off floor z, only at or below this
   bool script_enabled;                // run `script` after start
   double script_arm_wait;             // s, a scripted ARM is not sent before this long after the node started (drones need time to become ready)
   std::vector<std::string> script;    // "<seconds> <COMMAND...>", e.g. "40 FORMATION 4 circle"
@@ -239,6 +245,10 @@ struct WaveParams {  // wave_parameters.yaml
   CircleMode circle_mode;   // ROTATE_ONCE (laps, lap_time) or CONTINUOUS (ring_omega, ring_laps, z_omega_ratio)
   double ring_omega;        // rad/s, CONTINUOUS: omega, constant turning speed of the ring (pi/6 = 30 deg/s)
   int ring_laps;            // CONTINUOUS: whole laps (the drones end on their start points)
+  double ring_default_k = 1.0;       // CONTINUOUS: k of a plain WAVE (no k given) on a circle formation
+  double ring_default_speed = 1.0;   // CONTINUOUS: v of a WAVE on a circle formation that gives no v
+  double spin_default_speed = 1.0;   // v of a WAVE spin that gives no v
+  int spin_default_laps = 0;         // laps of a WAVE spin that gives none (0 = ring_laps)
   double ring_amplitude;    // m, CONTINUOUS: A, vertical amplitude (the linear wave has its own `amplitude`)
   double z_phase_step;      // rad, CONTINUOUS: phz, z phase between neighbours round the ring (pi = alternate up / down)
   double ring_max_radius;   // m, CONTINUOUS: a ring with a larger R is refused (1.5)
@@ -284,6 +294,13 @@ struct CollisionFilterParams {  // safety.yaml: collision_filter (drone-to-drone
   double retreat_after;     // s
   double retreat_distance;  // m, centre to centre
   double block_min_change;  // m/s, a setpoint change smaller than this does not count as braking (does not freeze a move group)
+  // active push: two drones at about the same height closer than push_gap (surface to surface) are BOTH pushed apart along the
+  // horizontal line joining them, push_speed at contact (gap <= 0), zero at push_gap. push_gap is below every planned clearance, so
+  // formations, waves and take-off never trigger it; it acts when something (a hand, a gust, a drift) brings a drone in.
+  bool push_enabled;
+  double push_gap;          // m, surface gap where the push starts
+  double push_speed;        // m/s, push at contact
+  double push_dz;           // m, only pairs whose centres are closer than this vertically (same layer) are pushed
 };
 
 struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in the field of view of the camera the EKF flies with)
@@ -307,6 +324,11 @@ struct CameraViewParams {  // safety.yaml: camera_view (the drone must stay in t
   bool ceiling_enabled = false;           // false: no ceiling (the old behaviour: height not limited by the view)
   double ceiling_z = 1.6;                 // m, world z of the ceiling ...
   double ceiling_min_below_camera = 1.0;  // m, ... but never closer than this below the camera (the view there is too small to fly in)
+  // the allowed area: four vertical walls at |x| = box_half_x, |y| = box_half_y around the world origin, treated like view edges
+  bool box_enabled = false;
+  double box_half_x = 1.30;               // m
+  double box_half_y = 1.30;               // m
+  double box_taper = 0.0;                 // m of half width lost per m of height (the half widths are at z = 0)
 };
 
 // safety.yaml takeoff_stagger: drones standing closer than min_gap_xy never take off in the same wave (safety/takeoff_stagger.hpp)
@@ -349,9 +371,33 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   bool signal_loss_enabled;   // SIGNAL_LOSS
   bool above_ceiling_enabled = false;   // ABOVE_CEILING: above the camera view's ceiling for above_ceiling_persist s -> lands at once
   double above_ceiling_persist = 1.0;   // s
+  bool out_of_view_enabled = false;     // OUT_OF_VIEW: more than out_of_view_distance past the camera view's edge for out_of_view_persist s
+  double out_of_view_distance = 0.10;   // m, horizontal
+  double out_of_view_persist = 0.3;     // s
   bool proximity_land_enabled;   // two airborne drones closer than proximity_land_distance both land
   double proximity_land_distance;   // m, centre to centre (3-D)
   double proximity_land_persist_time;   // s, the pair must stay closer than that this long before both land
+  // close_abort: in a formation move or a wave, a participant closer than close_abort_gap (surface) to any tracked drone at about its
+  // height for close_abort_persist s aborts the formation / wave; the swarm hovers, and once it is stable the same command runs again
+  bool close_abort_enabled = false;
+  double close_abort_gap = 0.10;           // m, surface gap
+  double close_abort_dz = 0.20;            // m, only pairs closer than this in z (centre to centre)
+  double close_abort_persist = 1.5;        // s, closer than gap this long in total ...
+  double close_abort_window = 3.0;         // s, ... within the last window seconds (passes add up); = persist: in a row
+  bool wave_off_path_enabled = false;      // a wave drone this far from its wave reference for this long aborts the wave (held, blocked)
+  double wave_off_path_distance = 0.30;    // m, 3-D
+  double wave_off_path_time = 1.0;         // s
+  bool wave_end_reform_enabled = false;    // at the end of a formation wave a drone this far from its start point: everyone holds in
+  double wave_end_reform_offset = 0.15;    // place, and once stable the formation is flown again (planner) instead of straight back, m
+  bool close_abort_restart = true;         // false: abort only, the operator gives the next command
+  bool close_abort_restart_after_fault = true;   // a formation move aborted by a drone's fault is flown again once stable too
+  int close_abort_max_restarts = 2;        // restarts of one command before it is given up
+  double close_abort_stable_time = 2.0;    // s, every flying drone slow and every pair clear this long before the restart
+  double close_abort_stable_speed = 0.10;  // m/s, slow = below this (horizontal and vertical together)
+  double close_abort_clear_gap = 0.12;     // m, surface gap every pair must have before the restart
+  double close_abort_restart_timeout = 20.0;   // s, not stable by then: the restart is given up
+  double close_abort_hold_follow = 0.25;   // m, waiting for a restart: farther than this from its hold point -> hold where it is now (0 = off)
+  bool close_abort_clear_integrator = true;   // abort / hold point follows: clear the drone's horizontal velocity integrator
   // freeze of a move group
   bool too_close_enabled;     // TOO_CLOSE (live pair distance)
   double d_stop;              // m, live pair gap -> freeze
@@ -363,6 +409,12 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   double t_freeze_max;        // s, frozen longer -> replan
   double fault_persist_time;  // s, F1 still present -> LANDING
   double fault_return_max_xy = 0.30;  // m, F1 cleared: x/y go back to the pre-fault reference within this (z always)
+  // F1 cleared: that way back is a gentle minimum-jerk move from where the drone is now, with its speed and tilt limited
+  double recover_speed = 0.20;        // m/s
+  double recover_accel = 0.30;        // m/s^2
+  double recover_min_time = 2.0;      // s, the limits last at least this long; 0 = off (the old step to the point)
+  double recover_max_vel_xy = 0.25;   // m/s, cap of the horizontal velocity set point meanwhile
+  double recover_max_tilt_deg = 8.0;  // deg, tilt limit meanwhile (not while the collision filter or camera view acts)
   FaultResponse fault_response;
   CollisionFilterParams collision;
   CameraViewParams view;
@@ -375,6 +427,11 @@ struct LowLevelParams {  // low_level_controller.yaml
   double vel_kp_xy, vel_ki_xy, vel_kd_xy;
   double vel_d_lpf_hz, vel_i_max;
   double max_accel_xy, max_accel_slew, drag_ff_xy;
+  double accel_ff_gain = 1.0;   // x the reference acceleration (circle waves, GOTO) added as feed-forward
+  double z_lead_time = 0.0;     // s, the height target is taken this far ahead (z + lead * vz of the reference)
+  double pos_ki_z = 0.0;        // m/s per (m s): slow height integral added to the z velocity request; 0 = off
+  double pos_i_max_z = 0.10;    // m/s, its clamp
+  double pos_i_window_z = 0.15; // m, it only integrates while the height error is smaller (not during a climb)
   // take-off, drone still on the floor: the pull back to the start point grows exponentially with the distance from it
   double floor_a0, floor_r0, floor_damping;
   // attitude

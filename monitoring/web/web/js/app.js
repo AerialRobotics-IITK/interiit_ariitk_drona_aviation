@@ -92,6 +92,7 @@
       }
       ros.subscribe(T.fcu(k), 'magisros_msgs/msg/State', (m) => model.onFcu(k, m, now()), { throttle: 100, queue: 1 });
       ros.subscribe(T.battery(k), 'sensor_msgs/msg/BatteryState', (m) => model.onBattery(k, m, now()), { throttle: 500, queue: 1 });
+      ros.subscribe(T.imu(k), 'sensor_msgs/msg/Imu', (m) => model.onImu(k, m, now()), { throttle: 100, queue: 1 });
     }
     const C = cfg.camera;
     if (!C) return;
@@ -328,6 +329,7 @@
     if (e.detail > 2) return null; // the third click of a quick series: the double click has answered already
     const anchor = e.currentTarget;
     bar.close();
+    scriptBar.close();
     if (!ros.connected) return ask(NOT_SENT);
     const who = target; // the selection when Abort was pressed
     const every = who === 'all';
@@ -388,6 +390,11 @@
       say(`${line} sent`, 4);
       return true;
     },
+  });
+
+  const scriptBar = DW.createScriptBar({
+    model, drones, blocked, say,
+    send: (line) => ros.publish(cfg.topics.command, { data: line }) && (say(`${line} sent`, 4) || true),
   });
 
   // ---------------------------------------------------------------- screens
@@ -535,6 +542,7 @@
     if (app.screen === 'report') screens.report.draw();
     else if (screens[app.screen]) screens[app.screen].draw(t);
     bar.draw();
+    scriptBar.draw(now());
     $('seeReport').disabled = !recorder.latest;
     banner();
   }

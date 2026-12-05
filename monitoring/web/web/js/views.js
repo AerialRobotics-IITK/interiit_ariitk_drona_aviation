@@ -24,6 +24,9 @@
   // Red stays the controller's own decision; "Outside fence" that only the page sees (the position against the
   // controller's limits) is amber.
   function flightStatus(model, d, now) {
+    return model.settle(d, rawFlightStatus(model, d, now), now, 'flight');
+  }
+  function rawFlightStatus(model, d, now) {
     const st = model.status(d, now);
     if (model.config.kind === 'vision' || !model.connected) return st;
     const make = (level, label) => ({
@@ -258,7 +261,7 @@
   }
 
   // view: { az, el, zoom } (createOrbit().view)
-  function perspective(svg, model, now, view = HOME) {
+  function perspective(svg, model, now, view = HOME, opts = {}) {
     const W = svg.clientWidth;
     const H = svg.clientHeight;
     if (W < 60 || H < 60) return;
@@ -268,6 +271,42 @@
     const size = clamp(Math.min(W, H) / 50, 8.5, 12.5);
     const P = orbitProjector(view, box, W, H, size * 2.4);
     let s = frame3d(P, box, { size }) + fence(P, L, DW.boundaries.altitude(model));
+    // the roof camera where the controller's pose puts it, with a drop line to the floor; nothing without a loaded pose
+    const cv = L.cameraView;
+    if (model.config.position === 'camera' && cv && cv.poseLoaded && cv.position) {
+      const [px, py, pz] = cv.position;
+      const [x, y] = P(px, py, pz);
+      const [fx, fy] = P(px, py, 0);
+      const k = size * 0.85;
+      s += `<g class="cam3d"><path class="drop" d="M${f1(x)} ${f1(y)}L${f1(fx)} ${f1(fy)}"/>` +
+        `<rect x="${f1(x - k)}" y="${f1(y - k)}" width="${f1(2 * k)}" height="${f1(2 * k)}"/><circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(k * 0.45)}"/>` +
+        `<text x="${f1(x + k + 5)}" y="${f1(y + size * 0.36)}" font-size="${f1(size)}">CAM ${pz.toFixed(2)} m</text></g>`;
+    }
+    // dotted rays from the camera to the four corners of the detected region on the floor (colour of the view box)
+    if (opts.rays && model.config.position === 'camera' && cv) {
+      const base = DW.boundaries.viewCorners(cv, 0);
+      if (base && cv.position) {
+        // a ray stops where it meets a wall of the room (box = x, y, z ranges), then runs down the wall to the floor
+        const [[x0, x1], [y0, y1]] = box;
+        const cam = cv.position;
+        let rays = '';
+        let floor = [];
+        for (const c of base) {
+          let t = 1; // 0 = camera, 1 = the point on the floor
+          for (const [i, lo, hi] of [[0, x0, x1], [1, y0, y1]]) {
+            const d = c[i] - cam[i];
+            if (c[i] < lo) t = Math.min(t, (lo - cam[i]) / d);
+            else if (c[i] > hi) t = Math.min(t, (hi - cam[i]) / d);
+          }
+          const hit = [cam[0] + t * (c[0] - cam[0]), cam[1] + t * (c[1] - cam[1]), cam[2] * (1 - t)];
+          const end = [clamp(c[0], x0, x1), clamp(c[1], y0, y1), 0];
+          rays += `M${P.path([cam, hit]).join('L')}`;
+          if (t < 1) rays += `M${P.path([hit, [hit[0], hit[1], 0]]).join('L')}`; // down the wall
+          floor.push(end);
+        }
+        s += `<path class="cview ray" d="${rays}"/><path class="cview floor" d="M${P.path(floor).join('L')}Z"/>`; // the box at z = 0
+      }
+    }
     const drones = [...model.drones.values()].filter((d) => d.odom);
     const trail = (list, cls) => {
       let d = '';

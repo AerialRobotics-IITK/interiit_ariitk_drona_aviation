@@ -133,6 +133,44 @@ TEST(Ekf2, StatusSequenceAndSilenceWhenLost) {
   EXPECT_EQ(seen, want);
 }
 
+// battery change: the IMU is silent for minutes, then the drone is somewhere else. The filter must start again from
+// the camera, not integrate on from the old state
+TEST(Ekf2, RestartsAfterALongImuSilence) {
+  FlightOptions o;
+  o.duration = 5.0;
+  o.still = true;
+  const Flight f = makeFlight(o);
+  Ekf2 ekf(loadParams("px4"));
+  run(ekf, f);
+  ASSERT_TRUE(ekf.initialised());
+  const long resets = ekf.counters().resets;
+
+  ImuSample imu;
+  imu.t = imu.arrival = 300.0;
+  imu.gyro = Vec3::Zero();
+  imu.accel = Vec3(0.0, 0.0, 9.81);
+  ekf.addImu(imu);
+  EXPECT_FALSE(ekf.initialised());
+  EXPECT_EQ(ekf.counters().resets, resets + 1);
+
+  const Vec3 spot(0.5, -0.4, 0.03);
+  for (int i = 1; i <= 300; ++i) {
+    imu.t = imu.arrival = 300.0 + 0.01 * i;
+    ekf.addImu(imu);
+    if (i % 3 == 0) {
+      CameraSample c;
+      c.t = c.arrival = imu.t;
+      c.position = spot;
+      c.cov = Mat3::Identity() * 1e-4;
+      ekf.addCamera(c);
+    }
+    ekf.update(imu.t);
+  }
+  ASSERT_TRUE(ekf.initialised());
+  EXPECT_LT((ekf.p().head<2>() - spot.head<2>()).norm(), 0.05);
+  EXPECT_NEAR(ekf.p().z(), spot.z(), 0.08);
+}
+
 TEST(Ekf2, LateFrameIsCountedNotFused) {
   FlightOptions o;
   o.duration = 5.0;

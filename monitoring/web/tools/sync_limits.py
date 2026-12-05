@@ -66,6 +66,14 @@ def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "js", "limits.js")
     with open(out, "w") as handle:
         handle.write(HEADER + json.dumps(limits, indent=2).replace("\n", "\n  ") + FOOTER)
+    # the whole-flight scripts (config/swarm/scripts.yaml), for the Script button
+    with open(os.path.join(config, "swarm", "scripts.yaml")) as handle:
+        scripts = yaml.safe_load(handle)
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "js", "scripts.js")
+    with open(out, "w") as handle:
+        handle.write(HEADER.replace("config/swarm/mission.yaml, config/safety/safety.yaml and config/safety/arena.yaml", "config/swarm/scripts.yaml")
+                     .replace("DW.limits", "DW.scripts").replace("tools/sync_limits.py", "tools/sync_limits.py")
+                     + json.dumps(scripts, indent=2).replace("\n", "\n  ") + FOOTER)
     onoff = lambda v: "on" if v else "off"
     print("limits.js: arena %s .. %s, arena geofence %s, pyramid %s, camera view %s" % (
         swarm["arena_min"], swarm["arena_max"], onoff(fence), onoff(pyramid.get("enabled")), onoff(view)))

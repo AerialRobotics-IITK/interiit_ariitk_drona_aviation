@@ -28,6 +28,7 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
   for (int i = 0; i < params_.swarm.num_drones; ++i) low_level_.emplace_back(params_.low_level);
   prev_controller_.assign(params_.swarm.num_drones, ControllerState::IDLE);
   prev_blocked_.assign(params_.swarm.num_drones, false);
+  prev_pushed_.assign(params_.swarm.num_drones, false);
   blocked_since_.assign(params_.swarm.num_drones, -1.0);
   limit_since_.assign(params_.swarm.num_drones, std::array<double, kLimits>{-1, -1, -1, -1, -1, -1, -1});
   limit_reported_ = limit_since_;
@@ -47,6 +48,18 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                 on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.crash_enabled),
                 on(s.fcu_disarmed_enabled), on(s.low_battery_enabled), on(s.signal_loss_enabled), on(s.too_close_enabled),
                 on(s.off_path_enabled), on(s.lagging_enabled), on(s.collision.enabled));
+    RCLCPP_INFO(get_logger(),
+                "collision push %s (both drones of a pair closer than %.0f cm surface gap pushed apart, %.2f m/s at contact) | close_abort %s "
+                "(formation / wave participant closer than %.0f cm for %.1f s within %.1f s: aborted, %s) | wave off path %s (%.0f cm for %.1f s) | "
+                "wave end re-form %s (> %.0f cm from the start point) | after an abort: hold point follows a drone moved > %.0f cm, "
+                "velocity integrator cleared %s",
+                on(s.collision.push_enabled), 100.0 * s.collision.push_gap, s.collision.push_speed, on(s.close_abort_enabled),
+                100.0 * s.close_abort_gap, s.close_abort_persist, s.close_abort_window,
+                s.close_abort_restart ? ("restarted when stable, at most " + std::to_string(s.close_abort_max_restarts) + " times").c_str()
+                                      : "no restart",
+                on(s.close_abort_enabled && s.wave_off_path_enabled), 100.0 * s.wave_off_path_distance, s.wave_off_path_time,
+                on(s.close_abort_enabled && s.wave_end_reform_enabled), 100.0 * s.wave_end_reform_offset,
+                100.0 * s.close_abort_hold_follow, on(s.close_abort_enabled && s.close_abort_clear_integrator));
     const TakeoffStaggerParams& t = s.stagger;
     RCLCPP_INFO(get_logger(),
                 "take-off stagger %s: pairs closer than %.0f cm (XY) take off in different waves (the fewest), later waves fly climb -> "
@@ -66,6 +79,10 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                   std::min({c[0].x(), c[1].x(), c[2].x(), c[3].x()}), std::max({c[0].x(), c[1].x(), c[2].x(), c[3].x()}),
                   std::min({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), std::max({c[0].y(), c[1].y(), c[2].y(), c[3].y()}), v.margin_px,
                   100.0 * v.field_width, v.push_speed, 100.0 * v.stop_margin, v.outside_return_after, v.origin[0], v.origin[1], v.return_speed);
+      if (v.box_enabled)
+        RCLCPP_INFO(get_logger(), "allowed area ON (also limits the view above): drone centre inside x +-%.2f, y +-%.2f m at z 0, narrowing %.2f m per m of height "
+                                  "(z = 1.0 m: x +-%.2f, y +-%.2f); push from %.2f m inside it, wall %.2f m inside",
+                    v.box_half_x, v.box_half_y, v.box_taper, v.box_half_x - v.box_taper, v.box_half_y - v.box_taper, v.field_width, v.stop_margin);
       if (view_->ceilingOn()) {
         RCLCPP_INFO(get_logger(), "camera view ceiling ON: z %.2f m (camera at %.2f m); downward push from %.2f m, hard wall at %.2f m; above it for "
                                   "%.1f s -> ABOVE_CEILING, controlled landing (%s)",
@@ -150,6 +167,8 @@ void SwarmControlNode::controlTick() {
   const std::vector<FaultEvent> faults = safety_->check(snap, mission_->records(), now);
   // 5: mission decisions (calls the high level: setHold)
   MissionOutput out = mission_->step(snap, faults, results, commands, now);
+  for (DroneId id : out.clear_xy_integrator)
+    if (id >= 0 && id < static_cast<DroneId>(low_level_.size())) low_level_[id].clearHorizontalIntegrator();
   const auto& records = mission_->records();
   // 6: one reference per drone
   const std::vector<DesiredState> desired = high_level_->step(snap, records, now);
@@ -249,6 +268,19 @@ void SwarmControlNode::controlTick() {
     }
     if (blocked[i]) blocked_distance = filtered[i].nearest_gap + 2.0 * (0.5 * params_.high_level.planner.drone_diameter);
     prev_blocked_[i] = blocked[i];
+    const bool pushed = use_filter && filtered[i].pushed && i < prev_pushed_.size();
+    if (i < prev_pushed_.size() && pushed != prev_pushed_[i]) {   // log only when the push starts and ends
+      char buf[256];
+      if (pushed)
+        std::snprintf(buf, sizeof(buf), "[SAFETY] push ON drone%d: drone%d is %.1f cm away (surface gap), pushed away at %.2f m/s",
+                      params_.swarm.swarm_ids[i] + params_.swarm.id_offset,
+                      params_.swarm.swarm_ids[std::max(0, filtered[i].push_from)] + params_.swarm.id_offset, 100.0 * filtered[i].push_gap,
+                      filtered[i].push.norm());
+      else
+        std::snprintf(buf, sizeof(buf), "[SAFETY] push OFF drone%d: clear of its neighbours", params_.swarm.swarm_ids[i] + params_.swarm.id_offset);
+      out.log_lines.push_back(buf);
+      prev_pushed_[i] = pushed;
+    }
   }
   // retreat: in HOVER a drone the filter keeps braking is stuck against its neighbour (a setpoint inside it); move its hold point back
   const CollisionFilterParams& cf = params_.safety.collision;

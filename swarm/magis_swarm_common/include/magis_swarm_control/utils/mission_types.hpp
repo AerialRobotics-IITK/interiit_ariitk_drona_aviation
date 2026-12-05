@@ -2,6 +2,7 @@
 // Mission vocabulary: final states and the messages between mission, safety, low level and ros.
 // No ROS. toString() for every enum is in src/utils/mission_types.cpp (all log lines use it).
 
+#include "magis_swarm_control/mission/touchdown.hpp"
 #include <limits>
 #include <string>
 #include <vector>
@@ -57,7 +58,11 @@ struct OperatorCommand {
   double      angle_deg = std::numeric_limits<double>::quiet_NaN();   // FORMATION line: direction of the line from +x, CCW deg; NaN = formation.theta
   std::string shape;            // FORMATION: circle | line; WAVE: empty (formation wave) | bob | circle (one drone)
   std::vector<double> values;   // WAVE bob: height m, s per cycle, cycles; WAVE circle: radius m, s per lap, laps (0 to 3 given)
+  bool        spin = false;     // WAVE spin: the circle formation only turns, no up and down (speed = v)
+  int         spin_laps = 0;    // WAVE spin v laps; 0 = wave.ring_laps
   double      z_k = 1.0;        // WAVE [k] (formation wave) circular: omega_z = k (N/2) omega; line: phase step k x; 1 = the yaml wave
+  bool        k_given = false;     // WAVE k typed (else a circle wave takes wave.ring_default_k)
+  bool        speed_given = false; // WAVE k v typed (else a circle wave takes wave.ring_default_speed)
   double      speed = 1.0;      // WAVE k [v]: ring speed factor on the fastest the drones can follow (wave.z_track_speed)
   double      height = 0.0;     // TAKEOFF, 0 = mission.yaml value
   DroneId     target = -1;      // KILL: one drone, -1 = all; GOTO: the drone that moves (number, then index)
@@ -100,12 +105,14 @@ struct DroneRecord {
   double          condition_since = -1.0;          // s, hover / settle / hold timer
   double          arm_requested_at = -1.0;         // s, ARM timeout -> logged
   bool            land_controlled = false;         // LANDING flown by this controller (false = firmware LAND)
+  LandStall       land_stall;                      // controlled landing: has it stopped going down (touchdown.hpp)
   double          disarm_sent_at = -1.0;           // s, controlled landing: DISARM sent at land_disarm_height (-1 = not yet)
 };
 
 struct MissionOutput {                  // what one MissionDecision::step() returns
   std::vector<ActionRequest> actions;   // -> publisher
   std::vector<std::string>   log_lines; // -> publisher / terminal
+  std::vector<DroneId>       clear_xy_integrator;   // -> low level: forget the horizontal velocity integrator of these drones
 };
 
 const char* toString(SwarmState s);

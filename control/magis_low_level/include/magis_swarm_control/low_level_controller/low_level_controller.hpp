@@ -38,6 +38,8 @@ class LowLevelController {
   void activate(const DroneState& state, double now);
   // The controller went IDLE (the node publishes the one all-zero rpty).
   void deactivate();
+  // forget the horizontal velocity integrator (an aborted wave: a held drone wound it up toward its old set point)
+  void clearHorizontalIntegrator() { velocity_loop_.clearHorizontalIntegrator(); }
   // the velocity this drone would be asked to fly this tick (the input of the collision filter)
   Vec3 nominalVelocity(const DroneState& state, const DesiredState& desired, double now);
   // desired.stamp must be the node clock of the tick that produced it (older than setpoint_timeout = lost).

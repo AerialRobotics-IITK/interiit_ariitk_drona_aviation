@@ -45,6 +45,10 @@ class HighLevelController {
   // minimum-jerk moves with the take-off speed caps. At the end the last waypoint is the hold point. setHold / clearHold / setLanding /
   // a new path end it. Returns what is flown (for the log).
   std::string startTakeoffPath(DroneId drone, const Vec3& from, const std::vector<Vec3>& waypoints);
+  // A fault cleared: a minimum-jerk move from the measured position `from` to `target`, at least recovery.min_time long, with
+  // recovery.max_vel_xy and recovery.max_tilt_deg on the reference (min_time 0: setHold(target)). recoveryTarget: while it runs.
+  void startRecovery(DroneId drone, const Vec3& from, const Vec3& target);
+  bool recoveryTarget(DroneId drone, Vec3* target) const;
   bool gotoActive(DroneId drone) const;
   // from the collision filter (last tick): a mover with blocked[id] true freezes the move group like a TOO_CLOSE;
   // distance is the centre-to-centre distance of the closest pair, only for the log line
@@ -97,11 +101,14 @@ class HighLevelController {
   void setRingWave(double k, double v, int n);
   // WAVE k v on a line: phase step between neighbours = k x the yaml one (or 2 pi / n), period = wave.period / v (1 1 = the yaml wave)
   void setLineWave(double k, double v, int n);
+  // WAVE spin [v] [laps]: the continuous ring with no up and down, omega = v x wave.ring_omega (laps 0 = wave.ring_laps)
+  void setSpinWave(double v, int laps);
   const WaveParams& waveParams() const { return params_.wave; }   // the wave values in use (after WAVE k v)
   double ringOmega() const { return params_.wave.ring_omega; }   // rad/s, the ring speed of the checked / running wave
   double ringOmegaFollowable(double k, int n) const;              // rad/s, z_track_speed / (A k n/2) (infinite when A is 0)
   bool waveActive() const { return wave_started_; }
   void finishWave();               // setHold at every wave drone's start point, drop the wave
+  bool waveStart(DroneId drone, Vec3* point) const;   // start point of a drone of the running wave (false: not in it)
   void dropWaveDrone(DroneId drone);   // a faulty / killed drone leaves the running wave: no reference for it any more;
                                        // the wave keeps running for the others (finishWave does not hold it either)
 
@@ -122,6 +129,7 @@ class HighLevelController {
     double cap_xy = 0.0;          // m/s, horizontal speed cap sent with the reference while it runs (0 = none): the take-off climb
     double cap_z = 0.0;           // m/s, vertical speed cap (0 = none)
     bool climb = false;           // the take-off climb: x/y held at the start point until the drone is off the floor
+    bool recovery = false;         // the gentle return after a fault: tilt limited
     bool off_floor = false;       // latched once the measured z passed start.z + takeoff.floor_height
     bool valid = false;
   };
@@ -174,6 +182,8 @@ class HighLevelController {
   double base_period_ = 0.0;             // wave.period of the yaml (the line wave flies period / v)
   double base_phase_step_ = 0.0;         // wave.phase_step of the yaml (0 = 2 pi / n; the line wave flies k times it)
   double base_ring_omega_ = 0.0;         // wave.ring_omega of the yaml: the ring speed never goes above it (times v)
+  double base_ring_amplitude_ = 0.0;   // wave.ring_amplitude and ring_laps of the yaml (WAVE spin changes them)
+  int base_ring_laps_ = 1;
   double wave_radius_ = 0.0;             // fitted radius of the ring (circular), for startRefusal
   Vec3 wave_centre_ = Vec3::Zero();      // fitted centre of the ring (circular), z = mean height
   bool wave_started_ = false;

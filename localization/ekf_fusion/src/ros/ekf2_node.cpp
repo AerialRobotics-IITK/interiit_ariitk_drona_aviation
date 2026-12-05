@@ -207,11 +207,20 @@ void Ekf2Node::tick() {
     d.ekf->update(now);
     const Status st = d.ekf->status(now);
     if (st != d.last_status) {
-      if (st == Status::kLost || st == Status::kCoasting)
+      if (st == Status::kCoasting && d.ekf->cameraOnly(now))
+        RCLCPP_WARN(get_logger(), "drone%d [%s]: COASTING (IMU silent > imu.timeout: camera only)", d.id,
+                    node_params_.mode.c_str());
+      else if (st == Status::kLost || st == Status::kCoasting)
         RCLCPP_WARN(get_logger(), "drone%d [%s]: %s", d.id, node_params_.mode.c_str(), toString(st));
       else
         RCLCPP_INFO(get_logger(), "drone%d [%s]: %s", d.id, node_params_.mode.c_str(), toString(st));
       d.last_status = st;
+    }
+    const long yaw_resets = d.ekf->counters().yaw_resets;
+    if (yaw_resets != d.last_yaw_resets) {
+      RCLCPP_WARN(get_logger(), "drone%d [%s]: yaw reset to the camera (its yaw was refused, but consistent, for "
+                  "lifecycle.yaw_reject_timeout; %ld so far)", d.id, node_params_.mode.c_str(), yaw_resets);
+      d.last_yaw_resets = yaw_resets;
     }
     if (const auto o = d.ekf->output(now)) publishOdom(d, *o);
   }
@@ -308,6 +317,7 @@ void Ekf2Node::publishDiagnostics() {
     kvp("imu samples/restamped/gaps", std::to_string(c.imu_samples) + "/" + std::to_string(c.imu_restamped) + "/" +
                                           std::to_string(c.imu_gaps));
     kvp("resets", std::to_string(c.resets));
+    kvp("yaw_resets", std::to_string(c.yaw_resets));
     kvp("faults dropped/altered", std::to_string(d.faults->dropped()) + "/" + std::to_string(d.faults->altered()));
     diagnostic_msgs::msg::DiagnosticArray arr;
     arr.header.stamp = toStamp(now);

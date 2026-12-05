@@ -29,6 +29,7 @@ Ekf2::Ekf2(const Ekf2Params& params) : prm_(params) {
 
 void Ekf2::addImu(const ImuSample& s_in) {
   ImuSample s = s_in;
+  if (last_imu_t_ >= 0.0 && s.t - last_imu_t_ > prm_.imu.restart_gap) restart();
   if (last_imu_t_ >= 0.0 && s.t <= last_imu_t_) {
     // magisros stamps on arrival with the ROS clock; in simulation /clock ticks every 5 ms, so two replies can share
     // a stamp. Keep such a sample 1 ms after the previous one; drop it only if it is really out of order.
@@ -45,6 +46,15 @@ void Ekf2::addImu(const ImuSample& s_in) {
   last_imu_arrival_ = s.arrival;
   counters_.imu_samples++;
   if (initialised_) outputPredict(s.t, s.gyro, s.accel);
+}
+
+void Ekf2::restart() {
+  Ekf2 fresh{Ekf2Params(prm_)};
+  fresh.counters_ = counters_;
+  fresh.counters_.resets++;
+  fresh.camera_delays_ = camera_delays_;
+  fresh.horizon_ = horizon_;
+  *this = std::move(fresh);
 }
 
 void Ekf2::addCamera(const CameraSample& s) {
@@ -289,6 +299,9 @@ void Ekf2::predictStep(double ta, double tb) {
   // across an IMU gap the motion is unknown: acceleration uncertainty of a hovering quadrotor (~1 m/s^2)
   const double q_vel = gap ? 1.0 * dt : c.accel_noise * c.accel_noise * dt_imu * dt;
   StateMat P = F * P_ * F.transpose();
+  // across an IMU gap the yaw rate is unknown too (the drone may keep turning on its last command): random walk on
+  // the world-z attitude error, so the camera yaw is not refused by an overconfident frozen yaw
+  if (gap) P(kAtt + 2, kAtt + 2) += c.gap_yaw_rate * c.gap_yaw_rate * dt;
   for (int i = 0; i < 3; ++i) {
     P(kAtt + i, kAtt + i) += q_ang;
     P(kVel + i, kVel + i) += q_vel;
@@ -347,12 +360,25 @@ double Ekf2::cameraAge(double now) const {
 
 Status Ekf2::status(double now) const {
   if (!initialised_) return Status::kInit;
-  if (last_imu_arrival_ < 0.0 || now - last_imu_arrival_ > prm_.imu.timeout) return Status::kLost;
+  if (last_imu_arrival_ < 0.0) return Status::kLost;
   if (lost_) return Status::kLost;
   const double age = cameraAge(now);
+  if (now - last_imu_arrival_ > prm_.imu.timeout) {
+    // IMU silent (Wi-Fi stall of the drone's TCP link; the camera is not affected): update() already runs on
+    // constant velocity + camera through the gap, so keep publishing while the camera is fresh, up to
+    // imu.camera_only_time. COASTING = degraded but published.
+    return cameraOnly(now) ? Status::kCoasting : Status::kLost;
+  }
   if (age > prm_.lifecycle.coast_time) return Status::kLost;
   if (age > prm_.lifecycle.coast_warn) return Status::kCoasting;
   return Status::kTracking;
+}
+
+bool Ekf2::cameraOnly(double now) const {
+  if (!initialised_ || lost_ || last_imu_arrival_ < 0.0) return false;
+  const double silent = now - last_imu_arrival_;
+  return silent > prm_.imu.timeout && silent <= prm_.imu.camera_only_time &&
+         cameraAge(now) <= prm_.lifecycle.coast_warn;
 }
 
 Diagnostics Ekf2::diagnostics(double now) const {

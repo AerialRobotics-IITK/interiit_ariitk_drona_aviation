@@ -44,7 +44,7 @@
     $('checkList').innerHTML = steps.map((s) => `
       <li data-id="${s.id}">
         <span class="node" aria-hidden="true"></span>
-        <p class="step-title">${esc(s.title)}${s.manual ? ' <em>Manual</em>' : ''}</p>
+        <p class="step-title">${esc(s.title)}${s.manual || s.test ? ' <em>Manual</em>' : ''}</p>
         <span class="tag status"></span>
       </li>`).join('');
     const rows = [...$('checkList').children];
@@ -79,6 +79,7 @@
     answer('askConfirm', 'confirm');
     answer('askHold', 'hold');
     answer('askRerun', 'rerun');
+    answer('askForce', 'force');
 
     const feed = DW.views.createFeed($('preFeed'), { onRecord: () => app.record() });
 
@@ -125,16 +126,17 @@
         const accept = status === 'confirm' && !step.test && !step.manual; // a check over its limit: accept the error?
         setClass($('ask'), blocked ? 'ask err' : motors || testing ? 'ask motors' : 'ask');
         setText($('askKind'), status === 'fail' ? 'Check failed' : status === 'held' ? 'On hold'
-          : testing ? 'Abort test running' : motors ? 'Motors will spin' : accept ? 'Over the limit' : 'Manual check');
+          : testing ? 'Arm, sensor and abort test running' : motors ? 'Motors will spin' : accept ? 'Over the limit' : 'Manual check');
         setText($('askStep'), `step ${two(at + 1)}`);
         setText($('askTitle'), step.title);
         setText($('askDetail'), motors
-          ? 'The page arms the drones, waits 2 s, aborts and checks that every drone disarms. Keep the arena clear.'
+          ? `The page arms the drones, reads every sensor for ${config.checklist.sensors.senseS} s, aborts and checks that every drone disarms. Keep the arena clear.`
           : r.detail || step.sub);
-        setText($('askConfirm'), step.test ? 'Arm and abort' : accept ? 'Accept and continue' : 'Confirm');
+        setText($('askConfirm'), step.test ? 'Arm and test' : accept ? 'Accept and continue' : 'Confirm');
         $('askConfirm').hidden = blocked || testing;
         $('askHold').hidden = blocked || testing;
         $('askRerun').hidden = !blocked;
+        $('askForce').hidden = !(status === 'fail' && r.force);
         // a drone that had a link and lost it is linked again, not paired for the first time
         const lost = step.id === 'drones' && r.bad && r.bad.length > 0 && r.bad.every((k) => everPaired.has(k));
         setText($('askRerun'), status !== 'fail' ? 'Rerun step' : lost ? 'Relink' : step.action || 'Rerun step');
@@ -168,7 +170,7 @@
         // state messages arrive and say not connected, and the drone has had no link yet
         const pairing = !fcu && !pairFailed && Boolean(heard) && !everPaired.has(d.id);
         const unsteady = Boolean(fcu) && failed('lock', d.id);
-        const status = model.status(d, now);
+        const status = model.settle(d, model.status(d, now), now, 'preflight');
         // after the abort test (or any abort on the ground) the controller keeps the kill until the next ARM: that
         // drone is simply disarmed here
         const grounded = Boolean(fcu) && !fcu.armed && d.fault === 'F2_EMERGENCY_STOP' && [null, 'PREFLIGHT', 'LANDED'].includes(model.swarm.state);
@@ -183,9 +185,10 @@
         if (card.title !== title) card.title = title;
         setAttitude(q('.adi'), odom, tone);
         setRP(q('.rp'), odom, tone);
-        setText(q('.bat'), fcu ? (fcu.low_battery ? 'LOW' : 'OK') : '—');
+        const reading = d.battery && d.battery.voltage > 0 ? ` - ${d.battery.voltage.toFixed(1)}V` : '';
+        setText(q('.bat'), fcu ? `${fcu.low_battery ? 'LOW' : 'OK'}${reading}` : '—');
         setClass(q('.bat'), `bat${fcu ? (fcu.low_battery ? ' lo' : '') : ' dim'}`);
-        const volts = d.battery && d.battery.voltage > 0 ? `${d.battery.voltage.toFixed(2)} V` : 'no voltage reading';
+        const volts = d.battery && d.battery.voltage > 0 ? `${d.battery.voltage.toFixed(1)} V` : 'no voltage reading';
         if (q('.bat').title !== volts) q('.bat').title = volts;
       }
       return linked;

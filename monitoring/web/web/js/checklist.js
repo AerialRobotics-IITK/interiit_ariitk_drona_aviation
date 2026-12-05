@@ -3,7 +3,9 @@
 // has passed is checked all the time and fails again when its data goes bad (a step with `keep`: when it has been
 // bad that many seconds; the position step also gets a wider limit once passed). The other steps are ticked by the
 // operator, who can also hold the run. Only the abort test sends anything: when the operator starts it, it arms the
-// drones, waits, aborts (disarms) and checks that every drone is disarmed. No DOM here (tested with node).
+// drones, reads every sensor of every drone together for a few seconds, aborts (disarms) and checks that every drone is
+// disarmed. If the sensors gave readings no standing drone can give, the test fails after the disarm and the operator
+// may force it to continue. No DOM here (tested with node).
 (function (root) {
   const DW = (root.DW = root.DW || {});
 
@@ -12,13 +14,65 @@
   const GAP_S = 2; // not updated for this long (another screen was open): the clocks of the running step start again
   // the abort test
   const ARM_WAIT_S = 6; // every drone has to report armed within this (the controller's arm_timeout is 5 s)
-  const ARMED_FOR_S = 2; // armed this long, then abort
+  // armed this long with every sensor read (config.checklist.sensors.senseS), then abort
   const DISARM_WAIT_S = 5; // every drone has to report disarmed within this after the abort
   const REPEATS_S = 0.8; // app.js sends KILL again 0.2 and 0.5 s after the first
 
   const range = (ids) => DW.droneRange(ids);
+  const wrap = (a) => ((a + 540) % 360) - 180; // an angle difference in degrees, -180 to 180
   const names = (list) => list.map((d) => `D${d.id}`).join(', ');
   const idsOf = (list) => list.map((d) => d.id);
+
+  // ---------------------------------------------------------------- the sensor check
+
+  // Every sensor of every drone read together over [from, now]: position messages (yaw, roll and pitch rates, tilt, speed,
+  // jumps), the IMU (angular rate, length of the acceleration) and the battery voltage. Returns the drones' problems as
+  // [{ id, kind, text }], one per drone and kind. final = the time is up: too few messages is a problem too (before that
+  // only a reading that is not possible counts, so the drones are disarmed at once).
+  function sensorProblems(model, from, now, final) {
+    const L = model.config.checklist.sensors;
+    const out = [];
+    for (const d of model.drones.values()) {
+      const add = (kind, text) => { if (!out.some((p) => p.id === d.id && p.kind === kind)) out.push({ id: d.id, kind, text: `D${d.id}: ${text}` }); };
+      const odom = d.actual.filter((p) => p.t >= from - 1e-6 && p.t <= now + 1e-6);
+      const imu = d.imuLog.filter((p) => p.t >= from - 1e-6 && p.t <= now + 1e-6);
+      const bad = (v) => !Number.isFinite(v);
+      if (odom.some((p) => ['x', 'y', 'z', 'roll', 'pitch', 'yaw', 'speed'].some((k) => bad(p[k])))) add('odom', 'position data is not a number');
+      for (let i = 1; i < odom.length; i++) {
+        const a = odom[i - 1];
+        const b = odom[i];
+        const dt = b.t - a.t;
+        if (dt < 0.04) continue;
+        const yaw = Math.abs(wrap(b.yaw - a.yaw)) / dt;
+        const tilt = Math.max(Math.abs(wrap(b.roll - a.roll)), Math.abs(wrap(b.pitch - a.pitch))) / dt;
+        if (yaw > L.yawRateDps) add('yaw', `yaw changes at ${Math.round(yaw)} °/s (limit ${L.yawRateDps})`);
+        if (tilt > L.tiltRateDps) add('tiltrate', `roll or pitch changes at ${Math.round(tilt)} °/s (limit ${L.tiltRateDps})`);
+        const jump = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        if (jump > L.jumpM) add('jump', `position jumps ${jump.toFixed(2)} m between two messages (limit ${L.jumpM})`);
+      }
+      const tilt = Math.max(0, ...odom.map((p) => Math.max(Math.abs(p.roll), Math.abs(p.pitch))));
+      if (tilt > L.tiltDeg) add('tilt', `tilted ${Math.round(tilt)}° on the ground (limit ${L.tiltDeg})`);
+      const speed = Math.max(0, ...odom.map((p) => p.speed));
+      if (speed > L.speedMps) add('speed', `moves at ${speed.toFixed(1)} m/s on the ground (limit ${L.speedMps})`);
+      if (imu.some((p) => ['gx', 'gy', 'gz', 'ax', 'ay', 'az'].some((k) => bad(p[k])))) add('imu', 'IMU data is not a number');
+      const gyro = Math.max(0, ...imu.map((p) => Math.max(Math.abs(p.gx), Math.abs(p.gy), Math.abs(p.gz))));
+      if (gyro > L.gyroDps) add('gyro', `gyro reads ${Math.round(gyro)} °/s (limit ${L.gyroDps})`);
+      const lengths = imu.map((p) => Math.hypot(p.ax, p.ay, p.az)).filter(Number.isFinite);
+      const lo = Math.min(Infinity, ...lengths);
+      const hi = Math.max(-Infinity, ...lengths);
+      if (lengths.length && (lo < L.accelMin || hi > L.accelMax)) {
+        add('accel', `accelerometer reads ${(lo < L.accelMin ? lo : hi).toFixed(1)} m/s² at rest (expected ${L.accelMin} to ${L.accelMax})`);
+      }
+      const volts = d.battery && d.battery.voltage > 0 && now - d.battery.t <= 1.5 ? d.battery.voltage : null; // the battery is sent about twice a second
+      if (volts !== null && (volts < L.voltMin || volts > L.voltMax)) add('volt', `battery reads ${volts.toFixed(1)} V (expected ${L.voltMin} to ${L.voltMax})`);
+      if (final) {
+        if (odom.length < L.minOdom) add('nodata', `only ${odom.length} position messages in ${L.senseS} s (need ${L.minOdom})`);
+        if (imu.length < L.minImu) add('noimu', `only ${imu.length} IMU messages in ${L.senseS} s (need ${L.minImu})`);
+        if (volts === null) add('novolt', 'no battery voltage');
+      }
+    }
+    return out;
+  }
 
   // ---------------------------------------------------------------- the steps
 
@@ -69,7 +123,13 @@
         check: (m, now) => {
           if (!m.connected) return offline;
           const c = count(m, (d) => fcuFresh(m, d, now) && !d.fcu.low_battery);
-          if (c.ok) return { ok: true, detail: `${range(config.drones)} battery OK` };
+          if (c.ok) {
+            // the voltage each drone reports (one decimal); the lowest one is shown when they differ
+            const volts = all(m).map((d) => (d.battery && d.battery.voltage > 0 ? d.battery.voltage : null));
+            const known = volts.filter((v) => v !== null);
+            const shown = known.length ? `${Math.min(...known).toFixed(1)}V` : 'no voltage reading';
+            return { ok: true, detail: `${range(config.drones)} battery OK - ${shown}` };
+          }
           const low = c.bad.filter((d) => fcuFresh(m, d, now));
           const unknown = c.bad.filter((d) => !fcuFresh(m, d, now));
           const why = [low.length && `Low battery: ${names(low)}`, unknown.length && `No battery state: ${names(unknown)}`];
@@ -120,8 +180,8 @@
       },
       { id: 'failsafe', title: 'Fail safe test', sub: 'Link loss → auto-land triggers', manual: true },
       {
-        id: 'abort', title: 'Abort test', sub: 'Arms, waits 2 s, aborts and checks that every drone disarms', test: true,
-        action: 'Run test again',
+        id: 'abort', title: 'Arm, sensor and abort test', test: true, action: 'Run test again',
+        sub: `Arms, reads every sensor for ${config.checklist.sensors.senseS} s, aborts and checks that every drone disarms`,
       },
     ];
   }
@@ -134,6 +194,7 @@
       this.actions = actions;
       this.test = null; // the abort test while it runs: { id, phase, since, failure }
       this.steps = steps(config);
+      this.senseS = config.checklist.sensors.senseS;
       this.resets = -1; // how often the operator pressed Reset
       this.reset();
     }
@@ -143,7 +204,8 @@
       this.started = false; // Run was pressed: passed steps are checked all the time
       this.running = false; // the first open step is being checked, or waits for the operator
       this.cancel(); // a running abort test disarms first
-      this.tested = new Map(); // the abort test once it has passed: id -> detail
+      this.tested = new Map(); // the abort test once it has passed or been forced: id -> detail
+      this.forceable = new Map(); // a test that failed only on its sensor readings, drones disarmed: id -> { detail, accepted }
       this.testDetail = ''; // why it failed
       this.confirmed = new Set(); // steps ticked by the operator
       this.seen = new Set(); // steps that have passed: they stay checked
@@ -169,6 +231,7 @@
       if (i < 0 || !['fail', 'held'].includes(this.results[i].status)) return false;
       this.seen.delete(id);
       this.confirmed.delete(id); // an accepted error is asked about again
+      this.forceable.delete(id);
       if (this.stop && this.stop.id === id) this.stop = null;
       this.tries[id] = (this.tries[id] || 0) + 1;
       this.clock = null;
@@ -186,6 +249,16 @@
         return true;
       }
       this.confirmed.add(id);
+      return true;
+    }
+
+    // the operator forces a test that failed on its sensor readings to count as passed (the drones are disarmed)
+    force(id) {
+      const f = this.forceable.get(id);
+      if (!f || !this.stop || this.stop.id !== id) return false;
+      this.tested.set(id, f.accepted);
+      this.forceable.delete(id);
+      this.stop = null;
       return true;
     }
 
@@ -208,10 +281,11 @@
       const list = [...model.drones.values()];
       const swarm = model.swarm.state;
       const said = (d, after) => Boolean(d.fcu) && d.fcu.connected && d.fcu.t > after; // a state message newer than `after`
-      const end = (passed, detail) => {
+      const end = (passed, detail, force = null) => {
         this.test = null;
         if (passed) this.tested.set(t.id, detail);
         else {
+          if (force) this.forceable.set(t.id, force);
           this.testDetail = detail;
           this.stop = { id: t.id, why: 'timeout' };
           this.running = false;
@@ -249,14 +323,26 @@
           abort(`Did not arm: ${names(waiting)}.${note}`);
         }
       } else if (t.phase === 'armed') {
-        if (now - t.since >= ARMED_FOR_S - 1e-6) abort('');
+        // every sensor of every drone, together: a reading no standing drone can give disarms them at once
+        const S = model.config.checklist.sensors;
+        const done = now - t.since >= S.senseS - 1e-6;
+        const found = sensorProblems(model, t.since, now, done);
+        if (found.length) {
+          t.sensors = found.map((p) => p.text);
+          abort('');
+        } else if (done) abort('');
       } else {
         const armed = list.filter((d) => !(said(d, t.since) && !d.fcu.armed));
         const controllerArmed = swarm === 'ARMING' || swarm === 'ARMED';
         // the abort repeats its command for half a second: the test ends only after that
         if (!armed.length && !controllerArmed && now - t.since >= REPEATS_S) {
+          const S = model.config.checklist.sensors;
           if (t.failure) end(false, `${t.failure} Aborted: every drone reports disarmed`);
-          else end(true, `Armed, aborted after ${ARMED_FOR_S} s: ${list.length} / ${list.length} disarmed in ${(now - t.since).toFixed(1)} s`);
+          else if (t.sensors) {
+            const why = t.sensors.join('; ');
+            end(false, `Sensor readings out of range: ${why}. Aborted: every drone reports disarmed`,
+              { detail: why, accepted: `Forced by the operator: ${why}` });
+          } else end(true, `Armed; sensors read for ${S.senseS} s, no value out of range; aborted: ${list.length} / ${list.length} disarmed in ${(now - t.since).toFixed(1)} s`);
         } else if (now - t.since >= DISARM_WAIT_S) {
           end(false, armed.length ? `Not confirmed disarmed: ${names(armed)}. Use the KILL pane of ./docker/scripts/swarm_commands.sh`
             : `Every drone is disarmed, but the controller still says ${swarm}`);
@@ -268,7 +354,7 @@
     testText(now) {
       const t = this.test;
       if (!t) return '';
-      if (t.phase === 'armed') return `Armed: aborting in ${Math.max(0, ARMED_FOR_S - (now - t.since)).toFixed(1)} s`;
+      if (t.phase === 'armed') return `Armed: reading every sensor, aborting in ${Math.max(0, this.senseS - (now - t.since)).toFixed(1)} s`;
       return t.phase === 'disarming' ? 'Abort sent: checking that every drone is disarmed' : 'Arming the drones';
     }
 
@@ -315,7 +401,9 @@
         if (this.tested.has(step.id)) return { status: 'pass', detail: this.tested.get(step.id) };
         if (current && this.stop !== null && this.stop.id === step.id) {
           this.running = false;
-          return this.stop.why === 'held' ? { status: 'held', detail: step.sub } : { status: 'fail', detail: this.testDetail };
+          const force = this.forceable.get(step.id);
+          return this.stop.why === 'held' ? { status: 'held', detail: step.sub }
+            : { status: 'fail', detail: this.testDetail, force: force ? force.detail : '' };
         }
         return { status: current && this.running ? 'confirm' : 'pending', detail: step.sub };
       }
@@ -383,6 +471,7 @@
     }
   }
 
+  DW.sensorProblems = sensorProblems;
   DW.Checklist = Checklist;
   if (typeof module !== 'undefined') module.exports = DW;
 })(typeof window !== 'undefined' ? window : globalThis);

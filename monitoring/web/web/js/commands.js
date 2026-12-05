@@ -97,14 +97,17 @@
     },
     {
       word: 'WAVE', key: 'W', label: 'Wave', popup: true,
-      text: 'A wave of the existing formation, or one drone alone.',
+      text: 'A wave of the existing formation, the ring of a circle formation turning, or one drone alone.',
       why: hoverOrQueued, note: queueNote,
       fields: (drones, v) => [
         {
           key: 'kind', label: 'Wave', type: 'select', value: 'formation',
-          options: [['formation', 'Of the formation'], ['bob', 'One drone: up and down'], ['circle', 'One drone: circle']],
+          options: [['formation', 'Of the formation'], ['spin', 'Circle formation: turn the ring'], ['bob', 'One drone: up and down'], ['circle', 'One drone: circle']],
         },
-        ...(v.kind === 'bob'
+        ...(v.kind === 'spin'
+          ? [{ key: 'v', label: 'Speed factor v', type: 'number', hint: '1 = the controller’s ring speed; empty = controller default (wave.spin_default_speed)' },
+            { key: 'laps', label: 'Laps', type: 'number', hint: 'empty = the controller’s laps' }]
+          : v.kind === 'bob'
           ? [{ key: 'size', label: 'Height of the bob (m)', type: 'number', hint: 'empty = controller default' },
             { key: 'time', label: 'Seconds per cycle', type: 'number', hint: 'empty = controller default' },
             { key: 'count', label: 'Cycles', type: 'number', hint: 'empty = controller default' }]
@@ -113,9 +116,13 @@
               { key: 'time', label: 'Seconds per lap', type: 'number', hint: 'empty = controller default' },
               { key: 'count', label: 'Laps', type: 'number', hint: 'empty = controller default' }]
             : [{ key: 'k', label: 'Shape factor k', type: 'number', hint: 'empty = controller default' },
-              { key: 'v', label: 'Speed factor v', type: 'number', hint: '1 = controller’s speed; needs k' }]),
+              { key: 'v', label: 'Speed factor v', type: 'number', hint: 'needs k; empty = controller default (circle: wave.ring_default_speed)' }]),
       ],
       build: (v) => {
+        if (v.kind === 'spin') {
+          const r = inOrder(v, [['v', 'the speed factor'], ['laps', 'the laps', (x) => Number.isInteger(x) && x >= 1, 'a whole number of at least 1']]);
+          return r.error ? r : line('WAVE', 'spin', ...r.values);
+        }
         if (v.kind === 'bob' || v.kind === 'circle') {
           const whole = (x) => Number.isInteger(x) && x >= 1;
           const r = inOrder(v, [['size', v.kind === 'bob' ? 'the height' : 'the radius'], ['time', 'the seconds'],

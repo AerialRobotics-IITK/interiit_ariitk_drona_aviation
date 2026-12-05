@@ -6,6 +6,7 @@
 // Every state change goes through changeState / changeFlight, which log the "[FSM] from -> to (caller)"
 // line; changeState also prints the END block of the old state and the START block of the new one.
 
+#include <set>
 #include <deque>
 #include <map>
 #include <string>
@@ -143,6 +144,18 @@ class MissionDecision {
   void updateLanding(double now, MissionOutput& out);    // LANDING drones -> LANDED
   void checkAllDown(double now, MissionOutput& out);     // nobody airborne any more -> swarm LANDED
   bool isParticipant(DroneId id) const;
+  // close_abort (safety.yaml): a formation move / wave participant too close to a drone for too long aborts it; restarted once stable
+  void checkCloseAbort(double now, MissionOutput& out);
+  void abortForClose(const std::string& why, double now, MissionOutput& out);
+  void scheduleCloseRestart(const OperatorCommand& cmd, bool wave, double now, MissionOutput& out,
+                            const std::string& who = "close_abort");
+  void followHoldPoints(double now, MissionOutput& out);   // waiting for a restart: a drone far from its hold point holds where it is now
+  bool adaptRestartToFlyingDrones(MissionOutput& out);   // a FORMATION of the restart asks more drones than hover: fewer
+  bool waveEndNeedsReform(std::string* why) const;   // wave_end_reform: a drone is far from its start point at the end of the wave
+  void updateCloseRestart(double now, MissionOutput& out);   // runs the aborted command again once the swarm is stable
+  bool swarmStableForRestart(std::string* why) const;
+  void cancelCloseRestart(const std::string& why, MissionOutput& out);
+  std::string restartText() const;   // "FORMATION 4 circle then WAVE spin 1"
   static bool isAirborne(FlightState s);
 
   void startArming(double now, MissionOutput& out);
@@ -217,6 +230,19 @@ class MissionDecision {
   bool wave_stop_requested_ = false;
   OperatorCommand wave_command_;           // the WAVE being run (shape empty = formation wave)
   std::deque<OperatorCommand> pending_;    // commands queued until the swarm is back in HOVER
+  // close_abort
+  OperatorCommand formation_command_;      // the FORMATION being run (for a restart)
+  std::map<std::pair<DroneId, DroneId>, std::deque<std::pair<double, double>>> close_hist_;   // (participant, other) -> in-zone ticks (t, dt)
+  double close_last_t_ = -1.0;             // s, previous tick of checkCloseAbort (dt)
+  std::map<DroneId, double> wave_off_since_;   // wave drone -> first tick farther than wave_off_path.distance from its reference
+  bool close_restart_counts_ = true;       // false: the pending run is the wave-end re-form (not a restart of an aborted command)
+  bool close_restart_pending_ = false;     // an aborted command waits for a stable swarm
+  std::vector<OperatorCommand> close_restart_cmds_;   // what runs again: [FORMATION, WAVE] for a formation wave, else the one command
+  double close_restart_since_ = -1.0;      // s, when it was aborted
+  double close_stable_since_ = -1.0;       // s, stable since (-1 not stable)
+  std::string close_restart_who_ = "close_abort";   // log prefix of the pending restart: close_abort | fault restart
+  std::set<DroneId> close_followed_;       // drones whose hold point followed them in this wait (logged once each)
+  int close_restarts_ = 0;                 // restarts of the current command (reset by a FORMATION / WAVE typed by the operator)
 };
 
 }  // namespace magis_swarm_control

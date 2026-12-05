@@ -13,8 +13,14 @@ function feed(m, t, change = () => ({})) {
     const c = change(k, t) || {};
     if (c.odom !== false) {
       const position = { x: c.x ?? 0.2 * k - 0.5, y: c.y ?? 0, z: c.z ?? 0.03 };
-      m.onOdom(k, { pose: { pose: { position, orientation: { x: 0, y: 0, z: 0, w: 1 } } }, twist: { twist: { linear: { x: 0, y: 0, z: 0 } } } }, t);
+      const h = ((c.yaw ?? 0) * Math.PI) / 360; // half the yaw in radians
+      m.onOdom(k, { pose: { pose: { position, orientation: { x: 0, y: 0, z: Math.sin(h), w: Math.cos(h) } } }, twist: { twist: { linear: { x: 0, y: 0, z: 0 } } } }, t);
     }
+    if (c.imu !== false) {
+      const r = Math.PI / 180;
+      m.onImu(k, { angular_velocity: { x: 0.01, y: 0, z: (c.gyroZ ?? 1) * r }, linear_acceleration: { x: 0.05, y: 0, z: c.accel ?? 9.7 } }, t);
+    }
+    if (c.volt !== false) m.onBattery(k, { voltage: c.volt ?? 3.9, percentage: 0.7 }, t);
     if (c.fcu !== null) m.onFcu(k, { connected: true, armed: false, low_battery: false, ...c.fcu }, t);
   }
   if ((change(null, t) || {}).camera === false) return;
@@ -112,7 +118,7 @@ test('a live check has to hold for a moment before its step passes', () => {
   assert.strictEqual(list.results[2].status, 'pass');
 });
 
-test('a healthy swarm completes the list; the abort test arms, waits 2 s, aborts and checks', () => {
+test('a healthy swarm completes the list; the test arms, reads every sensor for 3 s, aborts and checks', () => {
   const { list, w, sim } = rig();
   list.run();
   const results = pass(list, w, 14, { tick: true });
@@ -120,10 +126,12 @@ test('a healthy swarm completes the list; the abort test arms, waits 2 s, aborts
   assert.strictEqual(list.complete, true);
   assert.strictEqual(list.testing, false);
   assert.strictEqual(results[5].detail, 'SIM CAM | 10 fps | 1920×1080');
+  assert.match(results[4].detail, / battery OK - 3\.9V$/);
   assert.deepStrictEqual(words(sim), ['ARM', 'ABORT']);
   const armedFor = sim.sent[1][1] - sim.sent[0][1];
-  assert.ok(armedFor >= 2 && armedFor < 3, `aborted after ${armedFor} s`);
-  assert.match(results[8].detail, /4 \/ 4 disarmed/);
+  assert.ok(armedFor >= 3 && armedFor < 4, `aborted after ${armedFor} s`);
+  assert.match(results[8].detail, /no value out of range.*4 \/ 4 disarmed/);
+  assert.strictEqual(results[8].force, undefined);
   assert.strictEqual(sim.armed, false);
 });
 
@@ -415,4 +423,117 @@ test('without a camera the camera step is about the mocap', () => {
   assert.strictEqual(list.steps[5].title, 'Connection with mocap feed');
   list.run();
   assert.strictEqual(pass(list, w, 14, { tick: true }).filter((r) => r.status === 'pass').length, STEPS);
+});
+
+// ---------------------------------------------------------------- the sensor check of the arm, sensor and abort test
+
+// a rig whose drone 2 spins its yaw at `rate` deg/s while `on()` is true
+const spinning = (on, rate = 800) => (id, t) => (id === 2 && on() ? { yaw: (t * rate) % 360 } : {});
+const upTo = (list, w, tick = (id) => id !== 'abort') => { list.run(); pass(list, w, 14, { tick }); };
+
+test('a yaw changing at 800 deg/s while armed: the drones are disarmed at once and the test fails with the reason', () => {
+  let on = false;
+  const { list, w, sim } = rig(DW.config, spinning(() => on));
+  upTo(list, w);
+  list.confirm('abort');
+  pass(list, w, 0.6);
+  assert.strictEqual(sim.armed, true);
+  on = true;
+  pass(list, w, 1.2);
+  assert.deepStrictEqual(words(sim), ['ARM', 'ABORT']);
+  assert.ok(sim.sent[1][1] - sim.sent[0][1] < 3, 'aborted before the 3 s were over');
+  pass(list, w, 1.5);
+  assert.strictEqual(sim.armed, false);
+  assert.strictEqual(list.results[8].status, 'fail');
+  assert.match(list.results[8].detail, /Sensor readings out of range: D2: yaw changes at \d+ °\/s \(limit 200\).*every drone reports disarmed/);
+  assert.match(list.results[8].force, /D2: yaw changes/);
+  assert.strictEqual(list.complete, false);
+});
+
+test('Force continue counts the failed sensor test as passed and the list completes', () => {
+  let on = false;
+  const { list, w, sim } = rig(DW.config, spinning(() => on));
+  upTo(list, w);
+  list.confirm('abort');
+  pass(list, w, 0.6);
+  on = true;
+  pass(list, w, 3);
+  assert.strictEqual(list.results[8].status, 'fail');
+  assert.strictEqual(list.force('arena'), false); // another step
+  on = false;
+  assert.strictEqual(list.force('abort'), true);
+  pass(list, w, 0.4);
+  assert.strictEqual(list.results[8].status, 'pass');
+  assert.match(list.results[8].detail, /^Forced by the operator: D2: yaw changes/);
+  assert.strictEqual(list.complete, true);
+  assert.deepStrictEqual(words(sim), ['ARM', 'ABORT']); // forcing sends nothing
+  assert.strictEqual(list.force('abort'), false);
+});
+
+test('Run test again after a failed sensor test arms again, and a healthy run passes', () => {
+  let on = true;
+  const { list, w, sim } = rig(DW.config, spinning(() => on));
+  upTo(list, w);
+  list.confirm('abort');
+  pass(list, w, 4);
+  assert.strictEqual(list.results[8].status, 'fail');
+  on = false;
+  assert.strictEqual(list.rerun('abort'), true);
+  assert.strictEqual(list.force('abort'), false); // rerun withdrew the force
+  pass(list, w, 0.4);
+  assert.strictEqual(list.results[8].status, 'confirm');
+  list.confirm('abort');
+  pass(list, w, 6);
+  assert.strictEqual(list.results[8].status, 'pass');
+  assert.deepStrictEqual(words(sim), ['ARM', 'ABORT', 'ARM', 'ABORT']);
+});
+
+test('each sensor on its own: gyro, accelerometer, tilt, battery voltage', () => {
+  const cases = [
+    [{ gyroZ: 900 }, /D2: gyro reads 900 °\/s/],
+    [{ accel: 2 }, /D2: accelerometer reads 2\.\d m\/s²/],
+    [{ accel: 30 }, /D2: accelerometer reads 30\.\d m\/s²/],
+    [{ volt: 1.2 }, /D2: battery reads 1\.2 V/],
+  ];
+  for (const [change, expect] of cases) {
+    let on = false;
+    const { list, w } = rig(DW.config, (id) => (id === 2 && on ? change : {}));
+    upTo(list, w);
+    list.confirm('abort');
+    pass(list, w, 0.6);
+    on = true;
+    pass(list, w, 4.5);
+    assert.strictEqual(list.results[8].status, 'fail', JSON.stringify(change));
+    assert.match(list.results[8].detail, expect);
+  }
+});
+
+test('a drone with no IMU or no battery reading fails the test when the time is up, and nothing else is flagged', () => {
+  let on = false;
+  const { list, w, sim } = rig(DW.config, (id) => (id === 3 && on ? { imu: false, volt: false } : {}));
+  upTo(list, w);
+  list.confirm('abort');
+  pass(list, w, 0.4);
+  on = true;
+  pass(list, w, 8);
+  assert.deepStrictEqual(words(sim), ['ARM', 'ABORT']);
+  assert.strictEqual(list.results[8].status, 'fail');
+  assert.match(list.results[8].detail, /D3: only \d IMU messages.*D3: no battery voltage/);
+  assert.doesNotMatch(list.results[8].detail, /D[124]:/);
+});
+
+test('a failure to arm cannot be forced: only a sensor failure with every drone disarmed can', () => {
+  const { list, w, sim } = rig();
+  sim.deaf = true;
+  upTo(list, w);
+  list.confirm('abort');
+  pass(list, w, 8);
+  assert.strictEqual(list.results[8].status, 'fail');
+  assert.strictEqual(list.results[8].force, '');
+  assert.strictEqual(list.force('abort'), false);
+});
+
+test('DW.sensorProblems: a healthy window has none; yaw wraps around 180 degrees', () => {
+  const { model } = world(DW.config, (id, t) => ({ yaw: 179 + (t % 0.2 < 0.1 ? 0 : 2) }));
+  assert.deepStrictEqual(DW.sensorProblems(model, 97, 100, true), []);
 });

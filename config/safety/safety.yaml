@@ -21,6 +21,50 @@ swarm_control_node:
                        # 20 cm of combined hover error and landed drone1 + drone3 of a finished line (29.6 cm, normal +-10 cm swings).
                        # 0.22 is just above drone_diameter 0.20: the props are about to touch.
         persist_time: 0.3 # s, the pair must stay closer than `distance` this long (one noisy odometry sample does not land two drones)
+      # close_abort: a formation move or a wave (line, circle, spin, one-drone waves) is ABORTED when one of its drones stays closer than
+      # `gap` (surface to surface) to any tracked drone at about its height (|dz| < dz) for persist_time. Formation: the move group stops,
+      # every drone holds where it is. Wave: it ends at once, every drone also holds where it is (flying back to the start points would
+      # cross paths: the ring has turned). In HOVER the collision filter's brake, push and retreat separate the pair. With restart: true
+      # the SAME command runs again (a formation wave: its FORMATION first, then the WAVE) once every
+      # flying drone has been slower than stable_speed and every pair at least clear_gap apart for stable_time (at most max_restarts
+      # times per command; not stable after restart_timeout: given up). Any command typed meanwhile cancels the restart (STATUS does not).
+      # A formation move that froze because drones came too close (TOO_CLOSE / OFF_PATH) and whose replan is then refused or runs out of
+      # replans waits for the same stable swarm and runs again too (counts as one restart).
+      # gap 0.10 = the push zone, below the planner's min_gap 0.15: planned flight never comes this close, so it only acts when
+      # something went wrong (a drone pushed in, a drift, a stuck brake).
+      close_abort:
+        enabled: true
+        gap: 0.10 # m, surface gap (centre distance 0.30 m)
+        dz: 0.20 # m, only pairs closer than this in z (centre to centre): formation layers are >= 0.40 m apart
+        persist_time: 1.5 # s, closer than gap this long in total ...
+        window: 3.0 # s, ... within the last `window` seconds: a neighbour of a ring passes a held drone in 0.3-1.2 s, the passes add up
+                    # (5 Dec real run 094630: 0.32 + 0.58 + 1.24 s, never 1.5 s in a row). window = persist_time: in a row
+        wave_off_path: # a wave drone that cannot follow its wave (held by a hand, blocked by the brake, pushed away) aborts the wave
+          enabled: true
+          distance: 0.30 # m (3-D) from its wave reference. Real tracking (5 Dec, 5 waves): median 4-12 cm, max 8-17 cm, once 25.7 cm
+                         # (a drone landing out of the wave); Gazebo max 8 cm. A held drone passes 0.30 m in about 1 s
+          time: 1.0 # s in a row
+        wave_end_reform: # end of a formation wave: a drone farther than max_offset from its start point does not fly straight back
+          enabled: true  # (the paths cross: 5 Dec two drones touched doing so); everyone holds in place, and once the swarm is stable
+          max_offset: 0.15 # m        (stable_* below) the formation is flown again by the planner
+        restart: true # false: abort only, the operator gives the next command
+        restart_after_fault: true # a formation move aborted because one drone faulted (LINK_LOST, ODOM_LOST, ...) is flown again the
+                                  # same way once the swarm is stable: the faulty drone is back in HOVER or down; with fewer drones
+                                  # than asked it flies with those still hovering (< 2: stays in HOVER). 5 Dec real run 151936: a
+                                  # 1 s Wi-Fi stall aborted the circle and the WAVE after it was refused ("no formation").
+                                  # A restart (either kind) waiting: a WAVE typed / sent by a script runs after it, any other
+                                  # command cancels it
+        max_restarts: 2 # restarts of one command; after that it is given up
+        stable_time: 2.0 # s, the swarm must be stable this long before the restart
+        stable_speed: 0.10 # m/s, every flying drone slower than this
+        clear_gap: 0.12 # m, every pair at least this far apart (surface). Out of the abort zone with 2 cm to spare: a restarted formation
+                        # spreads close starts apart itself (SPREAD), an aborted formation wave is formed again first
+        restart_timeout: 20.0 # s, not stable by then: the restart is given up
+        hold_follow: 0.25 # m, while a restart / re-form waits: a drone moved farther than this from its hold point (a hand let go of it
+                          # elsewhere, the push moved it away) holds where it is NOW instead of flying back across the others (5 Dec real
+                          # run 122835: drone1 flew 70 cm back past drone2, which was pushed into drone4, 1.7 cm). 0 = off
+        clear_integrator: true # at the abort (and when the hold point follows) the horizontal velocity integrator of the drone is cleared:
+                               # a held drone wound it up toward its old wave set point and shot 30 cm past its hold point when let go
       crash: # the FCU crash flag
         enabled: true
       fcu_disarmed: # the FCU reports disarmed while the drone is airborne
@@ -34,12 +78,26 @@ swarm_control_node:
                      # altitude hold is not following. Response: a controlled landing AT ONCE (still tracked, like low_battery).
         enabled: true
         persist_time: 1.0 # s, above the ceiling this long in a row (a noisy odometry sample does not land a drone)
+      out_of_view: # a flying drone more than `distance` past the edge of the usable camera view (horizontal) for persist_time.
+                   # Response: a controlled landing AT ONCE where it is. If no controlled landing is possible (odometry or FCU link
+                   # lost out there) the drone is KILLED (motors off, it falls). Needs the camera pose (camera_view).
+        enabled: true
+        distance: 0.10 # m past the usable view's edge
+        persist_time: 0.3 # s
       fault_handling:
-        fault_persist_time: 4.0 # s, time for which fault exists continuously at which fault_response is carried out (2 -> 4 s: link stalls of 1 to 3.5 s were measured).
+        fault_persist_time: 2.0 # s, time for which fault exists continuously at which fault_response is carried out (2 -> 4 s: link stalls of 1 to 3.5 s were measured; 4 -> 2 s on 5 Dec 2026: Wi-Fi fixed, a lost marker drifted the drone for 4 s first).
         fault_response: land_drone # land_drone (the others carry on) | swarm_hover
         fault_return_max_xy: 0.30 # m, F1 cleared in time: the drone goes back to the reference it had when the fault started
                                   # (z always; x/y only if it drifted at most this far horizontally, else x/y stay where it is).
                                   # Before 1 Dec 2026 it held where it had drifted to, so each dropout moved the hover point.
+
+        recovery: # that way back is a gentle minimum-jerk move from where the drone is now (4 Dec 2026: a step gave 16 deg of tilt
+                  # while the radio was still stalling, and the drone overshot 57 cm towards its neighbour)
+          speed: 0.20 # m/s
+          accel: 0.30 # m/s^2
+          min_time: 2.0 # s, the limits below last at least this long (0 = off)
+          max_vel_xy: 0.25 # m/s, horizontal velocity set point cap meanwhile
+          max_tilt_deg: 8.0 # tilt limit meanwhile (the collision filter and the camera view keep the full tilt)
 
       # ---- freeze of a formation move group (the move stops, the drones hold; after t_freeze_max the plan is made again)
       freeze:
@@ -68,7 +126,7 @@ swarm_control_node:
         # ---- region
         margin_px: 90.0 # px, the usable view is the picture shrunk by this on every side (marker half size ~15 px + detector margin + tilt)
         # ---- backward force field and hard wall
-        field_width: 0.35 # m, the force field starts this far inside an edge (must be >= stop_margin)
+        field_width: 0.15 # m, the force field starts this far inside an edge (must be >= stop_margin)
         push_speed: 0.5 # m/s, push-back speed at the edge and outside; zero at field_width
         stop_margin: 0.10 # m, the hard wall: the drone is stopped this far inside the edge
         a_brake: 1.5 # m/s^2, deceleration the stop is planned with (below what the drone reaches)
@@ -82,9 +140,18 @@ swarm_control_node:
         # Same rules as the four sides, vertically: from field_width below the ceiling a DOWNWARD push (up to push_speed), the upward
         # speed is cut so it stops stop_margin below it, above it it is pushed down. Above it for above_ceiling.persist_time (below):
         # ABOVE_CEILING fault, controlled landing. 2 Dec 2026: drone3 climbed from its 1.0 m hold to 1.5 m+ and out of the picture.
+        # ---- the ALLOWED AREA: a square around the world origin that narrows with height (as the narrow, y, side of the picture does).
+        # half_x / half_y are for the drone CENTRE at z = 0, taper is lost per metre of height: +-1.40 at the floor, +-0.90 at 1 m,
+        # +-0.525 at 1.75 m. Its walls act like view edges (push, wall, return, out_of_view). The camera view above still applies too:
+        # the nearer of the two limits (the view is off-centre: at 1 m its +y edge is at 0.65, inside the square's 0.90).
+        box:
+          enabled: true
+          half_x: 1.40 # m
+          half_y: 1.40 # m
+          taper: 0.50 # m per m of height
         ceiling:
           enabled: true # false: the height is not limited by the camera view (the old behaviour)
-          z: 1.60 # m, world z of the ceiling (push from 1.25 m, wall at 1.50 m; flying heights 0.55-1.15 m, planner.z_max 1.25)
+          z: 1.75 # m, world z of the ceiling (push from 1.60 m, wall at 1.65 m; planner.z_max 1.25)
           min_below_camera: 1.0 # m, the ceiling is never closer than this below the camera (camera at 3.22 m real, 3.0 m Gazebo)
         # ---- camera pose: written by swarm_control.launch.py from the cameras file (cameras_file:=..., given by `make controller`).
         # Do not edit. pose_loaded: false (no camera file, or it could not be read) = the measure is OFF and the node says so at start.
@@ -198,3 +265,13 @@ swarm_control_node:
         retreat_after: 1.0 # s, the filter has braked the same drone this long without a break (it is stuck against its neighbour)
         retreat_distance: 0.45 # m, centre to centre distance the drone is moved back to (>= planner 0.35 + ds 0.05, so a formation can be planned from there)
         block_min_change: 0.03 # m/s, the filter only counts as braking (and freezes a formation move) when it changes a drone's setpoint by more than this
+        # ---- active push (5 Dec 2026: a drone pushed by hand into its hovering neighbour overlapped it by 6.5 cm: the brake only slows the
+        # approaching drone, the approached one never moved away). Both drones of a pair at about the same height that are closer than
+        # push_gap (surface to surface) are pushed apart along the horizontal line joining them: push_speed at contact, 0 at push_gap.
+        # TUNED NOT TO TOUCH PLANNED FLIGHT: the planner never brings two drones closer than min_gap 0.15 m (centre 0.35 m: take-off stagger,
+        # start spread); formations and waves are >= 0.40 m apart (spacing 0.60); formation layers are >= 0.40 m apart in z (dz_safe
+        # 0.20 + diameter). push_gap 0.10 leaves 5 cm for hover wobble below the closest planned gap; push_dz 0.20 skips other layers.
+        push_enabled: true
+        push_gap: 0.10 # m, surface gap where the push starts (centre distance 0.30 m); keep below planner.min_gap 0.15
+        push_speed: 0.5 # m/s, push at contact (gap <= 0); = low_level max_vel_xy, the setpoint is clipped there anyway
+        push_dz: 0.20 # m, only pairs whose centres are closer than this in z are pushed (one drone diameter; layers are >= 0.40 apart)

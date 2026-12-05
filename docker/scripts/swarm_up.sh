@@ -15,7 +15,7 @@
 # mocap, camera, gazebo, vision.) Without a list: the enabled drones of drones.yaml (Gazebo: 2 drones).
 #
 #   Make settings follow the use case and go to every step:  ./docker/scripts/swarm_up.sh real_camera 1,3 TOF=true MODE=usb   (the camera is chosen in camera_driver.yaml: auto | udp | usb | jetson_http | browser)
-#   Settings of this script: ROS_DOMAIN_ID=21 GATE_TIMEOUT=120 NO_ATTACH=1, gazebo also SPACING=0.6 GUI=true
+#   Settings of this script: ROS_DOMAIN_ID=21 GATE_TIMEOUT=120 NO_ATTACH=1 IMAGE_VIEW=0 (no rqt_image_view window of the camera), gazebo also SPACING=0.6 GUI=true
 #
 # Next: ./docker/scripts/swarm_controller.sh (not in vision_test; there ./docker/scripts/vision_compare.sh), then ./docker/scripts/swarm_commands.sh.
 # Panes show their start-up, then only changes, warnings and errors; the checklist redraws only when something changes.
@@ -496,7 +496,9 @@ orchestrate() { # logdir env checklist_pane step=pane...  [-- make settings...]
       status red "STOPPED at $step: ${why:-no topics} (see gate_$step.log)"
       exit 1
     fi
-    if [ "$step" = camera ]; then   # the camera picture with the detected markers: its own window, minimise it and open it when wanted
+    # the camera picture with the detected markers: its own window, minimise it and open it when wanted.
+    # IMAGE_VIEW=0: no window (./run.sh sets it: the web console shows the camera)
+    if [ "$step" = camera ] && [ "${IMAGE_VIEW:-1}" != 0 ]; then
       (cd "$REPO" && setsid $make _view "${settings[@]}" </dev/null >"$logdir/view.log" 2>&1 &)
     fi
   done

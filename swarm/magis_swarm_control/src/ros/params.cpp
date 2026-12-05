@@ -184,6 +184,9 @@ void load(Loader& l, MissionParams& p) {
   l.get("mission.land_speed", p.land_speed);
   l.get("mission.land_disarm_height", p.land_disarm_height);
   l.get("mission.land_max_lead", p.land_max_lead);
+  l.get("mission.land_stall_time", p.land_stall_time);
+  l.get("mission.land_stall_drop", p.land_stall_drop);
+  l.get("mission.land_stall_height", p.land_stall_height);
   l.get("mission.script_enabled", p.script_enabled);
   l.get("mission.script_arm_wait", p.script_arm_wait);
   l.get("mission.script", p.script);
@@ -256,6 +259,10 @@ void load(Loader& l, WaveParams& p) {
                         {{"rotate_once", CircleMode::ROTATE_ONCE}, {"continuous", CircleMode::CONTINUOUS}});
   l.get("wave.ring_omega", p.ring_omega);
   l.get("wave.ring_laps", p.ring_laps);
+  l.get("wave.ring_default_k", p.ring_default_k);
+  l.get("wave.ring_default_speed", p.ring_default_speed);
+  l.get("wave.spin_default_speed", p.spin_default_speed);
+  l.get("wave.spin_default_laps", p.spin_default_laps);
   l.get("wave.ring_amplitude", p.ring_amplitude);
   l.get("wave.z_track_speed", p.z_track_speed);
   l.get("wave.z_phase_step", p.z_phase_step);
@@ -285,9 +292,31 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.signal_loss.enabled", p.signal_loss_enabled);
   l.get("safety.above_ceiling.enabled", p.above_ceiling_enabled);
   l.get("safety.above_ceiling.persist_time", p.above_ceiling_persist);
+  l.get("safety.out_of_view.enabled", p.out_of_view_enabled);
+  l.get("safety.out_of_view.distance", p.out_of_view_distance);
+  l.get("safety.out_of_view.persist_time", p.out_of_view_persist);
   l.get("safety.proximity_land.enabled", p.proximity_land_enabled);
   l.get("safety.proximity_land.distance", p.proximity_land_distance);
   l.get("safety.proximity_land.persist_time", p.proximity_land_persist_time);
+  l.get("safety.close_abort.enabled", p.close_abort_enabled);
+  l.get("safety.close_abort.gap", p.close_abort_gap);
+  l.get("safety.close_abort.dz", p.close_abort_dz);
+  l.get("safety.close_abort.persist_time", p.close_abort_persist);
+  l.get("safety.close_abort.window", p.close_abort_window);
+  l.get("safety.close_abort.wave_off_path.enabled", p.wave_off_path_enabled);
+  l.get("safety.close_abort.wave_off_path.distance", p.wave_off_path_distance);
+  l.get("safety.close_abort.wave_off_path.time", p.wave_off_path_time);
+  l.get("safety.close_abort.wave_end_reform.enabled", p.wave_end_reform_enabled);
+  l.get("safety.close_abort.wave_end_reform.max_offset", p.wave_end_reform_offset);
+  l.get("safety.close_abort.restart", p.close_abort_restart);
+  l.get("safety.close_abort.restart_after_fault", p.close_abort_restart_after_fault);
+  l.get("safety.close_abort.max_restarts", p.close_abort_max_restarts);
+  l.get("safety.close_abort.stable_time", p.close_abort_stable_time);
+  l.get("safety.close_abort.stable_speed", p.close_abort_stable_speed);
+  l.get("safety.close_abort.clear_gap", p.close_abort_clear_gap);
+  l.get("safety.close_abort.restart_timeout", p.close_abort_restart_timeout);
+  l.get("safety.close_abort.hold_follow", p.close_abort_hold_follow);
+  l.get("safety.close_abort.clear_integrator", p.close_abort_clear_integrator);
   l.get("safety.freeze.too_close.enabled", p.too_close_enabled);
   l.get("safety.freeze.too_close.d_stop", p.d_stop);
   l.get("safety.freeze.too_close.dz_layer", p.dz_layer);
@@ -298,6 +327,11 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.freeze.t_freeze_max", p.t_freeze_max);
   l.get("safety.fault_handling.fault_persist_time", p.fault_persist_time);
   l.get("safety.fault_handling.fault_return_max_xy", p.fault_return_max_xy);
+  l.get("safety.fault_handling.recovery.speed", p.recover_speed);
+  l.get("safety.fault_handling.recovery.accel", p.recover_accel);
+  l.get("safety.fault_handling.recovery.min_time", p.recover_min_time);
+  l.get("safety.fault_handling.recovery.max_vel_xy", p.recover_max_vel_xy);
+  l.get("safety.fault_handling.recovery.max_tilt_deg", p.recover_max_tilt_deg);
   l.getEnum<FaultResponse>("safety.fault_handling.fault_response", p.fault_response,
                            {{"land_drone", FaultResponse::LAND_DRONE},
                             {"swarm_hover", FaultResponse::SWARM_HOVER}});
@@ -323,6 +357,10 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.camera_view.origin", cv.origin);
   l.get("safety.camera_view.return_speed", cv.return_speed);
   l.get("safety.camera_view.return_tolerance", cv.return_tolerance);
+  l.get("safety.camera_view.box.enabled", cv.box_enabled);
+  l.get("safety.camera_view.box.half_x", cv.box_half_x);
+  l.get("safety.camera_view.box.half_y", cv.box_half_y);
+  l.get("safety.camera_view.box.taper", cv.box_taper);
   l.get("safety.camera_view.ceiling.enabled", cv.ceiling_enabled);
   l.get("safety.camera_view.ceiling.z", cv.ceiling_z);
   l.get("safety.camera_view.ceiling.min_below_camera", cv.ceiling_min_below_camera);
@@ -368,6 +406,10 @@ void load(Loader& l, SafetyParams& p) {
   l.get("safety.collision_filter.retreat_after", c.retreat_after);
   l.get("safety.collision_filter.retreat_distance", c.retreat_distance);
   l.get("safety.collision_filter.block_min_change", c.block_min_change);
+  l.get("safety.collision_filter.push_enabled", c.push_enabled);
+  l.get("safety.collision_filter.push_gap", c.push_gap);
+  l.get("safety.collision_filter.push_speed", c.push_speed);
+  l.get("safety.collision_filter.push_dz", c.push_dz);
 }
 
 // low_level.* keys: all gains, limits, tilt map and throttle settings
@@ -388,6 +430,11 @@ void load(Loader& l, LowLevelParams& p) {
   l.get("low_level.floor_hold.r0", p.floor_r0);
   l.get("low_level.floor_hold.damping", p.floor_damping);
   l.get("low_level.drag_ff_xy", p.drag_ff_xy);
+  l.get("low_level.accel_ff_gain", p.accel_ff_gain);
+  l.get("low_level.z_lead_time", p.z_lead_time);
+  l.get("low_level.pos_ki_z", p.pos_ki_z);
+  l.get("low_level.pos_i_max_z", p.pos_i_max_z);
+  l.get("low_level.pos_i_window_z", p.pos_i_window_z);
   l.get("low_level.max_tilt_deg", p.max_tilt_deg);
   l.get("low_level.stick_per_deg", p.stick_per_deg);
   l.get("low_level.tilt_map_deg", p.tilt_map_deg);

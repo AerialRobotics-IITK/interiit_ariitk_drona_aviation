@@ -5,7 +5,7 @@ swarm_control_node:
   ros__parameters:
     low_level:
       # position P (outer loop)
-      pos_kp_xy: 1.0 # per second - for correcting error in xy plane - this, multiplied by position error(in m) gives required velocity
+      pos_kp_xy: 1.2 # 4 Dec: 1.0 -> 1.5 -> 1.2 (see vel_kp_xy). per second - for correcting error in xy plane - this, multiplied by position error(in m) gives required velocity
       pos_kp_z: 1.5 # per second - for correcting error in z-axis - this, multiplied by position error(in m) gives required velocity
                     # 28 Nov: 1.0 -> 1.5 together with stick_per_mps_z (see there); chosen on a model fitted to the real flights
       pos_kd_z: 0.6 # unitless damping - subtracted share of the actual climb rate (m/s) from the z velocity request, so the
@@ -13,12 +13,18 @@ swarm_control_node:
                     # No inner velocity loop exists for z in althold mode (see thrust.cpp altHold), so this is the only
                     # damping there is; added 27 Nov after a real drone's altitude oscillated (~0.2 m, never settled).
                     # 28 Nov: kept 0.6 (0.6 to 1.0 equal in the simulation, 0.6 more robust to a higher plant gain).
-      max_vel_xy: 1.0 # m/s, maximum velocity in xy plane (ring wave needs R omega = 0.785 at R 1.5 + room to correct)
-      max_vel_z: 1.2 # m/s, maximum velocity along z axis (the clip of the z velocity set point, feed-forward + correction).
+      max_vel_xy: 0.5 # m/s, maximum velocity in xy plane (ring wave needs R omega = 0.785 at R 1.5 + room to correct)
+      max_vel_z: 0.7 # m/s, maximum velocity along z axis (the clip of the z velocity set point, feed-forward + correction).
                      # 29 Nov: 0.4 -> 1.2 for the ring wave (A 1.0 m, N 4, omega pi/6 needs 1.047 m/s + room to correct).
                      # In althold the stick clamp 1150..1980 us caps the request at +0.30 / -0.22 m/s anyway (thrust.hpp).
       # velocity PID (inner loop) -> acceleration
-      vel_kp_xy: 3.0 # per second - for correcting error in xy plane - this, multiplied by velocity error(in m/s) gives required acceleration
+      # 4 Dec (pos_kp_xy 1.0 -> 1.5, vel_kp_xy 3.0 -> 3.5, vel_ki_xy 1.0 -> 1.5): tilt response measured on 2 real flights
+      # (flight CSV, commanded vs actual tilt): delay 0.12-0.14 s + lag 0.10-0.12 s, gain ~0.7. Simulated on that plant:
+      # ~35 % less xy error in hover and on a circle; it rings only from ~0.20 s delay (1.6x the measured). Old: 1.0/3.0/1.0.
+      # Flown 22:38 (1.5/3.5/1.5): circle -30 % (radius 55 -> 51.5 cm), but GOTO ran ahead of the reference while braking
+      # (integrator wound up while accelerating) and rang round the target at ~0.55 Hz; hover no better. -> pos_kp_xy 1.2,
+      # vel_ki_xy back to 1.0, vel_kp_xy 3.5 kept.
+      vel_kp_xy: 3.5 # per second - for correcting error in xy plane - this, multiplied by velocity error(in m/s) gives required acceleration
       vel_ki_xy: 1.0 # per second^2 - for correcting error in integral offsets
       vel_kd_xy: 0.0 # seconds - for correcting error derivative gain
       vel_d_lpf_hz: 5.0 # Hz, low pass cutoff for derivative
@@ -34,7 +40,16 @@ swarm_control_node:
         a0: 0.3 # m/s^2, acceleration scale
         r0: 0.15 # m, distance in which the pull grows by a factor e
         damping: 0.8 # 1/s, brake on the horizontal velocity (stops the pull from oscillating)
-      drag_ff_xy: 0.85 # 1/s, acceleration feed-forward = drag_ff_xy * velocity setpoint
+      drag_ff_xy: 0.35 # 1/s, acceleration feed-forward = drag_ff_xy * velocity setpoint
+      accel_ff_gain: 1.5 # x the reference acceleration (circle waves: the centripetal pull, GOTO) used as feed-forward. 5 Dec real run
+                         # 141236: WAVE 1 2 flew 4-6 cm OUTSIDE the ring at 0.4 m/s^2 (0.5 cm at speed 1): the drone reaches ~0.65 of
+                         # a commanded tilt (4 Dec tilt response: ~0.7), so 1 / 0.65 = 1.5. Gazebo (overlay) 1.0
+      z_lead_time: 0.12 # s, height target taken this far ahead (z + lead * vz of the reference): the altitude hold lagged 0.10-0.14 s
+                        # behind every bobbing wave (5 Dec real run 141236). 0 = off
+      pos_ki_z: 0.15 # m/s per (m s): slow height integral added to the z velocity request (the drones flew 1-3 cm high in every
+                     # wave). Only while |height error| < pos_i_window_z, cleared on the floor. 0 = off
+      pos_i_max_z: 0.10 # m/s, its clamp
+      pos_i_window_z: 0.15 # m
       # attitude
       max_tilt_deg: 20.0 # firmware limit is 20 deg, ~22 measured
       stick_per_deg: 14.0 # us per degree, only if the tilt map is empty
