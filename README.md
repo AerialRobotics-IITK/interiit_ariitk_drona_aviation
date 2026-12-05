@@ -1,6 +1,6 @@
-# Drona Aviation Problem Statement Solution by Team 7882
+# Synchronized Multi-Drone Swarm Execution
 
-This is Team 7882's solution to the Drona Aviation Synchronized Multi-Drone Swarm Execution Problem Statement. Pluto drones
+This is a solution to the Drona Aviation Synchronized Multi-Drone Swarm Execution Problem Statement. Pluto drones
 with MagisV2 firmware fly two tasks in a 3 x 3 x 3 m room: a line formation with a travelling wave, and a circle formation
 with vertical oscillation. One roof camera tracks an ArUco marker on each drone, and a single controller flies the swarm.
 The system has been tested in real life with **4** drones, the videos show **3**, and it scales up to **10** drones.
@@ -9,6 +9,7 @@ The system has been tested in real life with **4** drones, the videos show **3**
 <tr><td align="center"><a href="docs/videos/takeoff.mp4"><img src="docs/videos/takeoff.gif" width="260" alt="Take-off"></a><br>Take-off</td><td align="center"><a href="docs/videos/close_takeoff.mp4"><img src="docs/videos/close_takeoff.gif" width="260" alt="Close take-off"></a><br>Close take-off</td><td align="center"><a href="docs/videos/landing.mp4"><img src="docs/videos/landing.gif" width="260" alt="Landing"></a><br>Landing</td></tr>
 <tr><td align="center"><a href="docs/videos/line_formation.mp4"><img src="docs/videos/line_formation.gif" width="260" alt="Line formation"></a><br>Line formation</td><td align="center"><a href="docs/videos/line_wave.mp4"><img src="docs/videos/line_wave.gif" width="260" alt="Line wave"></a><br>Line wave</td><td align="center"><a href="docs/videos/circle_formation.mp4"><img src="docs/videos/circle_formation.gif" width="260" alt="Circle formation"></a><br>Circle formation</td></tr>
 <tr><td align="center"><a href="docs/videos/circle_wave.mp4"><img src="docs/videos/circle_wave.gif" width="260" alt="Circle wave"></a><br>Circle wave</td><td align="center"><a href="docs/videos/drift_correction_1.mp4"><img src="docs/videos/drift_correction_1.gif" width="260" alt="Drift correction 1"></a><br>Drift correction 1</td><td align="center"><a href="docs/videos/drift_correction_2.mp4"><img src="docs/videos/drift_correction_2.gif" width="260" alt="Drift correction 2"></a><br>Drift correction 2</td></tr>
+<tr><td align="center"><a href="docs/videos/collision.mp4"><img src="docs/videos/collision.gif" width="260" alt="Collision avoidance"></a><br>Collision avoidance</td><td align="center"><a href="docs/videos/geofence.mp4"><img src="docs/videos/geofence.gif" width="260" alt="Geofence"></a><br>Geofence</td></tr>
 </table>
 
 <p align="center">
@@ -148,7 +149,7 @@ sudo ufw allow 5600/udp
 `mocap_qualisys` package, and run there:
 
 ```bash
-roslaunch mocap_qualisys rishabh_inter_iit.launch server_address:=<QTM IP> udp_port:=-1 target_ip:=<this PC> drones:=1,2,3,4
+roslaunch mocap_qualisys abc.launch server_address:=<QTM IP> udp_port:=-1 target_ip:=<this PC> drones:=1,2,3,4
 ```
 
 **Console from a second computer.** Open the address printed by `./run.sh`. Starting and stopping the swarm from
