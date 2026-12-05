@@ -286,8 +286,25 @@
     if (opts.rays && model.config.position === 'camera' && cv) {
       const base = DW.boundaries.viewCorners(cv, 0);
       if (base && cv.position) {
-        s += `<path class="cview ray" d="${base.map((c) => `M${P.path([cv.position, [c[0], c[1], 0]]).join('L')}`).join('')}"/>` +
-          `<path class="cview floor" d="M${P.path(base.map((c) => [c[0], c[1], 0])).join('L')}Z"/>`; // the bounding box at z = 0
+        // a ray stops where it meets a wall of the room (box = x, y, z ranges), then runs down the wall to the floor
+        const [[x0, x1], [y0, y1]] = box;
+        const cam = cv.position;
+        let rays = '';
+        let floor = [];
+        for (const c of base) {
+          let t = 1; // 0 = camera, 1 = the point on the floor
+          for (const [i, lo, hi] of [[0, x0, x1], [1, y0, y1]]) {
+            const d = c[i] - cam[i];
+            if (c[i] < lo) t = Math.min(t, (lo - cam[i]) / d);
+            else if (c[i] > hi) t = Math.min(t, (hi - cam[i]) / d);
+          }
+          const hit = [cam[0] + t * (c[0] - cam[0]), cam[1] + t * (c[1] - cam[1]), cam[2] * (1 - t)];
+          const end = [clamp(c[0], x0, x1), clamp(c[1], y0, y1), 0];
+          rays += `M${P.path([cam, hit]).join('L')}`;
+          if (t < 1) rays += `M${P.path([hit, [hit[0], hit[1], 0]]).join('L')}`; // down the wall
+          floor.push(end);
+        }
+        s += `<path class="cview ray" d="${rays}"/><path class="cview floor" d="M${P.path(floor).join('L')}Z"/>`; // the box at z = 0
       }
     }
     const drones = [...model.drones.values()].filter((d) => d.odom);
