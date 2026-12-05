@@ -8,3 +8,4 @@ swarm_control_node:
       # asked): with 1100 the z loop gain is about 2.4 instead of 1, vz rings at +-0.5 m/s around the hover, the throttle stick sits at its
       # end and the take-off never settles (25 s, 30 s timeout). 500 puts the loop gain back to about 1.
       stick_per_mps_z: 500.0
+      accel_ff_gain: 1.0 # the simulated drone reaches the commanded tilt (the real one ~0.65 of it: 1.5 there)

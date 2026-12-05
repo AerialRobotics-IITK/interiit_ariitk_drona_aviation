@@ -85,6 +85,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
         return false;
       }
       cmd.z_k = k;
+      cmd.k_given = true;
       if (nargs == 2) {
         double v = 0.0;
         if (!toDouble(w[2], v) || !(v > 0.0) || !std::isfinite(v)) {
@@ -92,6 +93,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
           return false;
         }
         cmd.speed = v;
+        cmd.speed_given = true;
       }
     } else if (nargs >= 1 && lower(w[1]) == "spin") {   // WAVE spin [v] [laps]: the circle formation turns, heights fixed
       if (nargs > 3) return usage(text);
@@ -103,6 +105,7 @@ bool parseCommand(const std::string& line, double now, OperatorCommand& out, std
           return false;
         }
         cmd.speed = v;
+        cmd.speed_given = true;
       }
       if (nargs == 3 && (!toInt(w[3], cmd.spin_laps) || cmd.spin_laps < 1)) {
         error = "WAVE spin v laps: the number of laps must be a whole number >= 1, got '" + w[3] + "'";

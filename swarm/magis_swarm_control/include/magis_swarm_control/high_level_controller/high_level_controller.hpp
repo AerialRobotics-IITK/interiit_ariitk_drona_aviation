@@ -108,6 +108,7 @@ class HighLevelController {
   double ringOmegaFollowable(double k, int n) const;              // rad/s, z_track_speed / (A k n/2) (infinite when A is 0)
   bool waveActive() const { return wave_started_; }
   void finishWave();               // setHold at every wave drone's start point, drop the wave
+  bool waveStart(DroneId drone, Vec3* point) const;   // start point of a drone of the running wave (false: not in it)
   void dropWaveDrone(DroneId drone);   // a faulty / killed drone leaves the running wave: no reference for it any more;
                                        // the wave keeps running for the others (finishWave does not hold it either)
 

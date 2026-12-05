@@ -121,6 +121,10 @@ std::vector<std::string> validate(const WaveParams& p) {
   if (p.laps < 1) o.push_back("wave.laps must be >= 1");
   positive(o, "wave.ring_omega", p.ring_omega);
   if (p.ring_laps < 1) o.push_back("wave.ring_laps must be >= 1");
+  if (!(p.ring_default_k > 0.0)) o.push_back("wave.ring_default_k must be > 0");
+  if (!(p.ring_default_speed > 0.0)) o.push_back("wave.ring_default_speed must be > 0");
+  if (!(p.spin_default_speed > 0.0)) o.push_back("wave.spin_default_speed must be > 0");
+  if (p.spin_default_laps < 0) o.push_back("wave.spin_default_laps must be >= 0 (0 = ring_laps)");
   nonNegative(o, "wave.ring_amplitude", p.ring_amplitude);
   positive(o, "wave.z_track_speed", p.z_track_speed);
   positive(o, "wave.ring_max_radius", p.ring_max_radius);
@@ -160,6 +164,23 @@ std::vector<std::string> validate(const SafetyParams& p) {
   positive(o, "recovery.max_tilt_deg", p.recover_max_tilt_deg);
   positive(o, "proximity_land.distance", p.proximity_land_distance);
   nonNegative(o, "proximity_land.persist_time", p.proximity_land_persist_time);
+  if (p.close_abort_enabled) {
+    positive(o, "close_abort.gap", p.close_abort_gap);
+    positive(o, "close_abort.dz", p.close_abort_dz);
+    nonNegative(o, "close_abort.persist_time", p.close_abort_persist);
+    if (p.close_abort_window < p.close_abort_persist) o.push_back("close_abort.window must be >= close_abort.persist_time");
+    if (p.wave_off_path_enabled) {
+      positive(o, "close_abort.wave_off_path.distance", p.wave_off_path_distance);
+      nonNegative(o, "close_abort.wave_off_path.time", p.wave_off_path_time);
+    }
+    if (p.wave_end_reform_enabled) positive(o, "close_abort.wave_end_reform.max_offset", p.wave_end_reform_offset);
+    if (p.close_abort_max_restarts < 0) o.push_back("close_abort.max_restarts must be >= 0");
+    nonNegative(o, "close_abort.stable_time", p.close_abort_stable_time);
+    positive(o, "close_abort.stable_speed", p.close_abort_stable_speed);
+    if (p.close_abort_clear_gap < p.close_abort_gap) o.push_back("close_abort.clear_gap must be >= close_abort.gap (a restart would abort again)");
+    positive(o, "close_abort.restart_timeout", p.close_abort_restart_timeout);
+    nonNegative(o, "close_abort.hold_follow", p.close_abort_hold_follow);
+  }
   const CameraViewParams& v = p.view;
   nonNegative(o, "camera_view.margin_px", v.margin_px);
   nonNegative(o, "camera_view.field_width", v.field_width);
@@ -227,6 +248,10 @@ std::vector<std::string> validate(const LowLevelParams& p) {
   positive(o, "max_vel_z", p.max_vel_z);
   positive(o, "max_accel_xy", p.max_accel_xy);
   positive(o, "max_accel_slew", p.max_accel_slew);
+  if (!(p.accel_ff_gain >= 0.0 && p.accel_ff_gain <= 3.0)) o.push_back("accel_ff_gain must be in 0..3");
+  if (!(p.z_lead_time >= 0.0 && p.z_lead_time <= 0.5)) o.push_back("z_lead_time must be in 0..0.5 s");
+  if (p.pos_ki_z < 0.0) o.push_back("pos_ki_z must be >= 0");
+  if (p.pos_ki_z > 0.0) { positive(o, "pos_i_max_z", p.pos_i_max_z); positive(o, "pos_i_window_z", p.pos_i_window_z); }
   positive(o, "floor_hold.a0", p.floor_a0);
   positive(o, "floor_hold.r0", p.floor_r0);
   nonNegative(o, "floor_hold.damping", p.floor_damping);

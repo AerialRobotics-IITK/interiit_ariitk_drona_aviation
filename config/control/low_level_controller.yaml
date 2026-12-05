@@ -41,6 +41,15 @@ swarm_control_node:
         r0: 0.15 # m, distance in which the pull grows by a factor e
         damping: 0.8 # 1/s, brake on the horizontal velocity (stops the pull from oscillating)
       drag_ff_xy: 0.35 # 1/s, acceleration feed-forward = drag_ff_xy * velocity setpoint
+      accel_ff_gain: 1.5 # x the reference acceleration (circle waves: the centripetal pull, GOTO) used as feed-forward. 5 Dec real run
+                         # 141236: WAVE 1 2 flew 4-6 cm OUTSIDE the ring at 0.4 m/s^2 (0.5 cm at speed 1): the drone reaches ~0.65 of
+                         # a commanded tilt (4 Dec tilt response: ~0.7), so 1 / 0.65 = 1.5. Gazebo (overlay) 1.0
+      z_lead_time: 0.12 # s, height target taken this far ahead (z + lead * vz of the reference): the altitude hold lagged 0.10-0.14 s
+                        # behind every bobbing wave (5 Dec real run 141236). 0 = off
+      pos_ki_z: 0.15 # m/s per (m s): slow height integral added to the z velocity request (the drones flew 1-3 cm high in every
+                     # wave). Only while |height error| < pos_i_window_z, cleared on the floor. 0 = off
+      pos_i_max_z: 0.10 # m/s, its clamp
+      pos_i_window_z: 0.15 # m
       # attitude
       max_tilt_deg: 20.0 # firmware limit is 20 deg, ~22 measured
       stick_per_deg: 14.0 # us per degree, only if the tilt map is empty

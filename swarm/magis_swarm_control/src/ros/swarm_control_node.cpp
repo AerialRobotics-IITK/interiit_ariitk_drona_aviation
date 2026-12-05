@@ -48,6 +48,18 @@ SwarmControlNode::SwarmControlNode() : rclcpp::Node("swarm_control_node") {
                 on(s.odom_lost_enabled), on(s.link_lost_enabled), on(s.crash_enabled),
                 on(s.fcu_disarmed_enabled), on(s.low_battery_enabled), on(s.signal_loss_enabled), on(s.too_close_enabled),
                 on(s.off_path_enabled), on(s.lagging_enabled), on(s.collision.enabled));
+    RCLCPP_INFO(get_logger(),
+                "collision push %s (both drones of a pair closer than %.0f cm surface gap pushed apart, %.2f m/s at contact) | close_abort %s "
+                "(formation / wave participant closer than %.0f cm for %.1f s within %.1f s: aborted, %s) | wave off path %s (%.0f cm for %.1f s) | "
+                "wave end re-form %s (> %.0f cm from the start point) | after an abort: hold point follows a drone moved > %.0f cm, "
+                "velocity integrator cleared %s",
+                on(s.collision.push_enabled), 100.0 * s.collision.push_gap, s.collision.push_speed, on(s.close_abort_enabled),
+                100.0 * s.close_abort_gap, s.close_abort_persist, s.close_abort_window,
+                s.close_abort_restart ? ("restarted when stable, at most " + std::to_string(s.close_abort_max_restarts) + " times").c_str()
+                                      : "no restart",
+                on(s.close_abort_enabled && s.wave_off_path_enabled), 100.0 * s.wave_off_path_distance, s.wave_off_path_time,
+                on(s.close_abort_enabled && s.wave_end_reform_enabled), 100.0 * s.wave_end_reform_offset,
+                100.0 * s.close_abort_hold_follow, on(s.close_abort_enabled && s.close_abort_clear_integrator));
     const TakeoffStaggerParams& t = s.stagger;
     RCLCPP_INFO(get_logger(),
                 "take-off stagger %s: pairs closer than %.0f cm (XY) take off in different waves (the fewest), later waves fly climb -> "
@@ -155,6 +167,8 @@ void SwarmControlNode::controlTick() {
   const std::vector<FaultEvent> faults = safety_->check(snap, mission_->records(), now);
   // 5: mission decisions (calls the high level: setHold)
   MissionOutput out = mission_->step(snap, faults, results, commands, now);
+  for (DroneId id : out.clear_xy_integrator)
+    if (id >= 0 && id < static_cast<DroneId>(low_level_.size())) low_level_[id].clearHorizontalIntegrator();
   const auto& records = mission_->records();
   // 6: one reference per drone
   const std::vector<DesiredState> desired = high_level_->step(snap, records, now);

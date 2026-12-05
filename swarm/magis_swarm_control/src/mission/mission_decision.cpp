@@ -191,18 +191,30 @@ MissionOutput MissionDecision::step(const SwarmSnapshot& snap, const std::vector
   updateDrones(snap, now, out);
   updateFaults(now, out);
   checkProximity(now, out);
+  checkCloseAbort(now, out);
   validateExistingFormation(out);
   updateLanding(now, out);
   checkAllDown(now, out);
   updateSwarm(now, out);
+  updateCloseRestart(now, out);   // an aborted formation / wave runs again once the swarm is stable (before the queue)
   // commands that waited for HOVER run first, in the order they were typed
-  while (state_ == SwarmState::HOVER && !pending_.empty()) {
+  while (state_ == SwarmState::HOVER && !close_restart_pending_ && !pending_.empty()) {
     const OperatorCommand next = pending_.front();
     pending_.pop_front();
     out.log_lines.push_back("running queued command: " + toString(next));
     handleCommand(next, now, out);
   }
   for (const auto& cmd : commands) {
+    // a WAVE while a restart waits (a script's next step: the abort put the swarm in HOVER) runs after the restart, not instead of it
+    if (close_restart_pending_ && cmd.type == OperatorCommandType::WAVE && !close_restart_cmds_.empty()) {
+      if (close_restart_cmds_.back().type == OperatorCommandType::WAVE) close_restart_cmds_.back() = cmd;
+      else close_restart_cmds_.push_back(cmd);
+      out.log_lines.push_back("[SAFETY] " + close_restart_who_ + ": " + toString(cmd) + " runs after the restart: " + restartText());
+      continue;
+    }
+    if (close_restart_pending_ && cmd.type != OperatorCommandType::STATUS)   // the operator takes over
+      cancelCloseRestart("the operator typed " + toString(cmd), out);
+    if (cmd.type == OperatorCommandType::FORMATION || cmd.type == OperatorCommandType::WAVE) close_restarts_ = 0;   // its own count
     const bool urgent = cmd.type == OperatorCommandType::STOP || cmd.type == OperatorCommandType::KILL ||
                         cmd.type == OperatorCommandType::STATUS || cmd.type == OperatorCommandType::LAND;
     if (!urgent && (inFormationState() || inWaveState() || !pending_.empty())) queueCommand(cmd, out);
@@ -1012,6 +1024,7 @@ void MissionDecision::handleCommand(const OperatorCommand& cmd, double now, Miss
       startTakeoff(cmd, now, out);
       return;
     case OperatorCommandType::FORMATION:
+      formation_command_ = cmd;
       startFormation(cmd, now, out);
       return;
     case OperatorCommandType::WAVE:
@@ -1390,6 +1403,7 @@ void MissionDecision::replan(const std::string& why, double now, MissionOutput& 
     warn("replans exceeded (" + std::to_string(params_.mission.max_replans) + "): " + why, out);
     clearExistingFormation("formation aborted (max_replans)", out);
     endFormation("max_replans exceeded", now, out);
+    if (params_.safety.close_abort_enabled) scheduleCloseRestart(formation_command_, false, now, out);
     return;
   }
   warn("replan " + std::to_string(cursor_.replans) + "/" + std::to_string(params_.mission.max_replans) + ": " + why, out);
@@ -1463,7 +1477,12 @@ void MissionDecision::updateFormation(double now, MissionOutput& out) {
       plan_ = high_.takePlan();
       if (!plan_.ok || plan_.level == PlanLevel::L4_REFUSED) {
         warn("plan refused: " + (plan_.reason.empty() ? std::string("no reason given") : plan_.reason), out);
+        const bool after_freeze = cursor_.replans > 0;   // a replan: the move was frozen (drones too close, off path, lagging)
         endFormation("plan refused", now, out);
+        if (after_freeze && params_.safety.close_abort_enabled) {
+          out.log_lines.push_back("[SAFETY] close_abort: the replan after a frozen move was refused: the formation waits for a stable swarm");
+          scheduleCloseRestart(formation_command_, false, now, out);
+        }
         break;
       }
       std::string groups, assign;
@@ -1702,6 +1721,15 @@ void MissionDecision::startWaveCommand(const OperatorCommand& cmd, double now, M
     return;
   }
   wave_kind_ = existing_shape_ == "circle" ? WaveKind::CIRCULAR : WaveKind::LINEAR;
+  OperatorCommand wave_cmd = cmd;   // a circle wave without k / v takes the yaml defaults (wave.ring_default_k / ring_default_speed)
+  if (wave_kind_ == WaveKind::CIRCULAR && params_.wave.circle_mode == CircleMode::CONTINUOUS && !cmd.spin) {
+    if (!cmd.k_given) wave_cmd.z_k = params_.wave.ring_default_k;
+    if (!cmd.speed_given) wave_cmd.speed = params_.wave.ring_default_speed;
+  }
+  if (cmd.spin) {   // WAVE spin without v / laps: wave.spin_default_speed / spin_default_laps
+    if (!cmd.speed_given) wave_cmd.speed = params_.wave.spin_default_speed;
+    if (cmd.spin_laps == 0) wave_cmd.spin_laps = params_.wave.spin_default_laps;
+  }
   // WAVE k v: the linear wave (phase step, period) and the continuous circular wave (omega_z, ring speed); not rotate_once
   if ((cmd.z_k != 1.0 || cmd.speed != 1.0) && wave_kind_ == WaveKind::CIRCULAR && params_.wave.circle_mode != CircleMode::CONTINUOUS) {
     const std::string why = std::string("WAVE refused: k and v (WAVE ") + fmt("%.3g", cmd.z_k) + " " + fmt("%.3g", cmd.speed) +
@@ -1712,7 +1740,7 @@ void MissionDecision::startWaveCommand(const OperatorCommand& cmd, double now, M
     return;
   }
   participants_ = existing_drones_;
-  wave_command_ = cmd;
+  wave_command_ = wave_cmd;
   wave_command_.shape.clear();   // a formation wave: the solo waves are told apart by a shape
   enterWave(now, out);
   out.log_lines.push_back(std::string("[STAGE] WAVE: CHECK (") + std::to_string(participants_.size()) + " drones, " +
@@ -1789,7 +1817,7 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
         setWaveStage(WaveStage::RUNNING, "check passed, wave started", now, out);
         break;
       }
-      // WAVE k v: shape omega_z = k (N/2) omega, ring speed v x the fastest the drones follow (both 1 when not given)
+      // WAVE k v: shape omega_z = k (N/2) omega, ring speed v x the fastest the drones follow (not given: wave.ring_default_k / _speed)
       if (wave_command_.spin) high_.setSpinWave(wave_command_.speed, wave_command_.spin_laps);
       else high_.setRingWave(wave_command_.z_k, wave_command_.speed, static_cast<int>(participants_.size()));
       // line: phase step k x, period / v; anything else flies the yaml line values (rotate_once uses them too)
@@ -1873,6 +1901,25 @@ void MissionDecision::updateWave(double now, MissionOutput& out) {
       // RUNNING: waits until the wave says it is done, then every drone holds its start point
     case WaveStage::RUNNING:
       if (high_.wavePhase() == WavePhase::DONE) {
+        std::string why;
+        if (waveEndNeedsReform(&why)) {   // flying straight back would cross paths: hold in place, re-form once stable
+          out.log_lines.push_back("WARN [SAFETY] wave end: " + why + ": every drone holds where it is; once the swarm is stable " +
+                                  toString(formation_command_) + " is flown again by the planner (not straight back to the start points)");
+          report_.add("wave end: " + why);
+          endWave("wave done, drones off their start points", now, out);
+          holdAirborneHere();
+          if (params_.safety.close_abort_clear_integrator)   // a drone held at the end wound it up toward its wave set point
+            for (const DroneRecord& r : records_)   // (endWave cleared participants_)
+              if (isAirborne(r.flight) && r.controller == ControllerState::ACTIVE) out.clear_xy_integrator.push_back(r.id);
+          close_followed_.clear();
+          close_restart_who_ = "wave end";
+          close_restart_pending_ = true;
+          close_restart_counts_ = false;
+          close_restart_cmds_.assign(1, formation_command_);
+          close_restart_since_ = now;
+          close_stable_since_ = -1.0;
+          break;
+        }
         high_.finishWave();   // every drone holds its start point
         setWaveStage(WaveStage::HOLD, "wave done, back at the start points", now, out);
       }
@@ -2110,6 +2157,11 @@ void MissionDecision::faultF1(const FaultEvent& ev, double now, MissionOutput& o
   if (inFormationState() && participant) {   // the plan cannot continue without this drone
     out.log_lines.push_back("WARN formation aborted: " + names_[d.id] + " is faulty (the others hold where they are)");
     endFormation("fault in formation", now, out);
+    // flown again once the swarm is stable: the faulty drone is back in HOVER (cause cleared) or down (5 Dec real run 151936: a 1 s
+    // Wi-Fi stall aborted the formation, the WAVE after it was refused, "no formation")
+    if (params_.safety.close_abort_enabled && params_.safety.close_abort_restart_after_fault &&
+        formation_command_.type == OperatorCommandType::FORMATION)
+      scheduleCloseRestart(formation_command_, false, now, out, "fault restart");
   } else if (inWaveState() && participant) {
     high_.dropWaveDrone(d.id);              // the wave keeps running for the others
     for (size_t i = 0; i < participants_.size(); ++i)
@@ -2287,6 +2339,303 @@ std::string MissionDecision::statusTable(double now) const {
     os << (i + 1 < records_.size() ? "\n" : "");
   }
   return os.str();
+}
+
+// ------------------------------------------------------------------------------ close_abort (safety.yaml)
+
+// in a formation state or WAVE: a participant (flying, no fault, fresh odometry) closer than close_abort.gap (surface) to any drone with
+// fresh odometry at about its height (|dz| < close_abort.dz) for close_abort.persist_time aborts the formation / wave
+void MissionDecision::checkCloseAbort(double now, MissionOutput& out) {
+  const SafetyParams& s = params_.safety;
+  if (!s.close_abort_enabled || !(inFormationState() || inWaveState())) {
+    close_hist_.clear();
+    wave_off_since_.clear();
+    close_last_t_ = -1.0;
+    return;
+  }
+  const double dt = close_last_t_ < 0.0 || now - close_last_t_ > 0.5 ? 0.0 : now - close_last_t_;
+  close_last_t_ = now;
+  const double diameter = params_.high_level.planner.drone_diameter;
+  const size_t n = std::min(records_.size(), snap_.drones.size());
+  auto flown = [&](DroneId p) {
+    if (p < 0 || p >= static_cast<DroneId>(n)) return false;
+    const DroneRecord& a = records_[p];
+    const DroneState& d = snap_.drones[p];
+    return isAirborne(a.flight) && a.flight != FlightState::LANDING && a.fault == FaultState::NONE && d.stamp >= 0.0 && d.odom_fresh;
+  };
+  // 1. close pairs: time in the zone (gap < close_abort.gap, |dz| < dz) summed over the last `window` seconds
+  std::map<std::pair<DroneId, DroneId>, double> gap_now;
+  for (DroneId p : participants_) {
+    if (!flown(p)) continue;
+    const DroneState& da = snap_.drones[p];
+    for (size_t j = 0; j < n; ++j) {
+      if (static_cast<DroneId>(j) == p) continue;
+      const DroneState& db = snap_.drones[j];
+      if (db.stamp < 0.0 || !db.odom_fresh) continue;
+      const Vec3 d = db.position - da.position;
+      if (std::fabs(d.z()) >= s.close_abort_dz) continue;   // another layer
+      const double gap = d.norm() - diameter;
+      if (gap >= s.close_abort_gap) continue;
+      const auto key = std::make_pair(p, static_cast<DroneId>(j));
+      close_hist_[key].emplace_back(now, dt);
+      gap_now[key] = gap;
+    }
+  }
+  for (auto it = close_hist_.begin(); it != close_hist_.end();) {
+    auto& q = it->second;
+    while (!q.empty() && q.front().first < now - s.close_abort_window) q.pop_front();
+    if (q.empty()) {
+      it = close_hist_.erase(it);
+      continue;
+    }
+    double total = 0.0;
+    for (const auto& e : q) total += e.second;
+    if (total >= s.close_abort_persist && total > 0.0) {
+      const DroneId p = it->first.first, j = it->first.second;
+      const auto g = gap_now.find(it->first);
+      const std::string gap_text = g != gap_now.end() ? fmt("%.1f", 100.0 * g->second) + " cm apart now" : "apart again just now";
+      close_hist_.clear();
+      wave_off_since_.clear();
+      abortForClose(names_[p] + " and " + names_[j] + " were closer than " + fmt("%.0f", 100.0 * s.close_abort_gap) + " cm (surface gap) for " +
+                        fmt("%.1f", total) + " s within the last " + fmt("%.1f", s.close_abort_window) + " s (" + gap_text + ", limit " +
+                        fmt("%.1f", s.close_abort_persist) + " s)",
+                    now, out);
+      return;
+    }
+    ++it;
+  }
+  // 2. a wave drone that does not follow its wave reference (held, blocked, pushed away)
+  if (!s.wave_off_path_enabled || !inWaveState() || wave_stage_ != WaveStage::RUNNING) {
+    wave_off_since_.clear();
+    return;
+  }
+  for (DroneId p : participants_) {
+    Vec3 ref;
+    if (!flown(p) || !high_.lastReference(p, &ref)) {
+      wave_off_since_.erase(p);
+      continue;
+    }
+    const double err = (snap_.drones[p].position - ref).norm();
+    if (err <= s.wave_off_path_distance) {
+      wave_off_since_.erase(p);
+      continue;
+    }
+    const auto it = wave_off_since_.emplace(p, now).first;
+    if (now - it->second >= s.wave_off_path_time) {
+      const double held = now - it->second;
+      close_hist_.clear();
+      wave_off_since_.clear();
+      abortForClose(names_[p] + " is " + fmt("%.0f", 100.0 * err) + " cm off its wave path for " + fmt("%.1f", held) + " s (limit " +
+                        fmt("%.0f", 100.0 * s.wave_off_path_distance) + " cm for " + fmt("%.1f", s.wave_off_path_time) +
+                        " s): held, blocked or pushed",
+                    now, out);
+      return;
+    }
+  }
+}
+
+// stops the running formation (drones hold where they are) or wave (drones go back to their start points), then plans the restart
+void MissionDecision::abortForClose(const std::string& why, double now, MissionOutput& out) {
+  const SafetyParams& s = params_.safety;
+  const bool wave = inWaveState();
+  const OperatorCommand cmd = wave ? wave_command_ : formation_command_;
+  out.log_lines.push_back("ERROR [SAFETY] CLOSE ABORT: " + why + "\n        response: " + (wave ? "the wave" : "the formation move") +
+                          " (" + toString(cmd) + ") is aborted, every drone holds where it is (brake, push and retreat separate close pairs)");
+  report_.add("CLOSE ABORT " + why);
+  if (wave) {
+    endWave("close_abort", now, out);
+    holdAirborneHere();   // not back to the start points: the ring has turned, those paths cross each other
+  } else {
+    high_.stopMoveGroup();   // movers hold where they are
+    clearExistingFormation("formation aborted: two drones too close", out);
+    endFormation("close_abort", now, out);
+  }
+  if (s.close_abort_clear_integrator) {   // a held / blocked drone wound it up toward its old set point: let go, it would shoot that way
+    for (const DroneRecord& r : records_)
+      if (isAirborne(r.flight) && r.controller == ControllerState::ACTIVE) out.clear_xy_integrator.push_back(r.id);
+  }
+  scheduleCloseRestart(cmd, wave, now, out);
+}
+
+// the aborted command runs again once the swarm is stable (updateCloseRestart), unless restart is off or max_restarts is reached
+void MissionDecision::scheduleCloseRestart(const OperatorCommand& cmd, bool wave, double now, MissionOutput& out, const std::string& who) {
+  const SafetyParams& s = params_.safety;
+  close_restart_who_ = who;
+  if (!s.close_abort_restart) {
+    out.log_lines.push_back("[SAFETY] " + who + ": restart is off: the operator gives the next command");
+    return;
+  }
+  if (close_restarts_ >= s.close_abort_max_restarts) {
+    warn(who + ": " + toString(cmd) + " is given up: aborted again after " + std::to_string(close_restarts_) + " restart(s) (max_restarts " +
+             std::to_string(s.close_abort_max_restarts) + ")",
+         out);
+    close_restarts_ = 0;
+    return;
+  }
+  close_restart_pending_ = true;
+  close_restart_counts_ = true;
+  close_restart_cmds_.clear();
+  // a formation wave needs its formation: the drones hold wherever the wave left them, so the formation is flown again first
+  if (wave && cmd.shape.empty() && formation_command_.type == OperatorCommandType::FORMATION) close_restart_cmds_.push_back(formation_command_);
+  close_restart_cmds_.push_back(cmd);
+  close_restart_since_ = now;
+  close_stable_since_ = -1.0;
+  close_followed_.clear();
+  out.log_lines.push_back("[SAFETY] " + who + ": " + restartText() + " runs again (restart " + std::to_string(close_restarts_ + 1) + "/" +
+                          std::to_string(s.close_abort_max_restarts) + ") once every flying drone is slower than " +
+                          fmt("%.2f", s.close_abort_stable_speed) + " m/s and every pair at least " + fmt("%.0f", 100.0 * s.close_abort_clear_gap) +
+                          " cm apart for " + fmt("%.1f", s.close_abort_stable_time) + " s (given up after " + fmt("%.0f", s.close_abort_restart_timeout) +
+                          " s)");
+}
+
+// stable: every flying drone (controller ACTIVE, no fault) has fresh odometry and is slow, and no pair at about the same height is
+// closer than clear_gap
+bool MissionDecision::swarmStableForRestart(std::string* why) const {
+  const SafetyParams& s = params_.safety;
+  const double diameter = params_.high_level.planner.drone_diameter;
+  const size_t n = std::min(records_.size(), snap_.drones.size());
+  for (size_t i = 0; i < n; ++i) {
+    const DroneRecord& r = records_[i];
+    if (!isAirborne(r.flight)) continue;
+    const DroneState& d = snap_.drones[i];
+    if (r.fault != FaultState::NONE || r.controller != ControllerState::ACTIVE || !d.odom_fresh) {
+      *why = names_[i] + " is not flown normally";
+      return false;
+    }
+    if (d.velocity.norm() >= s.close_abort_stable_speed) {
+      *why = names_[i] + " still moves";
+      return false;
+    }
+    for (size_t j = 0; j < n; ++j) {
+      if (j == i || snap_.drones[j].stamp < 0.0 || !snap_.drones[j].odom_fresh) continue;
+      const Vec3 v = snap_.drones[j].position - d.position;
+      if (std::fabs(v.z()) >= s.close_abort_dz) continue;
+      if (v.norm() - diameter < s.close_abort_clear_gap) {
+        *why = names_[i] + " and " + names_[j] + " are still close";
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// every tick: an aborted command waits in HOVER until the swarm is stable for stable_time, then runs again
+void MissionDecision::updateCloseRestart(double now, MissionOutput& out) {
+  if (!close_restart_pending_) return;
+  const SafetyParams& s = params_.safety;
+  if (state_ != SwarmState::HOVER) {   // landing, killed, ...: nothing to restart into
+    cancelCloseRestart(std::string("the swarm is in ") + toString(state_), out);
+    return;
+  }
+  followHoldPoints(now, out);
+  std::string why;
+  const bool stable = swarmStableForRestart(&why);
+  if (now - close_restart_since_ > s.close_abort_restart_timeout) {
+    cancelCloseRestart("not stable within " + fmt("%.0f", s.close_abort_restart_timeout) + " s (" + why + ")", out);
+    return;
+  }
+  if (!stable) {
+    close_stable_since_ = -1.0;
+    return;
+  }
+  if (close_stable_since_ < 0.0) close_stable_since_ = now;
+  if (now - close_stable_since_ < s.close_abort_stable_time) return;
+  close_restart_pending_ = false;
+  if (close_restart_counts_) {
+    ++close_restarts_;
+    out.log_lines.push_back("[SAFETY] " + close_restart_who_ + ": the swarm has been stable for " + fmt("%.1f", now - close_stable_since_) + " s: restart " +
+                            std::to_string(close_restarts_) + "/" + std::to_string(s.close_abort_max_restarts) + ": " + restartText());
+  } else {
+    out.log_lines.push_back("[SAFETY] wave end: the swarm has been stable for " + fmt("%.1f", now - close_stable_since_) +
+                            " s: the formation is flown again by the planner: " + restartText());
+  }
+  if (!adaptRestartToFlyingDrones(out)) return;
+  // the first runs now, the rest wait in the queue (front, in order) until the swarm is back in HOVER
+  for (size_t k = close_restart_cmds_.size(); k-- > 1;) pending_.push_front(close_restart_cmds_[k]);
+  handleCommand(close_restart_cmds_.front(), now, out);
+}
+
+// a formation wave ends with a drone farther than wave_end_reform.max_offset from its start point (needs close_abort and a formation)
+bool MissionDecision::waveEndNeedsReform(std::string* why) const {
+  const SafetyParams& s = params_.safety;
+  if (!s.close_abort_enabled || !s.wave_end_reform_enabled || !wave_command_.shape.empty() ||
+      formation_command_.type != OperatorCommandType::FORMATION)
+    return false;
+  double worst = 0.0;
+  DroneId who = -1;
+  for (DroneId p : participants_) {
+    Vec3 start;
+    if (p < 0 || p >= static_cast<DroneId>(snap_.drones.size()) || !high_.waveStart(p, &start)) continue;
+    const double off = (snap_.drones[p].position - start).norm();
+    if (off > worst) {
+      worst = off;
+      who = p;
+    }
+  }
+  if (who < 0 || worst <= s.wave_end_reform_offset) return false;
+  *why = names_[who] + " is " + fmt("%.0f", 100.0 * worst) + " cm from its start point (limit " + fmt("%.0f", 100.0 * s.wave_end_reform_offset) + " cm)";
+  return true;
+}
+
+// waiting for a restart / re-form: a drone moved more than hold_follow from its hold point (a hand let go of it elsewhere, the push or
+// the camera-view field moved it) holds where it is now. Flying back would cross the others (5 Dec real run 122835).
+void MissionDecision::followHoldPoints(double now, MissionOutput& out) {
+  const SafetyParams& s = params_.safety;
+  if (s.close_abort_hold_follow <= 0.0) return;
+  if (now <= close_restart_since_) return;   // the tick of the abort: lastReference() is still the wave / move reference
+  for (const DroneRecord& r : records_) {
+    if (!isAirborne(r.flight) || r.controller != ControllerState::ACTIVE || r.fault != FaultState::NONE ||
+        r.id >= static_cast<DroneId>(snap_.drones.size()) || !snap_.drones[r.id].odom_fresh)
+      continue;
+    Vec3 hold;
+    if (!high_.lastReference(r.id, &hold)) continue;
+    const Vec3 here = snap_.drones[r.id].position;
+    const double off = (here - hold).norm();
+    if (off <= s.close_abort_hold_follow) continue;
+    high_.setHold(r.id, here);
+    if (s.close_abort_clear_integrator) out.clear_xy_integrator.push_back(r.id);
+    if (close_followed_.insert(r.id).second)   // once per drone and wait: a hand carrying it moves the point every hold_follow
+      out.log_lines.push_back("[SAFETY] close_abort: " + names_[r.id] + " is " + fmt("%.0f", 100.0 * off) +
+                              " cm from its hold point: it holds where it is now (" + fmt("%.2f", here.x()) + ", " + fmt("%.2f", here.y()) +
+                              ", " + fmt("%.2f", here.z()) + ") instead of flying back past the others");
+  }
+}
+
+// the restart's FORMATION asks for more drones than now hover healthy (one landed after a fault): it flies with those that do;
+// fewer than 2: nothing to form, the swarm stays in HOVER. false = given up
+bool MissionDecision::adaptRestartToFlyingDrones(MissionOutput& out) {
+  int healthy = 0;
+  for (const auto& r : records_) {
+    const bool fresh = r.id < static_cast<int>(snap_.drones.size()) && snap_.drones[r.id].odom_fresh;
+    if (r.flight == FlightState::HOVER && r.controller == ControllerState::ACTIVE && r.fault == FaultState::NONE && fresh) ++healthy;
+  }
+  for (auto& c : close_restart_cmds_) {
+    if (c.type != OperatorCommandType::FORMATION || c.num_drones <= healthy) continue;
+    if (healthy < 2) {
+      warn(close_restart_who_ + ": " + restartText() + " is given up: only " + std::to_string(healthy) +
+               " drone(s) still hovering (a formation needs 2): the swarm stays in HOVER",
+           out);
+      return false;
+    }
+    out.log_lines.push_back("[SAFETY] " + close_restart_who_ + ": " + toString(c) + " flies with the " + std::to_string(healthy) +
+                            " drones still hovering");
+    c.num_drones = healthy;
+  }
+  return true;
+}
+
+std::string MissionDecision::restartText() const {
+  std::string t;
+  for (const auto& c : close_restart_cmds_) t += (t.empty() ? "" : " then ") + toString(c);
+  return t;
+}
+
+void MissionDecision::cancelCloseRestart(const std::string& why, MissionOutput& out) {
+  if (!close_restart_pending_) return;
+  close_restart_pending_ = false;
+  if (close_restart_counts_) close_restarts_ = 0;
+  out.log_lines.push_back("[SAFETY] " + close_restart_who_ + ": the " + std::string(close_restart_counts_ ? "restart" : "re-form") + " of " + restartText() +
+                          " is cancelled: " + why);
 }
 
 }  // namespace magis_swarm_control

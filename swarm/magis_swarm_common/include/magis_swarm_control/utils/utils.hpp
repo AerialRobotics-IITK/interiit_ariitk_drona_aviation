@@ -245,6 +245,10 @@ struct WaveParams {  // wave_parameters.yaml
   CircleMode circle_mode;   // ROTATE_ONCE (laps, lap_time) or CONTINUOUS (ring_omega, ring_laps, z_omega_ratio)
   double ring_omega;        // rad/s, CONTINUOUS: omega, constant turning speed of the ring (pi/6 = 30 deg/s)
   int ring_laps;            // CONTINUOUS: whole laps (the drones end on their start points)
+  double ring_default_k = 1.0;       // CONTINUOUS: k of a plain WAVE (no k given) on a circle formation
+  double ring_default_speed = 1.0;   // CONTINUOUS: v of a WAVE on a circle formation that gives no v
+  double spin_default_speed = 1.0;   // v of a WAVE spin that gives no v
+  int spin_default_laps = 0;         // laps of a WAVE spin that gives none (0 = ring_laps)
   double ring_amplitude;    // m, CONTINUOUS: A, vertical amplitude (the linear wave has its own `amplitude`)
   double z_phase_step;      // rad, CONTINUOUS: phz, z phase between neighbours round the ring (pi = alternate up / down)
   double ring_max_radius;   // m, CONTINUOUS: a ring with a larger R is refused (1.5)
@@ -373,6 +377,27 @@ struct SafetyParams {  // safety.yaml: every measure has its own section with `e
   bool proximity_land_enabled;   // two airborne drones closer than proximity_land_distance both land
   double proximity_land_distance;   // m, centre to centre (3-D)
   double proximity_land_persist_time;   // s, the pair must stay closer than that this long before both land
+  // close_abort: in a formation move or a wave, a participant closer than close_abort_gap (surface) to any tracked drone at about its
+  // height for close_abort_persist s aborts the formation / wave; the swarm hovers, and once it is stable the same command runs again
+  bool close_abort_enabled = false;
+  double close_abort_gap = 0.10;           // m, surface gap
+  double close_abort_dz = 0.20;            // m, only pairs closer than this in z (centre to centre)
+  double close_abort_persist = 1.5;        // s, closer than gap this long in total ...
+  double close_abort_window = 3.0;         // s, ... within the last window seconds (passes add up); = persist: in a row
+  bool wave_off_path_enabled = false;      // a wave drone this far from its wave reference for this long aborts the wave (held, blocked)
+  double wave_off_path_distance = 0.30;    // m, 3-D
+  double wave_off_path_time = 1.0;         // s
+  bool wave_end_reform_enabled = false;    // at the end of a formation wave a drone this far from its start point: everyone holds in
+  double wave_end_reform_offset = 0.15;    // place, and once stable the formation is flown again (planner) instead of straight back, m
+  bool close_abort_restart = true;         // false: abort only, the operator gives the next command
+  bool close_abort_restart_after_fault = true;   // a formation move aborted by a drone's fault is flown again once stable too
+  int close_abort_max_restarts = 2;        // restarts of one command before it is given up
+  double close_abort_stable_time = 2.0;    // s, every flying drone slow and every pair clear this long before the restart
+  double close_abort_stable_speed = 0.10;  // m/s, slow = below this (horizontal and vertical together)
+  double close_abort_clear_gap = 0.12;     // m, surface gap every pair must have before the restart
+  double close_abort_restart_timeout = 20.0;   // s, not stable by then: the restart is given up
+  double close_abort_hold_follow = 0.25;   // m, waiting for a restart: farther than this from its hold point -> hold where it is now (0 = off)
+  bool close_abort_clear_integrator = true;   // abort / hold point follows: clear the drone's horizontal velocity integrator
   // freeze of a move group
   bool too_close_enabled;     // TOO_CLOSE (live pair distance)
   double d_stop;              // m, live pair gap -> freeze
@@ -402,6 +427,11 @@ struct LowLevelParams {  // low_level_controller.yaml
   double vel_kp_xy, vel_ki_xy, vel_kd_xy;
   double vel_d_lpf_hz, vel_i_max;
   double max_accel_xy, max_accel_slew, drag_ff_xy;
+  double accel_ff_gain = 1.0;   // x the reference acceleration (circle waves, GOTO) added as feed-forward
+  double z_lead_time = 0.0;     // s, the height target is taken this far ahead (z + lead * vz of the reference)
+  double pos_ki_z = 0.0;        // m/s per (m s): slow height integral added to the z velocity request; 0 = off
+  double pos_i_max_z = 0.10;    // m/s, its clamp
+  double pos_i_window_z = 0.15; // m, it only integrates while the height error is smaller (not during a climb)
   // take-off, drone still on the floor: the pull back to the start point grows exponentially with the distance from it
   double floor_a0, floor_r0, floor_damping;
   // attitude

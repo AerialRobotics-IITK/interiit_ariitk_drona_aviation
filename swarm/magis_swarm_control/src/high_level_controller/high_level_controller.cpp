@@ -578,6 +578,15 @@ void HighLevelController::finishWave() {
   dropWave();
 }
 
+bool HighLevelController::waveStart(DroneId drone, Vec3* point) const {
+  for (size_t i = 0; i < wave_drones_.size() && i < wave_start_.size(); ++i)
+    if (wave_drones_[i] == drone) {
+      *point = wave_start_[i];
+      return true;
+    }
+  return false;
+}
+
 // takes a faulty drone out of the wave, the others carry on
 void HighLevelController::dropWaveDrone(DroneId drone) {
   if (!wave_started_) return;

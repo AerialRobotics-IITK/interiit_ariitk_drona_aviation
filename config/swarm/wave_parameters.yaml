@@ -12,7 +12,8 @@ swarm_control_node:
     wave:
       # linear: vertical sine travelling along the line
       amplitude: 0.25 # m
-      period: 5.0 # s
+      period: 6.5 # s. 5 Dec: 5.0 -> 6.5: at 5 s the line wave asked 0.31 m/s up/down (A 0.25), more than the altitude hold
+                  # follows (+0.30 / -0.22 m/s, z_track_speed 0.2): height error 6-7 cm rms. At 6.5 s: 0.24 m/s
       phase_step: 1.571 # rad between neighbours; 0 = automatic 2 pi / n (n = drones in the wave: 2 -> pi, 3 -> 2.094, 4 -> pi/2)
       cycles: 3 # full cycles at full amplitude
       ramp_time: 2.0 # s, quarter wave time(from 0 to A)
@@ -44,6 +45,11 @@ swarm_control_node:
       circle_mode: continuous # rotate_once | continuous
       ring_omega: 0.5236 # rad/s, omega: pi/6 = 30 deg/s (12 s per lap): the FASTEST ring speed. WAVE k v flies
                          # omega = v min(ring_omega, z_track_speed / (A k N/2)): slower when the bobbing would climb too fast
+      ring_default_k: 1 # k of a plain WAVE on a circle formation (WAVE k v typed: those are used)
+      ring_default_speed: 2 # v of a WAVE on a circle formation that gives none: WAVE = WAVE 1 2, WAVE 1.5 = WAVE 1.5 2
+                            # (5 Dec: every real circle wave was flown as WAVE 1 2). The line wave keeps v 1
+      spin_default_speed: 2 # v of a WAVE spin that gives none: WAVE spin = WAVE spin 2 2 (5 Dec real: spin 2 flew 6 s per lap,
+      spin_default_laps: 2  # laps of a WAVE spin that gives none (0 = ring_laps)    0.37 m/s, tracking max 11 cm)
       ring_laps: 2 # whole laps (2 laps = 24 s at pi/6; 4 drones: omega_z = pi/3, a 6 s bob, 4 bobs)
       ring_amplitude: 0.15 # m, A (max ring_max_amplitude). Real drones in althold: A <= ~0.2 m at N 4 (see the WARN in the log)
       z_track_speed: 0.2 # m/s, the fastest climb the drones FOLLOW: in althold the stick limits give ~0.30 up / 0.22 down

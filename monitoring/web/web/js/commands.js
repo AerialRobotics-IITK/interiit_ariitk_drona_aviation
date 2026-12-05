@@ -105,7 +105,7 @@
           options: [['formation', 'Of the formation'], ['spin', 'Circle formation: turn the ring'], ['bob', 'One drone: up and down'], ['circle', 'One drone: circle']],
         },
         ...(v.kind === 'spin'
-          ? [{ key: 'v', label: 'Speed factor v', type: 'number', hint: '1 = the controller’s ring speed; empty = 1' },
+          ? [{ key: 'v', label: 'Speed factor v', type: 'number', hint: '1 = the controller’s ring speed; empty = controller default (wave.spin_default_speed)' },
             { key: 'laps', label: 'Laps', type: 'number', hint: 'empty = the controller’s laps' }]
           : v.kind === 'bob'
           ? [{ key: 'size', label: 'Height of the bob (m)', type: 'number', hint: 'empty = controller default' },
@@ -116,7 +116,7 @@
               { key: 'time', label: 'Seconds per lap', type: 'number', hint: 'empty = controller default' },
               { key: 'count', label: 'Laps', type: 'number', hint: 'empty = controller default' }]
             : [{ key: 'k', label: 'Shape factor k', type: 'number', hint: 'empty = controller default' },
-              { key: 'v', label: 'Speed factor v', type: 'number', hint: '1 = controller’s speed; needs k' }]),
+              { key: 'v', label: 'Speed factor v', type: 'number', hint: 'needs k; empty = controller default (circle: wave.ring_default_speed)' }]),
       ],
       build: (v) => {
         if (v.kind === 'spin') {
