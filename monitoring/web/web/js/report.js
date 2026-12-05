@@ -187,7 +187,7 @@
       scope: null, // the round of that flight shown, null: the whole flight
       key: '', round: null, data: null,
       cursor: 0, playing: null, az: HOME.az, el: HOME.el,
-      drone: drones[0], view: 0, zoom: 1, yaw: VIEWS[0].yaw, pitch: VIEWS[0].pitch, toYaw: VIEWS[0].yaw, toPitch: VIEWS[0].pitch,
+      drone: drones[0], view: 0, zoom: 1, fade: 0, fadeTo: 0, yaw: VIEWS[0].yaw, pitch: VIEWS[0].pitch, toYaw: VIEWS[0].yaw, toPitch: VIEWS[0].pitch,
       trace: null, odrone: drones[0], hover: null, over: null,
     };
 
@@ -528,13 +528,16 @@
       pieces.sort((p, q) => q.z - p.z);
       const grey = 'rgba(141, 150, 146, 0.08)';
       const fills = [grey, tint('accent', 0.08), tint('accent', 0.13), grey];
+      ctx.globalAlpha = st.fade; // the volume is hidden in a snapped view and fades in while the cube is turned by hand
       for (const piece of pieces) {
+        if (st.fade <= 0.005) break;
         ctx.fillStyle = fills[piece.k];
         ctx.beginPath();
         piece.corners.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y)));
         ctx.closePath();
         ctx.fill();
       }
+      ctx.globalAlpha = 1;
       for (let a = 0; a < 3; a++) {
         for (const u of [-1, 1]) for (const v of [-1, 1]) line([along(a, -1, u, v), along(a, 1, u, v)], C.line2);
       }
@@ -728,7 +731,26 @@
       raf = requestAnimationFrame(step);
     }
 
+    // the volume under the trace: gone (quick fade) when the cube snaps to a view, back (quick fade) when it is turned away
+    const FADE_S = 0.15;
+    let fadeRaf = 0;
+    let fadeAt = 0;
+    function fadeVolume(to) {
+      st.fadeTo = to;
+      if (fadeRaf || st.fade === to) return;
+      fadeAt = performance.now();
+      const step = (t) => {
+        const dt = (t - fadeAt) / 1000;
+        fadeAt = t;
+        st.fade = st.fadeTo > st.fade ? Math.min(st.fadeTo, st.fade + dt / FADE_S) : Math.max(st.fadeTo, st.fade - dt / FADE_S);
+        drawCube();
+        fadeRaf = st.fade === st.fadeTo ? 0 : requestAnimationFrame(step);
+      };
+      fadeRaf = requestAnimationFrame(step);
+    }
+
     function goView(i) {
+      fadeVolume(0);
       st.view = i;
       st.toYaw = VIEWS[i].yaw + 360 * Math.round((st.toYaw - VIEWS[i].yaw) / 360);
       st.toPitch = VIEWS[i].pitch;
@@ -1340,6 +1362,7 @@
     canvas.addEventListener('pointermove', (e) => {
       pointer = where(e);
       if (dragFrom) {
+        fadeVolume(1);
         st.yaw = st.toYaw += (e.clientX - dragFrom[0]) * 0.5;
         st.pitch = st.toPitch = clamp(st.toPitch + (e.clientY - dragFrom[1]) * 0.5, -90, 90);
         dragFrom = [e.clientX, e.clientY];
