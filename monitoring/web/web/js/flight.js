@@ -54,7 +54,7 @@
     body('scene').innerHTML = `
       <svg id="scene" class="r3" role="img" aria-label="Drone positions in 3D. Drag to rotate, scroll to zoom"></svg>
       <div class="segc zoom" role="group" aria-label="Perspective view zoom">
-        <button type="button" data-z="rays" aria-pressed="true" title="Dotted lines from the camera to the detected region">Rays</button>
+        <button type="button" data-z="rays" aria-pressed="false" title="Dotted lines from the camera to the detected region">Rays</button>
         <button type="button" data-z="out" aria-label="Zoom out">−</button><span id="zoomLevel">100%</span>
         <button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="reset" class="reset" title="Reset view">Reset</button>
       </div>`;
@@ -83,7 +83,7 @@
       // over a small view in a page that scrolls, the wheel keeps scrolling the page
       wheel: () => !(isSmall('scene') && scrolls()),
     });
-    let showRays = true;
+    let showRays = false;
     const zoomBar = panels.scene.querySelector('.zoom');
     zoomBar.addEventListener('click', (e) => {
       e.stopPropagation();

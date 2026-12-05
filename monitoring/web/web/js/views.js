@@ -286,7 +286,8 @@
     if (opts.rays && model.config.position === 'camera' && cv) {
       const base = DW.boundaries.viewCorners(cv, 0);
       if (base && cv.position) {
-        s += `<path class="cview ray" d="${base.map((c) => `M${P.path([cv.position, [c[0], c[1], 0]]).join('L')}`).join('')}"/>`;
+        s += `<path class="cview ray" d="${base.map((c) => `M${P.path([cv.position, [c[0], c[1], 0]]).join('L')}`).join('')}"/>` +
+          `<path class="cview floor" d="M${P.path(base.map((c) => [c[0], c[1], 0])).join('L')}Z"/>`; // the bounding box at z = 0
       }
     }
     const drones = [...model.drones.values()].filter((d) => d.odom);
